@@ -67,7 +67,7 @@ def test_holographic_operations_surface_is_deployed_and_accessible() -> None:
     assert "/api/a11oy/v1/readiness/tab-matrix?view=summary" in source
     assert "https://" not in source
     assert "http://" not in source
-    assert "COPY console/ ./static/" in dockerfile
+    assert "COPY console/ static/aup.html ./static/" in dockerfile
 
 
 def test_permanent_sync_uses_the_reusable_source_bound_authority() -> None:

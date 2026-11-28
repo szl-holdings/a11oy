@@ -61,6 +61,9 @@ REPLICATION_COPY_ADDITIONS = {"szl_khipu_delivery_routes.py", "khipu_lmdb/"}
 # Shared passive signer observation adds one provenance module to the existing
 # runtime-identity COPY. All three historical counts and digests stay unchanged.
 SIGNING_STATE_COPY_ADDITIONS = {"szl_signing_state.py"}
+# The public AUP page is one static file batched into the console COPY line;
+# historical baselines exclude it, so their counts and digests stay put.
+AUP_COPY_ADDITIONS = {"static/aup.html"}
 # The master implementation workcell adds one module to the root COPY batch and
 # one DAG artifact to the genome data COPY. All three historical counts and
 # digests stay unchanged.
@@ -267,6 +270,7 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
     assert RUNTIME_IDENTITY_COPY_ADDITIONS <= copy_sources
     assert REPLICATION_COPY_ADDITIONS <= copy_sources
     assert SIGNING_STATE_COPY_ADDITIONS <= copy_sources
+    assert AUP_COPY_ADDITIONS <= copy_sources
     assert MASTER_WORKCELL_COPY_ADDITIONS <= copy_sources
     assert RAG_SYNTHESIS_CONTROLLER_COPY_ADDITIONS <= copy_sources
     assert X402_MANIFEST_COPY_ADDITIONS <= copy_sources
@@ -308,6 +312,7 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
         | FLAVIN_SPIN_COPY_ADDITIONS
         | POOL_RECEIPT_INGEST_COPY_ADDITIONS
         | RELEASE_MANIFEST_COPY_ADDITIONS
+        | AUP_COPY_ADDITIONS
     )
     encoded_allowlist = ("\n".join(sorted(copy_sources)) + "\n").encode("utf-8")
     assert len(copy_sources) == COPY_SOURCE_ALLOWLIST_COUNT
@@ -379,6 +384,7 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
         - FLAVIN_SPIN_COPY_ADDITIONS
         - POOL_RECEIPT_INGEST_COPY_ADDITIONS
         - RELEASE_MANIFEST_COPY_ADDITIONS
+        - AUP_COPY_ADDITIONS
     )
     encoded = ("\n".join(sorted(previous)) + "\n").encode("utf-8")
     assert len(previous) == PRE_CIVILIAN_ALLOWLIST_COUNT
@@ -448,6 +454,7 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
         - FLAVIN_SPIN_COPY_ADDITIONS
         - POOL_RECEIPT_INGEST_COPY_ADDITIONS
         - RELEASE_MANIFEST_COPY_ADDITIONS
+        - AUP_COPY_ADDITIONS
     )
     encoded = ("\n".join(sorted(previous)) + "\n").encode("utf-8")
     assert len(previous) == PRE_HF_DOCS_ALLOWLIST_COUNT
