@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -71,7 +72,24 @@ def interpreter_bin(folder, *names, script=None):
     for name in names:
         target = folder / name
         if script is None:
-            target.symlink_to(sys.executable)
+            try:
+                target.symlink_to(sys.executable)
+            except OSError as symlink_error:
+                # Hosts without the symlink privilege (Windows without developer
+                # mode) cannot symlink the interpreter; hardlink it instead,
+                # and on Windows also expose the image with the .exe suffix bash
+                # needs to resolve `name`. If no link can be made, the original
+                # error propagates: never silently fake the interpreter.
+                images = [target] + ([folder / (name + '.exe')] if os.name == 'nt' else [])
+                for image in images:
+                    try:
+                        os.link(sys.executable, image)
+                    except OSError:
+                        pass
+                    else:
+                        break
+                else:
+                    raise symlink_error
         else:
             target.write_text(script, encoding='utf-8')
             target.chmod(0o755)
@@ -254,7 +272,10 @@ class CheckResultFormatTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             log = Path(folder) / 'check.log'
             text, _ = self.collector_output('UNAVAILABLE')
-            log.write_text('  row\n' * 50000 + text, encoding='utf-8')
+            # The collector tees LF-terminated lines; write exactly those bytes
+            # so hosts whose text mode emits CRLF do not mangle the fixture
+            # into a shape the fail-closed matcher (correctly) rejects.
+            log.write_bytes(('  row\n' * 50000 + text).encode('utf-8'))
             for path, expected in ((log, f"`UNAVAILABLE ({self.audit.RESULT_MEANING['UNAVAILABLE']})`"),
                                    (Path(folder) / 'absent.log', C.NOT_RECORDED)):
                 result = subprocess.run([sys.executable, '-I', '-B', str(CHECK_SCRIPT), '--log', str(path),
