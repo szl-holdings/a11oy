@@ -6,9 +6,9 @@
     "qualification": false,
     "routing": false
   },
-  "generated_at": "2026-11-28T20:49:10.972338+00:00",
+  "generated_at": "2026-11-28T21:58:45.026623+00:00",
   "inventory_source": {
-    "model_ids_sha256": "b4e0643b5e160065176d725dd40cb11638510f9131e1832fe5c5dbd0bf4c6582",
+    "model_ids_sha256": "d317f8c253c660c466f7c6162ae3149af9f97de1424ac6478deb98eac3e3a8dd",
     "path": "docs/huggingface-ecosystem-manifest.json"
   },
   "max_observation_age_seconds": 86400,
@@ -491,6 +491,33 @@
         "observed_at": "2026-11-26T03:16:52.956069+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Quant-Research-1.7B?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "gguf_bundle",
+        "hub_revision": "e016973495381872a3008566610b8126f1941eee",
+        "observed_at": "2026-11-28T21:58:44.958071+00:00",
+        "qualification_note": "2026-11-28 public-inventory refresh source review: the repository lists Qwen2.5-7B-Instruct-Q4_K_M.gguf, README.md at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/SZL-Qwen2.5-7B-Instruct-GGUF/blob/e016973495381872a3008566610b8126f1941eee/README.md",
+        "suggested_route": "Serve the GGUF bundle locally with a local inference runtime; not a hosted Transformers model."
+      },
+      "id": "SZLHOLDINGS/SZL-Qwen2.5-7B-Instruct-GGUF",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "0c66630f6b624a18896fbffbc67bce1214fb8d99347be11f7dc5849bf64f0abf",
+        "error": null,
+        "hub_revision": "e016973495381872a3008566610b8126f1941eee",
+        "observed_at": "2026-11-28T21:58:44.958071+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Qwen2.5-7B-Instruct-GGUF?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",

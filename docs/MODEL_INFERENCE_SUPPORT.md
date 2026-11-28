@@ -98,6 +98,22 @@ catalog ids again equal the measured model ids, so
 `scripts/collect_model_inference_support.py --check` exits 0. The dated
 record is `docs/reviews/MODEL_INFERENCE_INVENTORY_GAP_2026-11-28.md`.
 
+On 2026-11-28 (evening) a follow-up source review reconciled this catalog
+with the refreshed `docs/huggingface-ecosystem-manifest.json` holding 73
+public model-namespace repositories. One newly measured repository,
+`SZLHOLDINGS/SZL-Qwen2.5-7B-Instruct-GGUF` (the exact-pinned keyless
+reviewer package of the szl-ouroboros continuous frontier review; a
+server-side republish of `Qwen/Qwen2.5-7B-Instruct` quantized to Q4_K_M),
+was assessed from its public revision file list and a provider-mapping
+read. The mapping response was HTTP 200 with an empty
+`inferenceProviderMapping` object, so the row is `NO_PROVIDER_MAPPING` with
+artifact class `gguf_bundle`. No repository was removed; the 6 unmatched
+prior discussions and every in-row verified submission and prior
+discussion from the earlier review are unchanged. The catalog ids again
+equal the measured model ids, so
+`scripts/collect_model_inference_support.py --check` exits 0. The dated
+record is `docs/reviews/MODEL_INFERENCE_INVENTORY_REFRESH_2026-11-28-evening.md`.
+
 ## Evidence boundaries
 
 Each exact, case-sensitive model ID has three independent records:
