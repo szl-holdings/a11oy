@@ -17,7 +17,7 @@ class GovernedProposalClientTests(unittest.TestCase):
         docker = (ROOT / "Dockerfile").read_text(encoding="utf-8")
         self.assertTrue('f = PAGES_DIR / "console.html"' in serve or 'f=PAGES_DIR/"console.html"' in serve)
         self.assertIn('app.mount("/assets", StaticFiles(directory=str(ASSETS_DIR))', serve)
-        self.assertIn("COPY console/ ./static/", docker)
+        self.assertIn("COPY console/ static/aup.html ./static/", docker)
         for name in ("szl-governed-proposal.js", "szl-governed-proposal.css"):
             self.assertTrue((ROOT / "console/assets" / name).is_file())
             self.assertIn(f'"/assets/{name}"', html)
