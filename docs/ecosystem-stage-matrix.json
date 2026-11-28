@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-11-27T02:51:54Z",
+  "observedAt": "2026-11-28T21:55:17Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
@@ -26,8 +26,8 @@
   "machineGeneratedCounts": {
     "githubReadinessEntries": 19,
     "huggingFacePublic": {
-      "models": 72,
-      "datasets": 174,
+      "models": 73,
+      "datasets": 173,
       "spaces": 76,
       "kernels": 14
     },
@@ -947,6 +947,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/SZL-Quant-Research-1.7B"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/SZL-Qwen2.5-7B-Instruct-GGUF",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/SZL-Qwen2.5-7B-Instruct-GGUF"
       ]
     },
     {
@@ -3163,16 +3173,6 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/datasets/SZLHOLDINGS/w29-runs"
-      ]
-    },
-    {
-      "id": "SZLHOLDINGS/wave-logs",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/wave-logs"
       ]
     },
     {
