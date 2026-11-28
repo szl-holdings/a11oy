@@ -30,7 +30,7 @@ class FrontendFlowShellContract(unittest.TestCase):
         self.assertIn("prefers-reduced-motion", self.css)
         self.assertIn("safe-area-inset-bottom", self.css)
         self.assertNotRegex(self.css + self.js, r"https?://(?:cdn|unpkg|jsdelivr)")
-        self.assertIn("COPY console/ ./static/", DOCKER.read_text(encoding="utf-8"))
+        self.assertIn("COPY console/ static/aup.html ./static/", DOCKER.read_text(encoding="utf-8"))
 
     def test_five_journeys_and_two_origins_are_one_grammar(self) -> None:
         for label in (

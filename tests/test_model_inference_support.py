@@ -47,24 +47,25 @@ def test_committed_source_matches_schema_inventory_and_actual_request_evidence(d
     assert all(r["inference"]["state"] == "NO_PROVIDER_MAPPING" for r in document["models"])
     requests = [request for row in document["models"] for request in row["support"]["requests"]]
     submitted = [r for r in requests if r["evidence_kind"] == "VERIFIED_SUBMISSION"]
-    # 2026-11-26 refresh: the estate curated the public model namespace down to the
-    # measured 40-model core. a11oy-v19-substrate and szl-receiptagent-qwen35-0.8b-v2-merged
-    # folded private again, so their prior discussions (10649, 12788) return to the
-    # unmatched list. KHIPU-R2 and WILLAY were renamed to khipu-abstain-retrain-1.5b-r2
-    # and willay-r1 (estate model-ops lap 2026-11-26); their verified submissions
-    # (12786, 12790) were recorded against the old ids and move to the unmatched list
-    # as prior discussions rather than being re-attributed to the renamed rows.
-    # szl-kernels re-entered the public namespace (2026-11-26T03:18Z), so its prior
-    # discussion (11166) is recorded in its model row again.
-    assert {r["discussion_number"] for r in submitted} == set(range(12781, 12791)) - {12786, 12788, 12790}
-    assert len([r for r in requests if r["evidence_kind"] == "PRIOR_DISCUSSION"]) == 2
+    # 2026-11-28 refresh source review: the public inventory measured 72 model
+    # repositories. 35 newly measured repositories were assessed from their public
+    # revision file lists and provider-mapping reads (dated record
+    # docs/reviews/MODEL_INFERENCE_INVENTORY_GAP_2026-11-28.md).
+    # a11oy-v19-substrate, szl-governed-norm, szl-nemo and
+    # szl-receiptagent-qwen35-0.8b-v2-merged re-entered the public namespace, so their
+    # prior discussions (10649, 10652, 11021, 12788) are recorded in their model rows
+    # again. SZL-Forge-1.5B-ReceiptAgent, SZL-Khipu-1.5B and brain-navigator-r2 were
+    # retired from the Hub; the verified submissions 12781 and 12782 are preserved in
+    # the dated record and return to the unmatched list as prior discussions with
+    # proof fields null.
+    assert {r["discussion_number"] for r in submitted} == set(range(12781, 12791)) - {12781, 12782, 12786, 12788, 12790}
+    assert len([r for r in requests if r["evidence_kind"] == "PRIOR_DISCUSSION"]) == 5
     assert [(r["discussion_number"], r["model_id"]) for r in document["unmatched_prior_requests"]] == [
-        (10649, "SZLHOLDINGS/a11oy-v19-substrate"),
-        (10652, "SZLHOLDINGS/szl-governed-norm"),
-        (11021, "SZLHOLDINGS/szl-nemo"),
+        (11056, "SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent"),
         (11072, "SZLHOLDINGS/SZL-Khipu-1.5B-BrainNavigator"),
+        (12781, "SZLHOLDINGS/SZL-Khipu-1.5B"),
+        (12782, "SZLHOLDINGS/brain-navigator-r2"),
         (12786, "SZLHOLDINGS/KHIPU-R2"),
-        (12788, "SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v2-merged"),
         (12790, "SZLHOLDINGS/WILLAY"),
     ]
     assert all(r["model_revision"] is None for r in requests if r["evidence_kind"] == "PRIOR_DISCUSSION")
@@ -200,10 +201,11 @@ def test_provider_report_and_requests_never_grant_model_authority(document, tmp_
     assert observed["providers"] == []
     assert observed["last_observed_providers"][0]["status"] == status
     assert observed["freshness"] == "STALE_OBSERVATION"
-    # 7 in-row verified submissions after the 2026-11-26 curated-core refresh:
-    # 12786 (KHIPU-R2), 12788 (v2-merged) and 12790 (WILLAY) moved to the
-    # unmatched prior-discussion list, so the stale-summary count is 7, not 9.
-    assert stale["summary"]["verified_submissions"] == 7
+    # 5 in-row verified submissions after the 2026-11-28 source review:
+    # 12781 (SZL-Khipu-1.5B) and 12782 (brain-navigator-r2) were retired with
+    # their repositories and moved to the unmatched prior-discussion list,
+    # so the stale-summary count is 5, not 7.
+    assert stale["summary"]["verified_submissions"] == 5
 
 
 def test_new_document_generation_does_not_renew_older_provider_observations(document, tmp_path):
@@ -294,8 +296,11 @@ def test_read_only_dual_route_and_catalog_join(document, monkeypatch):
         "value": None, "freshness": {"status": "unavailable"},
     })
     estate = intel.get_szl_estate()
-    record = next(row for row in estate["models"] if row["repository_id"] == "SZLHOLDINGS/SZL-Khipu-1.5B")
-    assert record["inference_support"]["support"]["requests"][0]["discussion_number"] == 12781
+    # SZL-Khipu-1.5B (verified submission 12781) was retired from the Hub in the
+    # 2026-11-28 refresh, so the catalog join is asserted on the registry-listed
+    # szl-kernels row and its in-row prior discussion 11166 instead.
+    record = next(row for row in estate["models"] if row["repository_id"] == "SZLHOLDINGS/szl-kernels")
+    assert record["inference_support"]["support"]["requests"][0]["discussion_number"] == 11166
     assert record["classification_state"] == "NOT_OBSERVED_LIVE"
     assert estate["qualificationAuthority"] is False
     monkeypatch.setattr(intel, "get_inference_support", lambda: {

@@ -53,7 +53,7 @@ class OrbitIdentityTests(unittest.TestCase):
             (ROOT / "console/social-preview-v5.svg").read_bytes(),
             (ROOT / "console/szl-orbit.svg").read_bytes(),
         )
-        self.assertIn("COPY console/ ./static/", (ROOT / "Dockerfile").read_text())
+        self.assertIn("COPY console/ static/aup.html ./static/", (ROOT / "Dockerfile").read_text())
 
     def test_historical_banner_is_preserved_exactly(self):
         data = (ROOT / "console/social-preview-v5-banner.svg").read_bytes()

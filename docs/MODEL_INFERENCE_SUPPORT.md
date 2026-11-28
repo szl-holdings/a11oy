@@ -79,6 +79,25 @@ the same `docs/reviews/MODEL_INFERENCE_INVENTORY_GAP_2026-11-15.md`,
 extended in place with rows D06-D21, restored rows D22-D28, and their
 decisions.
 
+On 2026-11-28 a source review reconciled this catalog with the committed
+`docs/huggingface-ecosystem-manifest.json` refresh holding 72 public
+model-namespace repositories. 35 newly measured repositories were assessed
+from their public revision file lists and a provider-mapping read; each
+mapping response was HTTP 200 with an empty object, so those rows are
+`NO_PROVIDER_MAPPING`. 3 repositories retired from the Hub
+(`SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent`, `SZLHOLDINGS/SZL-Khipu-1.5B`,
+`SZLHOLDINGS/brain-navigator-r2`) were removed after review; the verified
+submissions 12781 (SZL-Khipu-1.5B) and 12782 (brain-navigator-r2) are
+recorded as prior discussions with their proof fields set to null, and their
+full verified readback evidence is preserved in the dated record. 4
+repositories that re-entered the public namespace
+(`SZLHOLDINGS/a11oy-v19-substrate`, `SZLHOLDINGS/szl-governed-norm`,
+`SZLHOLDINGS/szl-nemo`, `SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v2-merged`)
+restored their prior discussions (10649, 10652, 11021, 12788) in-row. The
+catalog ids again equal the measured model ids, so
+`scripts/collect_model_inference_support.py --check` exits 0. The dated
+record is `docs/reviews/MODEL_INFERENCE_INVENTORY_GAP_2026-11-28.md`.
+
 ## Evidence boundaries
 
 Each exact, case-sensitive model ID has three independent records:
