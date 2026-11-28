@@ -35,7 +35,7 @@ def test_llms_txt_is_a_real_text_file_naming_both_origins() -> None:
     assert "security.szlholdings.com" not in llms
     assert "docs.szlholdings.com" not in llms
     assert "<!doctype html>" not in llms.lower()
-    assert "COPY console/ ./static/" in dockerfile
+    assert "COPY console/ static/aup.html ./static/" in dockerfile
 
 
 def test_security_txt_is_canonical_and_copied_into_runtime_static_tree() -> None:
@@ -72,7 +72,7 @@ def test_social_preview_is_honest_discoverable_and_exact_size() -> None:
     assert 'property="og:image:width" content="1774"' in landing
     assert 'property="og:image:height" content="887"' in landing
     assert '<link rel="icon" type="image/svg+xml" href="/social-preview-v5.svg"' in landing
-    assert "COPY console/ ./static/" in dockerfile
+    assert "COPY console/ static/aup.html ./static/" in dockerfile
 
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     assert png[12:16] == b"IHDR"
