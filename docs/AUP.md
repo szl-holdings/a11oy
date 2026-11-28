@@ -4,7 +4,7 @@
 
 **Status:** Draft. This policy becomes effective when it is published on a-11-oy.com. Until then it is a source-control draft only.
 
-**Security contact:** security@a-11-oy.com
+**Security contact:** security@szlholdings.com
 
 This is the only security contact listed in this policy.
 
@@ -41,7 +41,7 @@ You must keep API keys, tokens, and account credentials confidential, and you ma
 
 ## 5. Security reports
 
-If you believe you have found a vulnerability in A11oy, Hatun MCP, or an SZL model or Space, email **security@a-11-oy.com**. Do not open a public issue, discussion, or pull request with exploit details. Do not include live credentials, customer data, or private keys in the report. Use synthetic values and describe how the issue can be reproduced safely.
+If you believe you have found a vulnerability in A11oy, Hatun MCP, or an SZL model or Space, email **security@szlholdings.com**. Do not open a public issue, discussion, or pull request with exploit details. Do not include live credentials, customer data, or private keys in the report. Use synthetic values and describe how the issue can be reproduced safely.
 
 Preferred intake, when it is available, is also the private **Security → Report a vulnerability** form on the affected GitHub repository.
 
@@ -55,7 +55,7 @@ We may update this policy. The published page on a-11-oy.com is the current publ
 
 ## 8. Contact
 
-- Security and vulnerability reports: security@a-11-oy.com
-- This policy, once published: https://a-11-oy.com/static/aup.html
+- Security and vulnerability reports: security@szlholdings.com
+- This policy, once published: https://a-11-oy.com/aup.html
 
-Drafted 27 November 2026, America/New_York. Public contact domain: a-11-oy.com.
+Drafted 27 November 2026, America/New_York. Verified security contact: security@szlholdings.com (per SECURITY.md and .well-known/security.txt); the a-11-oy.com mailbox will be listed only after it is confirmed reachable.

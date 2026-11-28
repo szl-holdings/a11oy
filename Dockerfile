@@ -126,6 +126,7 @@ COPY vsp_otel/__init__.py vsp_otel/middleware.py vsp_otel/trace_ir.py ./vsp_otel
 # Copy the pre-built SPA (Brand Orchestration Layer) to the static root.
 # index.html + assets/* are served directly at / and /assets/*; unknown GET -> index.html.
 COPY console/ ./static/
+COPY static/aup.html ./static/aup.html
 # Discovery files are maintained at repository root; copy them into the static
 # tree so they resolve before the SPA fallback: security.txt, and the x402 price
 # manifest generated from szl-gov pricing/catalog.yaml (one layer: budget 118).
