@@ -1,0 +1,46 @@
+# VENDORED FROM szl-holdings/platform@12bac2e81d62511e954af453cf1411fad4a19fe3 — .github/workflows/pr-commit-signature-verify.yml
+# DO NOT EDIT HERE. Edit in the monorepo, then run scripts/sync_from_monorepo.sh sync.
+name: PR commit signature verification
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  verify:
+    name: Verify PR commit signature status
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report signature status for every PR commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          shas=$(gh api "repos/$REPO/pulls/$PR_NUMBER/commits" --jq '.[].sha')
+          if [ -z "$shas" ]; then
+            echo '::error::could not list PR commits'
+            exit 1
+          fi
+          verified_count=0
+          unsigned_count=0
+          for sha in $shas; do
+            status=$(gh api "repos/$REPO/commits/$sha" --jq '.verification.verified')
+            if [ "$status" = "true" ]; then
+              echo "::notice::commit $sha carries a verified signature"
+              verified_count=$((verified_count + 1))
+            else
+              reason=$(gh api "repos/$REPO/commits/$sha" --jq '.verification.reason')
+              echo "::warning::commit $sha is not a verified signature (reason: $reason)"
+              unsigned_count=$((unsigned_count + 1))
+            fi
+          done
+          total=$(echo "$shas" | wc -l)
+          echo "signature summary: $total commits, $verified_count verified, $unsigned_count not verified"
+          echo 'This verifier reports signature status only. Promoting it to a'
+          echo 'required, fail-closed check is owner-gated.'
