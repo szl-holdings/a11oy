@@ -59,7 +59,11 @@ class RealPolicyTests(unittest.TestCase):
         manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
         gated = [(C.PLURALS[plural], row["id"]) for plural in C.PLURALS
                  for row in manifest["inventory"][plural] if row.get("gated")]
-        self.assertTrue(gated)
+        # No existence requirement: after the receipted 2026-11 consolidation the
+        # recreated public repositories (created 2026-11-26, e.g. SZLHOLDINGS/szl-lambda-gate)
+        # are ungated on the Hub, and the tracked manifest mirrors that measured truth.
+        # The invariant that any gated row must be GOVERNED_EXACT is exercised against
+        # a synthetic gated row in test_gated_row_must_be_governed_exact below.
         for key in gated:
             self.assertEqual(classes.class_of(*key), C.GOVERNED_EXACT, key)
 
@@ -151,6 +155,13 @@ class ValidatorRuleTests(unittest.TestCase):
 
     def test_gated_row_must_be_governed_exact(self) -> None:
         manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        # The tracked manifest currently mirrors an ungated Hub, so the fail-closed
+        # gated-row rule is exercised against a synthetic gated copy of the real row.
+        gated_manifest = copy.deepcopy(manifest)
+        gate_row = next(row for plural in C.PLURALS
+                       for row in gated_manifest["inventory"][plural]
+                       if row["id"] == "SZLHOLDINGS/szl-lambda-gate")
+        gate_row["gated"] = True
         for change in ("remove", "source-tracked"):
             document = real_document()
             if change == "remove":
@@ -159,7 +170,7 @@ class ValidatorRuleTests(unittest.TestCase):
                 entry(document, "model", "SZLHOLDINGS/szl-lambda-gate")["class"] = C.SOURCE_TRACKED
             classes = C.validate_document(document, root=ROOT)
             with self.subTest(change=change), self.assertRaisesRegex(C.RevisionClassError, "gated model SZLHOLDINGS/szl-lambda-gate"):
-                C.validate_manifest_coverage(classes, manifest, label="tracked manifest")
+                C.validate_manifest_coverage(classes, gated_manifest, label="tracked manifest")
 
     def test_entry_shape_rules(self) -> None:
         def mutate(change):
