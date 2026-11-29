@@ -1317,9 +1317,9 @@
       "signature_verified": false
     },
     "freshness": {
-      "expires_at": "2026-11-29T03:01:24Z",
+      "expires_at": "2026-11-29T07:02:48Z",
       "max_age_seconds": 21600,
-      "observed_at": "2026-11-28T21:01:24Z"
+      "observed_at": "2026-11-29T01:02:48Z"
     },
     "observation": {
       "bounded": null,
@@ -1333,16 +1333,16 @@
       "terminated": null,
       "wall_ms": null
     },
-    "observation_sha256": "3debfe674e2637d9610256f065c524ee8b7474966f5bf518d5edc5ef965f3b10",
+    "observation_sha256": "cbca4fb2542b8f6b6946d4894673aa7d010f60d0acbd10b764499555f259cfd4",
     "reason": "REVIEW_RECEIPT_REJECTED",
     "run": {
       "attempt": 1,
       "conclusion": "success",
       "head_sha": "25115908b637ba9b1a0ec2897e92fbb4714ac2e0",
-      "id": 46188904552,
+      "id": 46208803739,
       "status": "completed",
-      "updated_at": "2026-11-28T21:01:24Z",
-      "url": "https://github.com/szl-holdings/szl-ouroboros/actions/runs/46188904552"
+      "updated_at": "2026-11-29T01:02:48Z",
+      "url": "https://github.com/szl-holdings/szl-ouroboros/actions/runs/46208803739"
     },
     "schema": "szl.ouroboros.frontier-observation/v1",
     "source": {
@@ -1360,7 +1360,7 @@
   },
   "schema": "szl.a11oy.brain-frontier-holographic-v7/v1",
   "selected_handle_count": 72,
-  "snapshot_sha256": "85a7818b43812b2a9fda40b2ecb099c2a81ea8ae3562c1655f7679ebb30c6a8b",
+  "snapshot_sha256": "c82bdf7f0a9d6e40ad29b4795ded43f65f1d45cc3a57d78a1205ac2006f3ff18",
   "sources": {
     "anatomy": {
       "holographic_v7_path": "/api/anatomy/v1/holographic-v7",
