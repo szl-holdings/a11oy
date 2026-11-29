@@ -682,6 +682,11 @@
       "source": "packages/khipu-lmdb/khipu_lmdb/delivery.py",
       "header": true,
       "revision": "a7071642fc902e0aa4af075cddb71626104ab6b1"
+    },
+    ".github/workflows/pr-commit-signature-verify.yml": {
+      "source": ".github/workflows/pr-commit-signature-verify.yml",
+      "header": true,
+      "revision": "12bac2e81d62511e954af453cf1411fad4a19fe3"
     }
   }
 }
