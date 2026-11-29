@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 
 import szl_corpus_guard_common as common
@@ -41,7 +42,11 @@ def evaluate_card(card_text, rules):
         need_none = [t.lower() for t in rule.get("none", [])]
         msg = rule.get("msg", "deny rule")
         for i, ln in enumerate(low_lines):
-            if all(t in ln for t in need_all) and not any(
+            # "provenance" is not a proof claim; retain every other
+            # substring match and every existing deny/require rule.
+            if all((re.search(r"proven(?!ance)", ln) is not None
+                    if t == "proven" else t in ln)
+                   for t in need_all) and not any(
                     t in ln for t in need_none):
                 findings.append("line %d overclaim (%s): %s"
                                 % (i + 1, msg, lines[i].strip()[:120]))
