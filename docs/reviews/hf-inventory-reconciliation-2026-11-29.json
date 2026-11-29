@@ -1,0 +1,292 @@
+{
+  "schema": "szl.public-inventory-review/v1",
+  "scope": "Read-only source review of November 29 collector attempt 4. No release decision or deployment.",
+  "source": "d146c90d0b7b5a9d6a03b07f47fe25249a370521",
+  "observed_at": "2026-11-29T22:44:51Z",
+  "candidate": {
+    "artifact_id": 15332713369,
+    "publisher_archive_digest": "sha256:04e47110235b26373216a4f820a731288807269a02053173ac6b95dab875b85e",
+    "manifest_sha256": "e0c78864d250504f7892c8566ff2442b2b12db280c92e604f38a4d451bb11903",
+    "counts": {
+      "models": 77,
+      "datasets": 173,
+      "spaces": 76,
+      "kernels": 14
+    },
+    "canonical_check": "CURRENT",
+    "workflow": "https://github.com/szl-holdings/a11oy/actions/runs/46311961798/attempts/4"
+  },
+  "controller": {
+    "state": "SOURCE_REVIEW_REQUIRED",
+    "sourceReview": {
+      "failedSteps": [
+        "GOVERNED_REVISION_PREFLIGHT",
+        "INFERENCE_SUPPORT_PREFLIGHT"
+      ],
+      "state": "SOURCE_REVIEW_REQUIRED"
+    },
+    "governedRevisions": {
+      "changed": [
+        {
+          "change": "ADDED",
+          "class": "GOVERNED_EXACT",
+          "fields": [
+            "presence"
+          ],
+          "id": "SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent",
+          "policySource": [
+            "gated:docs/huggingface-ecosystem-manifest.json (gated=true; restricted rows were already exact-pinned)",
+            "model_release/hf-promotion/promotion-manifest.json#/candidates/2/canonical_target",
+            "model_release/receipt-agent/qualification/fa73dc1-cpu-qualification-receipt.json#/candidate/repository",
+            "model_release/receipt-agent/qualification/heldout-contract-v1.json#/candidate/repository",
+            "model_release/receipt-agent/reconciliation/observed-hf-tree-fixture.v1.json#/repository",
+            "model_release/receipt-agent/reconciliation/receipt-agent-artifact-reconciliation.v1.json#/repository",
+            "model_release/receipt-agent/release-manifest.json#/hf_artifact_family/0/target_id",
+            "model_release/szl-forge-compound-product.json#/components/0/hf_target",
+            "model_release/szl-forge-compound-product.json#/hub_topology/weight_artifacts/0/target_id",
+            "model_release/szl-forge-family.json#/profiles/0/hf_target"
+          ],
+          "repoType": "model"
+        }
+      ],
+      "policySha256": "288e053127036cda7e63f6b813d9c9febff57cb65a29661e286116d6e0ce2eb9",
+      "state": "SOURCE_REVIEW_REQUIRED"
+    },
+    "branchAdvanced": false
+  },
+  "public_observations": {
+    "SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent": {
+      "sha": "805d6c0eeee09a0bd92062a4f8621a9a2f933de7",
+      "card_http": 401,
+      "card_sha256": null,
+      "gated": "auto",
+      "listed_private": false,
+      "weights_names_only": [
+        "adapter/adapter_model.safetensors",
+        "adapter_model.safetensors",
+        "model.safetensors"
+      ],
+      "files_count": 46,
+      "observed_at": "2026-11-29T22:47:16.956687Z"
+    },
+    "SZLHOLDINGS/SZL-Khipu-1.5B": {
+      "sha": "2fd160d1a0d9b66d1bacb9baeb1c0dd21f9dea81",
+      "card_http": 200,
+      "card_sha256": "4f490350b0478ce3eaefd586de59bdfb823b961eb8de6bdccf76f23f4059a589",
+      "gated": false,
+      "listed_private": false,
+      "weights_names_only": [
+        "adapter/adapter_model.safetensors",
+        "adapter_model.safetensors",
+        "model.safetensors"
+      ],
+      "files_count": 64,
+      "observed_at": "2026-11-29T22:47:16.963251Z"
+    },
+    "SZLHOLDINGS/anatomy-tutor-r1": {
+      "sha": "ca946c05b13424f0e1cac398a8997fe6c3e9d76a",
+      "card_http": 200,
+      "card_sha256": "4cf728a496d6e1062bf6a9e6838fd4d0fbb03855ff2868e576e8000aeeb5a72a",
+      "gated": false,
+      "listed_private": false,
+      "weights_names_only": [
+        "final/adapter_model.safetensors"
+      ],
+      "files_count": 11,
+      "observed_at": "2026-11-29T22:47:16.961984Z"
+    },
+    "SZLHOLDINGS/brain-navigator-r2": {
+      "sha": "6eac44567bfa13bd646c55a3255ac4ebdea2c9cf",
+      "card_http": 200,
+      "card_sha256": "7ea5fb30596893d20105ac8317d116d07606b52f5ac6909fe173b01beaefd067",
+      "gated": false,
+      "listed_private": false,
+      "weights_names_only": [
+        "adapter_model.safetensors",
+        "model.safetensors"
+      ],
+      "files_count": 41,
+      "observed_at": "2026-11-29T22:47:16.964561Z"
+    }
+  },
+  "anonymous_repetitions": 5,
+  "historical_receipt_agent": {
+    "qualification": "fa73dc1bd8eeece727d0b5c1db52448ec0703e8b",
+    "previously_reconciled_public_revision": "2e62cb5f8e6a17052da532305a467861094a2109",
+    "current_metadata_revision": "805d6c0eeee09a0bd92062a4f8621a9a2f933de7",
+    "prior_authorization": {
+      "trained": false,
+      "uploaded": false,
+      "promoted": false,
+      "deployed": false
+    },
+    "comparison": "The archived byte-equivalence decision is bounded to its previous public and qualified revisions. Equivalence with the new metadata-only public observation is unverified.",
+    "source": "model_release/receipt-agent/reconciliation/receipt-agent-artifact-reconciliation.v1.json"
+  },
+  "proposed_rows": [
+    {
+      "id": "SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "805d6c0eeee09a0bd92062a4f8621a9a2f933de7",
+        "observed_at": "2026-11-29T22:47:16.956687Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent/blob/805d6c0eeee09a0bd92062a4f8621a9a2f933de7/README.md",
+        "artifact_class": "standalone_weight_bundle",
+        "qualification_note": "Public list metadata advertises both standalone and adapter weight paths. The pinned card requires access (HTTP 401). No content execution or release qualification was performed.",
+        "request_disposition": "Existing support discussion retained with its original evidence grade.",
+        "suggested_route": "Review the pinned release, access terms and model-specific requirements before considering inference."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-11-29T22:47:16.956687Z",
+        "hub_revision": "805d6c0eeee09a0bd92062a4f8621a9a2f933de7",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "00576f0fb5b26c0496c0ca63525a8eb257a7a73817351dae9ba01a447a07aed6",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "state": "PRIOR_DISCUSSION_RECORDED",
+        "requests": [
+          {
+            "author": "betterwithage",
+            "body_sha256": null,
+            "discussion_number": 11056,
+            "evidence_kind": "PRIOR_DISCUSSION",
+            "model_id": "SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent",
+            "model_revision": null,
+            "readback_at": null,
+            "readback_body_sha256": null,
+            "readback_normalization": null,
+            "recorded_status": "open",
+            "requested_at": null,
+            "url": "https://huggingface.co/spaces/huggingface/InferenceSupport/discussions/11056"
+          }
+        ]
+      }
+    },
+    {
+      "id": "SZLHOLDINGS/SZL-Khipu-1.5B",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "2fd160d1a0d9b66d1bacb9baeb1c0dd21f9dea81",
+        "observed_at": "2026-11-29T22:47:16.963251Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/SZL-Khipu-1.5B/blob/2fd160d1a0d9b66d1bacb9baeb1c0dd21f9dea81/README.md",
+        "artifact_class": "standalone_weight_bundle",
+        "qualification_note": "Public list metadata advertises both standalone and adapter weight paths. The pinned README was publicly readable. No content execution or release qualification was performed.",
+        "request_disposition": "Existing support discussion retained with its original evidence grade.",
+        "suggested_route": "Review the pinned release, access terms and model-specific requirements before considering inference."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-11-29T22:47:16.963251Z",
+        "hub_revision": "2fd160d1a0d9b66d1bacb9baeb1c0dd21f9dea81",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Khipu-1.5B?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "d3f98f38e6a7abe9ad149c0fdedcfd6adf5afc85f916f8c172efbfec81f9bab6",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "state": "PRIOR_DISCUSSION_RECORDED",
+        "requests": [
+          {
+            "author": "betterwithage",
+            "body_sha256": null,
+            "discussion_number": 12781,
+            "evidence_kind": "PRIOR_DISCUSSION",
+            "model_id": "SZLHOLDINGS/SZL-Khipu-1.5B",
+            "model_revision": null,
+            "readback_at": null,
+            "readback_body_sha256": null,
+            "readback_normalization": null,
+            "recorded_status": "open",
+            "requested_at": null,
+            "url": "https://huggingface.co/spaces/huggingface/InferenceSupport/discussions/12781"
+          }
+        ]
+      }
+    },
+    {
+      "id": "SZLHOLDINGS/anatomy-tutor-r1",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "ca946c05b13424f0e1cac398a8997fe6c3e9d76a",
+        "observed_at": "2026-11-29T22:47:16.961984Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/anatomy-tutor-r1/blob/ca946c05b13424f0e1cac398a8997fe6c3e9d76a/README.md",
+        "artifact_class": "adapter_bundle",
+        "qualification_note": "The pinned public card identifies a PEFT LoRA adapter under final/. The pinned README was publicly readable. No content execution or release qualification was performed.",
+        "request_disposition": "No prior discussion for this identity in the source catalog.",
+        "suggested_route": "Review the pinned release, access terms and model-specific requirements before considering inference."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-11-29T22:47:16.961984Z",
+        "hub_revision": "ca946c05b13424f0e1cac398a8997fe6c3e9d76a",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/anatomy-tutor-r1?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "dbc7ba09410e9045ac6a5cfc0c45336d823b79111aee430e2fff4f078bd35efc",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "state": "NO_RECORDED_REQUEST",
+        "requests": []
+      }
+    },
+    {
+      "id": "SZLHOLDINGS/brain-navigator-r2",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "6eac44567bfa13bd646c55a3255ac4ebdea2c9cf",
+        "observed_at": "2026-11-29T22:47:16.964561Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/brain-navigator-r2/blob/6eac44567bfa13bd646c55a3255ac4ebdea2c9cf/README.md",
+        "artifact_class": "standalone_weight_bundle",
+        "qualification_note": "Public list metadata advertises both standalone and adapter weight paths. The pinned README was publicly readable. No content execution or release qualification was performed.",
+        "request_disposition": "Existing support discussion retained with its original evidence grade.",
+        "suggested_route": "Review the pinned release, access terms and model-specific requirements before considering inference."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-11-29T22:47:16.964561Z",
+        "hub_revision": "6eac44567bfa13bd646c55a3255ac4ebdea2c9cf",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/brain-navigator-r2?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "13c1978f2c9a61da81875aaaa0068ce480a01688464adc01eff8a6c199130c4e",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "state": "PRIOR_DISCUSSION_RECORDED",
+        "requests": [
+          {
+            "author": "betterwithage",
+            "body_sha256": null,
+            "discussion_number": 12782,
+            "evidence_kind": "PRIOR_DISCUSSION",
+            "model_id": "SZLHOLDINGS/brain-navigator-r2",
+            "model_revision": null,
+            "readback_at": null,
+            "readback_body_sha256": null,
+            "readback_normalization": null,
+            "recorded_status": "open",
+            "requested_at": null,
+            "url": "https://huggingface.co/spaces/huggingface/InferenceSupport/discussions/12782"
+          }
+        ]
+      }
+    }
+  ],
+  "validation": {
+    "in_memory_model_rows": 77,
+    "unchanged_existing_rows": 73,
+    "prior_discussions_remapped": 3,
+    "unmatched_before": 6,
+    "unmatched_after": 3,
+    "proposed_catalog_sha256": "a1b2a6cbe6df97c82e6a0334a17583334bcba657f0fd58abd8312efa28649ecd",
+    "generated_at": "2026-11-29T22:49:00.863493+00:00",
+    "schema_and_exact_candidate_id_coverage": "PASS",
+    "source_catalog_written": false
+  }
+}
