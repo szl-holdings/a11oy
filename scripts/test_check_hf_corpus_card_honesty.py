@@ -106,7 +106,19 @@ def main():
     check("killinchu 'proven accurate' -> VIOLATION",
           code == EXIT_VIOLATION and k["status"] == "violation")
 
-    # killinchu dropped anchor -> VIOLATION.
+    # Provenance metadata is not an assertion that OSINT is proven.
+    provenance = ("\nProvenance and rights records (DATASET_PROVENANCE.json, "
+                  "SZL_ESTATE_MANAGED.json) are published in this repository.\n")
+    for label, suffix, expected in [
+        ("provenance only", provenance, EXIT_OK),
+        ("provenance plus real claim", provenance + "This item is proven.", EXIT_VIOLATION),
+        ("same-line real claim", "Provenance: this item is proven.", EXIT_VIOLATION),
+        ("legacy substring claim", "This item is proven_accurate.", EXIT_VIOLATION),
+    ]:
+        code, _ = card.evaluate(cfg, None, card_fetcher=fetcher(
+            {A11OY: A11OY_HONEST, KILL: KILLINCHU_HONEST + "\n" + suffix}))
+        check(label, code == expected)
+
     kdrop = KILLINCHU_HONEST.replace("third-party claim", "OSINT entry")
     code, res = card.evaluate(cfg, None, card_fetcher=fetcher(
         {A11OY: A11OY_HONEST, KILL: kdrop}))
