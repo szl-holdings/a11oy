@@ -20,14 +20,14 @@ The evidence deliberately separates three claims:
    objects are hashed back to both declared revisions, and every serialized
    root/subtree is hashed back to the tree identity named by its commit.
 3. **Current public-head equivalence.** At observed public head
-   `a28d102ea8fd712723ec0fbd1a862ddf46ac181b, all 12 inference-bearing Git
+   `9dbf6240d26b025805c5619bd01e555d94ce4344`, all 12 inference-bearing Git
    blobs equal the qualified revision. A complete walk of both hash-bound trees
    proves that the only repository blob delta is the frozen, non-inference
    change set of 30 paths: 28 added card, banner, manifest, estate-marker, and
    receipt assets plus 2 modified metadata files (`.gitattributes`,
    `README.md`). No inference-bearing path appears in the delta.
 
-This is the second frozen observation of the same qualified revision. The
+This is a new frozen observation of the same qualified revision. The
 first (2026-07-28) pinned public head
 `2e62cb5f8e6a17052da532305a467861094a2109`. The head then accumulated card and
 manifest assets and, on 2026-11-26, an unqualified w33d-r16 experimental root
@@ -60,10 +60,8 @@ every mutation must refuse.
 
 ## Re-verification
 
-- 2026-11-30: re-verified offline against the protected main tree (0290630e)
-  plus this reconciliation set. `reconcile_artifact_binding.py --check` returned
-  0 with state `ARTIFACT_BYTES_RECONCILED_MEASURED_NOT_PROMOTED` and
-  reconciliation_sha256
-  `628ad51e45c0db61f167f7591438d27b7f4326e7db4af48c1c0101d2abe93da9`
-  (byte-identical to the stored record), and `scripts/test_hf_revision_classes.py`
-  passed 26/26 with the synthetic gated-row alignment.
+The November 30 public revision differs from the earlier observation at
+`a28d102ea8fd712723ec0fbd1a862ddf46ac181b` in one of 44 tracked paths.
+Only `publication.json` changed. All 12 inference-bearing blob IDs match the
+qualified revision. The stored record has reconciliation SHA-256
+`3f8574f3177c6032ef9672ace5362afbcac30ce794726bc048c595ad8d0c0656`.
