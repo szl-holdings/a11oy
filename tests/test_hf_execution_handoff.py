@@ -443,18 +443,20 @@ class ExecutionHandoffTests(unittest.TestCase):
             collector.assert_not_called()
 
 
-    def _run_runtime_failure(self, error, *, second=False):
+    def _run_runtime_failure(self, raise_error):
         read = HANDOFF.collector()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             output, failure, github = (root / name for name in
                                        ("handoff.json", "failure.json", "outputs.txt"))
             stderr = io.StringIO()
-            failures = [{"fixture": "first-bracket"}, error] if second else error
-            with mock.patch.dict(os.environ, self.env, clear=True), \
-                    mock.patch("httpx.Client"), \
-                    mock.patch.object(read, "bracket", side_effect=failures) as bracket, \
-                    redirect_stderr(stderr):
+            with (
+                mock.patch.dict(os.environ, self.env, clear=True),
+                mock.patch("httpx.Client"),
+                mock.patch.object(HANDOFF.time, "sleep") as sleeper,
+                mock.patch.object(read, "bracket", side_effect=raise_error) as bracket,
+                redirect_stderr(stderr),
+            ):
                 result = HANDOFF.main([
                     "--source-sha", "a" * 40, "--output", str(output),
                     "--failure-output", str(failure), "--github-output", str(github),
@@ -469,10 +471,9 @@ class ExecutionHandoffTests(unittest.TestCase):
             self.assertFalse(report["execution_authorized"])
             self.assertFalse(report["export_collected"])
             self.assertFalse(report["provider_state_changed"])
-            self.assertEqual(bracket.call_count, 2 if second else 1)
-            return report
+            return report, bracket, sleeper
 
-    def test_typed_runtime_failures_retain_only_fixed_diagnostic_codes(self):
+    def test_typed_runtime_failures_retry_then_fail_closed_with_fixed_codes(self):
         read = HANDOFF.collector()
         codes = (
             "HF_IDENTITY_MISMATCH", "SOURCE_IDENTITY_MISMATCH", "PROCESS_IDENTITY_MISMATCH",
@@ -483,12 +484,52 @@ class ExecutionHandoffTests(unittest.TestCase):
             "READ_OBJECT_REQUIRED", "READ_TRANSPORT_OR_BODY_UNAVAILABLE",
         )
         for code in codes:
-            for second in (False, True):
-                with self.subTest(code=code, second=second):
-                    report = self._run_runtime_failure(read.CollectionBlocked(code), second=second)
-                    self.assertEqual(report["error"], code)
+            with self.subTest(code=code):
+                def raise_code(*args, **kwargs):
+                    raise read.CollectionBlocked(code)
+                report, bracket, sleeper = self._run_runtime_failure(raise_code)
+                self.assertEqual(report["error"], code)
+                self.assertEqual(bracket.call_count, HANDOFF.TRANSIENT_RETRY_MAX)
+                self.assertLessEqual(sum(call.args[0] for call in sleeper.call_args_list),
+                                     HANDOFF.READBACK_RETRY_BUDGET_S)
+                for call in sleeper.call_args_list:
+                    self.assertLessEqual(call.args[0], HANDOFF.TRANSIENT_RETRY_DELAY_MAX_S)
 
-    def test_unknown_or_untyped_runtime_errors_never_become_diagnostics(self):
+    def test_transient_identity_mismatch_retries_until_readback_stabilises(self):
+        context, pins = self.context()
+        stable = {"storage_epoch": 1, "store_ids": ["fixture"]}
+        read = HANDOFF.collector()
+        with (
+            mock.patch.object(HANDOFF.time, "sleep") as sleeper,
+            mock.patch.object(HANDOFF.collector(), "bracket",
+                              side_effect=[read.CollectionBlocked("HF_IDENTITY_MISMATCH")] * 3
+                                          + [stable, stable]) as bracket,
+        ):
+            report = HANDOFF.admit(object(), context, pins)
+        self.assertEqual(bracket.call_count, 5)
+        self.assertEqual(report["bracket"], stable)
+        self.assertFalse(report["execution_authorized"])
+        self.assertFalse(report["export_collected"])
+        self.assertFalse(report["provider_state_changed"])
+        sleeper.assert_called()
+
+    def test_persistent_identity_mismatch_fails_closed_after_bounded_backoff(self):
+        context, pins = self.context()
+        read = HANDOFF.collector()
+
+        def raise_code(*args, **kwargs):
+            raise read.CollectionBlocked("HF_IDENTITY_MISMATCH")
+        with (
+            mock.patch.object(HANDOFF.time, "sleep") as sleeper,
+            mock.patch.object(HANDOFF.collector(), "bracket", side_effect=raise_code) as bracket,
+        ):
+            with self.assertRaisesRegex(HANDOFF.HandoffBlocked, "HF_IDENTITY_MISMATCH"):
+                HANDOFF.admit(object(), context, pins)
+        self.assertEqual(bracket.call_count, HANDOFF.TRANSIENT_RETRY_MAX)
+        self.assertLessEqual(sum(call.args[0] for call in sleeper.call_args_list),
+                             HANDOFF.READBACK_RETRY_BUDGET_S)
+
+    def test_unknown_or_untyped_runtime_errors_fail_immediately_without_diagnostics(self):
         read = HANDOFF.collector()
         errors = (
             read.CollectionBlocked("UNKNOWN_PROVIDER_CODE"),
@@ -500,8 +541,12 @@ class ExecutionHandoffTests(unittest.TestCase):
         )
         for error in errors:
             with self.subTest(kind=type(error).__name__):
-                report = self._run_runtime_failure(error)
+                def raise_error(*args, **kwargs):
+                    raise error
+                report, bracket, sleeper = self._run_runtime_failure(raise_error)
                 self.assertEqual(report["error"], "EXECUTION_HANDOFF_UNAVAILABLE")
+                self.assertEqual(bracket.call_count, 1)
+                sleeper.assert_not_called()
                 self.assertNotIn("private-input-value", json.dumps(report))
                 self.assertNotIn("UNKNOWN_PROVIDER_CODE", json.dumps(report))
 
