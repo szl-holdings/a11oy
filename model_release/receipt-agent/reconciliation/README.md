@@ -57,3 +57,13 @@ The check performs no network access. Negative tests mutate the qualification
 self-digest, digest-domain vectors, raw artifact identity, signature evidence,
 revision commit objects, serialized trees, and inference-bearing Git blobs;
 every mutation must refuse.
+
+## Re-verification
+
+- 2026-11-30: re-verified offline against the protected main tree (0290630e)
+  plus this reconciliation set. `reconcile_artifact_binding.py --check` returned
+  0 with state `ARTIFACT_BYTES_RECONCILED_MEASURED_NOT_PROMOTED` and
+  reconciliation_sha256
+  `628ad51e45c0db61f167f7591438d27b7f4326e7db4af48c1c0101d2abe93da9`
+  (byte-identical to the stored record), and `scripts/test_hf_revision_classes.py`
+  passed 26/26 with the synthetic gated-row alignment.

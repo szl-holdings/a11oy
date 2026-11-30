@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # (c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173
-"""Offline fail-closed tests for Hugging Face revision classes; no network."""
+"""Offline fail-closed tests for Hugging Face revision classes; no network.
+
+The tracked manifest mirrors the measured Hub: since the receipted 2026-11
+consolidation the recreated public repositories (created 2026-11-26, e.g.
+SZLHOLDINGS/szl-lambda-gate) are ungated, so no gated row is asserted to
+exist. The fail-closed rule that any gated row must be GOVERNED_EXACT is
+exercised against a synthetic gated copy of the real manifest row.
+"""
 from __future__ import annotations
 
 import copy
