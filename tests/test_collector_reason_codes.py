@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Collector diagnostic reason codes: fixture-only, no network, no secrets.
 
-Every failing path below stops before any HTTP request is sent.
+Transport tests use in-process HTTP fixtures.
 """
 import importlib.util, io, json, os, sys, tempfile, unittest
 from contextlib import redirect_stderr
@@ -70,6 +70,33 @@ class CollectorReasonCodes(unittest.TestCase):
         self.assertEqual(self.c._safe_reason(self.c.CollectionBlocked("lower case detail")), "EXECUTION_EXPORT_COLLECTION_UNAVAILABLE")
         self.assertEqual(self.c._safe_reason(RuntimeError("UPPER_CASE_TEXT")), "EXECUTION_EXPORT_COLLECTION_UNAVAILABLE")
         self.assertEqual(self.c._safe_reason(ImportError("x")), "EXECUTION_EXPORT_CLIENT_IMPORT_FAILED")
+
+    def test_response_codes_remain_scoped_to_authenticated_exports(self):
+        export_url = self.c.ORIGIN + self.c.EXPORT_PREFIX + "a" * 64
+        cases = (
+            (export_url, True, 401, "EXPORT_ACCESS_DENIED"),
+            (export_url, True, 403, "EXPORT_ACCESS_DENIED"),
+            (export_url, True, 404, "EXPORT_NOT_FOUND"),
+            (export_url, True, 302, "READ_RESPONSE_UNAVAILABLE"),
+            (export_url, True, 500, "READ_RESPONSE_UNAVAILABLE"),
+            (export_url, False, 404, "READ_RESPONSE_UNAVAILABLE"),
+            (self.c.HF_INFO, False, 404, "READ_RESPONSE_UNAVAILABLE"),
+        )
+        for url, authenticated, status, reason in cases:
+            with self.subTest(authenticated=authenticated, status=status, reason=reason):
+                requests = []
+
+                def handler(request):
+                    requests.append(request)
+                    return self.c.httpx.Response(status, text="fixture-private-body")
+
+                options = {"authorization": "fixture-auth", "tenant": "fixture-tenant"} if authenticated else {}
+                with self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler)) as client:
+                    with self.assertRaises(self.c.CollectionBlocked) as caught:
+                        self.c.fetch_json(client, url, **options)
+                self.assertEqual([request.method for request in requests], ["GET"])
+                self.assertEqual(str(caught.exception), reason)
+                self.assertEqual(self.c._safe_reason(caught.exception, ("fixture-auth", "fixture-tenant")), reason)
 
     def test_bracket_movement_has_fixed_classes_without_releasing_state(self):
         base = {

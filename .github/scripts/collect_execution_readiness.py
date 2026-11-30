@@ -86,7 +86,11 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
         deadline = time.monotonic() + 60
         try:
             with client.stream("GET", url, headers=headers, follow_redirects=False) as response:
-                require(response.status_code == 200 and str(response.url) == url, "READ_RESPONSE_UNAVAILABLE")
+                require(str(response.url) == url, "READ_RESPONSE_UNAVAILABLE")
+                if export and authorization is not None:
+                    require(response.status_code not in (401, 403), "EXPORT_ACCESS_DENIED")
+                    require(response.status_code != 404, "EXPORT_NOT_FOUND")
+                require(response.status_code == 200, "READ_RESPONSE_UNAVAILABLE")
                 require(response.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/json",
                         "READ_JSON_REQUIRED")
                 require(response.headers.get("content-encoding", "identity").lower() == "identity", "READ_ENCODING_INVALID")

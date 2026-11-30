@@ -8,7 +8,7 @@
 
 name = "szl-email-sender"
 main = "src/index.mjs"
-compatibility_date = "2026-08-31"
+compatibility_date = "2026-11-19"
 
 # Server-to-server only: reachable at the account's workers.dev hostname, no
 # custom domain, no zone route, no per-version preview URLs.
