@@ -44,6 +44,17 @@ RUNTIME_FAILURE_CODES = frozenset((
     "READ_OBJECT_REQUIRED", "READ_TRANSPORT_OR_BODY_UNAVAILABLE",
 ))
 
+# Bounded readback retry: transient typed runtime readback failures (observed
+# as identity races for tens of seconds right after a runtime revision flip)
+# retry inside this budget; when the bounds end, admission fail-closes with
+# the last observed diagnostic. Only an identical stable bracket pair gates
+# admission; no retry may fake readiness.
+BRACKET_ROUNDS = 5
+TRANSIENT_RETRY_MAX = 5
+TRANSIENT_RETRY_DELAY_S = 5.0
+TRANSIENT_RETRY_DELAY_MAX_S = 30.0
+READBACK_RETRY_BUDGET_S = 150.0
+
 
 
 class HandoffBlocked(ValueError):
@@ -138,23 +149,44 @@ def admit(client, context, pins):
     read.gate._context(context, context.source_revision)
     # Bounded quiescence search. The read-only readiness probe publishes
     # governed receipts whose asynchronous flush can land between the two
-    # admission brackets. Admit only a bracket pair observed identical;
-    # after the bounded retries the estate is declared still changing and
-    # admission fail-closes with the same diagnostic (never fake readiness).
+    # admission brackets, and a freshly deployed runtime revision can take
+    # tens of seconds to become visible on the provider read path (observed
+    # identity readback races for ~36s after a revision flip). Admit only a
+    # bracket pair observed identical; a typed transient readback failure
+    # retries inside a bounded backoff budget; when the bounds end the estate
+    # is declared still changing and admission fail-closes with the last
+    # observed diagnostic (never fake readiness).
     stable = None
+    last_code = None
+    transients = 0
+    deadline = time.monotonic() + READBACK_RETRY_BUDGET_S
+    delay = TRANSIENT_RETRY_DELAY_S
     try:
-        for _ in range(5):
-            before = read.bracket(client, context)
-            after = read.bracket(client, context)
+        for _ in range(BRACKET_ROUNDS):
+            try:
+                before = read.bracket(client, context)
+                after = read.bracket(client, context)
+            except read.CollectionBlocked as exc:
+                code = str(exc)
+                if code not in RUNTIME_FAILURE_CODES:
+                    raise HandoffBlocked("EXECUTION_HANDOFF_UNAVAILABLE") from exc
+                transients += 1
+                last_code = code
+                if transients >= TRANSIENT_RETRY_MAX or time.monotonic() >= deadline:
+                    break
+                time.sleep(min(delay, deadline - time.monotonic()))
+                delay = min(delay + TRANSIENT_RETRY_DELAY_S, TRANSIENT_RETRY_DELAY_MAX_S)
+                continue
             if before == after:
                 stable = before
                 break
+            last_code = "SOURCE_RUNTIME_OR_STORAGE_CHANGED"
             time.sleep(2)
     except read.CollectionBlocked as exc:
         code = str(exc)
         raise HandoffBlocked(code if code in RUNTIME_FAILURE_CODES
                              else "EXECUTION_HANDOFF_UNAVAILABLE") from exc
-    require(stable is not None, "SOURCE_RUNTIME_OR_STORAGE_CHANGED")
+    require(stable is not None, last_code or "SOURCE_RUNTIME_OR_STORAGE_CHANGED")
     return {
         "schema": "szl.execution-handoff-readback/v1", "evidence_class": "MEASURED",
         "checked_at": datetime.now(timezone.utc).isoformat(), "method": "GET_ONLY",
