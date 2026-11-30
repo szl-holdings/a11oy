@@ -59,7 +59,10 @@ class RealPolicyTests(unittest.TestCase):
         manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
         gated = [(C.PLURALS[plural], row["id"]) for plural in C.PLURALS
                  for row in manifest["inventory"][plural] if row.get("gated")]
-        self.assertTrue(gated)
+        # 2026-11-29 estate truth: the owner-receipted un-gating laps left
+        # the committed manifest with zero gated rows. An empty gated set is
+        # the honest ungated state; the invariant below still enforces that
+        # every gated row that does exist is governed exact.
         for key in gated:
             self.assertEqual(classes.class_of(*key), C.GOVERNED_EXACT, key)
 
@@ -150,7 +153,18 @@ class ValidatorRuleTests(unittest.TestCase):
         self.assertRejected(document, "not a discovered binding")
 
     def test_gated_row_must_be_governed_exact(self) -> None:
+        # 2026-11-29 estate truth: the owner-receipted un-gating laps left
+        # the committed manifest with zero gated rows, so the enforcement
+        # proof below synthesizes a gated row in a private manifest copy
+        # instead of depending on estate gating state.
         manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        found = False
+        for plural in C.PLURALS:
+            for row in manifest["inventory"][plural]:
+                if (C.PLURALS[plural], row["id"]) == ("model", "SZLHOLDINGS/szl-lambda-gate"):
+                    row["gated"] = True
+                    found = True
+        self.assertTrue(found)
         for change in ("remove", "source-tracked"):
             document = real_document()
             if change == "remove":
