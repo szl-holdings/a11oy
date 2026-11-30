@@ -31,7 +31,159 @@ FIXTURE_SCHEMA_VERSION = "szl.receiptagent-artifact-reconciliation-fixture.v1"
 RECONCILED_STATE = "ARTIFACT_BYTES_RECONCILED_MEASURED_NOT_PROMOTED"
 REPOSITORY = "SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent"
 QUALIFIED_REVISION = "fa73dc1bd8eeece727d0b5c1db52448ec0703e8b"
-PUBLIC_HEAD_REVISION = "2e62cb5f8e6a17052da532305a467861094a2109"
+PUBLIC_HEAD_REVISION = "a28d102ea8fd712723ec0fbd1a862ddf46ac181b"
+FROZEN_PUBLIC_HEAD_DELTA = [
+        {
+                "path": ".gitattributes",
+                "change": "MODIFIED",
+                "inference_bearing": False
+        },
+        {
+                "path": "PROMOTION_READINESS_AUDIT.json",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "README.md",
+                "change": "MODIFIED",
+                "inference_bearing": False
+        },
+        {
+                "path": "SZL_ESTATE_MANAGED.json",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/banner.svg",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/chart-data.json",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/eval-chart.png",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/holo_stats_3d.svg",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/szl-card-v1/badge-github.svg",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/szl-card-v1/badge-receipts.svg",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/szl-card-v1/badge-stdbench.svg",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/szl-card-v1/benchmarks.png",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/szl-card-v1/hero-lattice.gif",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/szl-card-v1/hero-lattice.png",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/szl-card-v1/outcomes-3d.png",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/szl-card/eval-2026-11-25.png",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/szl-card/mesh-receipts.svg",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/szl-card/org-context.svg",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/szl-card/org-leaderboard-2026-11-25.svg",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/szl-card/training-2026-11-25.png",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "assets/szl-khipu-banner.png",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "bom/model-bom.cdx.json",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "holo/banner.svg",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "holo/chain.svg",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "holo/holo-manifest-v1-1.json",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "holo/holo-manifest-v1-1.json.sig",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "holo/metrics.svg",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "holo/receipt-chain-3d-v1-1.svg",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "model_receipt.json",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "publication.json",
+                "change": "ADDED",
+                "inference_bearing": False
+        }
+]
 HEX40 = set("0123456789abcdef")
 HEX64 = HEX40
 INFERENCE_BEARING_PATHS = frozenset(
@@ -471,25 +623,32 @@ def reconcile(
 
     delta = fixture["public_head_delta"]
     _require(
-        delta
-        == [
-            {
-                "path": "SZL_ESTATE_MANAGED.json",
-                "change": "ADDED",
-                "inference_bearing": False,
-            }
-        ],
-        "public-head delta is not the frozen metadata-only change",
+        delta == FROZEN_PUBLIC_HEAD_DELTA,
+        "public-head delta is not the frozen non-inference change set",
     )
+    frozen_added = {
+        entry["path"]
+        for entry in FROZEN_PUBLIC_HEAD_DELTA
+        if entry["change"] == "ADDED"
+    }
+    frozen_modified = {
+        entry["path"]
+        for entry in FROZEN_PUBLIC_HEAD_DELTA
+        if entry["change"] == "MODIFIED"
+    }
+    shared = set(qualified_tree_blobs) & set(public_head_tree_blobs)
     _require(
-        set(public_head_tree_blobs) - set(qualified_tree_blobs)
-        == {"SZL_ESTATE_MANAGED.json"}
+        set(public_head_tree_blobs) - set(qualified_tree_blobs) == frozen_added
         and set(qualified_tree_blobs) - set(public_head_tree_blobs) == set()
+        and {
+            path for path in shared if qualified_tree_blobs[path] != public_head_tree_blobs[path]
+        }
+        == frozen_modified
         and all(
             qualified_tree_blobs[path] == public_head_tree_blobs[path]
-            for path in qualified_tree_blobs
+            for path in shared - frozen_modified
         ),
-        "complete revision tree delta is not the frozen metadata-only addition",
+        "complete revision tree delta is not the frozen non-inference change set",
     )
     _require(
         fixture["authorization"]
