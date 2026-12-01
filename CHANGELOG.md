@@ -9,6 +9,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - public Hugging Face inventory snapshot (2026-12-01)
+
+- Regenerated `docs/huggingface-ecosystem-manifest.json` from the official
+  anonymous collector (`scripts/audit_huggingface_ecosystem.py`) at
+  05:48:56Z UTC on 1 December 2026. Public counts are now 79 models,
+  173 datasets, 76 Spaces (75 listed Spaces plus the reserved
+  `SZLHOLDINGS/README` org card), and 14 kernels. Six public model
+  repositories are in the anonymous public API again or newly created and
+  are added to the inventory: `SZL-Forge-1.5B-ReceiptAgent`,
+  `SZL-Khipu-1.5B`, and `brain-navigator-r2` (each previously HTTP 401
+  unauthenticated and removed on 26 November; publicly listed again),
+  plus `anatomy-tutor-r1`, `oac-ops-health-v2`, and
+  `oac-system-health-v1` (new). One dataset was added
+  (`szl-second-brain-holo-card`) and one is no longer publicly listed
+  (`szl-seismic-review-state`). The governed model `szl-lambda-gate`
+  advanced its public revision (content and card change observed
+  2026-12-01T04:57:33Z); the snapshot records the new exact revision.
+  Space classifications are unchanged: no new keepers were added and the
+  public-estate contract required no edits.
+- `docs/model-inference-support.json` was regenerated through the
+  reviewed eligibility audit path (`--bootstrap-audit` then `--refresh`):
+  the six new model IDs received source-reviewed rows assessed from public
+  metadata only (four `adapter_bundle` rows and two `non_provider_artifact`
+  rows; all six report empty provider mappings, and the three with prior
+  InferenceSupport discussions keep their recorded requests), while the
+  73 existing assessments and requests were carried forward verbatim and
+  their provider observations re-read live (79 of 79 clean); the three
+  re-entered repositories' retired-model prior discussions (11056, 12781,
+  12782) leave the unmatched list and are recorded in their model rows
+  again. The dated source-review record is
+  `docs/reviews/MODEL_INFERENCE_INVENTORY_GAP_2026-12-01.md`. Derived
+  views (stage matrix, org cards, pre-training projection) were
+  regenerated in lockstep. Routing, qualification, promotion, and
+  deployment authority stay false for every row.
+
 ### Changed - public Hugging Face inventory snapshot (2026-11-26)
 
 - Regenerated `docs/huggingface-ecosystem-manifest.json` from the official
