@@ -363,9 +363,9 @@ def _local_metadata_headers(base: str) -> dict[str, str]:
     return _inference_headers(is_local=True)
 
 
-def _local_model_catalog_observation(
+def _read_local_model_catalog(
     base: str, timeout: float = 2.0,
-) -> tuple[str, list[str] | None]:
+) -> tuple[str, list[str] | None, int | None]:
     """Observe only the configured provider; failure is never an empty inventory."""
     try:
         headers = _local_metadata_headers(base)
@@ -374,28 +374,37 @@ def _local_model_catalog_observation(
             headers=headers, max_redirects=0)
     except _ProviderDocumentError as exc:
         if exc.code == "LOCAL_BASE_UNAVAILABLE":
-            return "LOCAL_ENDPOINT_UNAVAILABLE", None
-        if exc.code in {"HTTP_STATUS:401", "HTTP_STATUS:403"}:
-            return "MODEL_CATALOG_UNAUTHORIZED", None
+            return "LOCAL_ENDPOINT_UNAVAILABLE", None, None
+        if exc.code == "HTTP_STATUS:401":
+            return "MODEL_CATALOG_UNAUTHORIZED", None, 401
+        if exc.code == "HTTP_STATUS:403":
+            return "MODEL_CATALOG_UNAUTHORIZED", None, 403
         if exc.code == "INVALID_JSON":
-            return "MODEL_CATALOG_MALFORMED", None
-        return "MODEL_CATALOG_UNAVAILABLE", None
+            return "MODEL_CATALOG_MALFORMED", None, None
+        return "MODEL_CATALOG_UNAVAILABLE", None, None
     except Exception:
-        return "MODEL_CATALOG_UNAVAILABLE", None
+        return "MODEL_CATALOG_UNAVAILABLE", None, None
 
     if not isinstance(payload, dict):
-        return "MODEL_CATALOG_MALFORMED", None
+        return "MODEL_CATALOG_MALFORMED", None, None
     rows = payload.get("data") if "data" in payload else payload.get("models")
     if not isinstance(rows, list):
-        return "MODEL_CATALOG_MALFORMED", None
+        return "MODEL_CATALOG_MALFORMED", None, None
     models: list[str] = []
     for row in rows:
         value = row.get("id") if isinstance(row, dict) else row
         if not isinstance(value, str) or not value.strip():
-            return "MODEL_CATALOG_MALFORMED", None
+            return "MODEL_CATALOG_MALFORMED", None, None
         # Whitespace and case remain identity bytes; do not repair provider tags.
         models.append(value)
-    return "MODEL_CATALOG_OBSERVED", sorted(set(models))
+    return "MODEL_CATALOG_OBSERVED", sorted(set(models)), None
+
+
+def _local_model_catalog_observation(
+    base: str, timeout: float = 2.0,
+) -> tuple[str, list[str] | None]:
+    state, models, _ = _read_local_model_catalog(base, timeout=timeout)
+    return state, models
 
 
 def _served_model_ids(base: str, timeout: float = 2.0) -> list[str]:
@@ -423,7 +432,7 @@ def attest_local_model(profile_id: str, *, timeout: float = 2.0) -> dict[str, An
     models = forge_profile_model_map()
     expected = models.get(profile_id)
     base = _sovereign_base_url().rstrip("/")
-    catalog_state, served = _local_model_catalog_observation(base, timeout=timeout)
+    catalog_state, served, denial_status = _read_local_model_catalog(base, timeout=timeout)
     result: dict[str, Any] = {
         "schema": "szl.forge.local-model-attestation/v1",
         "profile_id": profile_id,
@@ -436,6 +445,8 @@ def attest_local_model(profile_id: str, *, timeout: float = 2.0) -> dict[str, An
         "observed_at_unix": int(time.time()),
         "artifact_binding": "UNBOUND",
     }
+    if denial_status is not None:
+        result["catalog_denial_http_status"] = denial_status
     if not expected:
         result.update({"state": "UNKNOWN_PROFILE", "available": False})
         return result
@@ -544,7 +555,7 @@ def attest_local_model(profile_id: str, *, timeout: float = 2.0) -> dict[str, An
 def forge_profile_runtime_status() -> dict[str, Any]:
     """Shallow exact-tag inventory for status/UI surfaces (one /models read)."""
     base = _sovereign_base_url().rstrip("/")
-    catalog_state, served = _local_model_catalog_observation(base)
+    catalog_state, served, denial_status = _read_local_model_catalog(base)
     exact_served = set(served or [])
     profiles = {}
     for profile, tag in forge_profile_model_map().items():
@@ -560,7 +571,7 @@ def forge_profile_runtime_status() -> dict[str, Any]:
             "separate_profile_weights_claimed": profile in {
                 "ReceiptAgent-v1", "BrainNavigator-v1"},
         }
-    return {
+    result = {
         "schema": "szl.forge.profile-runtime-status/v1",
         "base_url": base if catalog_state == "MODEL_CATALOG_OBSERVED" else HF_ROUTER_BASE,
         "local_endpoint": catalog_state == "MODEL_CATALOG_OBSERVED",
@@ -571,6 +582,9 @@ def forge_profile_runtime_status() -> dict[str, Any]:
         "honesty": ("exact tag observation is not release-artifact identity; turn-level "
                     "attestation remains authoritative"),
     }
+    if denial_status is not None:
+        result["catalog_denial_http_status"] = denial_status
+    return result
 
 
 def _serving_base_selftest() -> dict:

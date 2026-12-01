@@ -360,7 +360,7 @@ def test_mismatched_source_hf_or_boot_identity_fails_closed(field, value, routes
     client = _Client(_routes(**routes))
     codes = {
         "source_revision": "SOURCE_IDENTITY_MISMATCH",
-        "runtime_revision": "HF_IDENTITY_MISMATCH",
+        "runtime_revision": "RUNTIME_REVISION_MISMATCH",
         "runtime_boot_id": "PROCESS_IDENTITY_MISMATCH",
     }
     with pytest.raises(collector.CollectionBlocked, match=codes[field]):
