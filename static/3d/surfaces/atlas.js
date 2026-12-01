@@ -102,6 +102,10 @@ const DEG        = Math.PI / 180;
 let _stage = null, _THREE = null, _ctx = null, _group = null, _overlay = null;
 let _frameReg = false, _polls = [], _badge = null, _plain = false, _show = null;
 
+let _brainPolls = [], _brainRequest = 0;
+const feedStates = { map: "init", organism: "init", health: "init", gaps: "init" };
+let _mapAt = null, _organismAt = null, _badgeTimer = null;
+
 let _pistil = null;            // immutable locked-8 core at center
 let _clusterGroups = {};       // clusterKey -> THREE.Group
 let _nodeMeshes = [];          // pickable node records { mesh, id, title, label, cluster, isSurface }
@@ -114,7 +118,6 @@ let _domEl = null, _onMove = null, _onClick = null, _onLeave = null;
 
 const S = {
   label: null,
-  state: "init",
   clusters: [],                // from /map: rich {cluster,key,name,gray,is_pistil,surfaces[],kernel_object_ids[],surface_count,label_mix}
   petals: [],                  // from /organism: layout {cluster,key,angle_deg,angle_jitter_deg,is_pistil,gray,surface_count}
   petalByCluster: {},          // cluster -> petal layout
@@ -131,7 +134,6 @@ const S = {
   labelMix: {},                // overall honest label mix
   brainHealth: null,
   brainGaps: null,
-  brainProbeState: "init",
   built: false,
 };
 
@@ -160,16 +162,10 @@ function mount(ctx) {
   _buildScaffold();               // pistil + 8 empty cluster groups (render before live data)
 
   // Pull the rich classification (map) + the organism layout, then keep them fresh.
-  _polls.push(ctx.live.poll(EP_MAP, 15000, _onMap, {
-    badge: _badge, onState: (m) => { S.state = m.state; _paintOverlay(); },
-  }));
-  _polls.push(ctx.live.poll(EP_ORGANISM, 20000, _onOrganism, {
-    onState: (m) => { S.state = m.state; _paintOverlay(); },
-  }));
-  _polls.push(ctx.live.poll(EP_BRAIN_HEALTH, 30000, _onBrainHealth, {
-    onState: (m) => { S.brainProbeState = m.state; _paintOverlay(); },
-  }));
-  _polls.push(ctx.live.poll(EP_BRAIN_GAPS, 45000, _onBrainGaps, {}));
+  _polls.push(_pollFeed("map", EP_MAP, 15000, _onMap));
+  _polls.push(_pollFeed("organism", EP_ORGANISM, 20000, _onOrganism));
+  _beginBrainPolls(EP_BRAIN_HEALTH, EP_BRAIN_GAPS);
+  _badgeTimer = setInterval(() => _badge.tick(), 1000);
 
   // pointer hover/click for node picking + surface deep-linking.
   _domEl = (_stage.renderer && _stage.renderer.domElement) || null;
@@ -195,10 +191,91 @@ function _readLabel(j) {
 // =============================================================================
 // live handlers
 // =============================================================================
+// live.poll reports successful transport before it delivers the JSON body. Admit a
+// feed only after checking the shape that its consumer actually renders.
+function _validFeed(key, p) {
+  if (!p || typeof p !== "object" || Array.isArray(p)) return false;
+  if (key === "health") return typeof p.verdict === "string" && p.verdict.trim().length > 0;
+  if (key === "gaps") {
+    const verdict = p.estate_verdict || (p.gaps && p.gaps.estate_verdict);
+    return typeof verdict === "string" && verdict.trim().length > 0;
+  }
+  const rows = key === "map" ? p.clusters : p.petals;
+  if (!Array.isArray(rows) || rows.length !== 8 ||
+      !rows.every(r => r && Number.isInteger(r.cluster) && r.cluster >= 1 && r.cluster <= 8) ||
+      new Set(rows.map(r => r.cluster)).size !== 8) return false;
+  if (key === "organism") {
+    return rows.every(r => Number.isFinite(r.angle_deg)) &&
+      (p.cross_links == null || (Array.isArray(p.cross_links) && p.cross_links.every(b => b && typeof b === "object"))) &&
+      (p.loop_forge_flow == null || (Array.isArray(p.loop_forge_flow.flow) && p.loop_forge_flow.flow.every(f => f && typeof f === "object")));
+  }
+  if (p.registry != null && (typeof p.registry !== "object" ||
+      (p.registry.sha256 != null && typeof p.registry.sha256 !== "string"))) return false;
+  const { coverage, surface_count: total, total_classified: classified } = p;
+  if (coverage != null && (!Number.isFinite(coverage) || coverage < 0 || coverage > 1)) return false;
+  if ([total, classified].some(n => n != null && (!Number.isSafeInteger(n) || n < 0))) return false;
+  if (total != null && classified != null) {
+    if (classified > total) return false;
+    // The source records classified / total rounded to six decimal places.
+    const fraction = total === 0 ? 0 : classified / total;
+    if (coverage != null && Math.abs(coverage - fraction) > 0.0000005 + Number.EPSILON) return false;
+  }
+  return rows.every(r => typeof r.key === "string" && typeof r.name === "string" &&
+    (r.surfaces == null || (Array.isArray(r.surfaces) && r.surfaces.every(s => s && typeof s.id === "string"))) &&
+    (r.kernel_object_ids == null || (Array.isArray(r.kernel_object_ids) && r.kernel_object_ids.every(id => typeof id === "string"))));
+}
+
+function _pollFeed(key, url, interval, accept, brainRequest = null) {
+  const mounted = _group;
+  function receive(body, meta) {
+    if (!mounted || mounted !== _group || (brainRequest !== null && brainRequest !== _brainRequest)) return;
+    const p = body && (body.payload || body);
+    let state = meta.state;
+    if (state === "live" || state === "degraded") {
+      if (!_validFeed(key, p)) state = "invalid";
+      else if (key === "map" && p.surface_count === 0) state = "missing";
+    }
+    feedStates[key] = state;
+    if (key === "map") _mapAt = meta.at;
+    if (key === "organism") _organismAt = meta.at;
+    accept(state === "live" || state === "degraded" ? body : null);
+  }
+  return _ctx.live.poll(url, interval, receive, {
+    onState(meta) {
+      if (meta.state !== "live" && meta.state !== "degraded") receive(null, meta);
+    },
+  });
+}
+
+function _beginBrainPolls(healthUrl, gapsUrl) {
+  const request = ++_brainRequest;
+  _brainPolls.forEach(p => p.stop());
+  _brainPolls = [];
+  feedStates.health = feedStates.gaps = "init";
+  S.brainHealth = S.brainGaps = null;
+  _brainPolls.push(_pollFeed("health", healthUrl, 30000, _onBrainHealth, request));
+  _brainPolls.push(_pollFeed("gaps", gapsUrl, 45000, _onBrainGaps, request));
+  _paintOverlay();
+}
+
+function _feedLabel(state) {
+  return { init: "LOADING", live: "LIVE", degraded: "DEGRADED", missing: "NO-LIVE-DATA",
+    error: "OFFLINE", invalid: "INVALID DATA" }[state] || "UNAVAILABLE";
+}
+
+function _atlasState() {
+  const { map, organism } = feedStates;
+  if (map === "live" && organism === "live") return "live";
+  if ((map === "init" && (organism === "init" || organism === "live")) ||
+      (organism === "init" && map === "live")) return "init";
+  if (map === "missing" && organism === "missing") return "missing";
+  if (["error", "invalid"].includes(map) && ["error", "invalid"].includes(organism)) return "error";
+  return "degraded";
+}
+
 function _onMap(j) {
-  if (!j || !_group) { S.state = "error"; _paintOverlay(); return; }
-  const p = j.payload || j;
-  S.label = _readLabel(j);
+  const p = (j && (j.payload || j)) || {};
+  S.label = j ? _readLabel(j) : null;
   S.clusters = Array.isArray(p.clusters) ? p.clusters : [];
   S.clustersTotal = p.clusters_total != null ? p.clusters_total : (S.clusters.length || null);
   S.surfaceCount = p.surface_count != null ? p.surface_count : null;
@@ -234,19 +311,12 @@ function _onBrainGaps(j) {
 }
 
 function _onOrganism(j) {
-  if (!j || !_group) return;
-  const p = j.payload || j;
-  S.label = _readLabel(j);
+  const p = (j && (j.payload || j)) || {};
   S.petals = Array.isArray(p.petals) ? p.petals : [];
   S.petalByCluster = {};
   S.petals.forEach((pt) => { if (pt && pt.cluster != null) S.petalByCluster[pt.cluster] = pt; });
   S.crossLinks = Array.isArray(p.cross_links) ? p.cross_links : [];
   S.lfFlow = p.loop_forge_flow || null;
-  if (p.coverage != null) S.coverage = p.coverage;
-  if (p.locked_core_count != null) S.lockedCoreCount = p.locked_core_count;
-  if (p.surface_count != null) S.surfaceCount = p.surface_count;
-  if (p.conjecture_cluster_gray != null) S.conjectureGray = p.conjecture_cluster_gray;
-
   _tryBuild();
   _paintOverlay();
 }
@@ -254,6 +324,13 @@ function _onOrganism(j) {
 // only (re)build the 3D map once we have BOTH the classification and the layout.
 function _tryBuild() {
   if (S.clusters.length && S.petals.length) _rebuildOrganism();
+  else if (S.built) {
+    _setHover(null);
+    if (_tooltip) _tooltip.style.display = "none";
+    if (_domEl) _domEl.style.cursor = "default";
+    _clearOrganism();
+    S.built = false;
+  }
 }
 
 // =============================================================================
@@ -581,6 +658,8 @@ function _buildOverlay(ctx) {
   _overlay.style.cssText = "font:12px/1.5 ui-monospace,Menlo,monospace;color:#cfe3ea;";
   _overlay.innerHTML =
     '<div style="margin-top:2px;color:#8fb3bd;font-size:10.5px">The canonical holographic registry as ONE organism — measured against the same roster that builds this shell. The still teal heart is the machine-proven locked-8 pistil (kernel c7c0ba17); hover a node for its honest label, click a surface to open it.</div>' +
+    _row("Classification feed", "atlas-feed-map") +
+    _row("Layout feed", "atlas-feed-organism") +
     _row("Total surfaces", "atlas-total") +
     _row("Clusters", "atlas-clusters") +
     _row("Coverage (all classified)", "atlas-coverage") +
@@ -653,33 +732,18 @@ function _hex(n) { return "#" + (n >>> 0).toString(16).padStart(6, "0"); }
 function _esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
 function _set(id, v) { const e = _overlay && _overlay.querySelector("#" + id); if (e) e.textContent = v; }
 
-async function _runBrainProbe() {
+function _runBrainProbe() {
   const input = _overlay && _overlay.querySelector("#atlas-brain-query");
-  const button = _overlay && _overlay.querySelector("#atlas-brain-run");
   const note = _overlay && _overlay.querySelector("#atlas-brain-note");
   const query = String(input && input.value || "").trim();
   if (!query) { if (note) note.textContent = "Enter a query. Empty input is not treated as evidence."; return; }
   const q = encodeURIComponent(query);
   const healthUrl = "/api/a11oy/v1/brain/health?q=" + q + "&k=12";
   const gapsUrl = "/api/a11oy/v1/brain/gaps?q=" + q + "&k=12";
-  if (button) { button.disabled = true; button.textContent = "Running…"; }
-  if (note) note.textContent = "Reading the live honesty surfaces…";
-  try {
-    const [hr, gr] = await Promise.all([fetch(healthUrl, { headers: { accept: "application/json" } }), fetch(gapsUrl, { headers: { accept: "application/json" } })]);
-    if (!hr.ok || !gr.ok) throw new Error("HTTP " + hr.status + "/" + gr.status);
-    S.brainHealth = await hr.json();
-    S.brainGaps = await gr.json();
-    S.brainProbeState = "live";
-    const oh = _overlay && _overlay.querySelector("#atlas-open-health"); if (oh) oh.href = healthUrl;
-    const og = _overlay && _overlay.querySelector("#atlas-open-gaps"); if (og) og.href = gapsUrl;
-    if (note) note.textContent = "Probe complete. Verdicts are read-only honesty signals, not a truth guarantee.";
-  } catch (e) {
-    S.brainHealth = null; S.brainGaps = null; S.brainProbeState = "error";
-    if (note) note.textContent = "NO-LIVE-DATA — the probe failed honestly (" + String(e && e.message || e).slice(0, 80) + ").";
-  } finally {
-    if (button) { button.disabled = false; button.textContent = "Run probe"; }
-    _paintOverlay();
-  }
+  _overlay.querySelector("#atlas-open-health").href = healthUrl;
+  _overlay.querySelector("#atlas-open-gaps").href = gapsUrl;
+  if (note) note.textContent = "Showing health and gaps for the submitted query.";
+  _beginBrainPolls(healthUrl, gapsUrl);
 }
 
 function _buildTooltip(ctx) {
@@ -702,23 +766,28 @@ function _check(name, ok) {
 
 function _paintOverlay() {
   if (!_overlay) return;
-  const missing = (S.state === "missing" || S.state === "error");
-  const deg = missing || (S.state === "degraded");
   const nd = "NO-LIVE-DATA";
-  const d = deg ? "\u2014" : null;
-
+  const state = _atlasState();
+  if (_badge) _badge.set(state, { at: Math.min(_mapAt, _organismAt), label: S.label });
+  _set("atlas-feed-map", _feedLabel(feedStates.map));
+  _set("atlas-feed-organism", _feedLabel(feedStates.organism));
   if (_show) _show.setChip("label", S.label || "MODELED");
-  if (_show) _show.setChip("brain", "BRAIN: " + (S.brainHealth && S.brainHealth.verdict ? S.brainHealth.verdict : (S.brainProbeState === "error" ? "NO-LIVE-DATA" : "LOADING")));
-
-  if (missing && !S.clusters.length) {
+  const health = S.brainHealth, gaps = S.brainGaps;
+  const healthText = health ? String(health.verdict) : _feedLabel(feedStates.health);
+  const healthStatus = (feedStates.health === "degraded" ? "DEGRADED · " : "") + healthText;
+  if (_show) _show.setChip("brain", "BRAIN: " + healthStatus);
+  _set("atlas-brain-health", healthStatus);
+  const summary = health && health.summary || {};
+  _set("atlas-brain-components", health ? (summary.components_available ?? "—") + "/" + (summary.components_total ?? "—") : "—");
+  _set("atlas-brain-gaps", gaps ? (feedStates.gaps === "degraded" ? "DEGRADED · " : "") +
+    String(gaps.estate_verdict || gaps.gaps.estate_verdict) : _feedLabel(feedStates.gaps));
+  const deg = feedStates.map !== "live";
+  if (!S.clusters.length && feedStates.map !== "init") {
     _set("atlas-total", nd);
     _set("atlas-clusters", "8 (Flower Brain taxonomy, offline)");
     _set("atlas-coverage", nd);
     _set("atlas-registry-source", nd);
     _set("atlas-registry-digest", nd);
-    _set("atlas-brain-health", S.brainHealth && S.brainHealth.verdict || nd);
-    _set("atlas-brain-components", nd);
-    _set("atlas-brain-gaps", S.brainGaps && (S.brainGaps.estate_verdict || (S.brainGaps.gaps && S.brainGaps.gaps.estate_verdict)) || nd);
     const lm = _overlay.querySelector("#atlas-labelmix"); if (lm) lm.textContent = nd + " — the map waits until the organ answers.";
     const cl = _overlay.querySelector("#atlas-clusterlist"); if (cl) cl.textContent = nd;
     const inv = _overlay.querySelector("#atlas-inv");
@@ -731,30 +800,23 @@ function _paintOverlay() {
   }
 
   const total = S.surfaceCount != null ? S.surfaceCount : null;
-  _set("atlas-total", d || (total != null ? String(total) + " (Atlas included)" : "\u2014"));
-  _set("atlas-clusters", d || (S.clustersTotal != null ? String(S.clustersTotal) + " (must be 8)" : "\u2014"));
-  _set("atlas-coverage", d || (S.coverage != null ? (S.coverage * 100).toFixed(1) + "% (" + (S.totalClassified != null ? S.totalClassified : "\u2014") + "/" + (total != null ? total : "\u2014") + ")" : "\u2014"));
+  _set("atlas-total", (total != null ? String(total) + " (Atlas included)" : "\u2014"));
+  _set("atlas-clusters", (S.clustersTotal != null ? String(S.clustersTotal) + " (must be 8)" : "\u2014"));
+  _set("atlas-coverage", (S.coverage != null ? (S.coverage * 100).toFixed(1) + "% (" + (S.totalClassified != null ? S.totalClassified : "\u2014") + "/" + (total != null ? total : "\u2014") + ")" : "\u2014"));
   _set("atlas-registry-source", S.registry ? ((S.registry.loaded ? "CANONICAL" : "FALLBACK") + " · " + (S.registry.surface_count != null ? S.registry.surface_count : "—")) : "\u2014");
   _set("atlas-registry-digest", S.registry && S.registry.sha256 ? S.registry.sha256.slice(0, 16) + "…" : "\u2014");
-
-  const health = S.brainHealth || null;
-  const healthSummary = health && health.summary || {};
-  const gaps = S.brainGaps || null;
-  _set("atlas-brain-health", health && health.verdict ? String(health.verdict) : (S.brainProbeState === "error" ? "NO-LIVE-DATA" : "LOADING"));
-  _set("atlas-brain-components", health ? String(healthSummary.components_available != null ? healthSummary.components_available : "—") + "/" + String(healthSummary.components_total != null ? healthSummary.components_total : "—") : "\u2014");
-  _set("atlas-brain-gaps", gaps ? String(gaps.estate_verdict || (gaps.gaps && gaps.gaps.estate_verdict) || "UNSPECIFIED") : "\u2014");
 
   // honest label mix — rendered by real label, coloured by label type (NOT uniform).
   const lm = _overlay.querySelector("#atlas-labelmix");
   if (lm) {
     const order = ["MODELED", "MEASURED", "STRUCTURAL-ONLY", "SIMULATED", "ROADMAP", "UNSPECIFIED"];
     const keys = order.filter((k) => S.labelMix[k] != null).concat(Object.keys(S.labelMix).filter((k) => order.indexOf(k) < 0));
-    if (!keys.length) { lm.textContent = deg ? "\u2014" : "\u2014"; }
+    if (!keys.length) { lm.textContent = "\u2014"; }
     else {
       lm.innerHTML = keys.map((k) => {
         const c = _hex(_labelColor(k));
         return '<div style="display:flex;justify-content:space-between;gap:10px;margin-top:2px">' +
-          '<span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + c + ';margin-right:5px"></span>' + k + '</span>' +
+          '<span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + c + ';margin-right:5px"></span>' + _esc(k) + '</span>' +
           '<span style="color:#eaf6f9;font-variant-numeric:tabular-nums">' + S.labelMix[k] + '</span></div>';
       }).join("");
     }
@@ -803,6 +865,11 @@ function _applyPlain() {
   if (!box) return;
   box.style.display = _plain ? "block" : "none";
   if (_plain) {
+    if (!S.clusters.length || !S.petals.length) {
+      box.textContent = "Atlas needs both feeds to draw the organism. Classification: " +
+        _feedLabel(feedStates.map) + ". Layout: " + _feedLabel(feedStates.organism) + ".";
+      return;
+    }
     const total = S.surfaceCount != null ? S.surfaceCount : "the current";
     const c6 = S.clusters.find((c) => c.key === "surfaces");
     const c7 = S.clusters.find((c) => c.key === "memory");
@@ -819,23 +886,20 @@ function _applyPlain() {
       "surface name and its honest label (including UNSPECIFIED when the registry makes no maturity claim \u2014 we do not paint " +
       "them all the same); <b>click a surface</b> to jump straight to it. The gold arcs are <b>Loop Forge\u2019s " +
       "living process</b> (propose \u2192 kernel gate \u2192 archive). The grey region is our <b>conjectures we have NOT " +
-      "proven</b>; it stays grey and never turns green. Label is <b>" + (S.label || "MODELED") + "</b>: a faithful " +
+      "proven</b>; it stays grey and never turns green. Label is <b>" + _esc(S.label || "MODELED") + "</b>: a faithful " +
       "drawing of the real classification, not a computation. If the organ is offline it honestly says " +
       "\u201CNO-LIVE-DATA.\u201D";
   }
 }
 
 function _infoHTML() {
-  const total = S.surfaceCount != null ? S.surfaceCount : "the canonical roster";
-  const digest = S.registry && S.registry.sha256 ? S.registry.sha256.slice(0, 16) + "…" : "pending";
   return "<b>This is the estate as one organism, mapped by the Flower Brain\u2019s 8 clusters.</b> " +
     "Unification by cartography: the shell roster is given a spine by classifying every surface into " +
     "the 8 real clusters of the <b>Flower Brain</b> (the taxonomy source) \u2014 additively, with no surface removed. " +
     "The still center is the machine-proven <b>locked-8 pistil</b> {F1,F4,F7,F11,F12,F18,F19,F22}, carried from " +
     "the lutar-lean kernel <b>c7c0ba17</b> (cited; re-verified in CI/dev, not in-Space). " +
     "<br><br><b>What is MODELED vs real.</b> The classification is REAL \u2014 each surface maps to its cluster by its " +
-    "actual declared category/domain, served by the backend organ szl_kc_atlas and checked complete against " + total +
-    " canonical entries (coverage 1.0, zero orphans, Atlas included; roster digest <code>" + digest + "</code>). The LAYOUT is a <b>MODELED</b> deterministic drawing " +
+    "actual declared category/domain. The classification feed supplies the coverage, counts and registry digest shown in this panel. The LAYOUT is a <b>MODELED</b> deterministic drawing " +
     "read verbatim from <code>/api/a11oy/v1/atlas/{map,organism}</code> \u2014 not a computation, not \u201Calive.\u201D The honest " +
     "label mix is returned by the endpoint and rendered per surface, never hard-coded or uniform. A new surface " +
     "without an explicit maturity claim is UNSPECIFIED, never silently promoted. " +
@@ -851,7 +915,10 @@ function _infoHTML() {
 // unmount
 // =============================================================================
 function unmount() {
-  _polls.forEach((p) => { try { p.stop(); } catch (_) {} }); _polls = [];
+  ++_brainRequest;
+  _polls.concat(_brainPolls).forEach((p) => { try { p.stop(); } catch (_) {} });
+  _polls = []; _brainPolls = [];
+  clearInterval(_badgeTimer); _badgeTimer = null;
   if (_domEl) {
     try { if (_onMove) _domEl.removeEventListener("pointermove", _onMove); } catch (_) {}
     try { if (_onClick) _domEl.removeEventListener("pointerdown", _onClick); } catch (_) {}
@@ -879,11 +946,12 @@ function unmount() {
   _domEl = null; _onMove = _onClick = _onLeave = null;
   _badge = null; _plain = false; _frameReg = false;
   _stage = _THREE = _ctx = null;
-  S.label = null; S.state = "init";
+  S.label = null; _mapAt = _organismAt = null;
+  for (const key of Object.keys(feedStates)) feedStates[key] = "init";
   S.clusters = []; S.petals = []; S.petalByCluster = {}; S.crossLinks = []; S.lfFlow = null;
   S.clustersTotal = S.surfaceCount = S.totalClassified = S.coverage = null;
   S.lockedCoreCount = S.conjectureGray = S.everyOnce = null;
-  S.registry = null; S.brainHealth = null; S.brainGaps = null; S.brainProbeState = "init";
+  S.registry = null; S.brainHealth = null; S.brainGaps = null;
   S.labelMix = {}; S.built = false;
 }
 
