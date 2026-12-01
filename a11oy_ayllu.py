@@ -1113,6 +1113,17 @@ async function loadSecondBrain(){
   // API navigation is separate from weight identity, signed inference and
   // production promotion. Never substitute the expected model for a served one.
   const navigationApiReady=data.ready_for_grounded_navigation===true && memoryBuilt && exactTagObserved;
+  const replay=profile.original_tensor_replay;
+  const checks=replay&&replay.receipt_verification;
+  const checkpointMatched=replay&&replay.state==='MEASURED_ORIGINAL_TENSOR_BYTES'
+    && replay.repository==='SZLHOLDINGS/SZL-Khipu-1.5B'
+    && replay.revision==='8e93459585d75908b78e6eff181d6d396542d835'
+    && checks&&checks.raw_digests_match_publication===true
+    && checks.basename_and_bytes_digests_match_training_receipt===true
+    && checks.declared_key_signatures_and_eval_training_chain_verified===true;
+  const denial=profile.catalog_denial_http_status;
+  const catalogDenied=profile.availability_state==='MODEL_CATALOG_UNAUTHORIZED'
+    && (denial===401||denial===403);
   badge.textContent=navigationApiReady?'API navigation only':'inference held';
   out.innerHTML='<div class="kpi">'+esc(navigationApiReady?'NAVIGATION API READY / TURN UNVERIFIED'
     :memoryBuilt?'MEMORY BUILT / INFERENCE HELD':'MEMORY / INFERENCE NOT READY')+'</div>'
@@ -1121,6 +1132,11 @@ async function loadSecondBrain(){
     +' · served model '+esc(profile.served_model||'NOT OBSERVED')
     +' · exact tag '+esc(exactTagObserved?'observed in catalog':'NOT VERIFIED')
     +' · artifact '+esc(profile.artifact_binding||'UNBOUND')+'</div>'
+    +'<div class="lg small">'+(checkpointMatched
+      ? 'The original Khipu checkpoint and LoRA adapter at revision 8e934595 matched the signed training receipt. '
+        +'<a href="https://github.com/szl-holdings/szl-forge/blob/706e4f1263f2d6c6cd1ae895c5f05b83215f2ea7/khipu/evidence/checkpoint-bytes-8e934595.json">View the byte-replay record</a>.'
+      : 'Original checkpoint replay unavailable.')+' Production model identity is unverified.</div>'
+    +(catalogDenied?'<div class="lg small">Model catalogue access denied (HTTP '+denial+').</div>':'')
     +'<div class="lg small">memory '+esc(memoryBuilt?'built':'not built')
     +' · '+esc(String(memory.document_count??'—'))+' docs · '
     +esc(String(memory.chunk_count??'—'))+' chunks · '
