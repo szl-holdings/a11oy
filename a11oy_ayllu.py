@@ -1115,9 +1115,15 @@ async function loadSecondBrain(){
   const navigationApiReady=data.ready_for_grounded_navigation===true && memoryBuilt && exactTagObserved;
   const replay=profile.original_tensor_replay;
   const checks=replay&&replay.receipt_verification;
+  const replayUrl='https://github.com/szl-holdings/szl-forge/blob/706e4f1263f2d6c6cd1ae895c5f05b83215f2ea7/khipu/evidence/checkpoint-bytes-8e934595.json';
+  const checkpoint=replay&&replay.tensors&&replay.tensors.merged_checkpoint;
+  const adapter=replay&&replay.tensors&&replay.tensors.original_lora_adapter;
   const checkpointMatched=replay&&replay.state==='MEASURED_ORIGINAL_TENSOR_BYTES'
     && replay.repository==='SZLHOLDINGS/SZL-Khipu-1.5B'
     && replay.revision==='8e93459585d75908b78e6eff181d6d396542d835'
+    && replay.forge_replay_record===replayUrl
+    && checkpoint&&checkpoint.path==='model.safetensors'&&checkpoint.signed_field==='weightsArtifactSha256'
+    && adapter&&adapter.path==='adapter/adapter_model.safetensors'&&adapter.signed_field==='adapterSha256'
     && checks&&checks.raw_digests_match_publication===true
     && checks.basename_and_bytes_digests_match_training_receipt===true
     && checks.declared_key_signatures_and_eval_training_chain_verified===true;
@@ -1134,7 +1140,7 @@ async function loadSecondBrain(){
     +' · artifact '+esc(profile.artifact_binding||'UNBOUND')+'</div>'
     +'<div class="lg small">'+(checkpointMatched
       ? 'The original Khipu checkpoint and LoRA adapter at revision 8e934595 matched the signed training receipt. '
-        +'<a href="https://github.com/szl-holdings/szl-forge/blob/706e4f1263f2d6c6cd1ae895c5f05b83215f2ea7/khipu/evidence/checkpoint-bytes-8e934595.json">View the byte-replay record</a>.'
+        +'<a href="'+replayUrl+'">View the byte-replay record</a>.'
       : 'Original checkpoint replay unavailable.')+' Production model identity is unverified.</div>'
     +(catalogDenied?'<div class="lg small">Model catalogue access denied (HTTP '+denial+').</div>':'')
     +'<div class="lg small">memory '+esc(memoryBuilt?'built':'not built')
