@@ -395,9 +395,8 @@ def second_brain_binding(
     rag = copy.deepcopy(dict(rag_status or {}))
     inventory = current_brain_inventory()
     runtime_indexed_handle_count = rag.get("brain_handle_count") or 0
-    profile_runtime = (
-        (backend.get("forge_profiles") or {}).get("profiles") or {}
-    ).get("BrainNavigator-v1") or {}
+    forge_status = backend.get("forge_profiles") or {}
+    profile_runtime = (forge_status.get("profiles") or {}).get("BrainNavigator-v1") or {}
     exact_tag_observed = profile_runtime.get("available") is True
     unavailable_states = {
         "MODEL_TAG_MISSING": "UNAVAILABLE_MODEL_TAG_MISSING",
@@ -422,6 +421,20 @@ def second_brain_binding(
         state = unavailable_states[availability_state]
     else:
         state = "UNAVAILABLE_INDEX_NOT_BUILT"
+    profile = {
+        "profile_id": "BrainNavigator-v1",
+        "expected_model": profile_runtime.get("expected_model", "khipu:latest"),
+        "served_model": profile_runtime.get("served_model"),
+        "exact_tag_observed": exact_tag_observed,
+        "availability_state": availability_state,
+        "artifact_binding": "UNBOUND",
+        "turn_level_attestation_required": True,
+    }
+    denial_status = forge_status.get("catalog_denial_http_status")
+    if (availability_state == "MODEL_CATALOG_UNAUTHORIZED"
+            and forge_status.get("catalog_state") == availability_state
+            and type(denial_status) is int and denial_status in (401, 403)):
+        profile["catalog_denial_http_status"] = denial_status
     return {
         "schema": SECOND_BRAIN_SCHEMA,
         "system_id": "SZL-Khipu-Second-Brain-v1",
@@ -431,15 +444,7 @@ def second_brain_binding(
         "live_grounded_turn_verified_this_request": False,
         "signer_ready_this_request": bool(signer_ready),
         "promotion_state": "BLOCKED_ARTIFACT_AND_EVAL_GATES",
-        "profile": {
-            "profile_id": "BrainNavigator-v1",
-            "expected_model": profile_runtime.get("expected_model", "khipu:latest"),
-            "served_model": profile_runtime.get("served_model"),
-            "exact_tag_observed": exact_tag_observed,
-            "availability_state": availability_state,
-            "artifact_binding": "UNBOUND",
-            "turn_level_attestation_required": True,
-        },
+        "profile": profile,
         "memory": {
             "kind": "PERSISTENT_SQLITE_HYBRID_RETRIEVAL_GRAPH",
             "built": index_ready,
