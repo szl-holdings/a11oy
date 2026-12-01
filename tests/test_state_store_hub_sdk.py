@@ -18,7 +18,7 @@ import socket
 from types import SimpleNamespace
 from urllib.parse import parse_qs
 
-import httpx
+import httpx2
 import pytest
 from huggingface_hub import HfApi
 from huggingface_hub import _commit_api, file_download, hf_api
@@ -64,35 +64,35 @@ class FixtureTransport:
         self.requests.append((request.method, str(request.url), content))
         path = request.url.path
         if path == f"/api/datasets/{REPO}":
-            return httpx.Response(self.info_status, json={
+            return httpx2.Response(self.info_status, json={
                 "id": REPO, "sha": PARENT, "private": self.private,
             })
         if path == f"/api/datasets/{REPO}/paths-info/{PARENT}":
             assert parse_qs(content.decode()) == {"paths": [store.HEAD_PATH], "expand": ["false"]}
-            return httpx.Response(200, json=[{
+            return httpx2.Response(200, json=[{
                 "type": "file", "path": store.HEAD_PATH, "size": len(self.body), "oid": NEXT,
             }])
         if path == f"/datasets/{REPO}/resolve/{PARENT}/{store.HEAD_PATH}":
-            return httpx.Response(200, content=self.body if request.method == "GET" else b"",
+            return httpx2.Response(200, content=self.body if request.method == "GET" else b"",
                                   headers={"Content-Length": str(len(self.body)),
                                            "ETag": '"' + NEXT + '"', "X-Repo-Commit": PARENT})
         if path == f"/api/datasets/{REPO}/preupload/main":
             files = json.loads(content)["files"]
             assert len(files) == 1 and files[0]["path"] == store.HEAD_PATH
-            return httpx.Response(200, json={"files": [{
+            return httpx2.Response(200, json={"files": [{
                 "path": store.HEAD_PATH, "uploadMode": "regular", "shouldIgnore": False,
             }]})
         if path == f"/api/datasets/{REPO}/commit/main":
-            return httpx.Response(self.commit_status, json={
+            return httpx2.Response(self.commit_status, json={
                 "commitOid": self.commit_oid, "commitUrl": f"{ORIGIN}/datasets/{REPO}/commit/{NEXT}",
             })
         if path == f"/api/buckets/{BUCKET}/paths-info":
             paths = json.loads(content)["paths"]
-            return httpx.Response(200, json=[self.file_info(p) for p in paths if p in self.objects])
+            return httpx2.Response(200, json=[self.file_info(p) for p in paths if p in self.objects])
         if path.startswith(f"/api/buckets/{BUCKET}/tree/"):
             prefix = path.removeprefix(f"/api/buckets/{BUCKET}/tree/")
             assert request.url.params["recursive"] == "true"
-            return httpx.Response(200, json=[
+            return httpx2.Response(200, json=[
                 {"type": "directory", "path": prefix},
                 *[self.file_info(p) for p in self.objects if p.startswith(prefix)],
             ])
@@ -101,15 +101,15 @@ class FixtureTransport:
             assert len(rows) == 1 and rows[0]["type"] == "addFile"
             row = rows[0]
             if self.batch_failed:
-                return httpx.Response(200, json={
+                return httpx2.Response(200, json={
                     "failed": [{"path": row["path"], "error": "synthetic denied operation"}],
                 })
             self.objects[row["path"]] = self.transfers[row["xetHash"]]
-            return httpx.Response(200, json={"failed": []})
+            return httpx2.Response(200, json={"failed": []})
         if path.startswith(f"/buckets/{BUCKET}/resolve/"):
             remote = path.removeprefix(f"/buckets/{BUCKET}/resolve/")
             raw = self.objects[remote]
-            return httpx.Response(200, headers={
+            return httpx2.Response(200, headers={
                 "Content-Length": str(len(raw)), "X-Xet-Hash": hashlib.sha256(raw).hexdigest(),
                 "X-Xet-Refresh-Route": f"{ORIGIN}/synthetic-xet-read-token",
             })
@@ -119,7 +119,8 @@ class FixtureTransport:
 @pytest.fixture
 def sdk(monkeypatch, tmp_path):
     transport = FixtureTransport()
-    client = httpx.Client(transport=httpx.MockTransport(transport))
+    # The Hub 2.x error mapper catches httpx2.HTTPStatusError from this client.
+    client = httpx2.Client(transport=httpx2.MockTransport(transport))
     for module in (hf_api, _http, _pagination, _commit_api, file_download):
         if hasattr(module, "get_session"):
             monkeypatch.setattr(module, "get_session", lambda: client)
