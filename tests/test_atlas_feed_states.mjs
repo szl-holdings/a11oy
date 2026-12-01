@@ -116,3 +116,23 @@ test("reject impossible coverage and admit bounded values from the map contract"
   }
   h.atlas.unmount();
 });
+
+test("coverage requires both counts, and rounding cannot certify full classification", () => {
+  const h = app();
+  h.polls[1].send("live", organism);
+  function expectCoverage(payload, display, mark) {
+    h.polls[0].send("live", payload);
+    assert.deepEqual(h.core(), ["live", "LIVE", "LIVE"]);
+    assert.equal(h.txt("atlas-coverage"), display);
+    const marks = h.fields.get("#atlas-inv").innerHTML;
+    assert.ok(marks.match(/coverage 1\.0<\/span><span[^>]*>(.*?)<\/span>/)?.[1] === mark);
+  }
+  expectCoverage({...map, total_classified:null}, "—", "…");
+  expectCoverage({...map, surface_count:null, total_classified:10}, "—", "…");
+  expectCoverage({...map, coverage:1, surface_count:3000000, total_classified:2999999},
+    "<100% (2999999/3000000)", "✗");
+  expectCoverage({...map, coverage:0, surface_count:3000000, total_classified:1},
+    ">0% (1/3000000)", "✗");
+  expectCoverage({...map, total_classified:10}, "100.0% (10/10)", "✓");
+  h.atlas.unmount();
+});

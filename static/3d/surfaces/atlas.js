@@ -280,7 +280,7 @@ function _onMap(j) {
   S.clustersTotal = p.clusters_total != null ? p.clusters_total : (S.clusters.length || null);
   S.surfaceCount = p.surface_count != null ? p.surface_count : null;
   S.totalClassified = p.total_classified != null ? p.total_classified : null;
-  S.coverage = p.coverage != null ? p.coverage : null;
+  S.coverage = p.coverage != null && S.surfaceCount > 0 && S.totalClassified != null ? p.coverage : null;
   S.registry = p.registry || null;
   S.lockedCoreCount = p.locked_core_count != null ? p.locked_core_count : null;
   S.conjectureGray = (p.conjecture_cluster_gray != null) ? p.conjecture_cluster_gray : null;
@@ -802,7 +802,15 @@ function _paintOverlay() {
   const total = S.surfaceCount != null ? S.surfaceCount : null;
   _set("atlas-total", (total != null ? String(total) + " (Atlas included)" : "\u2014"));
   _set("atlas-clusters", (S.clustersTotal != null ? String(S.clustersTotal) + " (must be 8)" : "\u2014"));
-  _set("atlas-coverage", (S.coverage != null ? (S.coverage * 100).toFixed(1) + "% (" + (S.totalClassified != null ? S.totalClassified : "\u2014") + "/" + (total != null ? total : "\u2014") + ")" : "\u2014"));
+  let coverageText = "—";
+  if (S.coverage != null) {
+    const rounded = (S.coverage * 100).toFixed(1);
+    let percent = rounded + "%";
+    if (rounded === "100.0" && S.totalClassified < total) percent = "<100%";
+    if (rounded === "0.0" && S.totalClassified > 0) percent = ">0%";
+    coverageText = percent + " (" + S.totalClassified + "/" + total + ")";
+  }
+  _set("atlas-coverage", coverageText);
   _set("atlas-registry-source", S.registry ? ((S.registry.loaded ? "CANONICAL" : "FALLBACK") + " · " + (S.registry.surface_count != null ? S.registry.surface_count : "—")) : "\u2014");
   _set("atlas-registry-digest", S.registry && S.registry.sha256 ? S.registry.sha256.slice(0, 16) + "…" : "\u2014");
 
@@ -841,7 +849,7 @@ function _paintOverlay() {
   if (inv) {
     const clustersOk = deg ? null : (S.clustersTotal != null ? S.clustersTotal === 8 : null);
     const lockedOk = deg ? null : (S.lockedCoreCount != null ? S.lockedCoreCount === 8 : null);
-    const covOk = deg ? null : (S.coverage != null ? Math.abs(S.coverage - 1.0) < 1e-9 : null);
+    const covOk = deg ? null : (S.coverage != null ? S.totalClassified === total : null);
     const grayOk = (S.conjectureGray != null) ? (S.conjectureGray === true) : true;  // grey by construction
     inv.innerHTML =
       _check("clusters == 8", clustersOk) +
