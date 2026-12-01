@@ -23,6 +23,14 @@ def load():
     return module
 
 
+def test_audit_pin_matches_the_installed_wheel():
+    name, version, _ = load().WHEEL.split("-", 2)
+    package = name.replace("_", "-")
+    requirements = (ROOT / "requirements-audit.txt").read_text(encoding="utf-8")
+    pins = [line.strip() for line in requirements.splitlines() if line.strip().startswith(package + "==")]
+    assert pins == [f"{package}=={version}"]
+
+
 class Response(io.BytesIO):
     status = 200
 
