@@ -26,6 +26,7 @@ CANONICAL_RAW_BRAIN_NODES_SOURCE = (
     "#brain_training_policy.raw_nodes_observed"
 )
 _INVENTORY_ROOT = Path(__file__).resolve().parents[1]
+_ORIGINAL_TENSOR_REPLAY_SHA256 = "73fadb79090f03499ef1bf726d11398c85bae81289360af3ffa921e087710fe8"
 _INVENTORY_PATHS = {
     "source_admission_manifest": "research/formula-training-admission/admission-manifest.json",
     "m1_brain_ingest_ledger": "model_release/m1/brain-ingest-ledger.jsonl",
@@ -42,6 +43,18 @@ def _bounded_inventory_read(relative: str, limit: int) -> bytes:
     if len(raw) > limit:
         raise ValueError("inventory byte limit exceeded")
     return raw
+
+
+def _original_tensor_replay() -> dict[str, Any]:
+    """Read the frozen, unsigned byte-replay observation for its exact Hub revision."""
+    try:
+        raw = _bounded_inventory_read("model_release/szl-khipu-second-brain.json", 256 * 1024)
+        record = json.loads(raw)["components"]["navigator_profile"]["original_tensor_replay"]
+        if _canonical_sha256(record) == _ORIGINAL_TENSOR_REPLAY_SHA256:
+            return record
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        pass
+    return {"state": "UNAVAILABLE"}
 
 
 def current_brain_inventory() -> dict[str, Any]:
@@ -178,7 +191,7 @@ _ALL_COMPUTE_OPERATIONS = (
 
 _PROFILE_STATES = {
     "ReceiptAgent-v1": "ARTIFACT_BYTES_RECONCILED_MEASURED_NOT_PROMOTED",
-    "BrainNavigator-v1": "SIGNED_RECEIPTS_VALID_ARTIFACT_BINDING_CONFLICT",
+    "BrainNavigator-v1": "GGUF_AND_SERVED_ARTIFACT_BINDING_UNVERIFIED",
     "Operator-v1": "PLANNED_TOOL_CONTRACT_REQUIRED",
     "Sentinel-v1": "PLANNED_SECURITY_ADMISSION_REQUIRED",
     "Anatomy-v1": "PLANNED_ONTOLOGY_ADMISSION_REQUIRED",
@@ -427,6 +440,7 @@ def second_brain_binding(
         "served_model": profile_runtime.get("served_model"),
         "exact_tag_observed": exact_tag_observed,
         "availability_state": availability_state,
+        "original_tensor_replay": _original_tensor_replay(),
         "artifact_binding": "UNBOUND",
         "turn_level_attestation_required": True,
     }
