@@ -35,10 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rows; all six report empty provider mappings, and the three with prior
   InferenceSupport discussions keep their recorded requests), while the
   73 existing assessments and requests were carried forward verbatim and
-  their provider observations re-read live (79 of 79 clean). Derived views
-  (stage matrix, org cards, pre-training projection) were regenerated in
-  lockstep. Routing, qualification, promotion, and deployment authority
-  stay false for every row.
+  their provider observations re-read live (79 of 79 clean); the three
+  re-entered repositories' retired-model prior discussions (11056, 12781,
+  12782) leave the unmatched list and are recorded in their model rows
+  again. The dated source-review record is
+  `docs/reviews/MODEL_INFERENCE_INVENTORY_GAP_2026-12-01.md`. Derived
+  views (stage matrix, org cards, pre-training projection) were
+  regenerated in lockstep. Routing, qualification, promotion, and
+  deployment authority stay false for every row.
 
 ### Changed - public Hugging Face inventory snapshot (2026-11-26)
 

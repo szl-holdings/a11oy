@@ -6,7 +6,7 @@
     "qualification": false,
     "routing": false
   },
-  "generated_at": "2026-12-01T05:50:58.308533+00:00",
+  "generated_at": "2026-12-01T05:59:06.638126+00:00",
   "inventory_source": {
     "model_ids_sha256": "9afceb8cea0c6c1c10229210c31fa64d7585ca14ed7140131e21c8a4cff54a8e",
     "path": "docs/huggingface-ecosystem-manifest.json"
@@ -29,7 +29,7 @@
         "capture_sha256": "ee4ec6f16a4d9a7b32bbe4e0c2c93c97a9530bf1b0dab7b249e67b400b6c219c",
         "error": null,
         "hub_revision": "42a9f0c4c7e7d3aa78d768628d15330064a0587e",
-        "observed_at": "2026-12-01T05:50:55.804418+00:00",
+        "observed_at": "2026-12-01T05:59:03.841396+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/A11OY-MINI?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -56,7 +56,7 @@
         "capture_sha256": "a5faf8c573b3bdc4ab29b5f49c2af9313dd71dea6ed97cceba4ca89ac9acfc72",
         "error": null,
         "hub_revision": "233da3e5a0bfde651b6e9396b6904ea8679ac300",
-        "observed_at": "2026-12-01T05:50:55.805281+00:00",
+        "observed_at": "2026-12-01T05:59:03.821077+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/MiniEmbed-Nano?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -83,7 +83,7 @@
         "capture_sha256": "1f0483754c537a96e889e41b552c03d67c3e96175b549bbc665d7921a250249d",
         "error": null,
         "hub_revision": "ba4e52e3a34cc8eae978cf3f8234d3fb25cc063a",
-        "observed_at": "2026-12-01T05:50:55.807362+00:00",
+        "observed_at": "2026-12-01T05:59:03.821658+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/Moons-Nano?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -110,7 +110,7 @@
         "capture_sha256": "1d92d8c3784c9836e853315ac7ab6d75598ee67ccd9cb96eb3dce2fba5d4d6e1",
         "error": null,
         "hub_revision": "d0ded6ab91dd63e857180d572f2a5581a9727300",
-        "observed_at": "2026-12-01T05:50:55.803691+00:00",
+        "observed_at": "2026-12-01T05:59:03.822792+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/ReceiptAgent-Nano?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -137,7 +137,7 @@
         "capture_sha256": "879bf80190bfa485baba0d94b0d3b40fb5a64ecf8f9842b2cfd8463cffa308e7",
         "error": null,
         "hub_revision": "b7c87280bab3d611f0797477f7ba2dcd24a8e6a0",
-        "observed_at": "2026-12-01T05:50:55.931138+00:00",
+        "observed_at": "2026-12-01T05:59:03.972047+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Acoustic-Governance-1.7B?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -164,7 +164,7 @@
         "capture_sha256": "f810865e4a7e6899a47f2d7e9ba06d7f1c02e3b2f26b0363c9edb4ebeade6421",
         "error": null,
         "hub_revision": "8d3559f5570f4ba7f795a52c87a5f2052a1eef7f",
-        "observed_at": "2026-12-01T05:50:55.928944+00:00",
+        "observed_at": "2026-12-01T05:59:03.975117+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Creative-1.7B?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -191,7 +191,7 @@
         "capture_sha256": "c03b658f2f6f642b76205e6c9f1f3bbfcdae1a8a4f7827c9a6e5bf3617081e3a",
         "error": null,
         "hub_revision": "60b1839cd447eda8ce3ec63da2728d9ec3f15b5b",
-        "observed_at": "2026-12-01T05:50:55.930292+00:00",
+        "observed_at": "2026-12-01T05:59:03.968171+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Doctrine-Abstain-1.7B?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -218,7 +218,7 @@
         "capture_sha256": "b78a525930a386912bb5595e239bfb4f489a58f310a575757ac66ce21e1c1d5d",
         "error": null,
         "hub_revision": "9dbf6240d26b025805c5619bd01e555d94ce4344",
-        "observed_at": "2026-12-01T05:50:55.931512+00:00",
+        "observed_at": "2026-12-01T05:59:03.982517+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -260,7 +260,7 @@
         "capture_sha256": "5597050e41b5962e63d84a23e25a22d9b0f40395d26e86745001af5d15542d15",
         "error": null,
         "hub_revision": "8e93459585d75908b78e6eff181d6d396542d835",
-        "observed_at": "2026-12-01T05:50:56.056470+00:00",
+        "observed_at": "2026-12-01T05:59:04.112932+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Khipu-1.5B?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -302,7 +302,7 @@
         "capture_sha256": "6370907d3372838f1a4784b45ef4949606dd198436dfc39fe0a5b36e46d4783a",
         "error": null,
         "hub_revision": "b0cc12699491e89cd3df66a7c82c0eb4ec496817",
-        "observed_at": "2026-12-01T05:50:56.055852+00:00",
+        "observed_at": "2026-12-01T05:59:04.114221+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Khipu-1.5B-GGUF?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -329,7 +329,7 @@
         "capture_sha256": "124a9226f5e39f888f3c24b790a67f728506bfaa6f90282f7da8554a7fed1fde",
         "error": null,
         "hub_revision": "cf510942cb67a32a5083af5b832a0f7f4f4c2ed8",
-        "observed_at": "2026-12-01T05:50:56.057022+00:00",
+        "observed_at": "2026-12-01T05:59:04.116248+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Khipu-1.5B-abstain?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -356,7 +356,7 @@
         "capture_sha256": "ac66dcb61fbce82798fd5438b4862697c6a6893e649271d1f72ea117b2190794",
         "error": null,
         "hub_revision": "edef3a805e4dfd3a7fab0df42764282d32cf9ff7",
-        "observed_at": "2026-12-01T05:50:56.058442+00:00",
+        "observed_at": "2026-12-01T05:59:04.123553+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Lean-Invariants-1.7B?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -383,7 +383,7 @@
         "capture_sha256": "1d83d6528e8cf6ab1e14bcab6511e58e3e0f5765ec81b4e542f1d083f7933bee",
         "error": null,
         "hub_revision": "622ce93eeb9bb5e1037b152db9a5028d78317980",
-        "observed_at": "2026-12-01T05:50:56.206509+00:00",
+        "observed_at": "2026-12-01T05:59:04.270318+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Math-Honesty-1.7B?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -410,7 +410,7 @@
         "capture_sha256": "00d87c2bea01cee814e58e59e30984e98d7ff370d7718e3616e68b88bf33dcc4",
         "error": null,
         "hub_revision": "b29d8b0f85ed43825efc7becda437e04a97870b5",
-        "observed_at": "2026-12-01T05:50:56.210619+00:00",
+        "observed_at": "2026-12-01T05:59:04.269206+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Measurement-Honesty-1.7B?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -437,7 +437,7 @@
         "capture_sha256": "1c9ce733880f6cbfae44229cb04440a22feb3106a50b5c155b1552535fcff24f",
         "error": null,
         "hub_revision": "a6065401ccb3a0cb961bedabac4a526e7d248445",
-        "observed_at": "2026-12-01T05:50:56.209747+00:00",
+        "observed_at": "2026-12-01T05:59:04.272852+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-MiniEmbed-0.8B?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -464,7 +464,7 @@
         "capture_sha256": "fd2de7474f54da7c6dbff4ae0faaf8f286dacab7f310228a1d65cca4ad1992bc",
         "error": null,
         "hub_revision": "8e979d428a1f1584796d45f8d92af47419b6d50f",
-        "observed_at": "2026-12-01T05:50:56.202692+00:00",
+        "observed_at": "2026-12-01T05:59:04.276084+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Nemotron-Mini-4B-Estate-v1?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -491,7 +491,7 @@
         "capture_sha256": "c1d879a84ad3adfc72161863a1228a204cfffa6c442fdee598f98f04e67daac4",
         "error": null,
         "hub_revision": "a9539f907a3e492bc83c5083d5b931ff40f084f1",
-        "observed_at": "2026-12-01T05:50:56.326431+00:00",
+        "observed_at": "2026-12-01T05:59:04.428093+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Ouroboros-Auditor-1.7B?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -518,7 +518,7 @@
         "capture_sha256": "690caef05f695568878ed164761537b4c65f45faf93addaa0c5e1017333aa795",
         "error": null,
         "hub_revision": "b4501f91748fbf5fc1854e51a5610b28ffc24976",
-        "observed_at": "2026-12-01T05:50:56.343690+00:00",
+        "observed_at": "2026-12-01T05:59:04.431120+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Paper-Reader-1.7B?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -545,7 +545,7 @@
         "capture_sha256": "48726ad1b991254fe540580530791e688ea8307f09d694863fbe71350197cc02",
         "error": null,
         "hub_revision": "d8f3477a39f86bae4318969f227b27f1499fb4a7",
-        "observed_at": "2026-12-01T05:50:56.342040+00:00",
+        "observed_at": "2026-12-01T05:59:04.429417+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Puzzle-Reasoner-1.7B?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -572,7 +572,7 @@
         "capture_sha256": "3c1e413956983628cafb1707c303ec5ec1a0b9ed847c7ed66b90e7f8bd17af11",
         "error": null,
         "hub_revision": "b48785c949f7df9bfd666d6524f53a00ab4aaec2",
-        "observed_at": "2026-12-01T05:50:56.336099+00:00",
+        "observed_at": "2026-12-01T05:59:04.429091+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Quant-Research-1.7B?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -599,7 +599,7 @@
         "capture_sha256": "5c363d24b7a704f6d679bade8dca9eee83f19579f2b83612c048495aa48c5d1b",
         "error": null,
         "hub_revision": "2dc48534b95dc1ff229c65c8640852403a16a0ff",
-        "observed_at": "2026-12-01T05:50:56.463935+00:00",
+        "observed_at": "2026-12-01T05:59:04.588998+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Qwen2.5-7B-Instruct-GGUF?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -626,7 +626,7 @@
         "capture_sha256": "5f81092c77b99e1f5ecd83eadb32ea11bf0a9f4ee5d678ce775460bc2e9b4a3d",
         "error": null,
         "hub_revision": "0507e5f0b990e0d8baf9016313b52587a42bd6b0",
-        "observed_at": "2026-12-01T05:50:56.475470+00:00",
+        "observed_at": "2026-12-01T05:59:04.620236+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-ScienceQA-1.7B?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -653,7 +653,7 @@
         "capture_sha256": "181af94cbf0c22a1426ded6661a94eb0c03f3d5b3267be73b19b600b2d1c87f8",
         "error": null,
         "hub_revision": "cde0f6c7a5b2e1b485610365e15d3a56fa6e76c7",
-        "observed_at": "2026-12-01T05:50:56.469156+00:00",
+        "observed_at": "2026-12-01T05:59:04.586752+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Triage-0.8B?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -680,7 +680,7 @@
         "capture_sha256": "2980988dd5213d12e7e6c9408c0f67eaab5e620aea94e112827846f172655a13",
         "error": null,
         "hub_revision": "547d1c8e982a9a9a107cbbd78a9b4d006b2f528c",
-        "observed_at": "2026-12-01T05:50:56.480394+00:00",
+        "observed_at": "2026-12-01T05:59:04.587283+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/TinyKhipu-Nano?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -707,7 +707,7 @@
         "capture_sha256": "f477777e683f578ca7ebdce21d2258d2c4f15e75ef7fabdbbecd2a6e9a978936",
         "error": null,
         "hub_revision": "851aa9e27f269b71eabdb227659ede9ca9ddabab",
-        "observed_at": "2026-12-01T05:50:56.617199+00:00",
+        "observed_at": "2026-12-01T05:59:04.754348+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/YARQA-ATTN?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -734,7 +734,7 @@
         "capture_sha256": "ae2c0c2d19032a6e966d4d34d586ea3f99851c8ad30b58bcfa57025083a9dd26",
         "error": null,
         "hub_revision": "1bb348fe03e17136eabd50100344ee1822a18bf0",
-        "observed_at": "2026-12-01T05:50:56.616289+00:00",
+        "observed_at": "2026-12-01T05:59:04.755398+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/a11oy-code-r1-candidate?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -761,7 +761,7 @@
         "capture_sha256": "c421edec4ade22aaff17d1333a072da9df3aa1b9b1ed3d3054e5f482fc8c6e26",
         "error": null,
         "hub_revision": "c66309d3fd39565482d280cc2b366ce4d8796464",
-        "observed_at": "2026-12-01T05:50:56.621800+00:00",
+        "observed_at": "2026-12-01T05:59:04.751539+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/a11oy-r1?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -788,7 +788,7 @@
         "capture_sha256": "2c766fe9ff3bd837eb9fb57683877a0526cc0d6a4b7d4fcd29212817298286c2",
         "error": null,
         "hub_revision": "14fb5155fc8f70f372b79758d7f582b145486d9c",
-        "observed_at": "2026-12-01T05:50:56.632150+00:00",
+        "observed_at": "2026-12-01T05:59:04.761663+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/a11oy-r2?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -815,7 +815,7 @@
         "capture_sha256": "630315a4ea7569b257c983901438815919e778f49879899fc3b86986fec3192a",
         "error": null,
         "hub_revision": "98c198ea2fd0dc0fba2d324f5ecee2719109321d",
-        "observed_at": "2026-12-01T05:50:56.740181+00:00",
+        "observed_at": "2026-12-01T05:59:04.905355+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/a11oy-v19-substrate?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -857,7 +857,7 @@
         "capture_sha256": "46dd4697941cc2e2ef0584bf2b1cae808df988bda7f07d19f003ec1506e1adc7",
         "error": null,
         "hub_revision": "903cd2ee4511d8ae15d12cd720ba2f80f8258368",
-        "observed_at": "2026-12-01T05:50:56.746508+00:00",
+        "observed_at": "2026-12-01T05:59:04.895565+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/anatomy-tutor-r1?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -884,7 +884,7 @@
         "capture_sha256": "13c1978f2c9a61da81875aaaa0068ce480a01688464adc01eff8a6c199130c4e",
         "error": null,
         "hub_revision": "6eac44567bfa13bd646c55a3255ac4ebdea2c9cf",
-        "observed_at": "2026-12-01T05:50:56.752056+00:00",
+        "observed_at": "2026-12-01T05:59:04.898302+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/brain-navigator-r2?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -926,7 +926,7 @@
         "capture_sha256": "8fdce9c7904a38153f5af70e4db2038cbadd54b6dd72a9d80c85a6364088b945",
         "error": null,
         "hub_revision": "ab78b3bb8286fdb0d3b438b4e7c942462a8585ff",
-        "observed_at": "2026-12-01T05:50:56.754458+00:00",
+        "observed_at": "2026-12-01T05:59:04.904747+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/chaski?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -936,20 +936,20 @@
         "requests": [
           {
             "author": "betterwithage",
-            "body_sha256": null,
+            "body_sha256": "96dcbe808cc14f62a8d82fe0734929eb092c642fbb1ab25ba019b2673ac62999",
             "discussion_number": 12783,
-            "evidence_kind": "PRIOR_DISCUSSION",
+            "evidence_kind": "VERIFIED_SUBMISSION",
             "model_id": "SZLHOLDINGS/chaski",
-            "model_revision": null,
-            "readback_at": null,
-            "readback_body_sha256": null,
-            "readback_normalization": null,
+            "model_revision": "375330cb5768ff5c8d1902aa5e7c820f67953c90",
+            "readback_at": "2026-10-04T15:56:32.446610+00:00",
+            "readback_body_sha256": "7082b30d26117f5088b267022dc3df089e5fabfba343b61b761610d44751b1ac",
+            "readback_normalization": "HUB_REMOVED_ONE_TERMINAL_NEWLINE",
             "recorded_status": "open",
-            "requested_at": null,
+            "requested_at": "2026-10-04T15:56:32.326058+00:00",
             "url": "https://huggingface.co/spaces/huggingface/InferenceSupport/discussions/12783"
           }
         ],
-        "state": "PRIOR_DISCUSSION_RECORDED"
+        "state": "REQUESTED"
       }
     },
     {
@@ -968,7 +968,7 @@
         "capture_sha256": "537be54f6cdec43c320f6e8a2c44fc24467ba6ac3658c20843c00d41acb1016d",
         "error": null,
         "hub_revision": "314b653ecb4a1009c454a109af0a62f0da6b2942",
-        "observed_at": "2026-12-01T05:50:56.860859+00:00",
+        "observed_at": "2026-12-01T05:59:05.048107+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/chaski-5050?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -978,20 +978,20 @@
         "requests": [
           {
             "author": "betterwithage",
-            "body_sha256": null,
+            "body_sha256": "8c9e1d31f370a71c88cbe55a8a073bfc147f2b85df176c1c76f75aa7f64c52a6",
             "discussion_number": 12784,
-            "evidence_kind": "PRIOR_DISCUSSION",
+            "evidence_kind": "VERIFIED_SUBMISSION",
             "model_id": "SZLHOLDINGS/chaski-5050",
-            "model_revision": null,
-            "readback_at": null,
-            "readback_body_sha256": null,
-            "readback_normalization": null,
+            "model_revision": "0e324a93761abb7069ce0e40597780e734bf342b",
+            "readback_at": "2026-10-04T15:56:32.862375+00:00",
+            "readback_body_sha256": "967c6e1d5c2082a3002310646e3dc1eb64a78df28f4bbf8c7854bd6d86afdec8",
+            "readback_normalization": "HUB_REMOVED_ONE_TERMINAL_NEWLINE",
             "recorded_status": "open",
-            "requested_at": null,
+            "requested_at": "2026-10-04T15:56:32.742315+00:00",
             "url": "https://huggingface.co/spaces/huggingface/InferenceSupport/discussions/12784"
           }
         ],
-        "state": "PRIOR_DISCUSSION_RECORDED"
+        "state": "REQUESTED"
       }
     },
     {
@@ -1010,7 +1010,7 @@
         "capture_sha256": "135bda0b48c9c6623993e1741dcc45393e93d4525229b050a9eccb4f92f531bc",
         "error": null,
         "hub_revision": "c2c4b10ecf415bc0c5f4d0089d7ffbc3a78cdbae",
-        "observed_at": "2026-12-01T05:50:56.872497+00:00",
+        "observed_at": "2026-12-01T05:59:05.040165+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/chaski-r2?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1020,20 +1020,20 @@
         "requests": [
           {
             "author": "betterwithage",
-            "body_sha256": null,
+            "body_sha256": "33bc16c82eebc6a46b4802620ef8115d1daf54aba6a09efeb6bb4786c20e9f81",
             "discussion_number": 12785,
-            "evidence_kind": "PRIOR_DISCUSSION",
+            "evidence_kind": "VERIFIED_SUBMISSION",
             "model_id": "SZLHOLDINGS/chaski-r2",
-            "model_revision": null,
-            "readback_at": null,
-            "readback_body_sha256": null,
-            "readback_normalization": null,
+            "model_revision": "83734cf80a2ca306f090b40a2e1fd23db2ddda45",
+            "readback_at": "2026-10-04T15:56:33.258377+00:00",
+            "readback_body_sha256": "53d0b67eeec97e0d05cfed181d9cca7e78ad7a927e5e243ea0e3d9b15d9cef32",
+            "readback_normalization": "HUB_REMOVED_ONE_TERMINAL_NEWLINE",
             "recorded_status": "open",
-            "requested_at": null,
+            "requested_at": "2026-10-04T15:56:33.142256+00:00",
             "url": "https://huggingface.co/spaces/huggingface/InferenceSupport/discussions/12785"
           }
         ],
-        "state": "PRIOR_DISCUSSION_RECORDED"
+        "state": "REQUESTED"
       }
     },
     {
@@ -1052,7 +1052,7 @@
         "capture_sha256": "ff9c1ba08beeb3719e1bcc5de8150fb4e23da49421d49626fe2684ee3c284005",
         "error": null,
         "hub_revision": "f3d42a852ec3dba07700230133d82d6bff9e7991",
-        "observed_at": "2026-12-01T05:50:56.878538+00:00",
+        "observed_at": "2026-12-01T05:59:05.049677+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/chaski-r4?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1079,7 +1079,7 @@
         "capture_sha256": "78de243a5d5004cd562a0a64fb557c6371496c1a6f08a6f276aff9d0df608b67",
         "error": null,
         "hub_revision": "3073fc6a6e5b763eeedfcc56d53ac6f37b81fbc7",
-        "observed_at": "2026-12-01T05:50:56.880585+00:00",
+        "observed_at": "2026-12-01T05:59:05.045915+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/counsel-r1?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1106,7 +1106,7 @@
         "capture_sha256": "28f1bf8284f36d7a1744d2d5c4986719afa25df2bead3e3a6e5082e04e3b1304",
         "error": null,
         "hub_revision": "7ecc318e727f1677c0898863472eee0927683b54",
-        "observed_at": "2026-12-01T05:50:56.977494+00:00",
+        "observed_at": "2026-12-01T05:59:05.183605+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/counsel-r2?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1133,7 +1133,7 @@
         "capture_sha256": "848b2f1ddaff5c6799bdee146e962f54637822ee9c547c4858d754e5643800f7",
         "error": null,
         "hub_revision": "004004cd13a26d8decef27faa8f69a1fbb88494c",
-        "observed_at": "2026-12-01T05:50:56.991312+00:00",
+        "observed_at": "2026-12-01T05:59:05.182980+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/finance-r1?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1160,7 +1160,7 @@
         "capture_sha256": "6241930f47dd2ba08dd9396ab0b33299f4a6edb945567c7d81f9ec497378ad20",
         "error": null,
         "hub_revision": "d6c7d05c3e76ea749555f239a0395e72a114ae19",
-        "observed_at": "2026-12-01T05:50:57.039409+00:00",
+        "observed_at": "2026-12-01T05:59:05.193757+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/finance-r2?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1187,7 +1187,7 @@
         "capture_sha256": "e2a329fb569d93da97f5b053803d39d0a524bb754e52290185cb2b2e7eb1a037",
         "error": null,
         "hub_revision": "3faaf6bc9faa24b75791edc5d9ce1fc4585c5f7c",
-        "observed_at": "2026-12-01T05:50:57.002313+00:00",
+        "observed_at": "2026-12-01T05:59:05.190623+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/governed-inference-meter?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1214,7 +1214,7 @@
         "capture_sha256": "b3b5b63a778ed4e979f9412f265e21cf36da4165d771437c2f7b2121075c1ed6",
         "error": null,
         "hub_revision": "beb11a43f7752055a6cf4a2064822876e841d2c8",
-        "observed_at": "2026-12-01T05:50:57.099363+00:00",
+        "observed_at": "2026-12-01T05:59:05.323210+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/khipu-abstain-retrain-1.5b-r2?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1241,7 +1241,7 @@
         "capture_sha256": "94f77323eb06b5a616c74482adf24524df69eff67abd8382ba6e29c9e4275006",
         "error": null,
         "hub_revision": "80fe7924f64099deae2dfb65d3b455fed7f41f04",
-        "observed_at": "2026-12-01T05:50:57.185799+00:00",
+        "observed_at": "2026-12-01T05:59:05.326704+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/khipu-r3?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1251,20 +1251,20 @@
         "requests": [
           {
             "author": "betterwithage",
-            "body_sha256": null,
+            "body_sha256": "a6f2fcf87a434e2303536625289ae5310630d67d6433d32dfe344b3ceadd2377",
             "discussion_number": 12787,
-            "evidence_kind": "PRIOR_DISCUSSION",
+            "evidence_kind": "VERIFIED_SUBMISSION",
             "model_id": "SZLHOLDINGS/khipu-r3",
-            "model_revision": null,
-            "readback_at": null,
-            "readback_body_sha256": null,
-            "readback_normalization": null,
+            "model_revision": "7e388efb6e332c8c28e94bdf266293baf437fb64",
+            "readback_at": "2026-10-04T15:56:34.418165+00:00",
+            "readback_body_sha256": "aab516579efdea5db56a9b673543408c55d04231d31e16f8db2734ddfa9f5c65",
+            "readback_normalization": "HUB_REMOVED_ONE_TERMINAL_NEWLINE",
             "recorded_status": "open",
-            "requested_at": null,
+            "requested_at": "2026-10-04T15:56:34.082476+00:00",
             "url": "https://huggingface.co/spaces/huggingface/InferenceSupport/discussions/12787"
           }
         ],
-        "state": "PRIOR_DISCUSSION_RECORDED"
+        "state": "REQUESTED"
       }
     },
     {
@@ -1283,7 +1283,7 @@
         "capture_sha256": "b42b2812359ef6153a7a9834be5420f11807ca26a90dd43388b610bba4ee0aa2",
         "error": null,
         "hub_revision": "ba03d7fa56c03b4ba0678f2779c1f8e7ac536bf5",
-        "observed_at": "2026-12-01T05:50:57.188609+00:00",
+        "observed_at": "2026-12-01T05:59:05.339152+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/killinchu-r1?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1310,7 +1310,7 @@
         "capture_sha256": "e41d2b48e0bbb48611b8c68607a24bd770f3491c0bf08847cdad42f1e688b3b1",
         "error": null,
         "hub_revision": "7d32c61fe2b150cd0e1f90595a8e29b5bc61a647",
-        "observed_at": "2026-12-01T05:50:57.160153+00:00",
+        "observed_at": "2026-12-01T05:59:05.337701+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/killinchu-r2?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1337,7 +1337,7 @@
         "capture_sha256": "a493cf636962afb0c880440d229d03c6c63e3e22fb79da3991efce8a798639c8",
         "error": null,
         "hub_revision": "117bf88ef0acf98311ee3f5a63784dad8e00553f",
-        "observed_at": "2026-12-01T05:50:57.315328+00:00",
+        "observed_at": "2026-12-01T05:59:05.470141+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/lyte-r1?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1364,7 +1364,7 @@
         "capture_sha256": "f9adb5337f7e2aa035684366504d2eaacc49a42aea14409916e5e9628e32b493",
         "error": null,
         "hub_revision": "609d9865bdea7202a3c5d238d5371ce7d99387fd",
-        "observed_at": "2026-12-01T05:50:57.284648+00:00",
+        "observed_at": "2026-12-01T05:59:05.470895+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/lyte-r2?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1391,7 +1391,7 @@
         "capture_sha256": "07fc3d1317e6c79b6dc828a168ce207f6be7f1459b92e40ccde77c348b8b91e6",
         "error": null,
         "hub_revision": "cba6e249e1a9eaef3e2e9e2a9569c02c334f244a",
-        "observed_at": "2026-12-01T05:50:57.321694+00:00",
+        "observed_at": "2026-12-01T05:59:05.482696+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/oac-ops-health-v2?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1418,7 +1418,7 @@
         "capture_sha256": "7a59a4653221869ec6e74459dc646afbfae2327c4edb5c0f7e29616d328f1478",
         "error": null,
         "hub_revision": "57540238b643f122578a381d3de56db3b7aa762a",
-        "observed_at": "2026-12-01T05:50:57.320460+00:00",
+        "observed_at": "2026-12-01T05:59:05.482011+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/oac-system-health-v1?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1445,7 +1445,7 @@
         "capture_sha256": "4c536c72df7562e3ca5c2606d08a364831f8bdfcb268769e1efa68acbcd915fc",
         "error": null,
         "hub_revision": "d05ae0253d28847d24c5ea5d813cb260725a4dc9",
-        "observed_at": "2026-12-01T05:50:57.409464+00:00",
+        "observed_at": "2026-12-01T05:59:05.628167+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-r4-mix1?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1472,7 +1472,7 @@
         "capture_sha256": "c7755991108e90f25a8a4e98ce23817bbf4b8fb136ac67fa9a5bc74e18871eb8",
         "error": null,
         "hub_revision": "d697956e3a57b3311bfddaeb701f508199a3e92b",
-        "observed_at": "2026-12-01T05:50:57.461469+00:00",
+        "observed_at": "2026-12-01T05:59:05.622560+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-flagship54-v2?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1499,7 +1499,7 @@
         "capture_sha256": "9d4646fdae21d19022368d6b31a45294e68c527e0ef7273043ae7f847f3f092e",
         "error": null,
         "hub_revision": "1466febe29ec57278532b848a17d97d7989c8c3a",
-        "observed_at": "2026-12-01T05:50:57.455271+00:00",
+        "observed_at": "2026-12-01T05:59:05.634666+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/sentra-r1?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1526,7 +1526,7 @@
         "capture_sha256": "0fbc145fb475c54468c5e4bff80e20ccff591d7b00571af8275bbaded73a34d5",
         "error": null,
         "hub_revision": "accb2a7b723882f990c0454afc91475a13c67d78",
-        "observed_at": "2026-12-01T05:50:57.469556+00:00",
+        "observed_at": "2026-12-01T05:59:05.641840+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/sentra-r2?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1553,7 +1553,7 @@
         "capture_sha256": "42af33b8772890d9d93c84ec60afb086ae185539436b45c72c5d61d6078b4e90",
         "error": null,
         "hub_revision": "08541eb34411d039ea7718a952e00730b28b602a",
-        "observed_at": "2026-12-01T05:50:57.528132+00:00",
+        "observed_at": "2026-12-01T05:59:05.759822+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-block-kv?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1580,7 +1580,7 @@
         "capture_sha256": "174f1ce4b1f55b122635d7c7e581abe60de79335d5cf7424a744bf5df635f3ab",
         "error": null,
         "hub_revision": "b8b034ec670006b6cd6fc222ff6767f016680d21",
-        "observed_at": "2026-12-01T05:50:57.573042+00:00",
+        "observed_at": "2026-12-01T05:59:05.765610+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-blocked?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1607,7 +1607,7 @@
         "capture_sha256": "b215ab8c885556baa6431eaf6ac2c9ea1a90a65071eeb1fec63b837b8d096ef3",
         "error": null,
         "hub_revision": "2ec0198f644eefb99c5b68809ca90d66ba26fb59",
-        "observed_at": "2026-12-01T05:50:57.577310+00:00",
+        "observed_at": "2026-12-01T05:59:05.771000+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-energy-attest?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1634,7 +1634,7 @@
         "capture_sha256": "7e51faeb3fd1c411794ef194246d88354c12ffa14b0b617fbc90e2ef09be4254",
         "error": null,
         "hub_revision": "fba406f8362160d31fad991397e24ab720645a1d",
-        "observed_at": "2026-12-01T05:50:57.589336+00:00",
+        "observed_at": "2026-12-01T05:59:05.777183+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-formulas?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1661,7 +1661,7 @@
         "capture_sha256": "0e49207d2ac17820be73a5faa35394368d8f42dcb39820591b8d9ce1890b2d16",
         "error": null,
         "hub_revision": "256ae6be20856c5da3525c3f559a7f952dca270d",
-        "observed_at": "2026-12-01T05:50:57.648370+00:00",
+        "observed_at": "2026-12-01T05:59:05.896992+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-governed-norm?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1703,7 +1703,7 @@
         "capture_sha256": "dd2291884c724fc8d91d1aa3debcfd0bdc2e29322a046af41be8e7eaa4b85a06",
         "error": null,
         "hub_revision": "1d575b584a633ef1360f23f98ff1f9ab819f0faa",
-        "observed_at": "2026-12-01T05:50:57.695484+00:00",
+        "observed_at": "2026-12-01T05:59:05.915523+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-govsign?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1730,7 +1730,7 @@
         "capture_sha256": "6f1d6ff175b1b1c0c1f53cc052614b121d3a52750586215766feaa0bda916580",
         "error": null,
         "hub_revision": "16de9326a87066180890974d6faca97be66c7db6",
-        "observed_at": "2026-12-01T05:50:57.697534+00:00",
+        "observed_at": "2026-12-01T05:59:05.906881+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-invariants?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1757,7 +1757,7 @@
         "capture_sha256": "d4670cf334997a810d71a3386d83401834b1618bb51cfabdc9cbf2d3acdb3d6a",
         "error": null,
         "hub_revision": "6217fac72cc5ecd6f389ee01f7ef3d83a217ab26",
-        "observed_at": "2026-12-01T05:50:57.712073+00:00",
+        "observed_at": "2026-12-01T05:59:05.913141+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-kernels?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1799,7 +1799,7 @@
         "capture_sha256": "cdc87cc351326a79462b2fc902aae6aec95a04db844a8a7eec5974d4a7dadb7d",
         "error": null,
         "hub_revision": "b7fb0c3b00cef87defe914a216383def8c7ccbef",
-        "observed_at": "2026-12-01T05:50:57.762333+00:00",
+        "observed_at": "2026-12-01T05:59:06.041087+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-khipu?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1826,7 +1826,7 @@
         "capture_sha256": "8c9c94aa5c94b0679f78e9b88906a27c767222087a88743c08957045ac57fea2",
         "error": null,
         "hub_revision": "cf8070127407149cd716929a51bd1b3835dd2c27",
-        "observed_at": "2026-12-01T05:50:57.812434+00:00",
+        "observed_at": "2026-12-01T05:59:06.049701+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-khipu-kernels?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1853,7 +1853,7 @@
         "capture_sha256": "e8fd583315b0140f852225d3eed2393fd8e2fbbb86114f41d4e51b3aef1a8b9f",
         "error": null,
         "hub_revision": "58aee5011d66c174212aba14356515d0f7ef10ed",
-        "observed_at": "2026-12-01T05:50:57.818766+00:00",
+        "observed_at": "2026-12-01T05:59:06.061568+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-lambda-gate?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1880,7 +1880,7 @@
         "capture_sha256": "3cea837b50b65ede8bcd9228362efe71f9962f9a92f4b0f15ae3c6bf1bf9d66f",
         "error": null,
         "hub_revision": "95a85aed6af16ee3c489ec5bea9320a29e20301e",
-        "observed_at": "2026-12-01T05:50:57.829042+00:00",
+        "observed_at": "2026-12-01T05:59:06.061249+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-maskmod?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1907,7 +1907,7 @@
         "capture_sha256": "4e6a3393a28c267f1241d8f1c47b2c945ea7606b0a216be32bc484f6780ed30d",
         "error": null,
         "hub_revision": "22ad51bc7d576d76727773cc60866d35ecf41947",
-        "observed_at": "2026-12-01T05:50:57.880088+00:00",
+        "observed_at": "2026-12-01T05:59:06.179674+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-nemo?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1949,7 +1949,7 @@
         "capture_sha256": "0f6b895d3277d64649200dc2d6f97ce61736ecf127d8e4429d2bb4aac0dbcdef",
         "error": null,
         "hub_revision": "518de0a12faea7ca354ea930ad2f67f0540844bd",
-        "observed_at": "2026-12-01T05:50:57.929485+00:00",
+        "observed_at": "2026-12-01T05:59:06.187753+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-ouroboros?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -1976,7 +1976,7 @@
         "capture_sha256": "2ad75074071b7a47956ce0a3ba07ed4aea5c79b5b7a7ca715ff59bf742b50e74",
         "error": null,
         "hub_revision": "3f131005b8c0b08fa4bcd97416a5746a98eb519a",
-        "observed_at": "2026-12-01T05:50:57.939918+00:00",
+        "observed_at": "2026-12-01T05:59:06.202754+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-provctl?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -2003,7 +2003,7 @@
         "capture_sha256": "24840de16b99ce51e7749e87a287a6016d2fa3c3f81c809ae88fb7ceac1e14eb",
         "error": null,
         "hub_revision": "570914374735779a57f737dae17cc5b3a4d0b648",
-        "observed_at": "2026-12-01T05:50:57.946705+00:00",
+        "observed_at": "2026-12-01T05:59:06.206024+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-receipt-attn?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -2030,7 +2030,7 @@
         "capture_sha256": "015ea9aa0b1af58b79850267297436d8454f4070b15ff407433900e221512f57",
         "error": null,
         "hub_revision": "750d3e820560830d57439148bc85c340530ed59f",
-        "observed_at": "2026-12-01T05:50:57.997548+00:00",
+        "observed_at": "2026-12-01T05:59:06.317638+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-receiptagent-qwen25-1.5b-experimental-20261104?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -2057,7 +2057,7 @@
         "capture_sha256": "288162466be18eca8fed0a13139cf7161d7b1a1a0a68c5144d13e87449c97300",
         "error": null,
         "hub_revision": "6ef64df0962599c23c505f65e90f069608132d2b",
-        "observed_at": "2026-12-01T05:50:58.055503+00:00",
+        "observed_at": "2026-12-01T05:59:06.325410+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v2?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -2084,7 +2084,7 @@
         "capture_sha256": "2c2af5b0a02a572d8468855a4f1ea4795ba8e5cd9613894a4697e7ff4f05fce5",
         "error": null,
         "hub_revision": "8dadfa13a277ecc47c4b15cd904b204aff58c1f7",
-        "observed_at": "2026-12-01T05:50:58.065833+00:00",
+        "observed_at": "2026-12-01T05:59:06.341710+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v2-merged?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -2126,7 +2126,7 @@
         "capture_sha256": "320daca87af47268cb2b84e1f874c50e3887bbd8bbfad020dcc9e50d1d30d7e3",
         "error": null,
         "hub_revision": "b2437bd50a9ba99821e34f7d1a49ee89a1c0ffa9",
-        "observed_at": "2026-12-01T05:50:58.065143+00:00",
+        "observed_at": "2026-12-01T05:59:06.346873+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -2136,20 +2136,20 @@
         "requests": [
           {
             "author": "betterwithage",
-            "body_sha256": null,
+            "body_sha256": "88e1535fc9f905ff280de43df89d29ef12b8dbee8e8247108ef593d7790a4813",
             "discussion_number": 12789,
-            "evidence_kind": "PRIOR_DISCUSSION",
+            "evidence_kind": "VERIFIED_SUBMISSION",
             "model_id": "SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3",
-            "model_revision": null,
-            "readback_at": null,
-            "readback_body_sha256": null,
-            "readback_normalization": null,
+            "model_revision": "d674c37cae7127021ba36820ea7a6774cec06255",
+            "readback_at": "2026-10-04T15:56:35.630190+00:00",
+            "readback_body_sha256": "21fc845a79c08f06eb1154c44842850afd3fb68be5a14b3b40ea770cbad86235",
+            "readback_normalization": "HUB_REMOVED_ONE_TERMINAL_NEWLINE",
             "recorded_status": "open",
-            "requested_at": null,
+            "requested_at": "2026-10-04T15:56:35.474313+00:00",
             "url": "https://huggingface.co/spaces/huggingface/InferenceSupport/discussions/12789"
           }
         ],
-        "state": "PRIOR_DISCUSSION_RECORDED"
+        "state": "REQUESTED"
       }
     },
     {
@@ -2168,7 +2168,7 @@
         "capture_sha256": "08d7bb6d9f756ded6f00e5728bb901aa595366845d6ab191ae18284c2a45646a",
         "error": null,
         "hub_revision": "c5564d8f730250f9d5818078548898e9ed942efd",
-        "observed_at": "2026-12-01T05:50:58.126306+00:00",
+        "observed_at": "2026-12-01T05:59:06.471321+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3-candidate?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -2195,7 +2195,7 @@
         "capture_sha256": "d1d24376d160802a3e89ecb83819c886f95d973715c826b13d3296d51f1941d6",
         "error": null,
         "hub_revision": "b0961fb7fdc3e44b50ee1b225641594537e8fc50",
-        "observed_at": "2026-12-01T05:50:58.182981+00:00",
+        "observed_at": "2026-12-01T05:59:06.470546+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3-nemo-candidate?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -2222,7 +2222,7 @@
         "capture_sha256": "16f0a351f022d9f82937d3d8f77601b669f7cad6ca95d4e1c13600944539d9e4",
         "error": null,
         "hub_revision": "25f901f93379c7813c0dc71a95661b73e0aa30df",
-        "observed_at": "2026-12-01T05:50:58.202429+00:00",
+        "observed_at": "2026-12-01T05:59:06.495953+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-triage-qwen3.5-0.8b-lora?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -2249,7 +2249,7 @@
         "capture_sha256": "e89aae620fcb284bfd4153d5f014763864387b8c91627346b227507ddacb18d2",
         "error": null,
         "hub_revision": "6cafdf8492c684e40a9c39fc581aeacde3148e1b",
-        "observed_at": "2026-12-01T05:50:58.190447+00:00",
+        "observed_at": "2026-12-01T05:59:06.504670+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-triage-qwen3.5-0.8b-lora-study5?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -2276,7 +2276,7 @@
         "capture_sha256": "f598f8cef348bac63ae0f18353235ca90c77a11b12979af43ac117719c223f9c",
         "error": null,
         "hub_revision": "8cad7ba2558544be4352eb64c3506264fc22254b",
-        "observed_at": "2026-12-01T05:50:58.272585+00:00",
+        "observed_at": "2026-12-01T05:59:06.612613+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/terra-r1?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -2303,7 +2303,7 @@
         "capture_sha256": "6bf151c9567a4697daf088d2692851de5c3633f2aa967813d6c640d1fe8088d8",
         "error": null,
         "hub_revision": "75fb3e1999522ccec7683a3319b37a296bdcd375",
-        "observed_at": "2026-12-01T05:50:58.298869+00:00",
+        "observed_at": "2026-12-01T05:59:06.608422+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/terra-r2?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
@@ -2330,7 +2330,7 @@
         "capture_sha256": "d03f7fcfa08296f52734cd04d9e917ba430dfac301936084c25d2d7bccfe382a",
         "error": null,
         "hub_revision": "d24e4b93a3287c871cde29b6c637566c0ef0de0d",
-        "observed_at": "2026-12-01T05:50:58.307977+00:00",
+        "observed_at": "2026-12-01T05:59:06.637580+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/willay-r1?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
