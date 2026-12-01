@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - refresh the tracked public inventory snapshot (2026-12-01, second pass)
+
+- Regenerated `docs/huggingface-ecosystem-manifest.json` from the anonymous
+  collector at 12:20:31Z UTC on 1 December 2026. Public counts are unchanged
+  (79 models, 173 datasets, 76 Spaces, 14 kernels); the snapshot refresh
+  records the observed public evidence that advanced after the 05:48:56Z
+  pass: card/tag updates on `SZL-Khipu-1.5B-abstain`,
+  `a11oy-code-r1-candidate`, `szl-receiptagent-qwen35-0.8b-v2-merged`,
+  `david-leads-data`, `szl-brand-campaign`, `szl-marketing-1-1`, and
+  `szl-seismic-review`. No repositories were added or removed, no new
+  keepers were added, and the public-estate contract required no edits.
+- The lockstep generated consumers were regenerated together: the ecosystem
+  stage matrix, the model pretraining snapshot, and the three public-estate
+  Markdown projections. `scripts/render_public_estate_alignment.py --check`,
+  the stage-matrix and projection checks, the catalog check (79 of 79), and
+  the public-estate alignment suite all pass against the committed snapshot.
+
 ### Changed - public Hugging Face inventory snapshot (2026-12-01)
 
 - Regenerated `docs/huggingface-ecosystem-manifest.json` from the official
