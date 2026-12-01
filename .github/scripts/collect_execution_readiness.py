@@ -125,10 +125,17 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
 def bracket(client, context):
     hf = fetch_json(client, HF_INFO)
     runtime = hf.get("runtime")
-    require(type(runtime) is dict and hf.get("id") == "SZLHOLDINGS/a11oy"
-            and hf.get("sha") == runtime.get("sha") == context.runtime_revision
-            and runtime.get("stage") == "RUNNING" and hf.get("sdk") == "docker"
+    # Diagnostic split of the former single HF_IDENTITY_MISMATCH check: the
+    # exact same fail-closed predicate set, but runtime revision, internal
+    # runtime revision and stage failures now carry distinct typed codes so a
+    # stale pinned context is diagnosable from the failure receipt alone.
+    # Codes never expose response values.
+    require(type(runtime) is dict, "HF_IDENTITY_MISMATCH")
+    require(hf.get("id") == "SZLHOLDINGS/a11oy" and hf.get("sdk") == "docker"
             and hf.get("private") is False, "HF_IDENTITY_MISMATCH")
+    require(runtime.get("stage") == "RUNNING", "RUNTIME_STAGE_NOT_RUNNING")
+    require(hf.get("sha") == context.runtime_revision, "RUNTIME_REVISION_MISMATCH")
+    require(runtime.get("sha") == context.runtime_revision, "RUNTIME_INTERNAL_REVISION_MISMATCH")
     build = fetch_json(client, ORIGIN + "/api/build-info")
     require(build.get("build", {}).get("revision") == context.source_revision, "SOURCE_IDENTITY_MISMATCH")
     series = fetch_json(client, ORIGIN + "/api/a11oy/v1/series-a/status")
