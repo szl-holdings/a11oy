@@ -22,14 +22,13 @@ class SZLForgeFamilyTests(unittest.TestCase):
         self.assertTrue(all(item["weight_artifact_required"] is True for item in profiles))
         self.assertTrue(all(item["hf_target"].startswith("SZLHOLDINGS/") for item in profiles))
 
-    def test_receipt_agent_reconciles_without_changing_khipu(self) -> None:
+    def test_family_distinguishes_original_tensor_and_runtime_bindings(self) -> None:
         states = {item["profile_id"]: item["state"] for item in self.registry["profiles"]}
-        conflict = "SIGNED_RECEIPTS_VALID_ARTIFACT_BINDING_CONFLICT"
         self.assertEqual(
             states["ReceiptAgent-v1"],
             "ARTIFACT_BYTES_RECONCILED_MEASURED_NOT_PROMOTED",
         )
-        self.assertEqual(states["BrainNavigator-v1"], conflict)
+        self.assertEqual(states["BrainNavigator-v1"], "GGUF_AND_SERVED_ARTIFACT_BINDING_UNVERIFIED")
         self.assertTrue(all(state.startswith("PLANNED_") for key, state in states.items()
                             if key not in {"ReceiptAgent-v1", "BrainNavigator-v1"}))
         receipt_agent = next(

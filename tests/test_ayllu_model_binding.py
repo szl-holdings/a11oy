@@ -57,7 +57,7 @@ def test_all_personas_map_once_to_declared_forge_profiles():
         "ARTIFACT_BYTES_RECONCILED_MEASURED_NOT_PROMOTED"
     )
     assert release_binding["profile_states"]["BrainNavigator-v1"] == (
-        "SIGNED_RECEIPTS_VALID_ARTIFACT_BINDING_CONFLICT"
+        "GGUF_AND_SERVED_ARTIFACT_BINDING_UNVERIFIED"
     )
     assert release_binding["profile_mappings"] == {
         item["persona"]: item["primary_profile"] for item in mappings
@@ -85,6 +85,42 @@ def test_ayllu_compute_authority_is_proposal_only_and_allowlisted():
     yupaq = persona_binding("Yupaq")
     assert yupaq["authority"] == "PROPOSAL_ONLY"
     assert set(yupaq["compute_operations"]) == set(szl_yupaq_compute.OPERATIONS)
+
+
+def test_original_tensor_replay_is_scoped_to_published_bytes():
+    runtime = second_brain_binding(rag_status={"built": True})
+    profile = runtime["profile"]
+    replay = profile["original_tensor_replay"]
+    assert replay["state"] == "MEASURED_ORIGINAL_TENSOR_BYTES"
+    assert replay["revision"] == "8e93459585d75908b78e6eff181d6d396542d835"
+    tensors = replay["tensors"]
+    assert set(tensors) == {"merged_checkpoint", "original_lora_adapter"}
+    assert tensors["merged_checkpoint"]["path"] == "model.safetensors"
+    assert tensors["original_lora_adapter"]["path"] == "adapter/adapter_model.safetensors"
+    assert replay["receipt_verification"]["basename_and_bytes_digests_match_training_receipt"]
+    assert replay["gguf_binding_verified"] is False
+    assert replay["served_model_identity_verified"] is False
+    assert replay["promotion_authorized"] is False
+    assert profile["artifact_binding"] == "UNBOUND"
+    assert runtime["live_grounded_turn_verified_this_request"] is False
+    assert runtime["ready_for_grounded_navigation"] is False
+    assert runtime["promotion_state"] == "BLOCKED_ARTIFACT_AND_EVAL_GATES"
+
+
+def test_second_brain_refuses_modified_original_tensor_replay(tmp_path, monkeypatch):
+    from ayllu import model_binding
+
+    relpath = "model_release/szl-khipu-second-brain.json"
+    policy = json.loads((ROOT / relpath).read_text())
+    replay = policy["components"]["navigator_profile"]["original_tensor_replay"]
+    replay["tensors"]["original_lora_adapter"]["path"] = "adapter_model.safetensors"
+    target = tmp_path / relpath
+    target.parent.mkdir()
+    target.write_text(json.dumps(policy))
+    monkeypatch.setattr(model_binding, "_INVENTORY_ROOT", tmp_path)
+    profile = second_brain_binding()["profile"]
+    assert profile["original_tensor_replay"] == {"state": "UNAVAILABLE"}
+    assert profile["artifact_binding"] == "UNBOUND"
 
 
 def test_second_brain_is_a_compound_model_not_a_false_weight_claim():
