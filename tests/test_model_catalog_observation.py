@@ -71,6 +71,8 @@ def test_authorized_catalog_uses_completion_headers_and_preserves_unbound(provid
         "quantization_level": None,
     }
     assert status["profiles"]["BrainNavigator-v1"]["available"] is True
+    assert "catalog_denial_http_status" not in status
+    assert "catalog_denial_http_status" not in attestation
     assert status["catalog_scope"] == "CONFIGURED_LOCAL_PROVIDER"
     assert status["base_url"] == BASE
     for _url, request in provider["calls"]:
@@ -116,6 +118,17 @@ def test_catalog_failure_is_unknown_inventory_and_keeps_remote_authority(
     assert status["profiles"]["BrainNavigator-v1"]["state"] == expected
     assert status["profiles"]["BrainNavigator-v1"]["served_model"] is None
     assert all(url.endswith("/models") for url, _request in provider["calls"])
+    binding = second_brain_binding(backend_status={"forge_profiles": status},
+                                   rag_status={"built": True})
+    denial = {"HTTP_STATUS:401": 401, "HTTP_STATUS:403": 403}.get(error)
+    for observation in (status, attestation, binding["profile"]):
+        if denial is None:
+            assert "catalog_denial_http_status" not in observation
+        else:
+            assert observation["catalog_denial_http_status"] == denial
+            assert type(observation["catalog_denial_http_status"]) is int
+    assert binding["ready_for_grounded_navigation"] is False
+    assert binding["live_grounded_turn_verified_this_request"] is False
 
 
 @pytest.mark.parametrize("payload", [
@@ -298,3 +311,20 @@ def test_second_brain_requires_literal_true_availability(available):
     assert result["ready_for_grounded_navigation"] is False
     assert result["state"] == "UNAVAILABLE_MODEL_CATALOG_UNAVAILABLE"
     assert result["promotion_state"] == "BLOCKED_ARTIFACT_AND_EVAL_GATES"
+
+
+@pytest.mark.parametrize("catalog_state,profile_state,denial", [
+    ("MODEL_CATALOG_UNAUTHORIZED", "MODEL_CATALOG_UNAUTHORIZED", "401"),
+    ("MODEL_CATALOG_UNAUTHORIZED", "MODEL_CATALOG_UNAUTHORIZED", 403.0),
+    ("MODEL_CATALOG_UNAUTHORIZED", "MODEL_CATALOG_UNAUTHORIZED", 500),
+    ("MODEL_CATALOG_UNAUTHORIZED", "MODEL_CATALOG_UNAUTHORIZED", {"origin": "private.invalid"}),
+    ("MODEL_CATALOG_UNAVAILABLE", "MODEL_CATALOG_UNAUTHORIZED", 401),
+    ("MODEL_CATALOG_UNAUTHORIZED", "MODEL_TAG_MISSING", 403),
+])
+def test_second_brain_omits_untrusted_or_stale_denial(catalog_state, profile_state, denial):
+    status = {"catalog_state": catalog_state, "catalog_denial_http_status": denial,
+              "profiles": {"BrainNavigator-v1": {"available": False, "state": profile_state}}}
+    binding = second_brain_binding(backend_status={"forge_profiles": status}, rag_status={})
+    assert binding["state"] == "UNAVAILABLE_MODEL_AND_INDEX"
+    assert "catalog_denial_http_status" not in binding["profile"]
+    assert "private.invalid" not in json.dumps(binding)

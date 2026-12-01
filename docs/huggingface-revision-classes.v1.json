@@ -111,6 +111,12 @@
       "rationale": "Second-brain contract names the BrainNavigator adapter repository."
     },
     {
+      "path": "model_release/szl-khipu-second-brain.json",
+      "pointer": "/components/navigator_profile/original_tensor_replay/repository",
+      "repoType": "model",
+      "rationale": "The original tensor replay binds the canonical model repository and its exact revision to the measured checkpoint and LoRA adapter bytes."
+    },
+    {
       "path": "model_release/receipt-agent/qualification/fa73dc1-cpu-qualification-receipt.json",
       "pointer": "/candidate/repository",
       "repoType": "model",
@@ -330,6 +336,15 @@
         "model_release/szl-forge-family.json#/profiles/0/hf_target"
       ],
       "rationale": "Gated specialist repository bound by release, promotion, qualification and reconciliation records. Its restricted revision was already exact-pinned; this entry records why."
+    },
+    {
+      "repoType": "model",
+      "id": "SZLHOLDINGS/SZL-Khipu-1.5B",
+      "class": "GOVERNED_EXACT",
+      "policySource": [
+        "model_release/szl-khipu-second-brain.json#/components/navigator_profile/original_tensor_replay/repository"
+      ],
+      "rationale": "The Khipu replay binds two original tensors at an immutable model revision. An inventory head change requires source review and does not establish GGUF or production serving identity."
     },
     {
       "repoType": "model",

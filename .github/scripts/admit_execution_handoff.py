@@ -36,7 +36,9 @@ CONTEXT_FAILURE_CODES = frozenset((
 
 # Fixed collector diagnostics only: never expose provider text or context values.
 RUNTIME_FAILURE_CODES = frozenset((
-    "HF_IDENTITY_MISMATCH", "SOURCE_IDENTITY_MISMATCH", "PROCESS_IDENTITY_MISMATCH",
+    "HF_IDENTITY_MISMATCH", "RUNTIME_REVISION_MISMATCH",
+    "RUNTIME_INTERNAL_REVISION_MISMATCH", "RUNTIME_STAGE_NOT_RUNNING",
+    "SOURCE_IDENTITY_MISMATCH", "PROCESS_IDENTITY_MISMATCH",
     "FENCED_STORAGE_UNAVAILABLE", "SERIES_A_PERSISTENCE_UNAVAILABLE",
     "SERIES_A_STORE_IDENTITY_REQUIRED", "READ_RESPONSE_UNAVAILABLE",
     "READ_JSON_REQUIRED", "READ_ENCODING_INVALID", "READ_SIZE_INVALID",
@@ -311,7 +313,9 @@ def summary(report):
         return ("Execution handoff stopped with `SUPERSEDED_BY_NEWER_MAIN`. A newer protected "
                 "main owns the next deployment and verification. No execution-context action is "
                 "requested for this superseded source.\n")
-    if code in {"HF_IDENTITY_MISMATCH", "SOURCE_IDENTITY_MISMATCH", "PROCESS_IDENTITY_MISMATCH"}:
+    if code in {"HF_IDENTITY_MISMATCH", "RUNTIME_REVISION_MISMATCH",
+                "RUNTIME_INTERNAL_REVISION_MISMATCH", "RUNTIME_STAGE_NOT_RUNNING",
+                "SOURCE_IDENTITY_MISMATCH", "PROCESS_IDENTITY_MISMATCH"}:
         return (f"Execution handoff blocked during `{report['stage']}` with `{code}`. "
                 "Reconcile the independently admitted source, runtime revision and boot with "
                 "the retained deployment evidence. Do not copy live response values into "

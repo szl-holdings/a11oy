@@ -8,8 +8,49 @@
       "profile_id": "BrainNavigator-v1",
       "expected_runtime_tag": "khipu:latest",
       "hf_target": "SZLHOLDINGS/SZL-Khipu-1.5B-BrainNavigator",
-      "artifact_state": "SIGNED_RECEIPTS_VALID_ARTIFACT_BINDING_CONFLICT",
-      "authority": "PROPOSE_RETRIEVAL_PLAN_ONLY"
+      "artifact_state": "GGUF_AND_SERVED_ARTIFACT_BINDING_UNVERIFIED",
+      "authority": "PROPOSE_RETRIEVAL_PLAN_ONLY",
+      "original_tensor_replay": {
+        "state": "MEASURED_ORIGINAL_TENSOR_BYTES",
+        "observed_at": "2026-12-01T04:00:55Z",
+        "repository": "SZLHOLDINGS/SZL-Khipu-1.5B",
+        "revision": "8e93459585d75908b78e6eff181d6d396542d835",
+        "scope": "Original merged checkpoint and original LoRA adapter from the pinned publication inventory.",
+        "method": "For each original role, read all bytes of its published file and compute raw SHA-256 and SHA-256(UTF8 basename || raw bytes).",
+        "producer_source": "https://github.com/szl-holdings/szl-forge/blob/6e15ff9a69ae6d1934e6444c8a54b30ae152754e/khipu/train_khipu.py#L105-L117",
+        "publication_inventory": "https://huggingface.co/SZLHOLDINGS/SZL-Khipu-1.5B/blob/8e93459585d75908b78e6eff181d6d396542d835/publication.json",
+        "tensors": {
+          "merged_checkpoint": {
+            "path": "model.safetensors",
+            "bytes": 3087467144,
+            "raw_sha256": "6f9f5b9df2a877c999e33faf542dc6e62ce63f4a2bf6b358fc48a4b6b113c3c9",
+            "signed_field": "weightsArtifactSha256",
+            "basename_and_bytes_sha256": "ea91ef6aee4e147f5ae5b3cafc4615059749549c735b1078c3c7fc146ca6791d"
+          },
+          "original_lora_adapter": {
+            "path": "adapter/adapter_model.safetensors",
+            "bytes": 147770496,
+            "raw_sha256": "0a71b3a28b9f77ca3651f38c8caa1e34121934f5584dae24454d4c6eea823a66",
+            "signed_field": "adapterSha256",
+            "basename_and_bytes_sha256": "fceba8b37e2ade8e8856ed39350ee052f97efe7411b6b0dde284a4c04bbe5a96"
+          }
+        },
+        "receipt_verification": {
+          "training_receipt_sha256": "7af76dd4f26dcd122012bfd1e47a0f55481a952b86aee28956cf7cfaaf59bd04",
+          "eval_receipt_sha256": "32edd2d862fd5abac390bee3d30950f4718afedc41f4da4e24f3d0dfe67f8450",
+          "owner_pubkey_file_sha256": "843d0958392b4ee11ad8e36519261bebf841ee20caec479cbbc4bb9e8c991031",
+          "declared_key_id": "89540347a69b789e",
+          "raw_digests_match_publication": true,
+          "basename_and_bytes_digests_match_training_receipt": true,
+          "declared_key_signatures_and_eval_training_chain_verified": true
+        },
+        "operator_replay_signed": false,
+        "historical_executed_source_revision": null,
+        "gguf_binding_verified": false,
+        "served_model_identity_verified": false,
+        "promotion_authorized": false,
+        "forge_replay_record": "https://github.com/szl-holdings/szl-forge/blob/706e4f1263f2d6c6cd1ae895c5f05b83215f2ea7/khipu/evidence/checkpoint-bytes-8e934595.json"
+      }
     },
     "evidence_memory": {
       "engine": "a11oy_org_rag.py",

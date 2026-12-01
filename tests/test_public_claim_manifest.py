@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -14,8 +15,6 @@ from scripts import verify_public_claim_github_job as github_verify
 
 
 AS_OF = "2026-07-18T12:00:00Z"
-REAL_MANIFEST_REVIEW_AS_OF = "2026-10-29T12:23:00Z"
-REAL_MANIFEST_STALE_AS_OF = "2026-11-28T12:22:26Z"
 
 
 def _sha(path: Path) -> str:
@@ -410,7 +409,7 @@ def test_real_source_scoped_manifest_and_report_match_reviewed_contracts():
     )
     report = pcm.evaluate_public_claim_manifest(
         manifest,
-        as_of=REAL_MANIFEST_REVIEW_AS_OF,
+        as_of=manifest["generated_at"],
         repository_root=root,
     )
     Draft202012Validator.check_schema(manifest_schema)
@@ -424,9 +423,13 @@ def test_real_source_scoped_manifest_and_report_match_reviewed_contracts():
     assert report["claims"][0]["scope"].startswith("The cited GitHub Actions test job only")
     assert "108" not in manifest["claims"][0]["assertion"]
 
+    evidence = manifest["claims"][0]["evidence"][0]
+    assert evidence["max_age_seconds"] == 30 * 24 * 60 * 60
+    collected_at = datetime.fromisoformat(evidence["collected_at"].replace("Z", "+00:00"))
+    just_expired = collected_at + timedelta(days=30, seconds=1)
     stale_report = pcm.evaluate_public_claim_manifest(
         manifest,
-        as_of=REAL_MANIFEST_STALE_AS_OF,
+        as_of=just_expired.isoformat().replace("+00:00", "Z"),
         repository_root=root,
     )
     assert stale_report["passes"] is False
