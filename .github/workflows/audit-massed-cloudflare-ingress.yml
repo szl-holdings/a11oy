@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+﻿# SPDX-License-Identifier: Apache-2.0
 # (c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173
 name: Audit Massed Cloudflare Ingress
 
@@ -100,7 +100,7 @@ jobs:
         id: audit
         shell: bash
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INGRESS_AUDIT_TOKEN }}
           AUDIT_PROFILE: ${{ inputs.profile || 'massed' }}
         run: |
           set +e
@@ -118,3 +118,4 @@ jobs:
           path: ${{ env.AUDIT_REPORT }}
           if-no-files-found: error
           retention-days: 7
+
