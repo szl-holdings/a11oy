@@ -1,4 +1,4 @@
-﻿# Cloudflare Windows authorization
+# Cloudflare Windows authorization
 
 This is the supported owner-laptop path for connecting Cloudflare to the existing bounded A11oy production controller. It never asks for a token in chat and never commits one to Git.
 
@@ -30,10 +30,11 @@ Create a custom **user API token**, not a Global API Key, with:
 
 | Scope | Permission | Resources |
 |---|---|---|
-| Account | Workers Scripts â€” Edit | the SZL account |
-| Zone | Workers Routes â€” Edit | `a-11-oy.com`, `a11oy.net` |
-| Zone | DNS â€” Edit | `a-11-oy.com`, `a11oy.net` |
-| Zone | Zone â€” Read | `a-11-oy.com`, `a11oy.net` |
+| Account | Workers Scripts — Edit | the SZL account |
+| Zone | Workers Routes — Edit | `a-11-oy.com`, `a11oy.net` |
+| Zone | DNS — Edit | `a-11-oy.com`, `a11oy.net` |
+| Zone | Zone — Read | `a-11-oy.com`, `a11oy.net` |
+
 
 
 ### Read-only ingress audit token
@@ -48,6 +49,7 @@ The read-only ingress audit workflow uses a separate protected GitHub `productio
 | Account | Access Service Tokens — Read |
 
 This audit token must not receive Workers, routes, DNS, or other edit permissions. The existing `CLOUDFLARE_API_TOKEN` remains the controller credential used by `authorize-cloudflare-production.ps1`.
+
 The current controller calls the user-token verification endpoint, uploads one named Worker, manages exactly two known routes on `a-11-oy.com`, and changes only the `proxied` field on existing apex/www DNS records. It does not create or delete DNS records. If public proof fails after a DNS proxy change, it attempts to restore the prior DNS-only state.
 
 ## Authorization boundaries
@@ -64,5 +66,3 @@ Do not paste a Cloudflare token into chat, a GitHub issue, a command argument, a
 ## Tunnel boundary
 
 Installing and authorizing `cloudflared` does not select an origin, tunnel UUID, service account, or Windows-service configuration. The script inventories accessible tunnels but deliberately does not attach `gdw.a-11-oy.com` to an unknown local process. That route should be repaired only after the existing tunnel and intended origin are identified.
-
-
