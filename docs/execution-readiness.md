@@ -48,7 +48,10 @@ An environment approval pause does not guarantee that a running job will refresh
 repository variables, so continuing a paused run is not the supported handoff.
 
 Automatic publication restarts the Space, and every new boot invalidates the
-pinned review context (`HF_IDENTITY_MISMATCH`). While a review is open, set the
+pinned review context (fail-closed with a typed identity diagnostic:
+`HF_IDENTITY_MISMATCH`, `RUNTIME_REVISION_MISMATCH`,
+`RUNTIME_INTERNAL_REVISION_MISMATCH` or `RUNTIME_STAGE_NOT_RUNNING`).
+While a review is open, set the
 repository variable `A11OY_AUTOMATIC_RELEASE_FREEZE` to `true`. The preflight
 deploy window then holds only the automatic, source-divergent path, before any
 capture or admission, with `PUBLICATION_HELD_AUTOMATIC_RELEASE_FREEZE`. Unset or
