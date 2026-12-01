@@ -26,8 +26,14 @@ qualification binds the raw model and adapter bytes separately from the
 original signer's basename-plus-bytes digest domain, and all 12
 inference-bearing Git blobs at frozen public head
 `2e62cb5f8e6a17052da532305a467861094a2109` equal the qualified revision.
-BrainNavigator remains `SIGNED_RECEIPTS_VALID_ARTIFACT_BINDING_CONFLICT` and is
-not changed by the ReceiptAgent reconciliation.
+On 2026-12-01 UTC, Hugging Face resolved the `SZLHOLDINGS/SZL-Khipu-1.5B-BrainNavigator`
+handle to `SZLHOLDINGS/SZL-Khipu-1.5B`. We replayed the canonical repository's
+original merged checkpoint and LoRA adapter at [revision `8e934595`](https://huggingface.co/api/models/SZLHOLDINGS/SZL-Khipu-1.5B-BrainNavigator/revision/8e93459585d75908b78e6eff181d6d396542d835). The raw hashes matched their
+pinned publication inventory, and each basename-plus-bytes hash reproduced its
+signed training claim. The Second Brain status returns this frozen observation under
+`profile.original_tensor_replay`. Each status request reads the retained record. The GGUF derivative and the artifact loaded
+by the model gateway still need independent binding. The 2/6 abstention result
+continues to hold promotion.
 
 This does not bind an Ayllu turn to local loaded weights and does not promote
 ReceiptAgent. Promotion to a pinned state still requires a model-load receipt
