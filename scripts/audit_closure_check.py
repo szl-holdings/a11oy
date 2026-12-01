@@ -95,7 +95,7 @@ def check(root: Path) -> list[str]:
 
 
 def check_audited(root: Path, audited_json: Path) -> list[str]:
-    """Prove pip-audit actually resolved every runtime pin at its exact version.
+    """Prove pip-audit resolved all exact runtime and direct audit pins.
 
     ``audited_json`` is ``pip-audit -f json`` output for requirements-audit.txt.
     Without this, a ``-r`` include the auditor silently skipped would look green.
@@ -103,6 +103,17 @@ def check_audited(root: Path, audited_json: Path) -> list[str]:
     import json
 
     pins, errors = runtime_pins((root / RUNTIME).read_text(encoding="utf-8"))
+    try:
+        audit_text = (root / AUDIT).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        return [f"unreadable audit manifest {root / AUDIT}: {exc}"]
+    audit_lines = requirement_lines(audit_text)
+    for line in audit_lines:
+        match = PIN.fullmatch(line)
+        if match is not None:
+            name, version = normalize(match.group(1)), match.group(3)
+            if pins.setdefault(name, version) != version:
+                errors.append(f"{AUDIT}: conflicting direct pin for {name}")
     try:
         report = json.loads(audited_json.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -134,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"::error::{error}")
         if errors:
             return 1
-        print(f"pip-audit resolved every {RUNTIME} pin at its exact version")
+        print("pip-audit resolved all exact runtime and direct audit pins")
         return 0
     errors = check(root)
     for error in errors:

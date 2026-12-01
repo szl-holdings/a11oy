@@ -11,7 +11,7 @@ patch is recorded here as an **accepted, scoped risk with evidence** — it is n
 silently suppressed, and this file never claims a vulnerability is "fixed" when it
 is not.
 
-Last audited: **2026-08-30** · Tool: `pip-audit` against the real dependency
+Last recorded full audit: **2026-08-30** · Tool: `pip-audit` against the real dependency
 closure (`requirements-runtime.txt`, which the Dockerfile installs, + `requirements.txt`).
 
 ---
@@ -24,49 +24,23 @@ closure (`requirements-runtime.txt`, which the Dockerfile installs, + `requireme
 |---|---|
 | Package | `diskcache==5.6.3` |
 | Severity class | Arbitrary code execution (deserialization) |
-| Upstream fix | **NONE AVAILABLE.** 5.6.3 is the latest release on PyPI; `fix_versions` is empty. |
-| Introduced by | `llama-cpp-python==0.3.19` → `diskcache>=5.6.1` (transitive, not a direct dependency) |
-| Status | **ACCEPTED — SCOPED. NOT FIXED.** |
+| Upstream fix | **NONE AVAILABLE.** PyPI lists 5.6.3 as the latest release. GitHub lists no patched version. [Package](https://pypi.org/project/diskcache/) / [Advisory](https://github.com/advisories/GHSA-w8v5-vhqr-4h9v). |
+| Introduced by | `llama-cpp-python==0.3.35` → `diskcache>=5.6.1` (transitive, not a direct dependency) |
+| Status | **PREVIOUS ACCEPTANCE EXPIRED. REASSESSMENT REQUIRED.** |
 
 **Description.** DiskCache through 5.6.3 uses Python `pickle` for serialization by
 default. An attacker with **write access to the cache directory** can achieve
 arbitrary code execution when a victim application reads from that cache.
 
-**Reachability analysis (this is the mitigating control, and it is measured, not assumed):**
+**Build evidence reviewed on 2026-12-01 UTC.** The Dockerfile defaults `A11OY_REQUIRE_LOCAL_LLM` to `1`. Its default build verifies and installs the 0.3.35 wheel. That release requires `diskcache>=5.6.1`. The previous audit input selected 0.3.37. The corrected input selects the wheel version used by the image build. [Dockerfile](../Dockerfile) / [Wheel source](../scripts/fetch_owned_khipu_wheel.py) / [Audit input](../requirements-audit.txt) / [Release metadata](https://pypi.org/pypi/llama-cpp-python/0.3.35/json).
 
-`llama-cpp-python` — and therefore `diskcache` — is **not installed on the default
-build**. `Dockerfile` sets:
+| Build or runtime | Evidence |
+|---|---|
+| Default build with `A11OY_REQUIRE_LOCAL_LLM=1` | Installs the pinned wheel and resolves its dependencies, including DiskCache. |
+| Build with an explicit `A11OY_REQUIRE_LOCAL_LLM=0` override | Skips the wheel install. A package inventory for the resulting image is required to establish DiskCache's absence. |
+| Deployed Hugging Face Space or GHCR image | Exposure requires an inventory tied to the exact deployed image and evidence about its cache configuration. This source review covers the build inputs. |
 
-```dockerfile
-ARG A11OY_REQUIRE_LOCAL_LLM=0
-```
-
-and gates the wheel install on it:
-
-```dockerfile
-if [ "${A11OY_REQUIRE_LOCAL_LLM}" != "1" ]; then
-  # no llama.cpp wheel built/installed — demo tier serves the HONEST
-  # tower-side label (served_locally=False, never fake output)
-else
-  pip install --no-cache-dir /wheels/*.whl
-fi
-```
-
-Consequently:
-
-| Deployment | `A11OY_REQUIRE_LOCAL_LLM` | `diskcache` present | CVE reachable |
-|---|---|---|---|
-| HF Space / demo tier (serves `a-11-oy.com`) | `0` (default) | **No** | **No** |
-| Strict GHCR-published image | `1` | Yes | Yes, if cache dir is writable by an untrusted principal |
-
-**Required mitigations on the `=1` path:**
-
-1. The `diskcache` directory MUST NOT be writable by any principal other than the
-   application user. In the container the app runs as a single non-root user and no
-   other principal has write access to the cache path.
-2. The cache directory MUST NOT be placed on a shared or network-mounted volume, and
-   MUST NOT be placed under the HF Storage Bucket mount used for the receipt ledger.
-3. Do not pass a user-controlled path as the llama.cpp cache location.
+**Required mitigation evidence for images containing DiskCache.** Verify the runtime user and cache-directory ownership and permissions. Confirm the cache path is controlled by the application, resides on a private local filesystem, and is separate from the receipt-ledger storage mount. Record the image identity with those observations before renewing acceptance.
 
 **Review trigger.** Re-check for an upstream release on every scheduled audit run. If
 `diskcache` publishes a fixed version, remove this entry and pin forward in the same PR.
@@ -86,8 +60,7 @@ review_by: 2026-11-30
   here would be exactly the fabricated green the doctrine forbids.
 - It does not blanket-ignore vulnerability IDs. Each suppression is scoped to one ID,
   carries a reachability analysis, and has a review date.
-- It does not assert that the demo tier is "secure"; it asserts the narrower,
-  checkable claim that `diskcache` is **absent** from that build.
+- Per-deployment exposure requires package and cache evidence from that specific image.
 
 ## Reproducing this audit
 

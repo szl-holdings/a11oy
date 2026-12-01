@@ -58,6 +58,12 @@ its existing unauthenticated default and redirect policy.
 
 ## Operational interpretation
 
+For HTTP 401 or 403, the runtime inventory and model attestation expose the integer
+`catalog_denial_http_status`. Second Brain includes the same field under `profile`
+when its model observation is unauthorized. Other outcomes omit the field. Use
+the observed status and request time to correlate gateway access logs. The status
+alone cannot identify which gateway or policy issued the response.
+
 For an access-denied result, check the existing configured provider and its
 credential/permission contract through the normal deployment configuration.
 For malformed or unavailable results, check catalog compatibility and transport.

@@ -476,7 +476,9 @@ class ExecutionHandoffTests(unittest.TestCase):
     def test_typed_runtime_failures_retry_then_fail_closed_with_fixed_codes(self):
         read = HANDOFF.collector()
         codes = (
-            "HF_IDENTITY_MISMATCH", "SOURCE_IDENTITY_MISMATCH", "PROCESS_IDENTITY_MISMATCH",
+            "HF_IDENTITY_MISMATCH", "RUNTIME_REVISION_MISMATCH",
+            "RUNTIME_INTERNAL_REVISION_MISMATCH", "RUNTIME_STAGE_NOT_RUNNING",
+            "SOURCE_IDENTITY_MISMATCH", "PROCESS_IDENTITY_MISMATCH",
             "FENCED_STORAGE_UNAVAILABLE", "SERIES_A_PERSISTENCE_UNAVAILABLE",
             "SERIES_A_STORE_IDENTITY_REQUIRED", "READ_RESPONSE_UNAVAILABLE",
             "READ_JSON_REQUIRED", "READ_ENCODING_INVALID", "READ_SIZE_INVALID",

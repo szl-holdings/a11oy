@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import io
+import json
 import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +22,38 @@ def load():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def test_audit_pin_matches_the_installed_wheel():
+    name, version, _ = load().WHEEL.split("-", 2)
+    package = name.replace("_", "-")
+    requirements = (ROOT / "requirements-audit.txt").read_text(encoding="utf-8")
+    pins = [line.strip() for line in requirements.splitlines() if line.strip().startswith(package + "==")]
+    assert pins == [f"{package}=={version}"]
+
+
+def test_audit_report_must_include_the_exact_wheel_version(tmp_path):
+    checker_path = ROOT / "scripts/audit_closure_check.py"
+    spec = importlib.util.spec_from_file_location("audit_closure", checker_path)
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+    wheel_version = load().WHEEL.split("-")[1]
+    (tmp_path / checker.RUNTIME).write_text("fastapi==1.0\n")
+    (tmp_path / checker.AUDIT).write_text(
+        f"-r requirements-runtime.txt\nllama-cpp-python=={wheel_version}\n"
+    )
+    report = tmp_path / "audit.json"
+    packages = [{"name": "fastapi", "version": "1.0"}]
+    report.write_text(json.dumps({"dependencies": packages}))
+    assert checker.check_audited(tmp_path, report) == ["pip-audit did not audit runtime pin llama-cpp-python"]
+    packages.append({"name": "llama_cpp_python", "version": "0.0.1"})
+    report.write_text(json.dumps({"dependencies": packages}))
+    assert checker.check_audited(tmp_path, report) == [
+        f"pip-audit audited llama-cpp-python==0.0.1, runtime pins {wheel_version}"
+    ]
+    packages[-1]["version"] = wheel_version
+    report.write_text(json.dumps({"dependencies": packages}))
+    assert checker.check_audited(tmp_path, report) == []
 
 
 class Response(io.BytesIO):

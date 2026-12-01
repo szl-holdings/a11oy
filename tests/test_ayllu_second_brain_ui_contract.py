@@ -109,6 +109,60 @@ class SecondBrainDisplayContract(unittest.TestCase):
         self.assertNotIn("NAVIGATION API READY", view["html"])
         self.assertIn("0 / 9465", view["html"])
 
+    def test_measured_checkpoint_is_visible_without_promoting_the_live_model(self) -> None:
+        path = SOURCE.parent / "model_release/szl-khipu-second-brain.json"
+        replay = json.loads(path.read_text(encoding="utf-8"))["components"]["navigator_profile"]["original_tensor_replay"]
+        data = sample()
+        data["profile"]["original_tensor_replay"] = replay
+        for code in (401, 403):
+            with self.subTest(code=code):
+                data["profile"].update(availability_state="MODEL_CATALOG_UNAUTHORIZED",
+                                       catalog_denial_http_status=code)
+                view = self.render({"ok": True, "status": 200, "data": data})
+                self.assertEqual(view["badge"], "inference held")
+                self.assertIn("original Khipu checkpoint and LoRA adapter", view["html"])
+                self.assertIn("Production model identity is unverified", view["html"])
+                self.assertIn(f'href="{replay["forge_replay_record"]}"', view["html"])
+                self.assertIn(f"access denied (HTTP {code})", view["html"])
+                self.assertIn("served model NOT OBSERVED", view["html"])
+
+    def test_positive_receipt_flags_require_both_original_roles_and_the_pinned_link(self) -> None:
+        path = SOURCE.parent / "model_release/szl-khipu-second-brain.json"
+        for mutation in ("missing_roles", "wrong_path", "wrong_signed_field", "changed_link"):
+            with self.subTest(mutation=mutation):
+                replay = json.loads(path.read_text(encoding="utf-8"))["components"]["navigator_profile"]["original_tensor_replay"]
+                if mutation == "missing_roles":
+                    replay.pop("tensors")
+                elif mutation == "wrong_path":
+                    replay["tensors"]["original_lora_adapter"]["path"] = "adapter_model.safetensors"
+                elif mutation == "wrong_signed_field":
+                    replay["tensors"]["merged_checkpoint"]["signed_field"] = "adapterSha256"
+                else:
+                    replay["forge_replay_record"] = "https://untrusted.invalid/"
+                data = sample()
+                data["profile"]["original_tensor_replay"] = replay
+                view = self.render({"ok": True, "status": 200, "data": data})
+                self.assertIn("Original checkpoint replay unavailable", view["html"])
+                self.assertNotIn("View the byte-replay record", view["html"])
+                self.assertNotIn("untrusted.invalid", view["html"])
+
+    def test_unavailable_replay_and_inconsistent_denial_cannot_add_proof(self) -> None:
+        data = sample()
+        for state, code, record in (
+            ("MODEL_CATALOG_UNAUTHORIZED", "403", {"state": "UNAVAILABLE"}),
+            ("MODEL_CATALOG_UNAUTHORIZED", 503, None),
+            ("AVAILABLE", 401, {"state": "MEASURED_ORIGINAL_TENSOR_BYTES",
+                                "revision": "wrong", "forge_replay_record": "https://untrusted.invalid/"}),
+        ):
+            with self.subTest(state=state, code=code):
+                data["profile"].update(original_tensor_replay=record, availability_state=state,
+                                       catalog_denial_http_status=code)
+                view = self.render({"ok": True, "status": 200, "data": data})
+                self.assertIn("Original checkpoint replay unavailable", view["html"])
+                self.assertNotIn("View the byte-replay record", view["html"])
+                self.assertNotIn("access denied (HTTP", view["html"])
+                self.assertNotIn("untrusted.invalid", view["html"])
+
     def test_api_navigation_does_not_claim_signed_turn_or_artifact(self) -> None:
         response = sample()
         response["ready_for_grounded_navigation"] = True
