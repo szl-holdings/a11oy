@@ -47,24 +47,20 @@ def test_committed_source_matches_schema_inventory_and_actual_request_evidence(d
     assert all(r["inference"]["state"] == "NO_PROVIDER_MAPPING" for r in document["models"])
     requests = [request for row in document["models"] for request in row["support"]["requests"]]
     submitted = [r for r in requests if r["evidence_kind"] == "VERIFIED_SUBMISSION"]
-    # 2026-11-28 refresh source review: the public inventory measured 72 model
-    # repositories. 35 newly measured repositories were assessed from their public
-    # revision file lists and provider-mapping reads (dated record
-    # docs/reviews/MODEL_INFERENCE_INVENTORY_GAP_2026-11-28.md).
-    # a11oy-v19-substrate, szl-governed-norm, szl-nemo and
-    # szl-receiptagent-qwen35-0.8b-v2-merged re-entered the public namespace, so their
-    # prior discussions (10649, 10652, 11021, 12788) are recorded in their model rows
-    # again. SZL-Forge-1.5B-ReceiptAgent, SZL-Khipu-1.5B and brain-navigator-r2 were
-    # retired from the Hub; the verified submissions 12781 and 12782 are preserved in
-    # the dated record and return to the unmatched list as prior discussions with
-    # proof fields null.
+    # 2026-12-01 refresh source review: the public inventory measured 79 model
+    # repositories (dated record
+    # docs/reviews/MODEL_INFERENCE_INVENTORY_GAP_2026-12-01.md).
+    # SZL-Forge-1.5B-ReceiptAgent, SZL-Khipu-1.5B and brain-navigator-r2 re-entered
+    # the public namespace, so the retired-model prior discussions 11056, 12781 and
+    # 12782 leave the unmatched list and are recorded in their model rows again as
+    # prior discussions with proof fields null. The 2026-11-28 bookkeeping
+    # otherwise stands: five verified submissions (12783, 12784, 12785, 12787,
+    # 12789) and five model-bound prior discussions (10649, 10652, 11021, 11166,
+    # 12788) are carried forward verbatim.
     assert {r["discussion_number"] for r in submitted} == set(range(12781, 12791)) - {12781, 12782, 12786, 12788, 12790}
-    assert len([r for r in requests if r["evidence_kind"] == "PRIOR_DISCUSSION"]) == 5
+    assert len([r for r in requests if r["evidence_kind"] == "PRIOR_DISCUSSION"]) == 8
     assert [(r["discussion_number"], r["model_id"]) for r in document["unmatched_prior_requests"]] == [
-        (11056, "SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent"),
         (11072, "SZLHOLDINGS/SZL-Khipu-1.5B-BrainNavigator"),
-        (12781, "SZLHOLDINGS/SZL-Khipu-1.5B"),
-        (12782, "SZLHOLDINGS/brain-navigator-r2"),
         (12786, "SZLHOLDINGS/KHIPU-R2"),
         (12790, "SZLHOLDINGS/WILLAY"),
     ]
