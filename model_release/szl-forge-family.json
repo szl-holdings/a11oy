@@ -31,11 +31,12 @@
       "model_id": "SZL-Khipu-1.5B-BrainNavigator-v1",
       "hf_target": "SZLHOLDINGS/SZL-Khipu-1.5B-BrainNavigator",
       "weight_artifact_required": true,
-      "state": "SIGNED_RECEIPTS_VALID_ARTIFACT_BINDING_CONFLICT",
+      "state": "GGUF_AND_SERVED_ARTIFACT_BINDING_UNVERIFIED",
       "role": "Graph navigation, retrieval planning, contradiction discovery, and evidence-path explanation over the A11oy Brain.",
       "retrieval_surface": "A11oy Brain / Khipu",
       "runtime_tag": "khipu:latest",
-      "training_blocker": "Signed training/evaluation receipts exist, but published adapter/full-weight and GGUF identities are not cryptographically reconciled to the declared artifacts; abstention evaluation is also below promotion quality.",
+      "training_blocker": "The original checkpoint and LoRA adapter in SZLHOLDINGS/SZL-Khipu-1.5B reproduce the signed digest claims at the pinned revision. GGUF identity, the served artifact and abstention quality remain open promotion gates.",
+      "original_tensor_evidence": "model_release/szl-khipu-second-brain.json#components.navigator_profile.original_tensor_replay",
       "artifact_honesty": "The model is usable as an experimental HANDLES_ONLY navigator; it is not promoted or represented as a fully artifact-bound release."
     },
     {
