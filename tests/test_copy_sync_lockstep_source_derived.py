@@ -191,6 +191,30 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
                                              deploy_helpers=changed))
         self.assertTrue(self.strict_contract(self.reviewed_workflow))
 
+    def test_execution_handoff_retry_policy_has_reviewed_bytes_and_bounds(self) -> None:
+        """A renewed retry budget cannot silently defeat helper source custody."""
+        path = ".github/scripts/admit_execution_handoff.py"
+        content = self.deploy_helpers[path]
+        self.assertEqual(
+            "82953f66d7cae8c961b7937231b36d61637a8d00604d5614f2898ca79bfb1af2",
+            hashlib.sha256(content.replace(b"\r\n", b"\n")).hexdigest(),
+        )
+        for setting, value in (
+            ("BRACKET_ROUNDS", "12"),
+            ("TRANSIENT_RETRY_MAX", "10"),
+            ("READBACK_RETRY_BUDGET_S", "150.0"),
+        ):
+            with self.subTest(setting=setting):
+                self.assertRegex(content.decode("utf-8"),
+                                 rf"(?m)^{setting} = {re.escape(value)}$")
+        self.assertTrue(self.strict_contract(self.reviewed_workflow))
+        changed = dict(self.deploy_helpers)
+        changed[path] = content.replace(b"TRANSIENT_RETRY_MAX = 10",
+                                        b"TRANSIENT_RETRY_MAX = 11", 1)
+        self.assertNotEqual(content, changed[path])
+        self.assertFalse(self.strict_contract(self.reviewed_workflow,
+                                              deploy_helpers=changed))
+
     def test_reviewed_workflow_is_recognized(self) -> None:
         self.assertTrue(self.strict_contract(self.reviewed_workflow))
 
