@@ -1148,6 +1148,22 @@ def strict_transport_preflight(model_slug):
         raise ValueError("STRICT_MODEL_CONFIGURATION_REQUIRED")
 
 
+def _canonical_model_identity(model: object) -> str:
+    """Case- and separator-insensitive fold for model-id identity comparison.
+
+    router.huggingface.co providers echo a normalized id for the served model
+    (a request for "Qwen/Qwen2.5-Coder-32B-Instruct" is served and echoed as
+    "qwen/qwen-2.5-coder-32b-instruct"), so exact-string echo equality can
+    never confirm a current router response. The fold discards only casing
+    and separator characters; any different alphanumeric identity (a
+    different model, a local artifact path, a base-model swap) still fails
+    the strict identity check, and an absent or non-string echo folds to
+    an empty string and fails closed.
+    """
+    if not isinstance(model, str):
+        return ""
+    return re.sub(r"[^a-z0-9]", ", model.lower())
+
 def _strict_hf_chat(messages, max_tokens, want_model, execution_budget):
     """One selected-model HTTP dispatch; remote provider internals are unknown."""
     try:
@@ -1197,7 +1213,11 @@ def _strict_hf_chat(messages, max_tokens, want_model, execution_budget):
         execution_budget.check()
         data = json.loads(b"".join(chunks), object_pairs_hook=_unique_object,
                           parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
-        if not isinstance(data, dict) or data.get("model") != want_model or data.get("error"):
+        if (not isinstance(data, dict) or data.get("error")
+                or not _canonical_model_identity(want_model)
+                or _canonical_model_identity(data.get("model"))
+                != _canonical_model_identity(want_model)):
+            raise ValueError("STRICT_MODEL_IDENTITY_MISMATCH")
             raise ValueError("STRICT_MODEL_IDENTITY_MISMATCH")
         choices = data.get("choices")
         if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
