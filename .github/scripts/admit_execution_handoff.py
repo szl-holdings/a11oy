@@ -164,6 +164,9 @@ def admit(client, context, pins):
     last_code = None
     transients = 0
     deadline = time.monotonic() + READBACK_RETRY_BUDGET_S
+    # Also bound requested sleep, independent of a mocked or stalled clock.
+    # The monotonic deadline remains authoritative for real elapsed time.
+    requested_sleep_s = 0.0
     delay = TRANSIENT_RETRY_DELAY_S
     try:
         for _ in range(BRACKET_ROUNDS):
@@ -176,9 +179,15 @@ def admit(client, context, pins):
                     raise HandoffBlocked("EXECUTION_HANDOFF_UNAVAILABLE") from exc
                 transients += 1
                 last_code = code
-                if transients >= TRANSIENT_RETRY_MAX or time.monotonic() >= deadline:
+                remaining_s = min(
+                    deadline - time.monotonic(),
+                    READBACK_RETRY_BUDGET_S - requested_sleep_s,
+                )
+                if transients >= TRANSIENT_RETRY_MAX or remaining_s <= 0:
                     break
-                time.sleep(min(delay, deadline - time.monotonic()))
+                wait_s = min(delay, remaining_s)
+                time.sleep(wait_s)
+                requested_sleep_s += wait_s
                 delay = min(delay + TRANSIENT_RETRY_DELAY_S, TRANSIENT_RETRY_DELAY_MAX_S)
                 continue
             if before == after:
