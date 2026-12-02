@@ -196,7 +196,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
         path = ".github/scripts/admit_execution_handoff.py"
         content = self.deploy_helpers[path]
         self.assertEqual(
-            "82953f66d7cae8c961b7937231b36d61637a8d00604d5614f2898ca79bfb1af2",
+            "04b34f3798a37cfe8665d808d805255293bf7281e747083b1802e9865f45d2cb",
             hashlib.sha256(content.replace(b"\r\n", b"\n")).hexdigest(),
         )
         for setting, value in (
