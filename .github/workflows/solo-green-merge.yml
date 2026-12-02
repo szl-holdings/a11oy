@@ -7,7 +7,7 @@ on:
   push:
     branches:
       - 'solo/**'
-  workflow_dispatch:
+  workflow_dispatch: {}
 
 permissions: read-all
 
