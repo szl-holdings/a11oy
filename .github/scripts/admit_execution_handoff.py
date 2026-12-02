@@ -43,8 +43,7 @@ RUNTIME_FAILURE_CODES = frozenset((
     "SERIES_A_STORE_IDENTITY_REQUIRED", "READ_RESPONSE_UNAVAILABLE",
     "READ_JSON_REQUIRED", "READ_ENCODING_INVALID", "READ_SIZE_INVALID",
     "READ_DEADLINE_EXCEEDED", "READ_SIZE_MISMATCH", "READ_BODY_REQUIRED",
-    "READ_OBJECT_REQUIRED", "READ_TRANSPORT_OR_BODY_UN
-AVAILABLE",
+    "READ_OBJECT_REQUIRED", "READ_TRANSPORT_OR_BODY_UNAVAILABLE",
 ))
 
 # Bounded readback retry: transient typed runtime readback failures (observed
@@ -101,8 +100,7 @@ def validate_invocation(env):
             "INVALID_HANDOFF_MODE")
     verify = env.get("VERIFY_CURRENT_DEPLOYMENT", "false") == "true"
     vertical = env.get("PUBLISH_VERTICAL_FLAGSHIPS", "false") == "true"
-    plan_text = env.get("VERTICA
-L_PLAN_JSON", "")
+    plan_text = env.get("VERTICAL_PLAN_JSON", "")
     require(isinstance(plan_text, str), "INVALID_VERTICAL_PLAN_TYPE")
     if verify:
         require(env.get("GITHUB_EVENT_NAME") == "workflow_dispatch", "MANUAL_VERIFICATION_REQUIRED")
@@ -138,7 +136,6 @@ def independent_context(source, env):
                            "INVALID_AUTHORITY_CONFIGURATION")
     require(pins["schema"] == "szl.execution-authority-pins/v1", "AUTHORITY_SCHEMA_MISMATCH")
     context = gate.acceptance.AdmissionContext(source, *selected,
-
         pins["approval_public_pem"].encode(), pins["approval_key_id"],
         pins["runtime_public_pem"].encode(), pins["runtime_key_id"])
     try:
@@ -180,8 +177,7 @@ def admit(client, context, pins):
                 transients += 1
                 last_code = code
                 if transients >= TRANSIENT_RETRY_MAX or time.monotonic() >= deadline:
-  
-                  break
+                    break
                 time.sleep(min(delay, deadline - time.monotonic()))
                 delay = min(delay + TRANSIENT_RETRY_DELAY_S, TRANSIENT_RETRY_DELAY_MAX_S)
                 continue
@@ -218,8 +214,7 @@ def frozen_outputs(context, pins):
     return "".join(key + "=" + value + "\n" for key, value in values.items())
 
 
-def failure_report(source, code, stage, *, missing
-_variables=()):
+def failure_report(source, code, stage, *, missing_variables=()):
     safe_source = source if type(source) is str and SHA40.fullmatch(source) else None
     safe_code = code if type(code) is str and SAFE_CODE.fullmatch(code) else "EXECUTION_HANDOFF_UNAVAILABLE"
     safe_stage = stage if type(stage) is str and SAFE_CODE.fullmatch(stage) else "WORKFLOW_SETUP"
@@ -266,8 +261,7 @@ def read_failure(path):
             and report.get("provider_state_changed") is False,
             "FAILURE_REPORT_INVALID")
     missing = report.get("missing_variables", [])
-    require(type(missing) is list a
-nd all(name in CONTEXT_VARIABLES for name in missing),
+    require(type(missing) is list and all(name in CONTEXT_VARIABLES for name in missing),
             "FAILURE_REPORT_INVALID")
     required = {"schema", "source_revision", "stage", "error", "context_frozen",
                 "execution_authorized", "export_collected", "provider_state_changed"}
@@ -304,8 +298,7 @@ def workflow_failure(env, source):
         status = env.get("HANDOFF_OWNER_AFTER_STATUS", "")
         code = ("SUPERSEDED_BY_NEWER_MAIN" if status == "SUPERSEDED_BY_NEWER_MAIN"
                 else "SOURCE_OWNERSHIP_UNAVAILABLE")
-        return failure_report(source, c
-ode, "SOURCE_OWNERSHIP_AFTER")
+        return failure_report(source, code, "SOURCE_OWNERSHIP_AFTER")
     return failure_report(source, "EXECUTION_HANDOFF_UNAVAILABLE", "WORKFLOW_SETUP")
 
 
@@ -332,8 +325,7 @@ def summary(report):
                 "changed no provider state and grants no execution authority.\n")
     return (f"Execution handoff blocked during `{report['stage']}` with sanitized code `{code}`. "
             "Inspect the retained failure and ownership receipts before retrying. This GET-only "
-            "handoff changed no provider state and gr
-ants no execution authority.\n")
+            "handoff changed no provider state and grants no execution authority.\n")
 
 
 def record_workflow_failure(args):
@@ -379,8 +371,7 @@ def main(argv=None):
         with httpx.Client(timeout=httpx.Timeout(20, connect=10), follow_redirects=False) as client:
             report = admit(client, context, pins)
         stage = "OUTPUT_PUBLICATION"
-        dat
-a = frozen_outputs(context, pins)
+        data = frozen_outputs(context, pins)
         with Path(args.output).open("xb") as stream:
             stream.write(collector().gate.acceptance.canonical(report))
         with Path(args.github_output).open("a", encoding="utf-8", newline="\n") as stream:
