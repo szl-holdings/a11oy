@@ -191,6 +191,32 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
                                              deploy_helpers=changed))
         self.assertTrue(self.strict_contract(self.reviewed_workflow))
 
+    def test_router_handoff_stability_budget_has_exact_reviewed_helper_bytes(self) -> None:
+        """Bind the merged sibling repair to bounded, fail-closed helper bytes."""
+        path = ".github/scripts/admit_execution_handoff.py"
+        content = self.deploy_helpers[path]
+        self.assertEqual(
+            "c6c24c359cb2fec873cc2cab2ac2134ef46ab01d526f3441c51e2b4e7fa31db5",
+            hashlib.sha256(content.replace(b"\r\n", b"\n")).hexdigest(),
+        )
+        for setting, value in (
+            ("BRACKET_ROUNDS", "12"),
+            ("TRANSIENT_RETRY_MAX", "10"),
+            ("STABILITY_RETRY_MAX", "5"),
+            ("READBACK_RETRY_BUDGET_S", "150.0"),
+        ):
+            with self.subTest(setting=setting):
+                self.assertRegex(content.decode("utf-8"),
+                                 rf"(?m)^{setting} = {re.escape(value)}$")
+        self.assertTrue(self.strict_contract(self.reviewed_workflow))
+        mutated = dict(self.deploy_helpers)
+        mutated[path] = content.replace(b"STABILITY_RETRY_MAX = 5",
+                                        b"STABILITY_RETRY_MAX = 6", 1)
+        self.assertNotEqual(content, mutated[path])
+        self.assertFalse(self.strict_contract(
+            self.reviewed_workflow, deploy_helpers=mutated,
+        ))
+
     def test_reviewed_workflow_is_recognized(self) -> None:
         self.assertTrue(self.strict_contract(self.reviewed_workflow))
 
