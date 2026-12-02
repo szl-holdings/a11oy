@@ -7,24 +7,16 @@ on:
   push:
     branches:
       - 'solo/**'
+  workflow_dispatch:
 
 permissions: read-all
 
 concurrency:
-  group: solo-green-merge-${{ github.event.pull_request.number }}
+  group: solo-green-merge-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   green-merge:
-    if: >-
-      (github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == 'stephenlutar2-hash' &&
-      startsWith(github.head_ref, 'solo/') &&
-      github.event.pull_request.draft == false) ||
-      (github.event_name == 'push' &&
-      github.repository == 'szl-holdings/a11oy' &&
-      startsWith(github.ref_name, 'solo/'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
