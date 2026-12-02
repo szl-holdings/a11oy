@@ -90,6 +90,31 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
                 if export and authorization is not None:
                     require(response.status_code not in (401, 403), "EXPORT_ACCESS_DENIED")
                     require(response.status_code != 404, "EXPORT_NOT_FOUND")
+                    if response.status_code == 409:
+                        # The export route can truthfully report that no completed
+                        # execution exists. Read and classify only this exact
+                        # fixed JSON code; all other 409 responses remain generic.
+                        content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                        require(content_type == "application/json", "READ_RESPONSE_UNAVAILABLE")
+                        require(response.headers.get("content-encoding", "identity").lower() == "identity",
+                                "READ_RESPONSE_UNAVAILABLE")
+                        declared = response.headers.get("content-length")
+                        require(declared is None or (declared.isdigit() and 0 < int(declared) <= MAX_BYTES),
+                                "READ_RESPONSE_UNAVAILABLE")
+                        raw = bytearray()
+                        for chunk in response.iter_bytes():
+                            require(time.monotonic() <= deadline, "READ_RESPONSE_UNAVAILABLE")
+                            raw.extend(chunk)
+                            require(len(raw) <= MAX_BYTES, "READ_RESPONSE_UNAVAILABLE")
+                        require(declared is None or len(raw) == int(declared), "READ_RESPONSE_UNAVAILABLE")
+                        try:
+                            payload = gate.acceptance.strict_json(bytes(raw))
+                        except Exception:
+                            raise CollectionBlocked("READ_RESPONSE_UNAVAILABLE") from None
+                        if (type(payload) is dict
+                                and payload.get("error") == "OBSERVATION_EXPORT_UNAVAILABLE"):
+                            raise CollectionBlocked("OBSERVATION_EXPORT_UNAVAILABLE")
+                        raise CollectionBlocked("READ_RESPONSE_UNAVAILABLE")
                 require(response.status_code == 200, "READ_RESPONSE_UNAVAILABLE")
                 require(response.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/json",
                         "READ_JSON_REQUIRED")

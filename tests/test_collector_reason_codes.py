@@ -98,6 +98,26 @@ class CollectorReasonCodes(unittest.TestCase):
                 self.assertEqual(str(caught.exception), reason)
                 self.assertEqual(self.c._safe_reason(caught.exception, ("fixture-auth", "fixture-tenant")), reason)
 
+    def test_authenticated_export_409_exact_reason_is_named(self):
+        url = self.c.ORIGIN + self.c.EXPORT_PREFIX + "a" * 64
+        cases = (
+            ({"error": "OBSERVATION_EXPORT_UNAVAILABLE"}, "OBSERVATION_EXPORT_UNAVAILABLE"),
+            ({"error": "OTHER_409"}, "READ_RESPONSE_UNAVAILABLE"),
+            ("malformed", "READ_RESPONSE_UNAVAILABLE"),
+        )
+        for body, reason in cases:
+            with self.subTest(body=body):
+                def handler(request, body=body):
+                    if isinstance(body, dict):
+                        return self.c.httpx.Response(409, json=body)
+                    return self.c.httpx.Response(409, content=body.encode(),
+                                                 headers={"content-type": "application/json"})
+                with self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler)) as client:
+                    with self.assertRaises(self.c.CollectionBlocked) as caught:
+                        self.c.fetch_json(client, url, authorization="fixture-auth", tenant="fixture-tenant")
+                self.assertEqual(str(caught.exception), reason)
+                self.assertEqual(self.c._safe_reason(caught.exception, ("fixture-auth", "fixture-tenant")), reason)
+
     def test_bracket_movement_has_fixed_classes_without_releasing_state(self):
         base = {
             "source_revision": "a" * 40,
