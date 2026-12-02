@@ -411,11 +411,10 @@ def test_bonsai_without_strict_companion_fails_before_legacy_dispatch(configured
 
 @pytest.mark.skipif(ExecutionBudget is None, reason="Strict companion is absent in this repository")
 def test_router_normalized_echo_confirms_strict_identity(configured):
-    """Regression: provider-normalized router echoes must confirm identity.
+    """The verified router alias confirms identity for this model pair only.
 
     router.huggingface.co serves "Qwen/Qwen2.5-Coder-32B-Instruct" and echoes
-    the provider id "qwen/qwen-2.5-coder-32b-instruct"; only casing and
-    separator characters differ (live probe 2026-12-02).
+    the provider id "qwen/qwen-2.5-coder-32b-instruct" (live probe 2026-12-02).
     """
     configured.setenv("A11OY_MODEL_API_KEY", CUSTOM_KEY)
     seen = []
@@ -458,12 +457,28 @@ def test_strict_identity_fails_closed_on_absent_or_different_echo(configured, re
     assert result["error"] == "STRICT_MODEL_IDENTITY_MISMATCH"
 
 
-def test_canonical_model_identity_folds_case_and_separators_only():
+def test_canonical_model_identity_preserves_owner_boundaries_and_punctuation():
     fold = engine._canonical_model_identity
-    assert fold("Qwen/Qwen2.5-Coder-32B-Instruct") == fold("qwen/qwen-2.5-coder-32b-instruct")
-    assert fold("meta-llama/Llama-3.1-70B-Instruct") == fold("meta-llama/llama-3.1-70b-instruct")
-    assert fold("Qwen/Qwen2.5-Coder-32B-Instruct") != fold("meta-llama/Llama-3.1-70B-Instruct")
-    assert fold(None) == "" and fold("") == "" and fold(123) == ""
+    assert fold("Org/A.Model_1-x") == "org/a.model_1-x"
+    assert fold("Org/A.Model_1-x") == fold("org/a.model_1-X")
+    assert len({fold(model) for model in ("org-a/model", "org/a-model", "orga/model")}) == 3
+    assert len({fold(model) for model in ("org/model-one", "org/model.one", "org/modelone")}) == 3
+
+
+def test_canonical_model_identity_accepts_only_the_verified_router_alias():
+    fold = engine._canonical_model_identity
+    primary = "Qwen/Qwen2.5-Coder-32B-Instruct"
+    alias = "qwen/qwen-2.5-coder-32b-instruct"
+    assert fold(primary) == fold(alias)
+    assert fold(primary.upper()) == fold(alias.upper())
+    assert fold(primary) != fold("qwen/qwen2.5-coder-32b-instruct-v2")
+    assert fold(alias) != fold("qwen/qwen-2.5-coder-32b-instruct-v2")
+
+
+@pytest.mark.parametrize("model", [None, 123, "", "model", "/model", "org/",
+                                   "org/model/extra", "org//model", "org model/name", "./org/model"])
+def test_canonical_model_identity_rejects_nonstring_malformed_and_unqualified_values(model):
+    assert engine._canonical_model_identity(model) == ""
 
 
 def test_roster_canonical_identities_remain_unique():
