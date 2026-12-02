@@ -188,7 +188,6 @@ def admit(client, context, pins):
                 time.sleep(pause)
                 retry_waited += pause
                 delay = min(delay + TRANSIENT_RETRY_DELAY_S, TRANSIENT_RETRY_DELAY_MAX_S)
-                delay = min(delay + TRANSIENT_RETRY_DELAY_S, TRANSIENT_RETRY_DELAY_MAX_S)
                 continue
             if before == after:
                 stable = before
