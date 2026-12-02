@@ -165,6 +165,7 @@ def admit(client, context, pins):
     transients = 0
     deadline = time.monotonic() + READBACK_RETRY_BUDGET_S
     delay = TRANSIENT_RETRY_DELAY_S
+    retry_waited = 0.0
     try:
         for _ in range(BRACKET_ROUNDS):
             try:
@@ -178,7 +179,15 @@ def admit(client, context, pins):
                 last_code = code
                 if transients >= TRANSIENT_RETRY_MAX or time.monotonic() >= deadline:
                     break
-                time.sleep(min(delay, deadline - time.monotonic()))
+                now = time.monotonic()
+                remaining_clock = max(0.0, deadline - now)
+                remaining_budget = max(0.0, READBACK_RETRY_BUDGET_S - retry_waited)
+                pause = min(delay, remaining_clock, remaining_budget)
+                if pause <= 0.0:
+                    break
+                time.sleep(pause)
+                retry_waited += pause
+                delay = min(delay + TRANSIENT_RETRY_DELAY_S, TRANSIENT_RETRY_DELAY_MAX_S)
                 delay = min(delay + TRANSIENT_RETRY_DELAY_S, TRANSIENT_RETRY_DELAY_MAX_S)
                 continue
             if before == after:
