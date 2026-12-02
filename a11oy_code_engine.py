@@ -1162,7 +1162,7 @@ def _canonical_model_identity(model: object) -> str:
     """
     if not isinstance(model, str):
         return ""
-    return re.sub(r"[^a-z0-9]", ", model.lower())
+    return re.sub(r"[^a-z0-9]", "", model.lower())
 
 def _strict_hf_chat(messages, max_tokens, want_model, execution_budget):
     """One selected-model HTTP dispatch; remote provider internals are unknown."""
