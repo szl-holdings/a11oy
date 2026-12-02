@@ -37,22 +37,24 @@ jobs:
           set -euo pipefail
           owner="${GITHUB_REPOSITORY%%/*}"
           repo="${GITHUB_REPOSITORY##*/}"
-          payload="$(gh api graphql \
-            -f query='query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewDecision reviewThreads(first:100){pageInfo{hasNextPage}nodes{isResolved isOutdated}}reviews(first:100){pageInfo{hasNextPage}}}}}' \
+          threads="$(gh api graphql --paginate \
+            -f query='query($owner:String!,$repo:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewDecision reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor}nodes{isResolved isOutdated}}}}}' \
             -F owner="$owner" \
             -F repo="$repo" \
             -F number="$PR_NUMBER")"
-          graphql_errors="$(jq '[.errors[]?] | length' <<<"$payload")"
-          decision="$(jq -r '.data.repository.pullRequest.reviewDecision // "NULL"' <<<"$payload")"
-          threads_page="$(jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage // true' <<<"$payload")"
-          unresolved="$(jq '[.data.repository.pullRequest.reviewThreads.nodes[]? | select(.isResolved == false and .isOutdated == false)] | length' <<<"$payload")"
-          reviews_page="$(jq -r '.data.repository.pullRequest.reviews.pageInfo.hasNextPage // true' <<<"$payload")"
+          reviews="$(gh api graphql --paginate \
+            -f query='query($owner:String!,$repo:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviews(first:100,after:$endCursor){pageInfo{hasNextPage endCursor}}}}}' \
+            -F owner="$owner" \
+            -F repo="$repo" \
+            -F number="$PR_NUMBER")"
+          graphql_errors="$(jq -s '[.[].errors[]?] | length' <<<"$threads
+$reviews")"
+          decision="$(jq -rs '.[0].data.repository.pullRequest.reviewDecision // "NULL"' <<<"$threads")"
+          unresolved="$(jq -rs '[.[].data.repository.pullRequest.reviewThreads.nodes[]? | select(.isResolved == false and .isOutdated == false)] | length' <<<"$threads")"
           (( graphql_errors == 0 )) || { echo "GraphQL returned $graphql_errors error(s)"; exit 1; }
           [[ "$decision" == "APPROVED" || "$decision" == "NULL" ]] || { echo "review decision is $decision"; exit 1; }
-          [[ "$threads_page" == "false" ]] || { echo "review-thread inventory is incomplete"; exit 1; }
-          [[ "$reviews_page" == "false" ]] || { echo "review inventory is incomplete"; exit 1; }
           (( unresolved == 0 )) || { echo "unresolved review threads: $unresolved"; exit 1; }
-          echo "Review inventory is complete and all threads are resolved. No human approval is required in the owner-authored solo lane."
+          echo "Complete paginated review inventory is resolved. No human approval is required in the owner-authored solo lane."
 
       - name: Wait for every peer check to finish green
         shell: bash
@@ -76,11 +78,16 @@ jobs:
               total = None
               for page in range(1, 21):
                   payload = api(f"{path}?per_page=100&page={page}")
-                  batch = payload.get(key, [])
+                  if isinstance(payload, list):
+                      batch = payload
+                  elif isinstance(payload, dict):
+                      batch = payload.get(key, [])
+                      total = payload.get("total_count", total)
+                  else:
+                      raise SystemExit(f"{label} response was not a JSON object or array")
                   if not isinstance(batch, list):
                       raise SystemExit(f"{label} response did not contain a list")
                   rows.extend(batch)
-                  total = payload.get("total_count", total)
                   if total is None or len(rows) >= total or len(batch) < 100:
                       break
               if total is not None and len(rows) < total:
