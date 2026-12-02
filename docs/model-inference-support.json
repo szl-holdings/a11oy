@@ -6,9 +6,9 @@
     "qualification": false,
     "routing": false
   },
-  "generated_at": "2026-12-01T05:59:06.638126+00:00",
+  "generated_at": "2026-12-02T01:53:50.180117+00:00",
   "inventory_source": {
-    "model_ids_sha256": "9afceb8cea0c6c1c10229210c31fa64d7585ca14ed7140131e21c8a4cff54a8e",
+    "model_ids_sha256": "ccf9ffbc55499bd747a98b59d726c80f998b82468c9926411b9442995be4f475",
     "path": "docs/huggingface-ecosystem-manifest.json"
   },
   "max_observation_age_seconds": 86400,
@@ -912,6 +912,33 @@
     },
     {
       "assessment": {
+        "artifact_class": "gguf_bundle",
+        "hub_revision": "9b1da91e0e272c8390f4d4d596908e7091e924c8",
+        "observed_at": "2026-12-02T01:53:50.180117+00:00",
+        "qualification_note": "2026-12-02 public-inventory refresh source review: the repository lists README.md, brain-navigator-r2-Q4_K_M.gguf at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/brain-navigator-r2-GGUF/blob/9b1da91e0e272c8390f4d4d596908e7091e924c8/README.md",
+        "suggested_route": "Serve the bundle locally with a local inference runtime; not a hosted Transformers model."
+      },
+      "id": "SZLHOLDINGS/brain-navigator-r2-GGUF",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "07d92a40bccde2b9d28e7fdd8912b39998014873592675029eb08d612174a94a",
+        "error": null,
+        "hub_revision": "9b1da91e0e272c8390f4d4d596908e7091e924c8",
+        "observed_at": "2026-12-02T01:53:50.180117+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/brain-navigator-r2-GGUF?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
         "artifact_class": "standalone_weight_bundle",
         "hub_revision": "375330cb5768ff5c8d1902aa5e7c820f67953c90",
         "observed_at": "2026-10-04T15:32:16.995610+00:00",
@@ -996,6 +1023,60 @@
     },
     {
       "assessment": {
+        "artifact_class": "gguf_bundle",
+        "hub_revision": "e6b12852851876af29ad0e72465e1170e9947497",
+        "observed_at": "2026-12-02T01:53:50.180117+00:00",
+        "qualification_note": "2026-12-02 public-inventory refresh source review: the repository lists README.md, chaski-5050-Q4_K_M.gguf at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/chaski-5050-GGUF/blob/e6b12852851876af29ad0e72465e1170e9947497/README.md",
+        "suggested_route": "Serve the bundle locally with a local inference runtime; not a hosted Transformers model."
+      },
+      "id": "SZLHOLDINGS/chaski-5050-GGUF",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "ff7df88872d5c69b67f2ebdd961e9cd2c3efc35c308f17f83b70d1442a0b881e",
+        "error": null,
+        "hub_revision": "e6b12852851876af29ad0e72465e1170e9947497",
+        "observed_at": "2026-12-02T01:53:50.180117+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/chaski-5050-GGUF?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "gguf_bundle",
+        "hub_revision": "c5c0fdb54c6ca9792e99bbce48fb0f10129356b8",
+        "observed_at": "2026-12-02T01:53:50.180117+00:00",
+        "qualification_note": "2026-12-02 public-inventory refresh source review: the repository lists README.md, chaski-Q4_K_M.gguf at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/chaski-GGUF/blob/c5c0fdb54c6ca9792e99bbce48fb0f10129356b8/README.md",
+        "suggested_route": "Serve the bundle locally with a local inference runtime; not a hosted Transformers model."
+      },
+      "id": "SZLHOLDINGS/chaski-GGUF",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "c4f3973e15a40f277c8f4fa38a38e5a79baeb1dce09a0beed6d61783cf4deab7",
+        "error": null,
+        "hub_revision": "c5c0fdb54c6ca9792e99bbce48fb0f10129356b8",
+        "observed_at": "2026-12-02T01:53:50.180117+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/chaski-GGUF?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
         "artifact_class": "standalone_weight_bundle",
         "hub_revision": "83734cf80a2ca306f090b40a2e1fd23db2ddda45",
         "observed_at": "2026-10-04T15:32:16.962329+00:00",
@@ -1034,6 +1115,33 @@
           }
         ],
         "state": "REQUESTED"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "gguf_bundle",
+        "hub_revision": "e46846023b6a91b357ec4528c6b02a8e7aab8a48",
+        "observed_at": "2026-12-02T01:53:50.180117+00:00",
+        "qualification_note": "2026-12-02 public-inventory refresh source review: the repository lists README.md, chaski-r2-Q4_K_M.gguf at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/chaski-r2-GGUF/blob/e46846023b6a91b357ec4528c6b02a8e7aab8a48/README.md",
+        "suggested_route": "Serve the bundle locally with a local inference runtime; not a hosted Transformers model."
+      },
+      "id": "SZLHOLDINGS/chaski-r2-GGUF",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "e4efc819b16aefb62de58f8bbab2927dd3b3f55fd30243b9a6ecca4234f4e517",
+        "error": null,
+        "hub_revision": "e46846023b6a91b357ec4528c6b02a8e7aab8a48",
+        "observed_at": "2026-12-02T01:53:50.180117+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/chaski-r2-GGUF?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
       }
     },
     {
@@ -1265,6 +1373,33 @@
           }
         ],
         "state": "REQUESTED"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "gguf_bundle",
+        "hub_revision": "8ab38c648573b2622144030fa4500723bd8d61f5",
+        "observed_at": "2026-12-02T01:53:50.180117+00:00",
+        "qualification_note": "2026-12-02 public-inventory refresh source review: the repository lists README.md, khipu-r3-Q4_K_M.gguf at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/khipu-r3-GGUF/blob/8ab38c648573b2622144030fa4500723bd8d61f5/README.md",
+        "suggested_route": "Serve the bundle locally with a local inference runtime; not a hosted Transformers model."
+      },
+      "id": "SZLHOLDINGS/khipu-r3-GGUF",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "309f3ef7a52c0ac725cc8b89668d976c6d9086a6ac329f1e6c55cd82edf66c69",
+        "error": null,
+        "hub_revision": "8ab38c648573b2622144030fa4500723bd8d61f5",
+        "observed_at": "2026-12-02T01:53:50.180117+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/khipu-r3-GGUF?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
       }
     },
     {
@@ -2333,6 +2468,33 @@
         "observed_at": "2026-12-01T05:59:06.637580+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/willay-r1?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "gguf_bundle",
+        "hub_revision": "6b78ac54aa1a7572316a499534a584c9ce4003f1",
+        "observed_at": "2026-12-02T01:53:50.180117+00:00",
+        "qualification_note": "2026-12-02 public-inventory refresh source review: the repository lists README.md, willay-r1-Q4_K_M.gguf at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/willay-r1-GGUF/blob/6b78ac54aa1a7572316a499534a584c9ce4003f1/README.md",
+        "suggested_route": "Serve the bundle locally with a local inference runtime; not a hosted Transformers model."
+      },
+      "id": "SZLHOLDINGS/willay-r1-GGUF",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "299ed3eb77266c1b4b4fc9c62b1ff6043edd69aea4d110609358b7396dcc9b2e",
+        "error": null,
+        "hub_revision": "6b78ac54aa1a7572316a499534a584c9ce4003f1",
+        "observed_at": "2026-12-02T01:53:50.180117+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/willay-r1-GGUF?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
