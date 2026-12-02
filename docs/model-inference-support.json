@@ -6,9 +6,9 @@
     "qualification": false,
     "routing": false
   },
-  "generated_at": "2026-12-02T01:53:50.180117+00:00",
+  "generated_at": "2026-12-02T02:23:32.901950+00:00",
   "inventory_source": {
-    "model_ids_sha256": "ccf9ffbc55499bd747a98b59d726c80f998b82468c9926411b9442995be4f475",
+    "model_ids_sha256": "3c4c75cddd996c974d11c23b3359213b3399382f2d437bf7c6a1290c6dd6d03f",
     "path": "docs/huggingface-ecosystem-manifest.json"
   },
   "max_observation_age_seconds": 86400,
@@ -242,6 +242,33 @@
           }
         ],
         "state": "PRIOR_DISCUSSION_RECORDED"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "gguf_bundle",
+        "hub_revision": "1e639d4271a915f3f9808c44f607e2d969e423c6",
+        "observed_at": "2026-12-02T02:23:32.901950+00:00",
+        "qualification_note": "2026-12-02 public-inventory refresh source review: the repository lists README.md, SZL-Forge-1.5B-ReceiptAgent-Q4_K_M.gguf at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent-GGUF/blob/1e639d4271a915f3f9808c44f607e2d969e423c6/README.md",
+        "suggested_route": "Serve the GGUF bundle locally with a local inference runtime; not a hosted Transformers model."
+      },
+      "id": "SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent-GGUF",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "2c7f7bc1af24e947670aa03f2cc9f10e346c202b598c207be6aaeba0e7668020",
+        "error": null,
+        "hub_revision": "1e639d4271a915f3f9808c44f607e2d969e423c6",
+        "observed_at": "2026-12-02T02:23:32.901950+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent-GGUF?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
       }
     },
     {
@@ -1335,6 +1362,33 @@
     },
     {
       "assessment": {
+        "artifact_class": "gguf_bundle",
+        "hub_revision": "02e13bf235ff23ea0e1e3d351fa6d12bd7d43933",
+        "observed_at": "2026-12-02T02:23:32.901950+00:00",
+        "qualification_note": "2026-12-02 public-inventory refresh source review: the repository lists README.md, khipu-abstain-retrain-1.5b-r2-Q4_K_M.gguf at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/khipu-abstain-retrain-1.5b-r2-GGUF/blob/02e13bf235ff23ea0e1e3d351fa6d12bd7d43933/README.md",
+        "suggested_route": "Serve the GGUF bundle locally with a local inference runtime; not a hosted Transformers model."
+      },
+      "id": "SZLHOLDINGS/khipu-abstain-retrain-1.5b-r2-GGUF",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "4c7539b15c87adc9772521ba421065d688f6b0da0698d2f6f14b0017b9c7309d",
+        "error": null,
+        "hub_revision": "02e13bf235ff23ea0e1e3d351fa6d12bd7d43933",
+        "observed_at": "2026-12-02T02:23:32.901950+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/khipu-abstain-retrain-1.5b-r2-GGUF?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
         "artifact_class": "standalone_weight_bundle",
         "hub_revision": "7e388efb6e332c8c28e94bdf266293baf437fb64",
         "observed_at": "2026-10-04T15:32:26.104310+00:00",
@@ -2247,6 +2301,33 @@
     },
     {
       "assessment": {
+        "artifact_class": "gguf_bundle",
+        "hub_revision": "a07c08814a1520061e7d513d349f6262db4c56fc",
+        "observed_at": "2026-12-02T02:23:32.901950+00:00",
+        "qualification_note": "2026-12-02 public-inventory refresh source review: the repository lists README.md, szl-receiptagent-qwen35-0.8b-v2-merged-Q4_K_M.gguf at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v2-merged-GGUF/blob/a07c08814a1520061e7d513d349f6262db4c56fc/README.md",
+        "suggested_route": "Serve the GGUF bundle locally with a local inference runtime; not a hosted Transformers model."
+      },
+      "id": "SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v2-merged-GGUF",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "b4a0dca5593aad9a9239764cae8b2eded19c1dea1e307b925cb8a6b4c0c5e0a2",
+        "error": null,
+        "hub_revision": "a07c08814a1520061e7d513d349f6262db4c56fc",
+        "observed_at": "2026-12-02T02:23:32.901950+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v2-merged-GGUF?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
         "artifact_class": "standalone_weight_bundle",
         "hub_revision": "d674c37cae7127021ba36820ea7a6774cec06255",
         "observed_at": "2026-10-04T15:33:00.148956+00:00",
@@ -2285,6 +2366,33 @@
           }
         ],
         "state": "REQUESTED"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "gguf_bundle",
+        "hub_revision": "b3a76421e7edeca0376a1b8e3628ce41b07b2f24",
+        "observed_at": "2026-12-02T02:23:32.901950+00:00",
+        "qualification_note": "2026-12-02 public-inventory refresh source review: the repository lists README.md, szl-receiptagent-qwen35-0.8b-v3-Q4_K_M.gguf at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3-GGUF/blob/b3a76421e7edeca0376a1b8e3628ce41b07b2f24/README.md",
+        "suggested_route": "Serve the GGUF bundle locally with a local inference runtime; not a hosted Transformers model."
+      },
+      "id": "SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3-GGUF",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "e8c0e8cf2f04680142996a48dd449ee8eb5c558869a9cd3bad4902b2f16f2b5e",
+        "error": null,
+        "hub_revision": "b3a76421e7edeca0376a1b8e3628ce41b07b2f24",
+        "observed_at": "2026-12-02T02:23:32.901950+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3-GGUF?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
       }
     },
     {
