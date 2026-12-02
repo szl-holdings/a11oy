@@ -47,12 +47,14 @@ RUNTIME_FAILURE_CODES = frozenset((
 ))
 
 # Bounded readback retry: transient typed runtime readback failures (observed
-# as identity races for tens of seconds right after a runtime revision flip)
-# retry inside this budget; when the bounds end, admission fail-closes with
-# the last observed diagnostic. Only an identical stable bracket pair gates
+# as identity races for tens of seconds right after a runtime revision flip;
+# the 2026-12-02 canonical deploy raced for roughly 90-110 seconds, past the
+# five-retry ~50s coverage) retry inside this budget; when the bounds end,
+# admission fail-closes with the last observed diagnostic. The 150s deadline
+# remains the binding bound; only an identical stable bracket pair gates
 # admission; no retry may fake readiness.
-BRACKET_ROUNDS = 5
-TRANSIENT_RETRY_MAX = 5
+BRACKET_ROUNDS = 12
+TRANSIENT_RETRY_MAX = 10
 TRANSIENT_RETRY_DELAY_S = 5.0
 TRANSIENT_RETRY_DELAY_MAX_S = 30.0
 READBACK_RETRY_BUDGET_S = 150.0
