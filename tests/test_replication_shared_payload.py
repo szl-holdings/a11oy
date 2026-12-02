@@ -218,7 +218,7 @@ def _assert_current_shared_payload(root):
 
     manifest = json.loads((root / ACTIVE).read_bytes())
     assert manifest["schema"] == "szl-shared-source-payload/v1"
-    assert manifest["payload_id"] == "hatun-observed-backend-20261116-v2"
+    assert manifest["payload_id"] == "hatun-observed-backend-20261202-v3"
     assert set(manifest["files"]) == set(model["files"]) | set(anatomy["files"]) | {
         MODEL, ANATOMY, "szl_agentic_loop.py",
     }
@@ -230,8 +230,10 @@ def _assert_current_shared_payload(root):
     # same generation; it does not extend any historical signature to this
     # generation or claim deployment or model use.
     assert manifest["files"]["szl_agentic_loop.py"] == MESH_SHA256
+    # Exact successor engine bytes pinned; predecessor history immutable.
+    assert manifest["files"][ENGINE] == "7df93238d54fc024402db978fbce9ca6c80f4545681bc344d1e4ecd5995f8740"
     for relative, expected in model["files"].items():
-        if relative not in {"szl_operator_auth.py", "tests/test_replication_shared_payload.py"}:
+        if relative not in {"szl_operator_auth.py", ENGINE, "tests/test_replication_shared_payload.py"}:
             assert manifest["files"][relative] == expected
     for relative, expected in anatomy["files"].items():
         if relative != "tests/test_replication_shared_payload.py":
