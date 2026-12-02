@@ -31,6 +31,29 @@ jobs:
       PR_NUMBER: ${{ github.event.pull_request.number }}
       SELF_RUN_ID: ${{ github.run_id }}
     steps:
+      - name: Require complete review inventory and resolved threads
+        shell: bash
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY%%/*}"
+          repo="${GITHUB_REPOSITORY##*/}"
+          payload="$(gh api graphql \
+            -f query='query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewDecision reviewThreads(first:100){pageInfo{hasNextPage}nodes{isResolved isOutdated}}reviews(first:100){pageInfo{hasNextPage}}}}}' \
+            -F owner="$owner" \
+            -F repo="$repo" \
+            -F number="$PR_NUMBER")"
+          graphql_errors="$(jq '[.errors[]?] | length' <<<"$payload")"
+          decision="$(jq -r '.data.repository.pullRequest.reviewDecision // "NULL"' <<<"$payload")"
+          threads_page="$(jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage // true' <<<"$payload")"
+          unresolved="$(jq '[.data.repository.pullRequest.reviewThreads.nodes[]? | select(.isResolved == false and .isOutdated == false)] | length' <<<"$payload")"
+          reviews_page="$(jq -r '.data.repository.pullRequest.reviews.pageInfo.hasNextPage // true' <<<"$payload")"
+          (( graphql_errors == 0 )) || { echo "GraphQL returned $graphql_errors error(s)"; exit 1; }
+          [[ "$decision" == "APPROVED" || "$decision" == "NULL" ]] || { echo "review decision is $decision"; exit 1; }
+          [[ "$threads_page" == "false" ]] || { echo "review-thread inventory is incomplete"; exit 1; }
+          [[ "$reviews_page" == "false" ]] || { echo "review inventory is incomplete"; exit 1; }
+          (( unresolved == 0 )) || { echo "unresolved review threads: $unresolved"; exit 1; }
+          echo "Review inventory is complete and all threads are resolved. No human approval is required in the owner-authored solo lane."
+
       - name: Wait for every peer check to finish green
         shell: bash
         run: |
