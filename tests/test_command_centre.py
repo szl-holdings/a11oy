@@ -235,15 +235,15 @@ def test_vendor_exception_is_byte_bound_not_application_exemption():
     manifest_bytes = (vendor_root / 'SOURCE.json').read_bytes()
     provenance = json.loads(manifest_bytes)
     assert provenance['version'] == '1.3.0'
-    assert provenance['source_commit'] == '27d12e77fc0f9f1a0e5fae8b34adf2380d51d070'
+    assert provenance['source_commit'] == '90b1048c920ee54c35aa85cce96f9f4e06e85839'
     subset = json.loads((vendor_root / 'VENDORED.json').read_text(encoding='utf-8'))
     assert subset['schema'] == 'szl.kanchay-vendored-subset/v1'
     assert subset['scope'] == 'STATIC_PRESENTATION_ASSETS_ONLY'
     assert subset['upstream'] == {
         'repository': 'szl-holdings/szl-brand',
-        'revision': '4309f6fce89179331b0b3ed8c99494e76c5be256',
+        'revision': '218476fd5eb54393eefbc153e5223c0f73194495',
         'manifest_path': 'kanchay/SOURCE.json',
-        'manifest_sha256': '967a77235227f1d75852fb61873e46336e67403cbc0e7e12b141e31c83fbd93d',
+        'manifest_sha256': 'b243c96a93ab5b78e8093ae08e098ce051c8f61b6e45b90a9ebdce32fba36924',
     }
     assert hashlib.sha256(manifest_bytes).hexdigest() == subset['upstream']['manifest_sha256']
     assert set(subset['files']) == {'szl-design-system.css', 'szl-console.css'}
