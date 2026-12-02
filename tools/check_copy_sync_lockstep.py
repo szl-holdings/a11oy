@@ -838,7 +838,7 @@ REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "239455a278adc2cd0909442a75b92911d9e0b
 REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "7b0a748ea12b5cc3eb43d4238031138dfa3531fe51baa1236b96e1dc0ba531b9"
 REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # Reviewed GET-only handoff, collection, public authority materialization and crypto closure.
-    ".github/scripts/admit_execution_handoff.py": "6744331c5a02bc2b39c2696eec25d6ff07eca685ae4beb9f2b843cf94df01376",
+    ".github/scripts/admit_execution_handoff.py": "82953f66d7cae8c961b7937231b36d61637a8d00604d5614f2898ca79bfb1af2",
     # The first source-admission gate imports this pure plan parser by a fixed path.
     # Its complete bytes are part of the reviewed deployment helper closure.
     "scripts/estate_repair_dispatch.py": "94bbbf48839e9d394264986255d87590e33a2b75aba3fd7d8d9a17b62e68982e",    ".github/scripts/collect_execution_readiness.py": "f4691076771e7ba8e3be0fa6f9abb7094a53e5e0df21950928e181763306f78c",
