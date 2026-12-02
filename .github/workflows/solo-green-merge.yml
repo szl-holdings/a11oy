@@ -1,22 +1,22 @@
 name: Solo Green Merge
+# Owner-authored green-only lane.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches:
+      - 'solo/**'
+  workflow_dispatch:
 
 permissions: read-all
 
 concurrency:
-  group: solo-green-merge-${{ github.event.pull_request.number }}
+  group: solo-green-merge-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   green-merge:
-    if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == 'stephenlutar2-hash' &&
-      startsWith(github.head_ref, 'solo/') &&
-      github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -27,10 +27,54 @@ jobs:
       statuses: read
     env:
       GH_TOKEN: ${{ github.token }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number || '' }}
       SELF_RUN_ID: ${{ github.run_id }}
     steps:
+      - name: Resolve owner-authored solo pull request
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$PR_NUMBER" ]]; then
+            PR_NUMBER="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --head "$GITHUB_REF_NAME" --json number --jq '.[0].number')"
+          fi
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "no open pull request found for $GITHUB_REF_NAME"; exit 1; }
+          payload="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg owner "stephenlutar2-hash" '
+            .state == "open" and
+            .draft == false and
+            .head.repo.full_name == $repo and
+            .user.login == $owner and
+            (.head.ref | startswith("solo/"))
+          ' <<<"$payload" >/dev/null
+          echo "PR_NUMBER=$PR_NUMBER" >> "$GITHUB_ENV"
+          echo "HEAD_SHA=$(jq -r '.head.sha' <<<"$payload")" >> "$GITHUB_ENV"
+
+      - name: Require complete review inventory and resolved threads
+        shell: bash
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY%%/*}"
+          repo="${GITHUB_REPOSITORY##*/}"
+          threads="$(gh api graphql --paginate \
+            -f query='query($owner:String!,$repo:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewDecision reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor}nodes{isResolved isOutdated}}}}}' \
+            -F owner="$owner" \
+            -F repo="$repo" \
+            -F number="$PR_NUMBER")"
+          reviews="$(gh api graphql --paginate \
+            -f query='query($owner:String!,$repo:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviews(first:100,after:$endCursor){pageInfo{hasNextPage endCursor}}}}}' \
+            -F owner="$owner" \
+            -F repo="$repo" \
+            -F number="$PR_NUMBER")"
+          graphql_errors="$(jq -s '[.[].errors[]?] | length' <<<"$threads
+$reviews")"
+          decision="$(jq -rs '.[0].data.repository.pullRequest.reviewDecision // "NULL"' <<<"$threads")"
+          unresolved="$(jq -rs '[.[].data.repository.pullRequest.reviewThreads.nodes[]? | select(.isResolved == false and .isOutdated == false)] | length' <<<"$threads")"
+          (( graphql_errors == 0 )) || { echo "GraphQL returned $graphql_errors error(s)"; exit 1; }
+          [[ "$decision" == "APPROVED" || "$decision" == "NULL" ]] || { echo "review decision is $decision"; exit 1; }
+          (( unresolved == 0 )) || { echo "unresolved review threads: $unresolved"; exit 1; }
+          echo "Complete paginated review inventory is resolved. No human approval is required in the owner-authored solo lane."
+
       - name: Wait for every peer check to finish green
         shell: bash
         run: |
@@ -48,12 +92,45 @@ jobs:
           def api(path):
               return json.loads(subprocess.check_output(["gh", "api", path], text=True))
 
+          def paged(path, key, label):
+              rows = []
+              total = None
+              for page in range(1, 21):
+                  payload = api(f"{path}?per_page=100&page={page}")
+                  if isinstance(payload, list):
+                      batch = payload
+                  elif isinstance(payload, dict):
+                      batch = payload.get(key, [])
+                      total = payload.get("total_count", total)
+                  else:
+                      raise SystemExit(f"{label} response was not a JSON object or array")
+                  if not isinstance(batch, list):
+                      raise SystemExit(f"{label} response did not contain a list")
+                  rows.extend(batch)
+                  if total is None or len(rows) >= total or len(batch) < 100:
+                      break
+              if total is not None and len(rows) < total:
+                  raise SystemExit(
+                      f"{label} inventory truncated: received {len(rows)} of {total}"
+                  )
+              return rows
+
           for _ in range(180):
-              checks = api(f"repos/{repo}/commits/{sha}/check-runs?per_page=100").get("check_runs", [])
-              peers = [row for row in checks if self_run not in str(row.get("details_url") or "")]
+              checks = paged(
+                  f"repos/{repo}/commits/{sha}/check-runs",
+                  "check_runs",
+                  "check-run",
+              )
+              peers = [
+                  row
+                  for row in checks
+                  if self_run not in str(row.get("details_url") or "")
+              ]
               bad = [
-                  row for row in peers
-                  if row.get("status") == "completed" and row.get("conclusion") not in allowed
+                  row
+                  for row in peers
+                  if row.get("status") == "completed"
+                  and row.get("conclusion") not in allowed
               ]
               if bad:
                   compact = [
@@ -64,20 +141,33 @@ jobs:
                       }
                       for row in bad
                   ]
-                  raise SystemExit("peer check failure: " + json.dumps(compact, sort_keys=True))
+                  raise SystemExit(
+                      "peer check failure: " + json.dumps(compact, sort_keys=True)
+                  )
 
-              pending = [row for row in peers if row.get("status") != "completed"]
-              status = api(f"repos/{repo}/commits/{sha}/status")
+              pending_checks = [
+                  row for row in peers if row.get("status") != "completed"
+              ]
+              legacy_statuses = paged(
+                  f"repos/{repo}/commits/{sha}/statuses",
+                  "statuses",
+                  "legacy-status",
+              )
               bad_status = [
-                  row for row in status.get("statuses", [])
+                  row
+                  for row in legacy_statuses
                   if row.get("state") in {"error", "failure"}
               ]
               if bad_status:
                   raise SystemExit(
-                      "legacy status failure: " + json.dumps(bad_status, sort_keys=True)[:4000]
+                      "legacy status failure: "
+                      + json.dumps(bad_status, sort_keys=True)[:4000]
                   )
+              pending_statuses = [
+                  row for row in legacy_statuses if row.get("state") == "pending"
+              ]
 
-              if peers and not pending and status.get("state") != "pending":
+              if peers and not pending_checks and not pending_statuses:
                   print(f"All {len(peers)} peer checks completed green.")
                   break
 
