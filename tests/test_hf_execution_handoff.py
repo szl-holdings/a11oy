@@ -248,11 +248,15 @@ class ExecutionHandoffTests(unittest.TestCase):
         self.assertFalse(report["export_collected"])
         self.assertFalse(report["provider_state_changed"])
         self.assertEqual(report["source_revision"], context.source_revision)
-        with mock.patch.object(HANDOFF.collector(), "bracket",
-                               side_effect=[snapshot, {"storage_epoch": 2}] * 5) as read:
+        with (
+            mock.patch.object(HANDOFF.time, "sleep") as sleeper,
+            mock.patch.object(HANDOFF.collector(), "bracket",
+                side_effect=[snapshot, {"storage_epoch": 2}] * HANDOFF.BRACKET_ROUNDS) as read,
+        ):
             with self.assertRaisesRegex(HANDOFF.HandoffBlocked, "SOURCE_RUNTIME_OR_STORAGE_CHANGED"):
                 HANDOFF.admit(object(), context, pins)
-        self.assertEqual(read.call_count, 10)
+        self.assertEqual(read.call_count, 2 * HANDOFF.BRACKET_ROUNDS)
+        self.assertEqual(sleeper.call_count, HANDOFF.BRACKET_ROUNDS)
 
     def test_transient_flush_between_brackets_still_admits_stable_store(self):
         context, pins = self.context()
@@ -491,7 +495,8 @@ class ExecutionHandoffTests(unittest.TestCase):
                     raise read.CollectionBlocked(code)
                 report, bracket, sleeper = self._run_runtime_failure(raise_code)
                 self.assertEqual(report["error"], code)
-                self.assertEqual(bracket.call_count, HANDOFF.TRANSIENT_RETRY_MAX)
+                self.assertGreater(bracket.call_count, 1)
+                self.assertLessEqual(bracket.call_count, HANDOFF.TRANSIENT_RETRY_MAX)
                 self.assertLessEqual(sum(call.args[0] for call in sleeper.call_args_list),
                                      HANDOFF.READBACK_RETRY_BUDGET_S)
                 for call in sleeper.call_args_list:
@@ -573,9 +578,31 @@ class ExecutionHandoffTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(HANDOFF.HandoffBlocked, "HF_IDENTITY_MISMATCH"):
                 HANDOFF.admit(object(), context, pins)
-        self.assertEqual(bracket.call_count, HANDOFF.TRANSIENT_RETRY_MAX)
+        self.assertGreater(bracket.call_count, 1)
+        self.assertLessEqual(bracket.call_count, HANDOFF.TRANSIENT_RETRY_MAX)
         self.assertLessEqual(sum(call.args[0] for call in sleeper.call_args_list),
                              HANDOFF.READBACK_RETRY_BUDGET_S)
+
+    def test_frozen_monotonic_clock_cannot_overdraw_retry_sleep_budget(self):
+        context, pins = self.context()
+        read = HANDOFF.collector()
+
+        def transient(*args, **kwargs):
+            raise read.CollectionBlocked("HF_IDENTITY_MISMATCH")
+
+        with (
+            mock.patch.object(HANDOFF.time, "monotonic", return_value=0.0),
+            mock.patch.object(HANDOFF.time, "sleep") as sleeper,
+            mock.patch.object(read, "bracket", side_effect=transient) as bracket,
+        ):
+            with self.assertRaisesRegex(HANDOFF.HandoffBlocked, "^HF_IDENTITY_MISMATCH$"):
+                HANDOFF.admit(object(), context, pins)
+        waits = [call.args[0] for call in sleeper.call_args_list]
+        self.assertEqual(sum(waits), HANDOFF.READBACK_RETRY_BUDGET_S)
+        self.assertGreater(bracket.call_count, 1)
+        self.assertLessEqual(bracket.call_count, HANDOFF.TRANSIENT_RETRY_MAX)
+        self.assertTrue(all(0 <= wait <= HANDOFF.TRANSIENT_RETRY_DELAY_MAX_S
+                            for wait in waits))
 
     def test_unknown_or_untyped_runtime_errors_fail_immediately_without_diagnostics(self):
         read = HANDOFF.collector()
