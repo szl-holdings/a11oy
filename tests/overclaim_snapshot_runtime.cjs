@@ -6,7 +6,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const html = fs.readFileSync(path.resolve(__dirname, "../a11oy_landing.html"), "utf8");
-const script = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)]
+const script = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)]
   .map(match => match[1]).find(source => source.includes("async function loadOverclaimMetrics()"));
 // Isolate the real hydration path from the landing page's unrelated network requests.
 const block = script.slice(script.indexOf("  const $ ="), script.indexOf("  function lamChip("));
