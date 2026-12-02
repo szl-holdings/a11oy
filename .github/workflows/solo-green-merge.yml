@@ -4,6 +4,9 @@ name: Solo Green Merge
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches:
+      - 'solo/**'
 
 permissions: read-all
 
@@ -14,10 +17,14 @@ concurrency:
 jobs:
   green-merge:
     if: >-
+      (github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login == 'stephenlutar2-hash' &&
       startsWith(github.head_ref, 'solo/') &&
-      github.event.pull_request.draft == false
+      github.event.pull_request.draft == false) ||
+      (github.event_name == 'push' &&
+      github.repository == 'szl-holdings/a11oy' &&
+      startsWith(github.ref_name, 'solo/'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -28,10 +35,29 @@ jobs:
       statuses: read
     env:
       GH_TOKEN: ${{ github.token }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number || '' }}
       SELF_RUN_ID: ${{ github.run_id }}
     steps:
+      - name: Resolve owner-authored solo pull request
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$PR_NUMBER" ]]; then
+            PR_NUMBER="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --head "$GITHUB_REF_NAME" --json number --jq '.[0].number')"
+          fi
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "no open pull request found for $GITHUB_REF_NAME"; exit 1; }
+          payload="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg owner "stephenlutar2-hash" '
+            .state == "open" and
+            .draft == false and
+            .head.repo.full_name == $repo and
+            .user.login == $owner and
+            (.head.ref | startswith("solo/"))
+          ' <<<"$payload" >/dev/null
+          echo "PR_NUMBER=$PR_NUMBER" >> "$GITHUB_ENV"
+          echo "HEAD_SHA=$(jq -r '.head.sha' <<<"$payload")" >> "$GITHUB_ENV"
+
       - name: Require complete review inventory and resolved threads
         shell: bash
         run: |
