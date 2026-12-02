@@ -1,4 +1,5 @@
 name: Solo Green Merge
+# Owner-authored green-only lane.
 
 on:
   pull_request:
