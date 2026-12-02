@@ -408,3 +408,68 @@ def test_bonsai_without_strict_companion_fails_before_legacy_dispatch(configured
     assert result["error"] == "STRICT_MODEL_CLIENT_UNAVAILABLE"
     assert result["attempts"] == 0
     assert seen == []
+
+@pytest.mark.skipif(ExecutionBudget is None, reason="Strict companion is absent in this repository")
+def test_router_normalized_echo_confirms_strict_identity(configured):
+    """Regression: provider-normalized router echoes must confirm identity.
+
+    router.huggingface.co serves "Qwen/Qwen2.5-Coder-32B-Instruct" and echoes
+    the provider id "qwen/qwen-2.5-coder-32b-instruct"; only casing and
+    separator characters differ (live probe 2026-12-02).
+    """
+    configured.setenv("A11OY_MODEL_API_KEY", CUSTOM_KEY)
+    seen = []
+
+    def provider(request):
+        seen.append(request)
+        body = completion()
+        body["model"] = "qwen/qwen-2.5-coder-32b-instruct"
+        return httpx.Response(200, json=body)
+
+    configured.setattr(httpx, "Client", lambda **kw: CLIENT(
+        **kw, transport=httpx.MockTransport(provider)))
+    result = engine._hf_chat([{"role": "user", "content": "2 + 2"}], max_tokens=4,
+        want_model="Qwen/Qwen2.5-Coder-32B-Instruct",
+        execution_budget=ExecutionBudget({"max_model_requests": 1,
+            "max_output_tokens": 4, "max_elapsed_seconds": 10}))
+    assert len(seen) == 1
+    assert result["ok"] is True
+    assert result["model"] == "Qwen/Qwen2.5-Coder-32B-Instruct"
+    assert HF_KEY not in json.dumps(result)
+
+
+@pytest.mark.skipif(ExecutionBudget is None, reason="Strict companion is absent in this repository")
+@pytest.mark.parametrize("returned_model", ["", None, "llama-3.1-8b-instruct", "unknown/model"])
+def test_strict_identity_fails_closed_on_absent_or_different_echo(configured, returned_model):
+    configured.setenv("A11OY_MODEL_API_KEY", CUSTOM_KEY)
+
+    def provider(request):
+        body = completion()
+        body["model"] = returned_model
+        return httpx.Response(200, json=body)
+
+    configured.setattr(httpx, "Client", lambda **kw: CLIENT(
+        **kw, transport=httpx.MockTransport(provider)))
+    result = engine._hf_chat([{"role": "user", "content": "2 + 2"}], max_tokens=4,
+        want_model="Qwen/Qwen2.5-Coder-32B-Instruct",
+        execution_budget=ExecutionBudget({"max_model_requests": 1,
+            "max_output_tokens": 4, "max_elapsed_seconds": 10}))
+    assert result["ok"] is False
+    assert result["error"] == "STRICT_MODEL_IDENTITY_MISMATCH"
+
+
+def test_canonical_model_identity_folds_case_and_separators_only():
+    fold = engine._canonical_model_identity
+    assert fold("Qwen/Qwen2.5-Coder-32B-Instruct") == fold("qwen/qwen-2.5-coder-32b-instruct")
+    assert fold("meta-llama/Llama-3.1-70B-Instruct") == fold("meta-llama/llama-3.1-70b-instruct")
+    assert fold("Qwen/Qwen2.5-Coder-32B-Instruct") != fold("meta-llama/Llama-3.1-70B-Instruct")
+    assert fold(None) == "" and fold("") == "" and fold(123) == ""
+
+
+def test_roster_canonical_identities_remain_unique():
+    fold = engine._canonical_model_identity
+    ids = [entry["id"] for entry in engine._FALLBACK_ROSTER]
+    ids += [entry["hf_repo"] for entry in engine._HF_ROSTER]
+    folded = [fold(i) for i in ids]
+    assert all(folded)
+    assert len(folded) == len(set(folded))
