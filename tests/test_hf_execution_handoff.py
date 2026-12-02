@@ -515,6 +515,52 @@ class ExecutionHandoffTests(unittest.TestCase):
         self.assertFalse(report["provider_state_changed"])
         sleeper.assert_called()
 
+    def test_revision_flip_stabilizes_after_105_seconds_without_faking_readiness(self):
+        # Offline clock: old five-transient bound would reject this sixth retry.
+        context, pins = self.context()
+        read = HANDOFF.collector()
+        stable = {"storage_epoch": 9, "store_ids": ["fixture"]}
+        clock = [0.0]
+
+        def advance(seconds):
+            self.assertGreaterEqual(seconds, 0)
+            clock[0] += seconds
+
+        with (
+            mock.patch.object(HANDOFF.time, "monotonic", side_effect=lambda: clock[0]),
+            mock.patch.object(HANDOFF.time, "sleep", side_effect=advance),
+            mock.patch.object(read, "bracket", side_effect=[
+                read.CollectionBlocked("RUNTIME_REVISION_MISMATCH") for _ in range(6)
+            ] + [stable, stable]) as bracket,
+        ):
+            report = HANDOFF.admit(object(), context, pins)
+        self.assertEqual(clock[0], 105.0)
+        self.assertEqual(bracket.call_count, 8)
+        self.assertEqual(report["bracket"], stable)
+        self.assertFalse(report["execution_authorized"])
+        self.assertFalse(report["provider_state_changed"])
+        self.assertFalse(report["export_collected"])
+
+    def test_runtime_readback_deadline_always_fails_closed(self):
+        context, pins = self.context()
+        read = HANDOFF.collector()
+        clock = [0.0]
+
+        def advance(seconds):
+            self.assertGreaterEqual(seconds, 0)
+            clock[0] += seconds
+
+        with (
+            mock.patch.object(HANDOFF.time, "monotonic", side_effect=lambda: clock[0]),
+            mock.patch.object(HANDOFF.time, "sleep", side_effect=advance),
+            mock.patch.object(read, "bracket", side_effect=
+                read.CollectionBlocked("RUNTIME_REVISION_MISMATCH")) as bracket,
+        ):
+            with self.assertRaisesRegex(HANDOFF.HandoffBlocked, "RUNTIME_REVISION_MISMATCH"):
+                HANDOFF.admit(object(), context, pins)
+        self.assertEqual(clock[0], HANDOFF.READBACK_RETRY_BUDGET_S)
+        self.assertLessEqual(bracket.call_count, HANDOFF.TRANSIENT_RETRY_MAX)
+
     def test_persistent_identity_mismatch_fails_closed_after_bounded_backoff(self):
         context, pins = self.context()
         read = HANDOFF.collector()
