@@ -1317,9 +1317,9 @@
       "signature_verified": false
     },
     "freshness": {
-      "expires_at": "2026-12-03T22:57:39Z",
+      "expires_at": "2026-12-04T00:58:56Z",
       "max_age_seconds": 21600,
-      "observed_at": "2026-12-03T16:57:39Z"
+      "observed_at": "2026-12-03T18:58:56Z"
     },
     "observation": {
       "bounded": null,
@@ -1333,16 +1333,16 @@
       "terminated": null,
       "wall_ms": null
     },
-    "observation_sha256": "735392bddc96cd3d953b9786a2925ab0a5fd56510d983480afdbe193c7a6839e",
+    "observation_sha256": "11278e39fa7adba0155260cd5264d26c1c15e840eb142c7d2f6ad9853ed88969",
     "reason": "REVIEW_RECEIPT_REJECTED",
     "run": {
       "attempt": 1,
       "conclusion": "success",
       "head_sha": "a3aa5d10eade22e4ff1b09c4ac2585cca15dc64a",
-      "id": 47155410702,
+      "id": 47178880466,
       "status": "completed",
-      "updated_at": "2026-12-03T16:57:39Z",
-      "url": "https://github.com/szl-holdings/szl-ouroboros/actions/runs/47155410702"
+      "updated_at": "2026-12-03T18:58:56Z",
+      "url": "https://github.com/szl-holdings/szl-ouroboros/actions/runs/47178880466"
     },
     "schema": "szl.ouroboros.frontier-observation/v1",
     "source": {
@@ -1360,17 +1360,17 @@
   },
   "schema": "szl.a11oy.brain-frontier-holographic-v7/v1",
   "selected_handle_count": 72,
-  "snapshot_sha256": "483f7eeeba407e4e721fa2d3c1f0f05c13ac5d837e8164ac3f1735247533a422",
+  "snapshot_sha256": "a3e30d1b5216f9c2ee413381a9e95f81868693863c7195471a884e800b3099e8",
   "sources": {
     "anatomy": {
       "holographic_v7_path": "/api/anatomy/v1/holographic-v7",
       "live_origin": "https://szlholdings-anatomy.hf.space",
       "repository": "szl-holdings/anatomy",
-      "revision": "949175c9479cc35235f18977c8e9f1b89e4ee398"
+      "revision": "1fc273e223510d436a78ea4195115b1e3e992afc"
     },
     "formulas": {
       "repository": "szl-holdings/szl-formulas",
-      "revision": "48b6a2c6a4b39975efaa009bfc232f2af4c5787d"
+      "revision": "b4cc4f7d90ea827ff3ced046b0760b1031735b48"
     },
     "ouroboros": {
       "repository": "szl-holdings/szl-ouroboros",
