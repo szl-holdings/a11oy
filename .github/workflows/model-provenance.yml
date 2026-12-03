@@ -21,13 +21,11 @@ on:
         description: Path in this repo to lineage/<model>.json
         required: true
       image_ref:
-        description: Optional image digest ref (ghcr.io/org/name@sha256-...) for cosign verify
-        required: false
-        default: ""
+        description: Image digest ref (ghcr.io/org/name@sha256:<64 hex>) to verify with cosign. Required; a run without it is NOT-VERIFIED and fails.
+        required: true
       certificate_identity:
-        description: Exact signer certificate identity (required when image_ref is set), e.g. https://github.com/szl-holdings/a11oy/.github/workflows/cosign.yml@refs/tags/vX.Y.Z
-        required: false
-        default: ""
+        description: Exact signer identity, validated by the script against https://github.com/szl-holdings/a11oy/.github/workflows/cosign.yml@refs/tags/<tag>. Anything else fails closed.
+        required: true
 
 permissions:
   contents: read

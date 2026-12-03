@@ -323,8 +323,6 @@ jobs:
 
       - name: Sign image with cosign keyless (release only)
         if: github.event_name == 'release'
-        env:
-          COSIGN_EXPERIMENTAL: "1"
         run: |
           DIGEST="${{ steps.build.outputs.digest }}"
           cosign sign --yes "${{ env.IMAGE }}@${DIGEST}"

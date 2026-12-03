@@ -152,6 +152,8 @@ def test_real_cosign_v3_rejects_verify_bundle_flag():
     """
     found = shutil.which("cosign")
     if not found:
+        if os.environ.get("SZL_REQUIRE_REAL_COSIGN") == "1":
+            pytest.fail("SZL_REQUIRE_REAL_COSIGN=1 but cosign is not on PATH")
         pytest.skip("cosign binary not on PATH")
     help_result = subprocess.run([found, "verify", "--help"], capture_output=True, text=True, timeout=10)
     help_text = (help_result.stdout or "") + (help_result.stderr or "")
@@ -166,4 +168,135 @@ def test_real_cosign_v3_rejects_verify_bundle_flag():
     combined = (probe.stderr or "") + (probe.stdout or "")
     assert probe.returncode != 0
     assert "unknown flag: --bundle" in combined
+
+
+# ---- provenance hardening (follow-up to the --bundle fix) -------------------
+
+GOOD_MLBOM = {"bomFormat": "CycloneDX", "specVersion": "1.5",
+              "components": [{"type": "machine-learning-model", "name": "example"}]}
+
+
+def _load_script():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("vmp", ROOT / ".github/scripts/verify_model_provenance.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _fixtures(tmp_path):
+    digest = "a" * 64
+    (tmp_path / "bundle.json").write_text(json.dumps({"mediaType": "application/vnd.dev.sigstore.bundle+json"}))
+    (tmp_path / "mlbom.json").write_text(json.dumps(GOOD_MLBOM))
+    (tmp_path / "lineage.json").write_text(json.dumps({
+        "base_model": {"rev": "abc123"}, "datasets": [{"rev": "ds-1", "sha256": digest}],
+        "decontam_verdict": "PASS", "training_receipt_digest": digest}))
+    return tmp_path / "bundle.json", tmp_path / "mlbom.json", tmp_path / "lineage.json"
+
+
+def _recorder_env(tmp_path):
+    recorder = tmp_path / "cosign"
+    recorder.write_text(f"#!{sys.executable}\nimport os, pathlib\n"
+                        "pathlib.Path(os.environ['ARGV_LOG']).write_text('called')\n")
+    recorder.chmod(0o755)
+    log = tmp_path / "called.txt"
+    return {"PATH": str(tmp_path) + os.pathsep + os.defpath, "ARGV_LOG": str(log)}, log
+
+
+@pytest.mark.parametrize("identity", [
+    "https://github.com/evil/a11oy/.github/workflows/cosign.yml@refs/tags/v1.2.3",
+    "https://github.com/szl-holdings/other/.github/workflows/cosign.yml@refs/tags/v1.2.3",
+    "https://github.com/szl-holdings/a11oy/.github/workflows/other.yml@refs/tags/v1.2.3",
+    "https://github.com/szl-holdings/a11oy/.github/workflows/cosign.yml@refs/heads/main",
+    "https://github.com/szl-holdings/a11oy/.github/workflows/cosign.yml@refs/tags/",
+    "https://github.com/szl-holdings/a11oy/.github/workflows/cosign.yml@refs/tags/v1 ",
+    "szl-holdings/a11oy/.github/workflows/cosign.yml@refs/tags/v1.2.3",
+    "https://github.com/szl-holdings/a11oy/.github/workflows/cosign.yml.*",
+    "https://github.com/szl-holdings/a11oy/.github/workflows/cosign.yml@refs/tags/v1\nextra",
+])
+def test_free_text_certificate_identity_is_rejected_before_cosign(tmp_path, identity):
+    env, log = _recorder_env(tmp_path)
+    code = ("import importlib.util, pathlib;"
+            f"s=importlib.util.spec_from_file_location('m', {str(ROOT / '.github/scripts/verify_model_provenance.py')!r});"
+            "m=importlib.util.module_from_spec(s); s.loader.exec_module(m);"
+            f"m.maybe_cosign_verify(pathlib.Path('b.json'), {IMAGE!r}, {identity!r})")
+    result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 1
+    assert not log.exists(), "cosign must not run for an unpinned identity"
+
+
+@pytest.mark.parametrize("tag", ["v1.2.3", "v1.2.3-rc.1", "v1.2.3+build.5", "release-2026-06-08"])
+def test_pinned_certificate_identity_accepts_a11oy_cosign_workflow_tags(tag):
+    mod = _load_script()
+    assert mod.CERT_IDENTITY_RE.fullmatch(
+        f"https://github.com/szl-holdings/a11oy/.github/workflows/cosign.yml@refs/tags/{tag}")
+
+
+@pytest.mark.parametrize("image", [
+    "ghcr.io/szl-holdings/a11oy:latest",
+    "ghcr.io/szl-holdings/a11oy",
+    "ghcr.io/szl-holdings/a11oy@sha256:" + "a" * 63,
+    "ghcr.io/szl-holdings/a11oy@sha256:" + "A" * 64,
+    " ghcr.io/szl-holdings/a11oy@sha256:" + "a" * 64,
+])
+def test_image_ref_must_be_an_immutable_digest(tmp_path, image):
+    env, log = _recorder_env(tmp_path)
+    code = ("import importlib.util, pathlib;"
+            f"s=importlib.util.spec_from_file_location('m', {str(ROOT / '.github/scripts/verify_model_provenance.py')!r});"
+            "m=importlib.util.module_from_spec(s); s.loader.exec_module(m);"
+            f"m.maybe_cosign_verify(pathlib.Path('b.json'), {image!r}, {IDENTITY!r})")
+    result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 1
+    assert not log.exists()
+
+
+def test_live_run_without_image_ref_is_not_verified_and_fails(tmp_path):
+    bundle, mlbom, lineage = _fixtures(tmp_path)
+    script = ROOT / ".github/scripts/verify_model_provenance.py"
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", str(script), "--bundle", str(bundle), "--mlbom", str(mlbom),
+         "--lineage", str(lineage)], capture_output=True, text=True, timeout=30)
+    assert result.returncode != 0
+    assert "NOT-VERIFIED" in result.stdout + result.stderr
+    assert "model-provenance PASS" not in result.stdout
+
+
+def test_live_run_with_recorded_cosign_passes_only_with_pinned_inputs(tmp_path):
+    bundle, mlbom, lineage = _fixtures(tmp_path)
+    env, log = _recorder_env(tmp_path)
+    script = ROOT / ".github/scripts/verify_model_provenance.py"
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", str(script), "--bundle", str(bundle), "--mlbom", str(mlbom),
+         "--lineage", str(lineage), "--image-ref", IMAGE, "--certificate-identity", IDENTITY],
+        env=env, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert log.exists()
+    assert "model-provenance PASS" in result.stdout
+
+
+def test_model_provenance_workflow_requires_image_and_identity_inputs():
+    wf = yaml.safe_load((ROOT / ".github/workflows/model-provenance.yml").read_text())
+    inputs = wf[True]["workflow_dispatch"]["inputs"]  # PyYAML parses the `on:` key as True
+    assert inputs["image_ref"]["required"] is True
+    assert inputs["certificate_identity"]["required"] is True
+    assert "cosign.yml@refs/tags/" in inputs["certificate_identity"]["description"]
+
+
+def test_receipt_monitor_job_installs_pinned_cosign_and_requires_real_binary():
+    wf = yaml.safe_load((ROOT / ".github/workflows/tests.yml").read_text())
+    job = wf["jobs"]["python-receipt-monitor"]
+    uses = [s.get("uses", "") for s in job["steps"]]
+    pinned = [u for u in uses if u.startswith("sigstore/cosign-installer@")]
+    assert pinned, "tests.yml must install cosign so the real-binary test runs"
+    assert all(len(u.split("@")[1].split()[0]) == 40 for u in pinned), "installer must be SHA-pinned"
+    step = next(s for s in job["steps"] if "test_cosign_workflow_identity.py" in s.get("run", ""))
+    assert step["env"]["SZL_REQUIRE_REAL_COSIGN"] == "1"
+
+
+def test_cosign_experimental_is_only_kept_where_it_gates_a_flag():
+    """COSIGN_EXPERIMENTAL only gates --registry-referrers-mode oci-1-1 in cosign v3."""
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        text = path.read_text()
+        if "COSIGN_EXPERIMENTAL" in text:
+            assert "registry-referrers-mode" in text, f"{path.name}: inert COSIGN_EXPERIMENTAL"
 

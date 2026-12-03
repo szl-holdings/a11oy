@@ -80,8 +80,6 @@ jobs:
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Attest SBOM (DSSE/in-toto)
-        env:
-          COSIGN_EXPERIMENTAL: "1"
         run: |
           cosign attest-blob --yes \
             --predicate ${{ github.event.repository.name }}-sbom.cdx.json \
@@ -96,8 +94,6 @@ jobs:
           files: |
             ${{ github.event.repository.name }}-sbom.cdx.json
             ${{ github.event.repository.name }}-attestation.intoto.jsonl
-        env:
-          COSIGN_EXPERIMENTAL: "1"
 
   # Issue #194: every release also carries a REAL Sigstore keyless DSSE signature
   # over the governance decision log AND the vessels Khipu-ingest consumer receipt,
