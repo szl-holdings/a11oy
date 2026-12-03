@@ -15,10 +15,13 @@ name: UDS Sign Release
 #   a11oy-uds-<version>.tar.zst.sig              (copy of the bundle; see note below)
 #   a11oy-uds-dev.pub                            (keyless verification instructions)
 #
-# NOTE on the .sig sidecar: cosign emits the legacy bundle format
-# {base64Signature, cert, rekorBundle}; the extractor below looks for
-# messageSignature/verificationMaterial (absent in that format) and therefore
-# always falls through to copying the whole .sigstore.json bundle into .sig.
+# NOTE on the .sig sidecar: with cosign v3 (sigstore/cosign-installer v4.x,
+# cosign v3.1.x) `sign-blob --bundle` writes the new Sigstore protobuf bundle
+# (--new-bundle-format defaults to true), which has messageSignature and
+# verificationMaterial. The extractor below therefore normally writes the
+# base64 messageSignature.signature into .sig. It only falls back to copying the
+# whole .sigstore.json bundle if neither field is present (e.g. a legacy
+# {base64Signature, cert, rekorBundle} bundle from cosign v2).
 # Verification MUST use --bundle <pkg>.sigstore.json (NOT --signature <pkg>.sig).
 # The .sig file is retained only for asset-shape parity with v0.1.0/v0.2.0.
 #
@@ -148,8 +151,6 @@ jobs:
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign with cosign keyless (GitHub OIDC)
-        env:
-          COSIGN_EXPERIMENTAL: "1"
         run: |
           TARBALL="${{ steps.tag.outputs.tarball }}"
           BUNDLE="${{ steps.tag.outputs.bundle }}"
@@ -208,8 +209,6 @@ jobs:
           echo "pubkey placeholder written"
 
       - name: Verify signature (self-check)
-        env:
-          COSIGN_EXPERIMENTAL: "1"
         run: |
           TARBALL="${{ steps.tag.outputs.tarball }}"
           BUNDLE="${{ steps.tag.outputs.bundle }}"

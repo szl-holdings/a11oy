@@ -19,6 +19,16 @@ from typing import Any
 PASS_VERDICTS = {"PASS", "CLEAN"}
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SHA256_PREFIX_RE = re.compile(r"^(sha256:)?[0-9a-f]{64}$")
+# The only signer a live image verification may accept: the a11oy release
+# signing workflow, on a tag ref. Matched with fullmatch and passed to cosign
+# as an exact --certificate-identity (never a regexp), so it cannot be widened
+# by input text.
+CERT_IDENTITY_RE = re.compile(
+    r"https://github\.com/szl-holdings/a11oy/\.github/workflows/cosign\.yml"
+    r"@refs/tags/[A-Za-z0-9][A-Za-z0-9._+/-]*"
+)
+# Images are verified by immutable digest only; a tag is mutable.
+IMAGE_DIGEST_REF_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}")
 
 
 def fail(message: str) -> None:
@@ -48,6 +58,13 @@ def require_sha256(value: Any, label: str) -> str:
 
 
 def verify_bundle(path: Path) -> dict:
+    """STRUCTURAL check only: the file is a non-empty JSON object.
+
+    This gives no cryptographic assurance and is NOT bound to any image digest;
+    cosign never reads this file. The only cryptographic check in this script is
+    `cosign verify` on a digest-pinned image_ref against the exact signer
+    identity (see maybe_cosign_verify).
+    """
     data = load_json(path, "cosign bundle")
     if not isinstance(data, dict) or not data:
         fail("cosign bundle must be a non-empty JSON object; fails closed.")
@@ -141,16 +158,23 @@ def maybe_cosign_verify(bundle: Path, image_ref: str, certificate_identity: str 
     if not image_ref.strip():
         print("cosign verify skipped: no image_ref (structural bundle check only)")
         return False
+    if not IMAGE_DIGEST_REF_RE.fullmatch(image_ref):
+        fail("image_ref must be a digest reference (name@sha256:<64 hex>); fails closed.")
     if not certificate_identity.strip():
         fail("certificate identity is required with image_ref; fails closed.")
+    if not CERT_IDENTITY_RE.fullmatch(certificate_identity):
+        fail(
+            "certificate identity must be the a11oy cosign.yml tag workflow "
+            "(https://github.com/szl-holdings/a11oy/.github/workflows/cosign.yml@refs/tags/<tag>); fails closed."
+        )
     cmd = [
         "cosign",
         "verify",
         "--certificate-identity",
-        certificate_identity.strip(),
+        certificate_identity,
         "--certificate-oidc-issuer",
         "https://token.actions.githubusercontent.com",
-        image_ref.strip(),
+        image_ref,
     ]
     try:
         completed = subprocess.run(cmd, check=False, capture_output=True, text=True)
@@ -163,7 +187,8 @@ def maybe_cosign_verify(bundle: Path, image_ref: str, certificate_identity: str 
     return True
 
 
-def verify(bundle: Path, mlbom: Path, lineage: Path, image_ref: str, certificate_identity: str = "") -> None:
+def verify(bundle: Path, mlbom: Path, lineage: Path, image_ref: str, certificate_identity: str = "") -> bool:
+    """Run every check; return True only if live cosign image verification ran and passed."""
     verify_bundle(bundle)
     verify_mlbom(mlbom)
     summary = verify_lineage(lineage)
@@ -171,12 +196,13 @@ def verify(bundle: Path, mlbom: Path, lineage: Path, image_ref: str, certificate
     print(
         "model-provenance PASS"
         if live
-        else "model-provenance STRUCTURAL-ONLY (cosign did not run; no cryptographic verification)"
+        else "model-provenance NOT-VERIFIED (STRUCTURAL-ONLY: cosign did not run; no cryptographic verification)"
     )
     print(f"  base_model_rev={summary['base_model_rev']}")
     print(f"  datasets={len(summary['datasets'])}")
     print(f"  decontam_verdict={summary['decontam_verdict']}")
     print(f"  training_receipt_digest={summary['training_receipt_digest']}")
+    return live
 
 
 def _good_fixtures(root: Path) -> tuple[Path, Path, Path]:
@@ -215,7 +241,25 @@ def self_check() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         bundle, mlbom, lineage = _good_fixtures(root)
-        verify(bundle, mlbom, lineage, image_ref="")
+        if verify(bundle, mlbom, lineage, image_ref=""):
+            raise AssertionError("structural-only run must not report live verification")
+
+        good_image = "ghcr.io/szl-holdings/a11oy@sha256:" + "a" * 64
+        good_identity = "https://github.com/szl-holdings/a11oy/.github/workflows/cosign.yml@refs/tags/v1.2.3"
+        for bad_image, bad_identity in (
+            ("ghcr.io/szl-holdings/a11oy:latest", good_identity),
+            (good_image, ""),
+            (good_image, "https://github.com/evil/a11oy/.github/workflows/cosign.yml@refs/tags/v1.2.3"),
+            (good_image, "https://github.com/szl-holdings/a11oy/.github/workflows/other.yml@refs/tags/v1.2.3"),
+            (good_image, "https://github.com/szl-holdings/a11oy/.github/workflows/cosign.yml@refs/heads/main"),
+            (good_image, good_identity + " "),
+        ):
+            try:
+                maybe_cosign_verify(bundle, bad_image, bad_identity)
+            except SystemExit:
+                pass
+            else:
+                raise AssertionError(f"must fail closed: {bad_image!r} {bad_identity!r}")
 
         missing = root / "missing.json"
         try:
@@ -262,13 +306,18 @@ def main() -> None:
         return
     if not (args.bundle and args.mlbom and args.lineage):
         fail("bundle, ML-BOM and lineage paths are required; fails closed.")
-    verify(
+    live = verify(
         Path(args.bundle),
         Path(args.mlbom),
         Path(args.lineage),
         args.image_ref,
         args.certificate_identity,
     )
+    if not live:
+        fail(
+            "NOT-VERIFIED: image_ref is required for a live provenance run; "
+            "structural checks alone are not a pass; fails closed."
+        )
 
 
 if __name__ == "__main__":
