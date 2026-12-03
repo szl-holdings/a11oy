@@ -7,7 +7,7 @@ on:
   push:
     branches:
       - 'solo/**'
-  workflow_dispatch:
+  workflow_dispatch: {}
 
 permissions: read-all
 
@@ -178,4 +178,4 @@ $reviews")"
 
       - name: Squash merge exact green head
         run: |
-          gh pr merge "$PR_NUMBER"             --repo "$GITHUB_REPOSITORY"             --squash             --delete-branch             --match-head-commit "$HEAD_SHA"
+          gh pr merge "$PR_NUMBER"             --repo "$GITHUB_REPOSITORY"             --squash --match-head-commit "$HEAD_SHA"
