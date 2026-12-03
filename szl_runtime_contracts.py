@@ -530,6 +530,37 @@ def register(app: Any, ns: str = "a11oy") -> dict[str, Any]:
             status_code=404,
         )
 
+    def _aup_page_response():
+        from fastapi.responses import FileResponse
+
+        candidates = (
+            Path("/app/static/aup.html"),
+            Path(__file__).resolve().parent / "static" / "aup.html",
+        )
+        for path in candidates:
+            if path.is_file():
+                return FileResponse(
+                    path,
+                    media_type="text/html; charset=utf-8",
+                    headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+                )
+        return _no_store_json(
+            {
+                "status": "NOT_FOUND",
+                "path": "/static/aup.html",
+                "reason": "usage policy page is not in this image",
+            },
+            status_code=404,
+        )
+
+    @app.get("/static/aup.html", include_in_schema=False)
+    async def _aup_html():
+        return _aup_page_response()
+
+    @app.get("/static/aup", include_in_schema=False)
+    async def _aup_html_short():
+        return _aup_page_response()
+
     _front_move_new_routes(app, previous_ids)
     _install_soft_404_guard(app)
     _install_landing_honest_bind(app)
@@ -542,6 +573,8 @@ def register(app: Any, ns: str = "a11oy") -> dict[str, Any]:
             "/api/build-info",
             f"/api/{ns}/v1/otel/status",
             "/static/landing-honest-bind.js",
+            "/static/aup.html",
+            "/static/aup",
         ],
         "external_writes": False,
     }
