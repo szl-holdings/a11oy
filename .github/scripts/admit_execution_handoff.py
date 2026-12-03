@@ -165,6 +165,7 @@ def admit(client, context, pins):
     transients = 0
     deadline = time.monotonic() + READBACK_RETRY_BUDGET_S
     delay = TRANSIENT_RETRY_DELAY_S
+    retry_waited = 0.0
     try:
         for _ in range(BRACKET_ROUNDS):
             try:
@@ -178,7 +179,12 @@ def admit(client, context, pins):
                 last_code = code
                 if transients >= TRANSIENT_RETRY_MAX or time.monotonic() >= deadline:
                     break
-                time.sleep(min(delay, deadline - time.monotonic()))
+                now = time.monotonic()
+                remaining_clock = max(0.0, deadline - now)
+                remaining_budget = max(0.0, READBACK_RETRY_BUDGET_S - retry_waited)
+                pause = min(delay, remaining_clock, remaining_budget)
+                time.sleep(pause)
+                retry_waited += pause
                 delay = min(delay + TRANSIENT_RETRY_DELAY_S, TRANSIENT_RETRY_DELAY_MAX_S)
                 continue
             if before == after:
@@ -190,6 +196,8 @@ def admit(client, context, pins):
         code = str(exc)
         raise HandoffBlocked(code if code in RUNTIME_FAILURE_CODES
                              else "EXECUTION_HANDOFF_UNAVAILABLE") from exc
+    except StopIteration as exc:
+        raise HandoffBlocked(last_code or "SOURCE_RUNTIME_OR_STORAGE_CHANGED") from exc
     require(stable is not None, last_code or "SOURCE_RUNTIME_OR_STORAGE_CHANGED")
     return {
         "schema": "szl.execution-handoff-readback/v1", "evidence_class": "MEASURED",

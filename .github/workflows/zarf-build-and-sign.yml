@@ -176,8 +176,6 @@ jobs:
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign tarball with cosign keyless (GitHub OIDC)
-        env:
-          COSIGN_EXPERIMENTAL: "1"
         run: |
           cosign sign-blob \
             --yes \
@@ -186,8 +184,6 @@ jobs:
           echo "Signed -> ${{ steps.pkg.outputs.bundle }}"
 
       - name: Verify signature (self-check)
-        env:
-          COSIGN_EXPERIMENTAL: "1"
         run: |
           cosign verify-blob \
             --certificate-identity-regexp \
