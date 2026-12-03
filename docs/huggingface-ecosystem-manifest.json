@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedBy": "scripts/audit_huggingface_ecosystem.py",
-  "observedAt": "2026-12-02T02:24:19Z",
+  "observedAt": "2026-12-03T19:38:34Z",
   "org": "SZLHOLDINGS",
   "inventoryScope": {
     "visibility": "public-only",
@@ -16,14 +16,14 @@
   "publicApiEndpoints": [
     "https://huggingface.co/api/models?author=SZLHOLDINGS&limit=100&full=true",
     "https://huggingface.co/api/datasets?author=SZLHOLDINGS&limit=100&full=true",
-    "https://huggingface.co/api/datasets?author=SZLHOLDINGS&limit=100&full=true&cursor=eyIkb3IiOlt7InRyZW5kaW5nU2NvcmUiOjAsIl9pZCI6eyIkZ3QiOiI2YWY5NGFhYmNlZDEwZDhmYjIxZGUwNjQifX0seyJ0cmVuZGluZ1Njb3JlIjp7IiRsdCI6MH19LHsidHJlbmRpbmdTY29yZSI6bnVsbH1dfQ%3D%3D",
+    "https://huggingface.co/api/datasets?author=SZLHOLDINGS&limit=100&full=true&cursor=eyIkb3IiOlt7InRyZW5kaW5nU2NvcmUiOjAsIl9pZCI6eyIkZ3QiOiI2YWZhMmNlMjExNTU4NjQ3YzAyMDQ4NzMifX0seyJ0cmVuZGluZ1Njb3JlIjp7IiRsdCI6MH19LHsidHJlbmRpbmdTY29yZSI6bnVsbH1dfQ%3D%3D",
     "https://huggingface.co/api/spaces?author=SZLHOLDINGS&limit=100&full=true",
     "https://huggingface.co/api/spaces/SZLHOLDINGS/README",
     "https://huggingface.co/api/kernels?author=SZLHOLDINGS&limit=100&full=true"
   ],
   "counts": {
     "models": 89,
-    "datasets": 172,
+    "datasets": 168,
     "spaces": 76,
     "kernels": 14
   },
@@ -43,9 +43,9 @@
         "disabled": false,
         "sdk": null,
         "license": "apache-2.0",
-        "sha": "42a9f0c4c7e7d3aa78d768628d15330064a0587e",
-        "lastModified": "2026-11-30T01:13:49.000Z",
-        "cardSemanticSha256": "5dd4d8d192aa8315e114018aabd398d10f073e7e68a1edad2995c14e66201e37",
+        "sha": "2038d45e7b7f67ab8cfccbc148837a7eced121b9",
+        "lastModified": "2026-12-02T11:24:47.000Z",
+        "cardSemanticSha256": "984030859f5d697d447ddf3cfb7b1ae0b0647be93be09cf0477eeec5d7f8ede6",
         "createdAt": "2026-11-26T03:41:38.000Z",
         "tags": [
           "peft",
@@ -362,14 +362,22 @@
         "gated": false,
         "disabled": false,
         "sdk": null,
-        "license": "other",
-        "sha": "cbf8587acba8e5f15f09f01d449187e6cef4c4f6",
-        "lastModified": "2026-12-02T01:55:44.000Z",
-        "cardSemanticSha256": "69e0f68923734134f3636a72ca811f559cad05821a8e347683e8af6b66ee3eaa",
+        "license": "apache-2.0",
+        "sha": "cbb43aec2b26d38555b00567b2db92cff0612a36",
+        "lastModified": "2026-12-03T19:22:40.000Z",
+        "cardSemanticSha256": "6d44d7ac2405bd4683ecb4c58d6c0e8fe30972fe2089a2631a347f4417ae1c27",
         "createdAt": "2026-07-15T01:19:11.000Z",
         "tags": [
+          "llama.cpp",
           "gguf",
-          "license:other",
+          "research",
+          "proposal-only",
+          "retrieval",
+          "text-generation",
+          "en",
+          "base_model:SZLHOLDINGS/SZL-Khipu-1.5B",
+          "base_model:quantized:SZLHOLDINGS/SZL-Khipu-1.5B",
+          "license:apache-2.0",
           "endpoints_compatible",
           "region:us",
           "conversational"
@@ -388,9 +396,9 @@
         "disabled": false,
         "sdk": null,
         "license": "apache-2.0",
-        "sha": "b9512dd877a2404bab1223983360ffa420c92f04",
-        "lastModified": "2026-12-01T11:21:52.000Z",
-        "cardSemanticSha256": "495564ad550133384c0235fd31bc07985d778563cb315ef5b6a36af67745ed12",
+        "sha": "02c9850d2665c4d1579eb0f13e65cecbdee0befd",
+        "lastModified": "2026-12-02T11:24:50.000Z",
+        "cardSemanticSha256": "d1b470d97fbf4d89143b59d97367928e6c0cea3ae6c5f6ab7d0bf640babadaba",
         "createdAt": "2026-08-28T16:38:12.000Z",
         "tags": [
           "llama.cpp",
@@ -2131,8 +2139,8 @@
         "disabled": false,
         "sdk": null,
         "license": "apache-2.0",
-        "sha": "afb470e41563d6c23c64acf2f09079951b1a6dc6",
-        "lastModified": "2026-12-01T23:59:24.000Z",
+        "sha": "216b765ee51f25ff1f3c63551555bbf95ef2e360",
+        "lastModified": "2026-12-03T18:40:50.000Z",
         "cardSemanticSha256": "b79cdf9293af9f0b1b570d8384c9b47ce3af1a38b13cf5abcbe8791648902c0c",
         "createdAt": "2026-11-26T03:42:04.000Z",
         "tags": [
@@ -3696,32 +3704,6 @@
         "unsafeFlags": []
       },
       {
-        "id": "SZLHOLDINGS/david-leads-data",
-        "repoType": "dataset",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "other",
-        "sha": "bc98449495c98ca9608a939b1f6a80f58e94ca2b",
-        "lastModified": "2026-12-01T06:19:40.000Z",
-        "cardSemanticSha256": "53a7e73f1760b2355818fc7e87b8a7cb3d4323937cb2454037c8d3b357894141",
-        "createdAt": "2026-09-04T20:48:56.000Z",
-        "tags": [
-          "license:other",
-          "region:us",
-          "public-data",
-          "insurance",
-          "provenance",
-          "data-governance"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/datasets/SZLHOLDINGS/david-leads-data"
-        ],
-        "unsafeFlags": []
-      },
-      {
         "id": "SZLHOLDINGS/distill-runs",
         "repoType": "dataset",
         "private": false,
@@ -4173,8 +4155,8 @@
         "disabled": false,
         "sdk": null,
         "license": "apache-2.0",
-        "sha": "bd550b07d3a1220586ba021355576b8210b30bf9",
-        "lastModified": "2026-12-02T02:13:29.000Z",
+        "sha": "b4f1241c8f52a380d08f822b7a92df8b8f5f9663",
+        "lastModified": "2026-12-03T19:19:23.000Z",
         "cardSemanticSha256": "dac7b4309b48e3df62f14a7d451df240f4da96c421a637e9f933784120fa2ca3",
         "createdAt": "2026-11-09T01:14:35.000Z",
         "tags": [
@@ -5122,34 +5104,6 @@
         "unsafeFlags": []
       },
       {
-        "id": "SZLHOLDINGS/killinchu-osint-corpus",
-        "repoType": "dataset",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "other",
-        "sha": "12883e0314ceb74c0838f494636d90370f1b7ba4",
-        "lastModified": "2026-12-02T02:22:32.000Z",
-        "cardSemanticSha256": "e8f8ba63c04b60df17b1fe002496b007d0db5a71fa2be0fcf4e17fcd3bfbeb9d",
-        "createdAt": "2026-06-12T11:38:04.000Z",
-        "tags": [
-          "license:other",
-          "region:us",
-          "osint",
-          "adsb",
-          "ais",
-          "aviation",
-          "maritime",
-          "szl-holdings"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/datasets/SZLHOLDINGS/killinchu-osint-corpus"
-        ],
-        "unsafeFlags": []
-      },
-      {
         "id": "SZLHOLDINGS/killinchu-osint-sft-api-v1",
         "repoType": "dataset",
         "private": false,
@@ -5988,39 +5942,6 @@
         "unsafeFlags": []
       },
       {
-        "id": "SZLHOLDINGS/puriq-market-data",
-        "repoType": "dataset",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "other",
-        "sha": "a2de7349b7fb126466c5eda18233f4d33c408a75",
-        "lastModified": "2026-11-26T23:19:54.000Z",
-        "cardSemanticSha256": "a4f3ba776437640f869a86c9e2821bd6393fd5240ae22c7464bef2432c30277b",
-        "createdAt": "2026-11-10T18:18:45.000Z",
-        "tags": [
-          "license:other",
-          "size_categories:1K<n<10K",
-          "format:json",
-          "modality:tabular",
-          "library:datasets",
-          "library:pandas",
-          "library:polars",
-          "library:mlcroissant",
-          "region:us",
-          "szl-holdings",
-          "quant",
-          "market-data",
-          "receipts-backed"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/datasets/SZLHOLDINGS/puriq-market-data"
-        ],
-        "unsafeFlags": []
-      },
-      {
         "id": "SZLHOLDINGS/quant-curriculum-v1",
         "repoType": "dataset",
         "private": false,
@@ -6125,14 +6046,15 @@
         "disabled": false,
         "sdk": null,
         "license": "apache-2.0",
-        "sha": "795e332de1d9cec6f53358be1209b5e223e6452e",
-        "lastModified": "2026-12-02T02:17:43.000Z",
+        "sha": "fe50b8f95480a7ce01b55e346dec4f05e9df6e47",
+        "lastModified": "2026-12-03T19:30:57.000Z",
         "cardSemanticSha256": "845efd90f8969ba2544f09fe9939d7be35bc104c4b5e0fb0356cc5ff8a1bb61d",
         "createdAt": "2026-06-01T13:06:04.000Z",
         "tags": [
           "task_categories:other",
           "license:apache-2.0",
-          "size_categories:n<1K",
+          "size_categories:1K<n<10K",
+          "modality:text",
           "region:us",
           "szl-holdings",
           "readiness",
@@ -7620,9 +7542,9 @@
         "disabled": false,
         "sdk": null,
         "license": "apache-2.0",
-        "sha": "72a3ed6840fb9bf5eb9d467518890c06e71f297a",
-        "lastModified": "2026-12-01T13:34:52.000Z",
-        "cardSemanticSha256": "2e59aecf7532868cf940153b17138860a85d02557f28ad919ee2d048c0a17a9e",
+        "sha": "7ad3d5a285d066968d1d48ee0aaaf252806d368d",
+        "lastModified": "2026-12-03T13:34:43.000Z",
+        "cardSemanticSha256": "4ced0c2cccb38fa08871213e54158fc9870ecb9267e07af89f1fbfca4699dfad",
         "createdAt": "2026-11-19T07:35:10.000Z",
         "tags": [
           "license:apache-2.0",
@@ -7829,31 +7751,6 @@
         "claimStatus": "inventory",
         "evidenceUrls": [
           "https://huggingface.co/datasets/SZLHOLDINGS/unified-corpus-v2"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/vault-artifacts",
-        "repoType": "dataset",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "other",
-        "sha": "9762c732eb4d1c1a4e33134b4ab7cf64aa811ae3",
-        "lastModified": "2026-11-26T23:13:50.000Z",
-        "cardSemanticSha256": "a2de74ffe6f66da96cc5b4f6653b04a6455529ca9144de6c1081d06ff4f8f925",
-        "createdAt": "2026-08-14T00:47:24.000Z",
-        "tags": [
-          "license:other",
-          "region:us",
-          "vault",
-          "artifacts",
-          "szl-holdings"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/datasets/SZLHOLDINGS/vault-artifacts"
         ],
         "unsafeFlags": []
       },
@@ -8303,8 +8200,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "8625111b88abb817e99b939a31c6bca990e76fda",
-        "lastModified": "2026-12-02T01:19:49.000Z",
+        "sha": "c135ccfccf486346ad56d4b89204f47b8fadda24",
+        "lastModified": "2026-12-03T19:38:00.000Z",
         "cardSemanticSha256": "54e4d6813e5f3a633d96372ce3f59292d909e964cc9818566fc177d973fb1ae0",
         "createdAt": "2026-06-03T21:58:01.000Z",
         "tags": [
@@ -8375,8 +8272,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "8feea373180834c0cabce3535ebf0ded862c6de9",
-        "lastModified": "2026-12-02T00:54:30.000Z",
+        "sha": "2752b4cea442a42b0ed757a0c0f1dce3e548da91",
+        "lastModified": "2026-12-03T18:34:50.000Z",
         "cardSemanticSha256": "80b9b5d5f93ac8107cebaa8faeb6bb36dded2951993e939ba247442af2f50f90",
         "createdAt": "2026-09-04T00:12:25.000Z",
         "tags": [
@@ -9442,8 +9339,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "d704eaf0cf1802785fc7bc6f087d07db3dde9d75",
-        "lastModified": "2026-11-29T20:23:10.000Z",
+        "sha": "46a8cc364a20cfb10b3d84abc052b4a4b10972da",
+        "lastModified": "2026-12-03T19:22:44.000Z",
         "cardSemanticSha256": "6af9fe3fd9643e94112a5e8e922b97800d0bf0f8894d08905ef913a9f137eeff",
         "createdAt": "2026-09-30T04:17:12.000Z",
         "tags": [
@@ -9468,8 +9365,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "2693d727e60869eed21302758c7b97515fdd1eb4",
-        "lastModified": "2026-12-01T23:55:10.000Z",
+        "sha": "1c023eb66d4efaf4dc7df9cf6da6afb6d8bf4074",
+        "lastModified": "2026-12-03T18:39:22.000Z",
         "cardSemanticSha256": "6d35ed1cabaf7b58d25b9f7a2996280d27bee8b638955607ea321a7bad4208fc",
         "createdAt": "2026-09-04T13:48:34.000Z",
         "tags": [
@@ -9540,8 +9437,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "0b9b6fe6e5ed5cf1289719e13a3cff7522c3ee34",
-        "lastModified": "2026-12-01T23:59:42.000Z",
+        "sha": "cfb78b23c5224d480b8b9f1556fefe2228104029",
+        "lastModified": "2026-12-03T18:41:08.000Z",
         "cardSemanticSha256": "ac40caf6e2f0fbd03692d75627b616cec2a23af62b7099826d5ad49ec98a6c73",
         "createdAt": "2026-09-08T04:49:19.000Z",
         "tags": [
@@ -9614,8 +9511,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "968250f9c221454e810fb2fc0ed3647b8770b899",
-        "lastModified": "2026-11-30T11:59:39.000Z",
+        "sha": "cafe446713247b129cab64cae8143503d7cde02f",
+        "lastModified": "2026-12-03T19:20:32.000Z",
         "cardSemanticSha256": "ea528a753d00445c99654b1f9ff33b0f7e405ba9bdc052da817ed244f6ae5b9f",
         "createdAt": "2026-09-04T16:18:13.000Z",
         "tags": [
@@ -9762,9 +9659,9 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "6fb7aaf74cfb77860a6b4a1afadc1e5f50da1036",
-        "lastModified": "2026-11-26T23:32:52.000Z",
-        "cardSemanticSha256": "ed5bf7305ae48f9ac036c54fb9fd5064ccee5e21375509b24cc9e4d90c5fd5b4",
+        "sha": "b971eb09127ec5df64329a956f8d5b6cc0706b6c",
+        "lastModified": "2026-12-03T12:35:27.000Z",
+        "cardSemanticSha256": "946c40449e26d39cf5316ea3b762fec8c0802651a01cb1b11e2ea7cb7a58e13f",
         "createdAt": "2026-10-06T03:25:43.000Z",
         "tags": [
           "docker",
@@ -10013,8 +9910,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "cd5e4640176b4fa798264469d684e7c181673063",
-        "lastModified": "2026-12-01T23:26:02.000Z",
+        "sha": "e247bd7e7db588e7de401c0cda16faf6cad91250",
+        "lastModified": "2026-12-03T18:45:58.000Z",
         "cardSemanticSha256": "e522d9e917d9829754f92ae3d109600c99f961c0e2ff34fc815946ae09e90e7f",
         "createdAt": "2026-09-03T22:26:50.000Z",
         "tags": [
@@ -10063,8 +9960,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "74124e6008240095e43bac6e4a4159270e83c26a",
-        "lastModified": "2026-11-30T23:26:44.000Z",
+        "sha": "a6f3f5791b3ef3492914e98d9693ace99ae01729",
+        "lastModified": "2026-12-02T12:38:23.000Z",
         "cardSemanticSha256": "0d4b3da44f134747a5e0a72dfd6c8c1b3f534fcfea3cc58757f2a054520fd675",
         "createdAt": "2026-09-05T15:56:10.000Z",
         "tags": [
