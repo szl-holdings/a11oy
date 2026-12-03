@@ -267,8 +267,8 @@
         "disabled": false,
         "sdk": null,
         "license": "apache-2.0",
-        "sha": "9dbf6240d26b025805c5619bd01e555d94ce4344",
-        "lastModified": "2026-11-30T12:01:58.000Z",
+        "sha": "5ed71aa42605ae31bf51402f1263440b0cc38ba3",
+        "lastModified": "2026-12-03T19:22:42.000Z",
         "cardSemanticSha256": "3c9b9780f8ba5fe70d53f91d85f4cb83d8ba1aff7206c86713ae5cc7bb2c2993",
         "createdAt": "2026-07-13T21:54:40.000Z",
         "tags": [
