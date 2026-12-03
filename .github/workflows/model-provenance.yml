@@ -24,6 +24,10 @@ on:
         description: Optional image digest ref (ghcr.io/org/name@sha256-...) for cosign verify
         required: false
         default: ""
+      certificate_identity:
+        description: Exact signer certificate identity (required when image_ref is set), e.g. https://github.com/szl-holdings/a11oy/.github/workflows/cosign.yml@refs/tags/vX.Y.Z
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -76,6 +80,7 @@ jobs:
           MLBOM_PATH: ${{ inputs.mlbom_path }}
           LINEAGE_PATH: ${{ inputs.lineage_path }}
           IMAGE_REF: ${{ inputs.image_ref }}
+          CERTIFICATE_IDENTITY: ${{ inputs.certificate_identity }}
         run: |
           set -euo pipefail
           test -n "${BUNDLE_PATH}"
@@ -85,4 +90,5 @@ jobs:
             --bundle "${BUNDLE_PATH}" \
             --mlbom "${MLBOM_PATH}" \
             --lineage "${LINEAGE_PATH}" \
-            --image-ref "${IMAGE_REF}"
+            --image-ref "${IMAGE_REF}" \
+            --certificate-identity "${CERTIFICATE_IDENTITY}"

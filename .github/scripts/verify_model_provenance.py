@@ -128,15 +128,26 @@ def verify_lineage(path: Path) -> dict:
     }
 
 
-def maybe_cosign_verify(bundle: Path, image_ref: str) -> None:
+def maybe_cosign_verify(bundle: Path, image_ref: str, certificate_identity: str = "") -> bool:
+    """Run live cosign verification; return True only when cosign actually ran.
+
+    cosign v3 `verify` has no --bundle flag (it is valid on `verify-blob` only).
+    Image signatures are verified from the registry and must be pinned to both
+    the exact certificate identity and the GitHub Actions OIDC issuer.
+    The bundle path is retained for call-site compatibility; the JSON object
+    is already checked by verify_bundle() before this runs.
+    """
+    del bundle  # structural check happens in verify_bundle; not a cosign flag
     if not image_ref.strip():
         print("cosign verify skipped: no image_ref (structural bundle check only)")
-        return
+        return False
+    if not certificate_identity.strip():
+        fail("certificate identity is required with image_ref; fails closed.")
     cmd = [
         "cosign",
         "verify",
-        "--bundle",
-        str(bundle),
+        "--certificate-identity",
+        certificate_identity.strip(),
         "--certificate-oidc-issuer",
         "https://token.actions.githubusercontent.com",
         image_ref.strip(),
@@ -144,19 +155,24 @@ def maybe_cosign_verify(bundle: Path, image_ref: str) -> None:
     try:
         completed = subprocess.run(cmd, check=False, capture_output=True, text=True)
     except FileNotFoundError:
-        fail("cosign binary is missing; live bundle verify fails closed.")
+        fail("cosign binary is missing; live image verify fails closed.")
     if completed.returncode != 0:
         err = (completed.stderr or completed.stdout or "cosign verify failed").strip().splitlines()
         fail(f"cosign verify failed; fails closed. {err[-1] if err else ''}")
     print("cosign verify PASS")
+    return True
 
 
-def verify(bundle: Path, mlbom: Path, lineage: Path, image_ref: str) -> None:
+def verify(bundle: Path, mlbom: Path, lineage: Path, image_ref: str, certificate_identity: str = "") -> None:
     verify_bundle(bundle)
     verify_mlbom(mlbom)
     summary = verify_lineage(lineage)
-    maybe_cosign_verify(bundle, image_ref)
-    print("model-provenance PASS")
+    live = maybe_cosign_verify(bundle, image_ref, certificate_identity)
+    print(
+        "model-provenance PASS"
+        if live
+        else "model-provenance STRUCTURAL-ONLY (cosign did not run; no cryptographic verification)"
+    )
     print(f"  base_model_rev={summary['base_model_rev']}")
     print(f"  datasets={len(summary['datasets'])}")
     print(f"  decontam_verdict={summary['decontam_verdict']}")
@@ -239,13 +255,20 @@ def main() -> None:
     parser.add_argument("--mlbom")
     parser.add_argument("--lineage")
     parser.add_argument("--image-ref", default="")
+    parser.add_argument("--certificate-identity", default="")
     args = parser.parse_args()
     if args.self_check:
         self_check()
         return
     if not (args.bundle and args.mlbom and args.lineage):
         fail("bundle, ML-BOM and lineage paths are required; fails closed.")
-    verify(Path(args.bundle), Path(args.mlbom), Path(args.lineage), args.image_ref)
+    verify(
+        Path(args.bundle),
+        Path(args.mlbom),
+        Path(args.lineage),
+        args.image_ref,
+        args.certificate_identity,
+    )
 
 
 if __name__ == "__main__":
