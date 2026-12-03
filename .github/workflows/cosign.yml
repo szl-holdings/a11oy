@@ -84,8 +84,11 @@ jobs:
         run: |
           set -euo pipefail
           test -s "${COSIGN_BUNDLE}"
+          # cosign v3 `verify` has no --bundle flag (that flag is on
+          # `verify-blob` only). The image signature is verified from the
+          # registry and pinned to the exact workflow identity and issuer.
+          # The local bundle is still required as a non-empty artifact.
           cosign verify \
-            --bundle "${COSIGN_BUNDLE}" \
             --certificate-identity="https://github.com/${GITHUB_WORKFLOW_REF:?workflow identity is required}" \
             --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
             "${{ steps.img.outputs.ref }}"
