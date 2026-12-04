@@ -15,8 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 ASSETS = {
-    "szl-tokens.css": "81f7c9baeef0b435e6e3f9d0c4e0d70e40fa17df5d1f30697f623cd3ef5f8eab",
-    "SOURCE.json": "967a77235227f1d75852fb61873e46336e67403cbc0e7e12b141e31c83fbd93d",
+    "szl-tokens.css": "94925165c9c80831cc67d6ea405ea468ab2aff57ef8474863b7431ca8391a57a",
+    "SOURCE.json": "b243c96a93ab5b78e8093ae08e098ce051c8f61b6e45b90a9ebdce32fba36924",
     "szl-icon-32.svg": "6e2b7d72a3af3d9602b79de41df0194ede6496a9661f057108ec224c0efc92e6",
     "szl-orbit-holo.svg": "31702790da8f90125ff3f65eda459176e4c169aeef6eb2d9d7c8b0ea21d3a22c",
 }

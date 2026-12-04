@@ -38,7 +38,7 @@ BENCHMARK_STYLE_PATHS = (
 def kanchay_source_row():
     # Preserve the accepted full upstream manifest even for installed subsets.
     source = (ROOT / KANCHAY_MANIFEST_PATHS[0]).read_bytes()
-    assert hashlib.sha256(source).hexdigest() == "967a77235227f1d75852fb61873e46336e67403cbc0e7e12b141e31c83fbd93d"
+    assert hashlib.sha256(source).hexdigest() == "b243c96a93ab5b78e8093ae08e098ce051c8f61b6e45b90a9ebdce32fba36924"
     digest = json.loads(source)["sha256"]["szl-tokens.css"]
     return '    "szl-tokens.css": "' + digest + '"\n'
 

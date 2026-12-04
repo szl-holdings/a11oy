@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Honesty contract for the public CI overclaim counter."""
 
+import subprocess
 from pathlib import Path
 
 
@@ -29,7 +30,7 @@ def test_landing_exposes_evidence_backed_overclaim_counter() -> None:
     assert "crypto.subtle.digest" in landing
     assert "digest !== pinnedDigest" in landing
     assert 'grayChip("SAMPLE · STALE SNAPSHOT 2026-07-25 · SOURCE UNAVAILABLE")' in landing
-    assert 'grayChip("SNAPSHOT "+observed+" · DIGEST OK · HTTP 200 is REACHABLE")' in landing
+    assert "DIGEST OK · HTTP 200 is REACHABLE" in landing
 
 
 def test_counter_requires_explicit_snapshot_and_one_sample_labels() -> None:
@@ -55,3 +56,11 @@ def test_every_unavailable_path_clears_and_sample_labels_the_figures() -> None:
     assert '$("hs-overclaim-sample").textContent = "source unavailable"' in landing
     assert "catch (_) {\n      showUnavailableOverclaimMetrics();" in landing
     assert '$("hs-overclaim-sample").textContent = "n="+sampleSize' in landing
+
+
+def test_overclaim_metrics_after_hydration() -> None:
+    subprocess.run(
+        ["node", "--test", str(ROOT / "tests" / "overclaim_snapshot_runtime.cjs")],
+        cwd=ROOT,
+        check=True,
+    )
