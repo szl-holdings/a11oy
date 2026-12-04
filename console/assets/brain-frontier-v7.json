@@ -1360,13 +1360,13 @@
   },
   "schema": "szl.a11oy.brain-frontier-holographic-v7/v1",
   "selected_handle_count": 72,
-  "snapshot_sha256": "a50ebd81a5b2f34377976f65f024bfa2f30ad912328ab4953eb96732cbddab4f",
+  "snapshot_sha256": "0343cb96628982fd1ac30a89932060d39c40b29ff5f4bd2894caa865024b1c1d",
   "sources": {
     "anatomy": {
       "holographic_v7_path": "/api/anatomy/v1/holographic-v7",
       "live_origin": "https://szlholdings-anatomy.hf.space",
       "repository": "szl-holdings/anatomy",
-      "revision": "1fc273e223510d436a78ea4195115b1e3e992afc"
+      "revision": "21b1f38709ec99acdbe117a4efd12232098fbb20"
     },
     "formulas": {
       "repository": "szl-holdings/szl-formulas",
