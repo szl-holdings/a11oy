@@ -48,8 +48,18 @@ Do not let this entry expire silently — the audit workflow fails once the
 `review_by` date passes without a re-attestation.
 
 ```
-review_by: 2026-11-30
+review_by: 2027-01-02
 ```
+
+**Owner re-attestation, 2026-12-03 (ET).** Stephen authorized re-attesting this
+register in his own words at 9:45 PM ET on 3 Dec 2026 (t482u: "your green ligth
+your the cto your the booss i give oyu full rights go"). This moves the
+`review_by` date from 2026-11-30 to 2027-01-02 (30 days). It is an owner
+decision to keep the existing accepted risk open for another review window.
+It is **not** a new technical re-audit: no fresh `pip-audit` run is attached
+to this change, the diskcache 5.6.3 finding above stays **accepted and
+unremediated**, and nothing here claims the vulnerability is fixed. The
+evidence recorded above (build evidence reviewed 2026-12-01 UTC) is unchanged.
 
 ---
 

@@ -913,6 +913,20 @@
     $("hs-overclaims-chip").innerHTML = grayChip("SAMPLE · STALE SNAPSHOT 2026-07-25 · SOURCE UNAVAILABLE");
   }
 
+  function overclaimSnapshot(observation, now){
+    // Frontier Compass F4 compares the observed UTC day with a 14-day window.
+    const iso = /^(\d{4}-\d{2}-\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/;
+    const match = typeof observation === "string" && iso.exec(observation);
+    if(!match) return null;
+    const inputDay = new Date(match[1] + "T00:00:00Z");
+    const timestamp = Date.parse(observation);
+    if(!Number.isFinite(timestamp) || timestamp > now ||
+       !Number.isFinite(inputDay.getTime()) || inputDay.toISOString().slice(0, 10) !== match[1]) return null;
+    const day = 86400000;
+    const ageDays = Math.floor(now / day) - Math.floor(timestamp / day);
+    return {date: new Date(timestamp).toISOString().slice(0, 10), stale: ageDays > 14};
+  }
+
   async function loadOverclaimMetrics(){
     const ledgerSource = "https://raw.githubusercontent.com/szl-holdings/platform/main/docs/overclaim-ledger.json";
     const manifestSource = "https://raw.githubusercontent.com/szl-holdings/platform/main/docs/overclaim-ledger.evidence.json";
@@ -923,8 +937,7 @@
       const count = num(d && d.metrics && d.metrics.ci_detected_incidents);
       const correctionTime = d && d.metrics && d.metrics.observed_correction_time_display;
       const sampleSize = num(d && d.metrics && d.metrics.correction_time_sample_size);
-      const observed = d && d.snapshot && typeof d.snapshot.observed_at === "string"
-        ? d.snapshot.observed_at.slice(0, 10) : "";
+      const observed = overclaimSnapshot(d && d.snapshot && d.snapshot.observed_at, Date.now());
       const pinnedDigest = manifest && manifest.ledger && manifest.ledger.sha256;
       const mislabeledMean = d && d.metrics && Object.keys(d.metrics)
         .some(key => key.toLowerCase().includes("mean"));
@@ -942,11 +955,12 @@
       ) throw new Error("invalid or unpinned overclaim ledger");
       const countElement = $("hs-overclaims");
       countElement.textContent = count.toLocaleString();
-      countElement.classList.remove("gray");
-      countElement.classList.add("proof");
+      countElement.classList.toggle("gray", observed.stale);
+      countElement.classList.toggle("proof", !observed.stale);
       $("hs-overclaim-time").textContent = correctionTime;
       $("hs-overclaim-sample").textContent = "n="+sampleSize;
-      $("hs-overclaims-chip").innerHTML = grayChip("SNAPSHOT "+observed+" · DIGEST OK · HTTP 200 is REACHABLE");
+      const snapshotLabel = observed.stale ? "STALE SNAPSHOT" : "SNAPSHOT";
+      $("hs-overclaims-chip").innerHTML = grayChip(snapshotLabel+" "+observed.date+" · DIGEST OK · HTTP 200 is REACHABLE");
     } catch (_) {
       showUnavailableOverclaimMetrics();
     }

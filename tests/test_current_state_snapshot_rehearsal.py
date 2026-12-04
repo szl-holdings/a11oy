@@ -80,6 +80,54 @@ def test_advanced_snapshots_do_not_count_as_the_current_backup(rehearsal, tmp_pa
     assert rehearsal._exit_code(report) == 3
 
 
+@pytest.mark.parametrize("change", ("object_path", "logical_sha256", "bucket"))
+def test_same_bytes_do_not_verify_changed_snapshot_references(rehearsal, tmp_path, change):
+    pinned, tip, objects = rehearsal.matching_fixture(tmp_path / "fixture")
+    final = ss.parse_head(tip)
+    spec = ss.STORES[0]
+    entry = final["snapshots"][spec.label]
+    if change == "object_path":
+        replacement = rehearsal._entry(
+            spec, objects[entry["path"]], entry["logical_sha256"], seq=entry["seq"] + 1,
+        )
+        assert replacement["path"] not in objects
+        final["snapshots"][spec.label] = replacement
+    elif change == "logical_sha256":
+        entry["logical_sha256"] = "0" * 64
+    else:
+        final["bucket"] += "-fixture"
+
+    assert rehearsal._snapshot_map(final) == rehearsal._snapshot_map(ss.parse_head(pinned))
+    report = rehearsal.rehearse_pinned_head(
+        head_body=pinned, tip_body=ss.canonical(final), objects=objects, scratch=tmp_path / "scratch",
+    )
+    assert report["status"] == "SNAPSHOTS_ADVANCED"
+    assert report["latest_snapshots_unchanged"] is False
+    assert rehearsal._exit_code(report) == 3
+    assert report["provider_writes"] == 0
+    assert report["restore_admitted"] is report["deployment_admitted"] is False
+
+
+def test_provider_rejects_different_pinned_bucket_before_object_reads(rehearsal, tmp_path, monkeypatch):
+    pinned, _, _ = rehearsal.matching_fixture(tmp_path / "fixture")
+    head = ss.parse_head(pinned)
+    head["bucket"] += "-fixture"
+    observation = ss.Observation("c" * 40, ss.canonical(head))
+    monkeypatch.setattr(rehearsal, "provider_observe", lambda provider: observation)
+    monkeypatch.setattr(rehearsal, "provider_read", lambda provider, revision: observation.body)
+
+    def refuse_object_store(*args, **kwargs):
+        pytest.fail("a HEAD naming another bucket must stop before any object read")
+
+    monkeypatch.setattr(ss, "HFBucketObjectStore", refuse_object_store)
+    report = rehearsal.rehearse_from_provider(rehearsal.ReadOnlyHub(object()), tmp_path / "scratch")
+    assert report["status"] == "BLOCKED"
+    assert report["reason"] == "SNAPSHOT_BUCKET_MISMATCH"
+    assert report["stores"] == {}
+    assert report["provider_writes"] == 0
+    assert rehearsal._exit_code(report) == 2
+
+
 def test_digest_logical_and_foreign_key_failures_stay_blocked(rehearsal, tmp_path):
     pinned, tip, objects = rehearsal.matching_fixture(tmp_path / "fixture")
     head = ss.parse_head(pinned)

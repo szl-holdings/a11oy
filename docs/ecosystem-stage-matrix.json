@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-12-01T12:20:31Z",
+  "observedAt": "2026-12-03T21:48:40Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
@@ -26,8 +26,8 @@
   "machineGeneratedCounts": {
     "githubReadinessEntries": 19,
     "huggingFacePublic": {
-      "models": 79,
-      "datasets": 173,
+      "models": 89,
+      "datasets": 168,
       "spaces": 76,
       "kernels": 14
     },
@@ -850,6 +850,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent-GGUF",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent-GGUF"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/SZL-Khipu-1.5B",
       "repoType": "model",
       "stage": "inventory",
@@ -1080,6 +1090,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/brain-navigator-r2-GGUF",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/brain-navigator-r2-GGUF"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/chaski",
       "repoType": "model",
       "stage": "inventory",
@@ -1100,6 +1120,26 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/chaski-5050-GGUF",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/chaski-5050-GGUF"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/chaski-GGUF",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/chaski-GGUF"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/chaski-r2",
       "repoType": "model",
       "stage": "inventory",
@@ -1107,6 +1147,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/chaski-r2"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/chaski-r2-GGUF",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/chaski-r2-GGUF"
       ]
     },
     {
@@ -1180,6 +1230,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/khipu-abstain-retrain-1.5b-r2-GGUF",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/khipu-abstain-retrain-1.5b-r2-GGUF"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/khipu-r3",
       "repoType": "model",
       "stage": "inventory",
@@ -1187,6 +1247,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/khipu-r3"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/khipu-r3-GGUF",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/khipu-r3-GGUF"
       ]
     },
     {
@@ -1484,6 +1554,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v2-merged-GGUF",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v2-merged-GGUF"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3",
       "repoType": "model",
       "stage": "inventory",
@@ -1491,6 +1571,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3-GGUF",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3-GGUF"
       ]
     },
     {
@@ -1561,6 +1651,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/willay-r1"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/willay-r1-GGUF",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/willay-r1-GGUF"
       ]
     },
     {
@@ -1863,16 +1963,6 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/datasets/SZLHOLDINGS/creativity-sft-v1"
-      ]
-    },
-    {
-      "id": "SZLHOLDINGS/david-leads-data",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/david-leads-data"
       ]
     },
     {
@@ -2326,16 +2416,6 @@
       ]
     },
     {
-      "id": "SZLHOLDINGS/killinchu-osint-corpus",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/killinchu-osint-corpus"
-      ]
-    },
-    {
       "id": "SZLHOLDINGS/killinchu-osint-sft-api-v1",
       "repoType": "dataset",
       "stage": "inventory",
@@ -2586,16 +2666,6 @@
       ]
     },
     {
-      "id": "SZLHOLDINGS/puriq-market-data",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/puriq-market-data"
-      ]
-    },
-    {
       "id": "SZLHOLDINGS/quant-curriculum-v1",
       "repoType": "dataset",
       "stage": "inventory",
@@ -2833,16 +2903,6 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/datasets/SZLHOLDINGS/szl-estate-graph"
-      ]
-    },
-    {
-      "id": "SZLHOLDINGS/szl-evidence",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/szl-evidence"
       ]
     },
     {
@@ -3143,16 +3203,6 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/datasets/SZLHOLDINGS/unified-corpus-v2"
-      ]
-    },
-    {
-      "id": "SZLHOLDINGS/vault-artifacts",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/vault-artifacts"
       ]
     },
     {
