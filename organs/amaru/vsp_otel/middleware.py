@@ -10,7 +10,8 @@ Field leaders harnessed (cited):
   1. parses any incoming `traceparent` (W3C §3.2), validating shape/non-zero ids;
   2. mints a child span id, keeping the same trace-id (cross-pod continuity);
   3. if the OpenTelemetry SDK + OTLP/gRPC exporter are installed, emits a real
-     server span to OTEL_EXPORTER_OTLP_ENDPOINT (default localhost:4317);
+     server span to OTEL_EXPORTER_OTLP_ENDPOINT only when the operator sets it
+     (no localhost:4317 default; unset stays honestly in-process-only);
   4. ALWAYS echoes a valid outbound `traceparent` response header so the next
      organ continues the SAME trace-id (this is what cross_pod_trace_test asserts).
 
@@ -28,7 +29,11 @@ import secrets
 import time
 
 _VERSION = "0.1.0"
-_ENDPOINT = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317")
+# Honest gating (ADR-0020): a missing OTEL_EXPORTER_OTLP_ENDPOINT must not default
+# to localhost:4317. With no endpoint there is no collector, so export stays
+# in-process-only and no OTLP exporter is constructed. This organ default must
+# not be copied into the flagship Space.
+_ENDPOINT = (os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT") or "").strip() or None
 
 
 def _hex(n: int) -> str:
@@ -64,11 +69,16 @@ def make_traceparent(trace_id=None, parent_id=None, sampled=True):
 class _Tracer:
     """Lazily initialises a real OTel TracerProvider + OTLP/gRPC exporter."""
 
-    def __init__(self, service_name: str, endpoint: str = _ENDPOINT):
+    def __init__(self, service_name: str, endpoint: str | None = _ENDPOINT):
         self.service_name = service_name
-        self.endpoint = endpoint
+        self.endpoint = (endpoint or "").strip() or None
         self.exporter = "in-process-only"
         self._tracer = None
+        if self.endpoint is None:
+            # No configured collector: do not build an OTLP exporter (the SDK
+            # would otherwise fall back to its own localhost:4317 default).
+            self.exporter = "in-process-only:not-configured"
+            return
         try:
             from opentelemetry import trace
             from opentelemetry.sdk.resources import Resource
@@ -104,7 +114,7 @@ class _Tracer:
             pass
 
 
-def install(app, service_name: str | None = None, endpoint: str = _ENDPOINT):
+def install(app, service_name: str | None = None, endpoint: str | None = _ENDPOINT):
     """Install the vsp-otel middleware on a FastAPI/Starlette `app`.
 
     Idempotent: a second install() on the same app is a no-op.

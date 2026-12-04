@@ -101,4 +101,5 @@ jobs:
             tests/test_copy_completeness_transitive.py \
             tests/test_vsp_otel_packaging.py \
             tests/test_vsp_otel_security.py \
+            tests/test_organ_otel_default_fence.py \
             tests/test_dockerfile_layer_budget.py
