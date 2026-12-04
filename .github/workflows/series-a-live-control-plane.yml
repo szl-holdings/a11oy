@@ -7,6 +7,7 @@ on:
       - routers/series_a_control_plane.py
       - a11oy_state_store.py
       - tests/test_series_a_state_store_fence.py
+      - tests/test_storage_path_contract.py
       - routers/series_a_web/**
       - routers/frontier_reads.py
       - routers/__init__.py
@@ -59,7 +60,7 @@ jobs:
       - name: Compile and test
         run: |
           python -m compileall -q .github/scripts/verify_canonical_a11oy.py .github/scripts/admit_hf_fenced_runtime.py routers/series_a_control_plane.py scripts/configure_hf_series_a_runtime.py scripts/prove_hf_series_a_restart.py scripts/enroll_hf_atelier_operator.py scripts/test_configure_hf_series_a_runtime.py scripts/test_prove_hf_series_a_restart.py scripts/test_enroll_hf_atelier_operator.py tests/test_canonical_a11oy_relock.py tests/test_series_a_control_plane.py tests/test_series_a_github_read_binding.py tests/test_series_a_state_store_fence.py
-          python -m pytest -q scripts/test_configure_hf_series_a_runtime.py scripts/test_prove_hf_series_a_restart.py scripts/test_enroll_hf_atelier_operator.py tests/test_canonical_a11oy_relock.py tests/test_series_a_control_plane.py tests/test_series_a_github_read_binding.py tests/test_series_a_state_store_fence.py
+          python -m pytest -q scripts/test_configure_hf_series_a_runtime.py scripts/test_prove_hf_series_a_restart.py scripts/test_enroll_hf_atelier_operator.py tests/test_canonical_a11oy_relock.py tests/test_series_a_control_plane.py tests/test_series_a_github_read_binding.py tests/test_series_a_state_store_fence.py tests/test_storage_path_contract.py
           python -B -m pytest -q -p no:cacheprovider tests/test_hf_configuration_handover.py tests/test_hf_fenced_runtime_admission.py
           git diff --check
       - name: Prove no mock framework imports
