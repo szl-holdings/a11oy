@@ -20,10 +20,23 @@ The evidence deliberately separates three claims:
    objects are hashed back to both declared revisions, and every serialized
    root/subtree is hashed back to the tree identity named by its commit.
 3. **Current public-head equivalence.** At observed public head
-   `2e62cb5f8e6a17052da532305a467861094a2109`, all 12 inference-bearing Git
+   `9dbf6240d26b025805c5619bd01e555d94ce4344`, all 12 inference-bearing Git
    blobs equal the qualified revision. A complete walk of both hash-bound trees
-   proves that the only repository blob delta is the additive, non-inference
-   `SZL_ESTATE_MANAGED.json` marker.
+   proves that the only repository blob delta is the frozen, non-inference
+   change set of 30 paths: 28 added card, banner, manifest, estate-marker, and
+   receipt assets plus 2 modified metadata files (`.gitattributes`,
+   `README.md`). No inference-bearing path appears in the delta.
+
+This is a new frozen observation of the same qualified revision. The
+first (2026-07-28) pinned public head
+`2e62cb5f8e6a17052da532305a467861094a2109`. The head then accumulated card and
+manifest assets and, on 2026-11-26, an unqualified w33d-r16 experimental root
+adapter pair (documented by the repository's own `model_receipt.json`: 200
+steps, loss 13.9 -> 13.2, never converged) that shadowed PEFT root loading. A
+reviewed one-shot custody change (`szl-holdings/szl-forge`
+`forge-root-adapter-custody.yml`, run 46324974557) removed exactly those two
+root files in a single compare-and-swap commit before this observation, so
+the public root again contains no unqualified inference artifact.
 
 The resulting state is
 `ARTIFACT_BYTES_RECONCILED_MEASURED_NOT_PROMOTED`. It does not establish hosted
@@ -44,3 +57,11 @@ The check performs no network access. Negative tests mutate the qualification
 self-digest, digest-domain vectors, raw artifact identity, signature evidence,
 revision commit objects, serialized trees, and inference-bearing Git blobs;
 every mutation must refuse.
+
+## Re-verification
+
+The November 30 public revision differs from the earlier observation at
+`a28d102ea8fd712723ec0fbd1a862ddf46ac181b` in one of 44 tracked paths.
+Only `publication.json` changed. All 12 inference-bearing blob IDs match the
+qualified revision. The stored record has reconciliation SHA-256
+`3f8574f3177c6032ef9672ace5362afbcac30ce794726bc048c595ad8d0c0656`.
