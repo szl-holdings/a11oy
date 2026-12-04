@@ -3,11 +3,12 @@
 
 # Local VM model gateway
 
-This is an isolated A11oy **proposal** adapter for the already running Massed Compute
-`llama-server`. It binds loopback port 4000 by default, or a separately reviewed free gateway port,
-and reaches only the verified SSH
-loopback tunnel (default `127.0.0.1:19483`). It is not a production route, an A11oy
-execution authority, a held-out evaluation, or a claim of model quality.
+This is an isolated A11oy **proposal** adapter that historically targeted a Massed Compute
+`llama-server` over a reviewed local SSH loopback tunnel (default `127.0.0.1:19483`).
+It binds loopback port 4000 by default, or a separately reviewed free gateway port.
+It is not a production route, not current estate serving (current GPU serving is SaladCloud only),
+not an A11oy execution authority, a held-out evaluation, or a claim of model quality.
+Do not present this adapter as a live Massed engine.
 
 ## Contract
 
