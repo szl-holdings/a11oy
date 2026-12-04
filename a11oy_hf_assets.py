@@ -35,16 +35,22 @@ from typing import Any
 _ORG = "SZLHOLDINGS"
 _DS = f"https://huggingface.co/datasets/{_ORG}"
 
-def _ds(repo: str, path: str) -> str:
-    return f"{_DS}/{repo}/resolve/main/{path}"
+def _ds(repo: str, path: str, revision: str = "main") -> str:
+    return f"{_DS}/{repo}/resolve/{revision}/{path}"
+
+# Pinned 2026-12-04 (Stephen named yes 6:06 AM ET): leftover asset-list pin
+# moved from rag-corpus-v1 to rag-corpus-v2@4d830f32.
+_RAG_CORPUS_DATASET = "rag-corpus-v2"
+_RAG_CORPUS_REVISION = "4d830f3214d5895c61c1eb1bf4793eba3dcbd2e9"
 
 # Canonical asset map: key -> {what, a11oy, killinchu, resolve(list), kind}
 # Mirrors team/HF_ASSET_MANIFEST.json (the authoritative copy).
 ASSETS: dict[str, dict[str, Any]] = {
     "rag-corpus": {
-        "what": "Agentic-RAG corpus (762 chunks) + per-organ FAISS indexes (bge-base-en-v1.5).",
+        "what": "Agentic-RAG corpus (5,000 chunks; all 762 v1 rows preserved verbatim) + per-organ FAISS indexes (bge-base-en-v1.5).",
         "a11oy": "Knowledge / RAG (ask)", "killinchu": "Knowledge & Formulas (edge RAG)",
-        "resolve": [_ds("rag-corpus-v1", "indexes/manifest.json"), _ds("rag-corpus-v1", "corpus.jsonl")],
+        "resolve": [_ds(_RAG_CORPUS_DATASET, "indexes/manifest.json", _RAG_CORPUS_REVISION),
+                    _ds(_RAG_CORPUS_DATASET, "corpus.jsonl", _RAG_CORPUS_REVISION)],
         "kind": "json"},
     "lean-proofs": {
         "what": "Lean 4 theorem library (70 files) for the Ouroboros Invariant programme.",

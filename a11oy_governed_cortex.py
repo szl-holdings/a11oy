@@ -241,6 +241,9 @@ def _load_model() -> tuple[Any, dict[str, Any]]:
                 seed=17,
                 use_mmap=True,
                 use_mlock=False,
+                # Explicitly disable llama-cpp-python's optional disk cache.
+                # The runtime never needs persisted prompt state.
+                cache=None,
                 logits_all=False,
                 embedding=False,
                 verbose=False,

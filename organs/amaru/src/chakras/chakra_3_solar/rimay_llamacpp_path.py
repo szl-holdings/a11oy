@@ -67,6 +67,8 @@ def _get_model(model_path: str, n_ctx: int = 512) -> "Llama":
         _MODEL_CACHE[model_path] = Llama(
             model_path=model_path,
             n_ctx=n_ctx,
+            # The runtime does not persist prompt state to disk.
+            cache=None,
             logits_all=False,
             verbose=False,
         )
