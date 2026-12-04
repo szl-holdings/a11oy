@@ -3,8 +3,9 @@
 SZL-Forge is a release design built around one pinned Qwen2.5-derived base and five
 governed adapter profiles. None is currently a promoted, independently qualified
 release. ReceiptAgent and BrainNavigator have exact local runtime tags and signed
-local turn receipts, but their published weight identities are not cryptographically
-reconciled to the declared release artifacts. Operator, Sentinel, and Anatomy still
+local turn receipts. At the pinned Khipu revision, the original checkpoint and LoRA
+adapter reproduce the signed digest claims. The identity of the GGUF derivative
+and the artifact loaded in production remain unverified. Operator, Sentinel, and Anatomy still
 require admitted curricula and frozen evaluation; their current `szl1:latest` route
 is an explicit shared fallback, not evidence of profile-specific weights. SZL-Forge
 is not an independently pretrained foundation model and must not be marketed as one.
@@ -12,7 +13,7 @@ is not an independently pretrained foundation model and must not be marketed as 
 | Profile | Product surface | Weight status | Primary job |
 |---|---|---|---|
 | ReceiptAgent | A11oy governance | `receiptagent:latest` observed locally; signed local turn verified; release-artifact digest conflict; not promoted | Evidence-bound drafts and abstentions carried by an external signed runtime receipt; the model is not the signer |
-| BrainNavigator | Brain / Khipu | `khipu:latest` observed locally; signed grounded turn verified; release-artifact digest conflict; not promoted | Graph retrieval, contradiction, and evidence paths |
+| BrainNavigator | Brain / Khipu | `khipu:latest` observed locally. A signed local turn and byte replay of the original tensors are recorded. GGUF and production identity are unverified. Promotion is blocked. | Graph retrieval, contradiction, and evidence paths |
 | Operator | a-11-oy.com / a11oy.net | Planned adapter; `szl1:latest` is a shared fallback only | Governed API and tool routing |
 | Sentinel | Killinchu + Immune | Planned adapter; `szl1:latest` is a shared fallback only | Defensive triage and proposal-only remediation |
 | Anatomy | Body / Anatomy v5-v6 | Planned adapter; `szl1:latest` is a shared fallback only | Dependency and digital-twin reasoning |

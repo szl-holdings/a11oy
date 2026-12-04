@@ -78,3 +78,6 @@ a11oy_agent_loop.py        # KI#581 fail-closed chain_verified=False default on 
 #     byte-identical again (the guard warns stale-allow when they do).
 szl_readiness.py           # a11oy#3423 honours the warm-up delay (port of KI#601); killinchu main lacks it - reconcile when killinchu adopts
 vsp_otel/middleware.py     # a11oy#3389 binds spans to the admitted local provider; killinchu main lacks it - reconcile when killinchu adopts
+
+# --- Frontier code-engine divergence is tracked explicitly until killinchu adopts the same contract.
+a11oy_code_engine.py  # a11oy frontier code-engine additions are intentionally ahead of killinchu; reconcile when the shared engine contract is ported

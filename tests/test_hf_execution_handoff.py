@@ -249,10 +249,10 @@ class ExecutionHandoffTests(unittest.TestCase):
         self.assertFalse(report["provider_state_changed"])
         self.assertEqual(report["source_revision"], context.source_revision)
         with mock.patch.object(HANDOFF.collector(), "bracket",
-                               side_effect=[snapshot, {"storage_epoch": 2}] * 5) as read:
+                               side_effect=[snapshot, {"storage_epoch": 2}] * HANDOFF.BRACKET_ROUNDS) as read:
             with self.assertRaisesRegex(HANDOFF.HandoffBlocked, "SOURCE_RUNTIME_OR_STORAGE_CHANGED"):
                 HANDOFF.admit(object(), context, pins)
-        self.assertEqual(read.call_count, 10)
+        self.assertEqual(read.call_count, 2 * HANDOFF.BRACKET_ROUNDS)
 
     def test_transient_flush_between_brackets_still_admits_stable_store(self):
         context, pins = self.context()
@@ -476,7 +476,9 @@ class ExecutionHandoffTests(unittest.TestCase):
     def test_typed_runtime_failures_retry_then_fail_closed_with_fixed_codes(self):
         read = HANDOFF.collector()
         codes = (
-            "HF_IDENTITY_MISMATCH", "SOURCE_IDENTITY_MISMATCH", "PROCESS_IDENTITY_MISMATCH",
+            "HF_IDENTITY_MISMATCH", "RUNTIME_REVISION_MISMATCH",
+            "RUNTIME_INTERNAL_REVISION_MISMATCH", "RUNTIME_STAGE_NOT_RUNNING",
+            "SOURCE_IDENTITY_MISMATCH", "PROCESS_IDENTITY_MISMATCH",
             "FENCED_STORAGE_UNAVAILABLE", "SERIES_A_PERSISTENCE_UNAVAILABLE",
             "SERIES_A_STORE_IDENTITY_REQUIRED", "READ_RESPONSE_UNAVAILABLE",
             "READ_JSON_REQUIRED", "READ_ENCODING_INVALID", "READ_SIZE_INVALID",
@@ -512,6 +514,52 @@ class ExecutionHandoffTests(unittest.TestCase):
         self.assertFalse(report["export_collected"])
         self.assertFalse(report["provider_state_changed"])
         sleeper.assert_called()
+
+    def test_revision_flip_stabilizes_after_105_seconds_without_faking_readiness(self):
+        # Offline clock: old five-transient bound would reject this sixth retry.
+        context, pins = self.context()
+        read = HANDOFF.collector()
+        stable = {"storage_epoch": 9, "store_ids": ["fixture"]}
+        clock = [0.0]
+
+        def advance(seconds):
+            self.assertGreaterEqual(seconds, 0)
+            clock[0] += seconds
+
+        with (
+            mock.patch.object(HANDOFF.time, "monotonic", side_effect=lambda: clock[0]),
+            mock.patch.object(HANDOFF.time, "sleep", side_effect=advance),
+            mock.patch.object(read, "bracket", side_effect=[
+                read.CollectionBlocked("RUNTIME_REVISION_MISMATCH") for _ in range(6)
+            ] + [stable, stable]) as bracket,
+        ):
+            report = HANDOFF.admit(object(), context, pins)
+        self.assertEqual(clock[0], 105.0)
+        self.assertEqual(bracket.call_count, 8)
+        self.assertEqual(report["bracket"], stable)
+        self.assertFalse(report["execution_authorized"])
+        self.assertFalse(report["provider_state_changed"])
+        self.assertFalse(report["export_collected"])
+
+    def test_runtime_readback_deadline_always_fails_closed(self):
+        context, pins = self.context()
+        read = HANDOFF.collector()
+        clock = [0.0]
+
+        def advance(seconds):
+            self.assertGreaterEqual(seconds, 0)
+            clock[0] += seconds
+
+        with (
+            mock.patch.object(HANDOFF.time, "monotonic", side_effect=lambda: clock[0]),
+            mock.patch.object(HANDOFF.time, "sleep", side_effect=advance),
+            mock.patch.object(read, "bracket", side_effect=
+                read.CollectionBlocked("RUNTIME_REVISION_MISMATCH")) as bracket,
+        ):
+            with self.assertRaisesRegex(HANDOFF.HandoffBlocked, "RUNTIME_REVISION_MISMATCH"):
+                HANDOFF.admit(object(), context, pins)
+        self.assertEqual(clock[0], HANDOFF.READBACK_RETRY_BUDGET_S)
+        self.assertLessEqual(bracket.call_count, HANDOFF.TRANSIENT_RETRY_MAX)
 
     def test_persistent_identity_mismatch_fails_closed_after_bounded_backoff(self):
         context, pins = self.context()

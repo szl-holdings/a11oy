@@ -16,6 +16,7 @@ on:
     - Dockerfile
     - docs/DEPENDENCY_RISK_REGISTER.md
     - scripts/audit_closure_check.py
+    - scripts/parse-llama-pin.sh
     - .github/workflows/dependency-audit.yml
   schedule:
   - cron: 17 6 * * 1
@@ -53,6 +54,11 @@ jobs:
           # installs it with `pip install -r` and requirements-audit.txt includes it
           # with `-r`. Fails closed if any runtime pin is re-listed in either file.
           python scripts/audit_closure_check.py .
+          wheel_version=$(bash scripts/parse-llama-pin.sh Dockerfile)
+          if ! grep -Fxq "llama-cpp-python==${wheel_version}" requirements-audit.txt; then
+            echo "::error::The audit must pin the llama-cpp-python wheel selected by the Dockerfile."
+            exit 1
+          fi
 
       - name: Verify the risk register is still in review window
         shell: bash
@@ -77,8 +83,8 @@ jobs:
           set -euo pipefail
           # Registered, upstream-unpatchable, reachability-scoped accepted risks.
           # Each MUST have a corresponding entry in docs/DEPENDENCY_RISK_REGISTER.md.
-          # diskcache 5.6.3 / CVE-2025-69872: no fixed release exists; absent from the
-          # default build (A11OY_REQUIRE_LOCAL_LLM=0).
+          # The default image installs the local wheel. Any exception requires the
+          # in-window review and deployment evidence described in the register.
           ACCEPTED="PYSEC-2026-2447"
 
           for id in $ACCEPTED; do

@@ -36,7 +36,9 @@ CONTEXT_FAILURE_CODES = frozenset((
 
 # Fixed collector diagnostics only: never expose provider text or context values.
 RUNTIME_FAILURE_CODES = frozenset((
-    "HF_IDENTITY_MISMATCH", "SOURCE_IDENTITY_MISMATCH", "PROCESS_IDENTITY_MISMATCH",
+    "HF_IDENTITY_MISMATCH", "RUNTIME_REVISION_MISMATCH",
+    "RUNTIME_INTERNAL_REVISION_MISMATCH", "RUNTIME_STAGE_NOT_RUNNING",
+    "SOURCE_IDENTITY_MISMATCH", "PROCESS_IDENTITY_MISMATCH",
     "FENCED_STORAGE_UNAVAILABLE", "SERIES_A_PERSISTENCE_UNAVAILABLE",
     "SERIES_A_STORE_IDENTITY_REQUIRED", "READ_RESPONSE_UNAVAILABLE",
     "READ_JSON_REQUIRED", "READ_ENCODING_INVALID", "READ_SIZE_INVALID",
@@ -45,12 +47,14 @@ RUNTIME_FAILURE_CODES = frozenset((
 ))
 
 # Bounded readback retry: transient typed runtime readback failures (observed
-# as identity races for tens of seconds right after a runtime revision flip)
-# retry inside this budget; when the bounds end, admission fail-closes with
-# the last observed diagnostic. Only an identical stable bracket pair gates
+# as identity races for tens of seconds right after a runtime revision flip;
+# the 2026-12-02 canonical deploy raced for roughly 90-110 seconds, past the
+# five-retry ~50s coverage) retry inside this budget; when the bounds end,
+# admission fail-closes with the last observed diagnostic. The 150s deadline
+# remains the binding bound; only an identical stable bracket pair gates
 # admission; no retry may fake readiness.
-BRACKET_ROUNDS = 5
-TRANSIENT_RETRY_MAX = 5
+BRACKET_ROUNDS = 12
+TRANSIENT_RETRY_MAX = 10
 TRANSIENT_RETRY_DELAY_S = 5.0
 TRANSIENT_RETRY_DELAY_MAX_S = 30.0
 READBACK_RETRY_BUDGET_S = 150.0
@@ -161,6 +165,7 @@ def admit(client, context, pins):
     transients = 0
     deadline = time.monotonic() + READBACK_RETRY_BUDGET_S
     delay = TRANSIENT_RETRY_DELAY_S
+    retry_waited = 0.0
     try:
         for _ in range(BRACKET_ROUNDS):
             try:
@@ -174,7 +179,12 @@ def admit(client, context, pins):
                 last_code = code
                 if transients >= TRANSIENT_RETRY_MAX or time.monotonic() >= deadline:
                     break
-                time.sleep(min(delay, deadline - time.monotonic()))
+                now = time.monotonic()
+                remaining_clock = max(0.0, deadline - now)
+                remaining_budget = max(0.0, READBACK_RETRY_BUDGET_S - retry_waited)
+                pause = min(delay, remaining_clock, remaining_budget)
+                time.sleep(pause)
+                retry_waited += pause
                 delay = min(delay + TRANSIENT_RETRY_DELAY_S, TRANSIENT_RETRY_DELAY_MAX_S)
                 continue
             if before == after:
@@ -186,6 +196,8 @@ def admit(client, context, pins):
         code = str(exc)
         raise HandoffBlocked(code if code in RUNTIME_FAILURE_CODES
                              else "EXECUTION_HANDOFF_UNAVAILABLE") from exc
+    except StopIteration as exc:
+        raise HandoffBlocked(last_code or "SOURCE_RUNTIME_OR_STORAGE_CHANGED") from exc
     require(stable is not None, last_code or "SOURCE_RUNTIME_OR_STORAGE_CHANGED")
     return {
         "schema": "szl.execution-handoff-readback/v1", "evidence_class": "MEASURED",
@@ -311,7 +323,9 @@ def summary(report):
         return ("Execution handoff stopped with `SUPERSEDED_BY_NEWER_MAIN`. A newer protected "
                 "main owns the next deployment and verification. No execution-context action is "
                 "requested for this superseded source.\n")
-    if code in {"HF_IDENTITY_MISMATCH", "SOURCE_IDENTITY_MISMATCH", "PROCESS_IDENTITY_MISMATCH"}:
+    if code in {"HF_IDENTITY_MISMATCH", "RUNTIME_REVISION_MISMATCH",
+                "RUNTIME_INTERNAL_REVISION_MISMATCH", "RUNTIME_STAGE_NOT_RUNNING",
+                "SOURCE_IDENTITY_MISMATCH", "PROCESS_IDENTITY_MISMATCH"}:
         return (f"Execution handoff blocked during `{report['stage']}` with `{code}`. "
                 "Reconcile the independently admitted source, runtime revision and boot with "
                 "the retained deployment evidence. Do not copy live response values into "

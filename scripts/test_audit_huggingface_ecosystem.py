@@ -1020,10 +1020,10 @@ class GovernedRevisionAndLabelledResultTests(unittest.TestCase):
         self.assertIn("result: INVALID", message)
 
     def test_outage_on_an_earlier_row_cannot_hide_a_governed_revision_change(self) -> None:
-        khipu = "SZLHOLDINGS/SZL-Khipu-1.5B"
-        self.assertEqual(audit.revision_classes.load_revision_classes().class_of("model", khipu),
+        source_model = "SZLHOLDINGS/fixture-source-tracked"
+        self.assertEqual(audit.revision_classes.load_revision_classes().class_of("model", source_model),
                          audit.revision_classes.SOURCE_TRACKED)
-        fixtures = {"models": [item(khipu), item("SZLHOLDINGS/szl-nemo")]}
+        fixtures = {"models": [item(source_model), item("SZLHOLDINGS/szl-nemo")]}
         self.snapshot(fixtures)
         fetched: list[str] = []
 
@@ -1045,8 +1045,8 @@ class GovernedRevisionAndLabelledResultTests(unittest.TestCase):
         fixtures["models"][1].update(item("SZLHOLDINGS/szl-nemo"))
         result, message = self.check()
         self.assertEqual(result, 1)
-        self.assertEqual(fetched, [khipu])
-        self.assertIn(f"{khipu} historical revision", message)
+        self.assertEqual(fetched, [source_model])
+        self.assertIn(f"{source_model} historical revision", message)
         self.assertIn("result: UNAVAILABLE (public Hub evidence could not be observed; "
                       "drift was not evaluated (UNKNOWN); not current)", message)
         self.assertNotIn("not drift", message)

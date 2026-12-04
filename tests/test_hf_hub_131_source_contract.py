@@ -106,8 +106,8 @@ def test_historic_129_130_mismatch_remains_synthetic_hold() -> None:
 
 def test_current_runtime_cannot_reuse_historical_131_admission() -> None:
     result = MODULE.evaluate_repository(ROOT)
-    assert result["auditPin"] == "1.33.0"
-    assert result["runtimePin"] == "1.33.0"
+    assert result["auditPin"] == "2.4.0"
+    assert result["runtimePin"] == "2.4.0"
     assert result["requiredVersion"] == "1.31.0"
     assert result["aligned"] is False
     assert result["disposition"] == "HOLD"
@@ -259,7 +259,7 @@ def test_historic_openai_audit_380_versus_runtime_243_is_synthetic_hold() -> Non
     assert historic["openai"] == ("3.8.0", "2.43.0")
     runtime = _runtime_equality_pins(MODULE.runtime_install_text(ROOT))
     assert runtime["openai"] == "2.43.0"
-    assert runtime["huggingface_hub"] == "1.33.0"
+    assert runtime["huggingface_hub"] == "2.4.0"
 
 
 def test_audited_report_must_contain_every_runtime_pin(tmp_path: Path) -> None:
