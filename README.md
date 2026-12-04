@@ -190,16 +190,23 @@ These paths exist on the Space and, as of 2026-09-04, on the apex.
 The protected deployment workflow attaches the existing
 `SZLHOLDINGS/szl-evidence` Storage Bucket read-write at `/data`, preserving any
 other attached volumes and failing closed if another volume already claims that
-mount. The Series-A database is namespaced at:
+mount. The legacy Series-A database (the one-time, read-only bootstrap source for the
+v2 state store, ADR-0001) is namespaced at:
 
 ```
-A11OY_SERIES_A_DB=/data/a11oy/series-a/control-plane.sqlite3
+A11OY_SERIES_A_DB=/data/a11oy/series-a/control-plane-v2.sqlite3
 ```
+
+With `A11OY_STATE_STORE=v2`, the live Series-A SQLite file is on local disk at
+`/tmp/a11oy-state/series-a/control-plane-v2.sqlite3` (`A11OY_STATE_ROOT`, default
+`/tmp/a11oy-state`). Its durability is the state store's bucket snapshots and
+lease, not the `/data` mount. Live SQLite is not moved onto `/data` (ADR-0001).
 
 Production also sets `A11OY_REQUIRE_PERSISTENT_STORAGE=1`,
 `A11OY_SERIES_A_REQUIRE_MOUNT=/data`, and the network-filesystem-safe SQLite
-rollback journal. If the bucket is detached or the database path escapes the
-mount, Series-A registration fails closed instead of falling back to `/tmp`.
+rollback journal. On the legacy mount contract (v2 state store off), if the
+bucket is detached or the database path escapes the mount, Series-A registration
+fails closed instead of falling back to `/tmp`.
 The unified Khipu and energy ledgers use separate `/data/a11oy/*` paths.
 
 **Required HF Space secrets for full signing integrity:**

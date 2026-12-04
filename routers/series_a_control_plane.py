@@ -259,7 +259,7 @@ class Store:
         primary = (
             requested
             or os.environ.get("A11OY_SERIES_A_DB")
-            or "/data/series-a/control-plane.sqlite3"
+            or "/data/a11oy/series-a/control-plane-v2.sqlite3"
         )
         if durable_storage.enabled():
             gate = durable_storage.require_gate()
