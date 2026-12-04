@@ -194,7 +194,7 @@ def test_meter_credentials_are_secret_names_only_in_preflight():
 def test_series_a_storage_requires_exact_attached_mount():
     env = {
         "A11OY_REQUIRE_PERSISTENT_STORAGE": "1",
-        "A11OY_SERIES_A_DB": "/data/a11oy/series-a/control-plane.sqlite3",
+        "A11OY_SERIES_A_DB": "/data/a11oy/series-a/control-plane-v2.sqlite3",
         "A11OY_SERIES_A_REQUIRE_MOUNT": "/data",
         "A11OY_SERIES_A_SQLITE_JOURNAL": "DELETE",
     }
