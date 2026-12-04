@@ -1444,3 +1444,18 @@ def test_every_snapshot_download_of_the_dataset_passes_the_pinned_revision():
 
 def test_status_surface_reports_the_pinned_revision():
     assert '"dataset_revision": DATASET_REVISION' in _RAG_SRC.read_text(encoding="utf-8")
+
+
+# --- 2026-12-03: the pin names rag-corpus-v2 at its exact Hub revision ----------
+# Stephen's named yes (2026-12-03 9:46 PM ET): move the szl_rag.py pin from
+# rag-corpus-v1 to rag-corpus-v2. Reciprocal in a11oy and killinchu (shared source).
+_V2_REPO = "SZLHOLDINGS/rag-corpus-v2"
+_V2_REVISION = "4d830f3214d5895c61c1eb1bf4793eba3dcbd2e9"
+
+
+def test_dataset_repo_is_rag_corpus_v2():
+    assert _rag_module_const(_rag_tree(), "DATASET_REPO") == _V2_REPO
+
+
+def test_dataset_revision_is_the_pinned_v2_revision():
+    assert _rag_module_const(_rag_tree(), "DATASET_REVISION") == _V2_REVISION

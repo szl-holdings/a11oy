@@ -8,8 +8,8 @@ Pipeline (per Space, organ-filtered):
     if with_response:  top-k  ->  LLM tier (szl_brain.route)  ->  answer + sources + Λ-receipt
 
 Corpus + per-organ FAISS indexes are pulled from the HF Dataset
-    SZLHOLDINGS/rag-corpus-v1
-via huggingface_hub.snapshot_download at first use (lazy, cached).
+    SZLHOLDINGS/rag-corpus-v2
+via huggingface_hub.snapshot_download at first use (lazy, cached, revision-pinned).
 
 Each Space binds ONE organ:
     a11oy -> gate · amaru -> cortex · sentra -> immune · vessels -> receipt
@@ -43,7 +43,13 @@ except Exception:  # fastapi optional at import time in non-serving contexts
     Request = None  # type: ignore
 
 DOCTRINE = "v10/v11"
-DATASET_REPO = "SZLHOLDINGS/rag-corpus-v1"
+DATASET_REPO = "SZLHOLDINGS/rag-corpus-v2"
+# Moved 2026-12-04 (Stephen named yes 6:06 AM ET) from rag-corpus-v1 (unpinned)
+# to rag-corpus-v2@4d830f32 (5,000 chunks; all 762 v1 chunk rows preserved verbatim).
+# Same row schema; same FAISS IndexFlatIP 768-d built with BAAI/bge-base-en-v1.5.
+# Known difference: the 3 chunks tagged organ_tag "all" are in every v1 per-organ
+# index but in no v2 per-organ index (they remain in the v2 "all" index).
+DATASET_REVISION = "4d830f3214d5895c61c1eb1bf4793eba3dcbd2e9"
 MODEL_NAME = "BAAI/bge-base-en-v1.5"
 BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 SIGNATURE_PLACEHOLDER = "PLACEHOLDER — Sigstore CI signing not yet wired (Doctrine v10/v11)"
@@ -85,7 +91,7 @@ def _ensure_loaded() -> None:
             import faiss  # noqa
             from sentence_transformers import SentenceTransformer
 
-            ddir = snapshot_download(DATASET_REPO, repo_type="dataset")
+            ddir = snapshot_download(DATASET_REPO, repo_type="dataset", revision=DATASET_REVISION)
             _state["dataset_dir"] = ddir
 
             corpus = {}
@@ -125,6 +131,7 @@ def status(space: str) -> dict[str, Any]:
         "ready": _state["ready"],
         "error": _state["error"],
         "dataset": DATASET_REPO,
+        "dataset_revision": DATASET_REVISION,
         "model": MODEL_NAME,
         "doctrine": DOCTRINE,
         "n_chunks": (len(_state["corpus"]) if _state["corpus"] else None),
