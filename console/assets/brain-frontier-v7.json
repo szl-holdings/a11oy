@@ -1,6 +1,6 @@
 {
   "advisory_dag": {
-    "contract_digest": "b8a6eed7088dd37f313dc3983ba48f615ee9a195ad6a8db0269917015d156821",
+    "contract_digest": "a20c714e05d754863bd482dceb65736a1d11fb62fba23da4a8e7d5ae762a4c61",
     "contracts": {
       "anchor_types": [
         "source"
@@ -57,7 +57,7 @@
       },
       "external_inputs": [
         "brain-candidates:sha256:25723adabbe8cfe80ef33f9e27d5b010af916fa49e5186768c3f62032e6b0862",
-        "ouroboros-controller:git:a3aa5d10eade22e4ff1b09c4ac2585cca15dc64a"
+        "ouroboros-controller:git:793c821dccb21c8e0add25c17e6a584751dc64ac"
       ],
       "goal": "Inspect the source-bound Second Brain and existing Ouroboros advisory review composition. This MODELED topology grants no execution authority and makes no claim that its nodes ran.",
       "graph_id": "brain-frontier-review-25723adabbe8cfe80ef3",
@@ -66,7 +66,7 @@
           "authority": "READ_ONLY",
           "consumes": [
             "brain-candidates:sha256:25723adabbe8cfe80ef33f9e27d5b010af916fa49e5186768c3f62032e6b0862",
-            "ouroboros-controller:git:a3aa5d10eade22e4ff1b09c4ac2585cca15dc64a"
+            "ouroboros-controller:git:793c821dccb21c8e0add25c17e6a584751dc64ac"
           ],
           "control_after": [],
           "depends_on": [],
@@ -193,7 +193,7 @@
       "schema": "szl.governed-graph/v1"
     },
     "ok": true,
-    "plan_id": "ggp-b8a6eed7088dd37f313d",
+    "plan_id": "ggp-a20c714e05d754863bd4",
     "schema": "szl.governed-graph.analysis/v1",
     "topology": {
       "control_edge_count": 0,
@@ -1317,9 +1317,9 @@
       "signature_verified": false
     },
     "freshness": {
-      "expires_at": "2026-12-04T20:54:29Z",
+      "expires_at": "2026-12-04T22:55:29Z",
       "max_age_seconds": 21600,
-      "observed_at": "2026-12-04T14:54:29Z"
+      "observed_at": "2026-12-04T16:55:29Z"
     },
     "observation": {
       "bounded": null,
@@ -1333,16 +1333,16 @@
       "terminated": null,
       "wall_ms": null
     },
-    "observation_sha256": "6235686661399f1176bff1e9a9988955398f0706abc35824f1fd3cbcd90b69e5",
-    "reason": "REVIEW_RECEIPT_REJECTED",
+    "observation_sha256": "b317e4ec762dec2189fa84f0a55af466215548d9485ac87e50ca01d357d544a8",
+    "reason": "SECOND_BRAIN_PACKET_CHANGED",
     "run": {
       "attempt": 1,
       "conclusion": "success",
-      "head_sha": "a3aa5d10eade22e4ff1b09c4ac2585cca15dc64a",
-      "id": 47357804100,
+      "head_sha": "793c821dccb21c8e0add25c17e6a584751dc64ac",
+      "id": 47380071589,
       "status": "completed",
-      "updated_at": "2026-12-04T14:54:29Z",
-      "url": "https://github.com/szl-holdings/szl-ouroboros/actions/runs/47357804100"
+      "updated_at": "2026-12-04T16:55:29Z",
+      "url": "https://github.com/szl-holdings/szl-ouroboros/actions/runs/47380071589"
     },
     "schema": "szl.ouroboros.frontier-observation/v1",
     "source": {
@@ -1350,17 +1350,17 @@
       "candidate_file_sha256": "25723adabbe8cfe80ef33f9e27d5b010af916fa49e5186768c3f62032e6b0862",
       "candidate_set_sha256": "25723adabbe8cfe80ef33f9e27d5b010af916fa49e5186768c3f62032e6b0862",
       "controller_repository": "szl-holdings/szl-ouroboros",
-      "controller_revision": "a3aa5d10eade22e4ff1b09c4ac2585cca15dc64a",
+      "controller_revision": "793c821dccb21c8e0add25c17e6a584751dc64ac",
       "second_brain_repository": "szl-holdings/szl-second-brain",
-      "second_brain_revision": "4e3b032375d8490c5ecd04285c39a5d64df3a825",
+      "second_brain_revision": "4b8cb02412967e26685063b5d2331ae9c78b0503",
       "state_file_sha256": "78fe862f3a0dd5826414a22e3f65f89ed04958431800388bc54c0a653781a9ed",
       "workflow": ".github/workflows/codex-continuous-frontier.yml"
     },
-    "state": "REJECTED"
+    "state": "STALE"
   },
   "schema": "szl.a11oy.brain-frontier-holographic-v7/v1",
   "selected_handle_count": 72,
-  "snapshot_sha256": "cffb9307ad4614fdf73b72c948a30da421176dd7a37979e6a90e396cdf6d654e",
+  "snapshot_sha256": "ef594206ceb8ee445978f446d7ba67c921b0c2c25b856d137ad4dffce93d2695",
   "sources": {
     "anatomy": {
       "holographic_v7_path": "/api/anatomy/v1/holographic-v7",
@@ -1375,14 +1375,14 @@
     "ouroboros": {
       "repository": "szl-holdings/szl-ouroboros",
       "review_workflow": ".github/workflows/codex-continuous-frontier.yml",
-      "revision": "a3aa5d10eade22e4ff1b09c4ac2585cca15dc64a"
+      "revision": "793c821dccb21c8e0add25c17e6a584751dc64ac"
     },
     "second_brain": {
       "candidate_count": 151,
       "candidate_file_sha256": "25723adabbe8cfe80ef33f9e27d5b010af916fa49e5186768c3f62032e6b0862",
       "candidate_set_sha256": "25723adabbe8cfe80ef33f9e27d5b010af916fa49e5186768c3f62032e6b0862",
       "repository": "szl-holdings/szl-second-brain",
-      "revision": "4e3b032375d8490c5ecd04285c39a5d64df3a825",
+      "revision": "4b8cb02412967e26685063b5d2331ae9c78b0503",
       "state_sha256": "78fe862f3a0dd5826414a22e3f65f89ed04958431800388bc54c0a653781a9ed"
     }
   },
