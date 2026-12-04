@@ -58,9 +58,6 @@ TRANSIENT_RETRY_MAX = 10
 TRANSIENT_RETRY_DELAY_S = 5.0
 TRANSIENT_RETRY_DELAY_MAX_S = 30.0
 READBACK_RETRY_BUDGET_S = 150.0
-# A bracket pair that keeps changing between readbacks is the estate still
-# moving; the quiescence search fail-closes after these stability rounds.
-STABILITY_RETRY_MAX = 5
 
 
 
@@ -166,10 +163,9 @@ def admit(client, context, pins):
     stable = None
     last_code = None
     transients = 0
-    mismatches = 0
-    slept = 0.0
     deadline = time.monotonic() + READBACK_RETRY_BUDGET_S
     delay = TRANSIENT_RETRY_DELAY_S
+    retry_waited = 0.0
     try:
         for _ in range(BRACKET_ROUNDS):
             try:
@@ -183,29 +179,25 @@ def admit(client, context, pins):
                 last_code = code
                 if transients >= TRANSIENT_RETRY_MAX or time.monotonic() >= deadline:
                     break
-                # The ladder may never demand more than the declared budget,
-                # even when the wall clock is held still by an admission probe.
-                allowance = max(0.0, min(delay, READBACK_RETRY_BUDGET_S - slept,
-                                         deadline - time.monotonic()))
-                time.sleep(allowance)
-                slept += allowance
+                now = time.monotonic()
+                remaining_clock = max(0.0, deadline - now)
+                remaining_budget = max(0.0, READBACK_RETRY_BUDGET_S - retry_waited)
+                pause = min(delay, remaining_clock, remaining_budget)
+                time.sleep(pause)
+                retry_waited += pause
                 delay = min(delay + TRANSIENT_RETRY_DELAY_S, TRANSIENT_RETRY_DELAY_MAX_S)
                 continue
             if before == after:
                 stable = before
                 break
-            mismatches += 1
             last_code = "SOURCE_RUNTIME_OR_STORAGE_CHANGED"
-            if mismatches >= STABILITY_RETRY_MAX:
-                break
-            pause = max(0.0, min(2.0, READBACK_RETRY_BUDGET_S - slept,
-                                 deadline - time.monotonic()))
-            time.sleep(pause)
-            slept += pause
+            time.sleep(2)
     except read.CollectionBlocked as exc:
         code = str(exc)
         raise HandoffBlocked(code if code in RUNTIME_FAILURE_CODES
                              else "EXECUTION_HANDOFF_UNAVAILABLE") from exc
+    except StopIteration as exc:
+        raise HandoffBlocked(last_code or "SOURCE_RUNTIME_OR_STORAGE_CHANGED") from exc
     require(stable is not None, last_code or "SOURCE_RUNTIME_OR_STORAGE_CHANGED")
     return {
         "schema": "szl.execution-handoff-readback/v1", "evidence_class": "MEASURED",
