@@ -90,6 +90,21 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
                 if export and authorization is not None:
                     require(response.status_code not in (401, 403), "EXPORT_ACCESS_DENIED")
                     require(response.status_code != 404, "EXPORT_NOT_FOUND")
+                    if response.status_code == 409:
+                        content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                        encoding = response.headers.get("content-encoding", "identity").lower()
+                        declared = response.headers.get("content-length")
+                        bounded = declared is None or (declared.isdigit() and 0 < int(declared) <= MAX_BYTES)
+                        if content_type == "application/json" and encoding == "identity" and bounded:
+                            raw_conflict = response.read()
+                            if len(raw_conflict) <= MAX_BYTES and (declared is None or len(raw_conflict) == int(declared)):
+                                try:
+                                    conflict = gate.acceptance.strict_json(raw_conflict)
+                                except Exception:
+                                    conflict = None
+                                if (type(conflict) is dict
+                                        and conflict.get("error") == "OBSERVATION_EXPORT_UNAVAILABLE"):
+                                    raise CollectionBlocked("OBSERVATION_EXPORT_UNAVAILABLE")
                 require(response.status_code == 200, "READ_RESPONSE_UNAVAILABLE")
                 require(response.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/json",
                         "READ_JSON_REQUIRED")
