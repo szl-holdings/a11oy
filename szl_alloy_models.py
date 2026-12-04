@@ -322,8 +322,15 @@ def _try_load_llama():
             from llama_cpp import Llama  # type: ignore
             n_threads = int(os.environ.get("A11OY_ALLOY_THREADS", str(max(2, (os.cpu_count() or 2)))))
             n_ctx = int(os.environ.get("A11OY_ALLOY_CTX", "2048"))
-            _LLAMA = Llama(model_path=path, n_ctx=n_ctx, n_threads=n_threads,
-                           verbose=False, logits_all=False)
+            _LLAMA = Llama(
+                model_path=path,
+                n_ctx=n_ctx,
+                n_threads=n_threads,
+                # Keep prompt state in RAM only. DiskCache is not part of the app contract.
+                cache=None,
+                verbose=False,
+                logits_all=False,
+            )
             _LLAMA_ERR = None
             return _LLAMA
         except Exception as e:  # honest: binding missing or load failed
