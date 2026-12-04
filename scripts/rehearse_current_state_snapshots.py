@@ -188,8 +188,8 @@ def rehearse_pinned_head(*, head_body: bytes, tip_body: bytes, objects: Mapping[
         return _blocked(error.code, head_revision=head_revision, head_sequence=head["sequence"],
                         epoch=head["epoch"], stores=stores)
     pinned_map = _snapshot_map(head)
-    tip_map = _snapshot_map(tip) if set(tip["snapshots"]) == set(labels) else None
-    unchanged = tip_map == pinned_map
+    # A heartbeat may move HEAD while the verified object references stay fixed.
+    unchanged = tip["bucket"] == head["bucket"] and tip["snapshots"] == head["snapshots"]
     status = "SNAPSHOTS_VERIFIED" if unchanged else "SNAPSHOTS_ADVANCED"
     reason = None if unchanged else "SNAPSHOTS_ADVANCED"
     return {
@@ -354,6 +354,9 @@ def rehearse_from_provider(provider: Any, scratch: Path) -> dict[str, Any]:
     if pinned != observed.body or pinned is None:
         return _blocked("STATE_HEAD_READBACK_MISMATCH", head_revision=observed.revision)
     head = ss.parse_head(pinned)
+    if head["bucket"] != ss.DEFAULT_BUCKET:
+        return _blocked("SNAPSHOT_BUCKET_MISMATCH", head_revision=observed.revision,
+                        head_sequence=head["sequence"], epoch=head["epoch"])
     objects: dict[str, bytes] = {}
     download = root / "download"
     download.mkdir()
