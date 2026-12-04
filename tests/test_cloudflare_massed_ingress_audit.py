@@ -406,6 +406,23 @@ def gateway_fixture():
     return payloads, Opener(callback), dns, tunnel
 
 
+
+class WorkflowContractTests(unittest.TestCase):
+    def test_ingress_job_uses_dedicated_secret(self):
+        workflow = (
+            Path(__file__).parents[1]
+            / ".github"
+            / "workflows"
+            / "audit-massed-cloudflare-ingress.yml"
+        ).read_text(encoding="utf-8-sig")
+        self.assertIn(
+            "CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INGRESS_AUDIT_TOKEN }}",
+            workflow,
+        )
+        self.assertNotIn(
+            "CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}",
+            workflow,
+        )
 class GatewayProfileTests(unittest.TestCase):
     def run_gateway(self, payloads=None, opener=None):
         if opener is None:
@@ -908,3 +925,4 @@ class GatewayProfileTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

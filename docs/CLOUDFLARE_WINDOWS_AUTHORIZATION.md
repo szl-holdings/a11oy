@@ -35,6 +35,21 @@ Create a custom **user API token**, not a Global API Key, with:
 | Zone | DNS — Edit | `a-11-oy.com`, `a11oy.net` |
 | Zone | Zone — Read | `a-11-oy.com`, `a11oy.net` |
 
+
+
+### Read-only ingress audit token
+
+The read-only ingress audit workflow uses a separate protected GitHub `production` secret named `CLOUDFLARE_INGRESS_AUDIT_TOKEN`. Create it independently from the controller token with only these account-level read permissions:
+
+| Scope | Permission |
+|---|---|
+| Account | Cloudflare Tunnel — Read |
+| Account | Access / Zero Trust Organizations — Read |
+| Account | Access Apps — Read |
+| Account | Access Service Tokens — Read |
+
+This audit token must not receive Workers, routes, DNS, or other edit permissions. The existing `CLOUDFLARE_API_TOKEN` remains the controller credential used by `authorize-cloudflare-production.ps1`.
+
 The current controller calls the user-token verification endpoint, uploads one named Worker, manages exactly two known routes on `a-11-oy.com`, and changes only the `proxied` field on existing apex/www DNS records. It does not create or delete DNS records. If public proof fails after a DNS proxy change, it attempts to restore the prior DNS-only state.
 
 ## Authorization boundaries
