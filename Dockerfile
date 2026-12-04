@@ -204,7 +204,7 @@ COPY research/ ./research/
 COPY routers/ ./routers/
 # The canonical HF sync publishes Dockerfile COPY sources. Keep these public
 # inventory docs in the same source-derived Space set as the runtime.
-COPY docs/huggingface-ecosystem-manifest.json docs/huggingface-ecosystem-manifest.schema.json docs/huggingface.md docs/model-inference-support.json ./docs/
+COPY docs/huggingface-ecosystem-manifest.json docs/huggingface-ecosystem-manifest.schema.json docs/huggingface.md docs/model-inference-support.json docs/api-contract.md ./docs/
 COPY a11oy_model_support.py a11oy_x402_admission.py szl_trust_x402_payment_context.py a11oy_build_env_fanout.py ./
 # Genome registry served to the console Genome panel + /api/a11oy/v1/genome.
 # Per-file COPY (this Dockerfile uses no `COPY . .`); a missing line -> the endpoint
