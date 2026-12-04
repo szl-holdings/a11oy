@@ -17,6 +17,7 @@ SNOWFLAKE = ".github/shared-source-payloads/snowflake-account-host-boundary-2026
 PROOF = ".github/shared-source-payloads/snowflake-proof-retention-20261103-v1.json"
 DSSE = ".github/shared-source-payloads/dsse-finite-reload-20261112-v1.json"
 MESH_SHA256 = "b30b02886292d38b0d369d19314a24eec57bb499683ccfda57b62301cd6a6510"
+ROUTER_ECHO_ENGINE_SHA256 = "7df93238d54fc024402db978fbce9ca6c80f4545681bc344d1e4ecd5995f8740"
 INSPECTION = ".github/shared-source-payloads/dsse-finite-reload-20261112-v1-f8ce1270f5d6.json"
 ANATOMY_INSPECTION = ".github/shared-source-payloads/dsse-finite-reload-inspection-20261116-v1.json"
 ANATOMY = ".github/shared-source-payloads/anatomy-observation-20261116-v1.json"
@@ -218,21 +219,23 @@ def _assert_current_shared_payload(root):
 
     manifest = json.loads((root / ACTIVE).read_bytes())
     assert manifest["schema"] == "szl-shared-source-payload/v1"
-    assert manifest["payload_id"] == "hatun-observed-backend-20261116-v2"
+    assert manifest["payload_id"] == "router-echo-identity-20261202"
     assert set(manifest["files"]) == set(model["files"]) | set(anatomy["files"]) | {
         MODEL, ANATOMY, "szl_agentic_loop.py",
     }
     assert manifest["files"][MODEL] == hashlib.sha256(model_raw).hexdigest()
     assert manifest["files"][ANATOMY] == hashlib.sha256(anatomy_raw).hexdigest()
     # Conserve both published parents. Current auth comes from the reviewed
-    # anatomy parent; engine and companion test remain the reviewed model bytes.
-    # The mesh successor binds the observed optional backend boundary from the
-    # same generation; it does not extend any historical signature to this
-    # generation or claim deployment or model use.
+    # anatomy parent; companion test remains the reviewed model bytes. The
+    # router-echo successor moves the shared engine forward: strict identity
+    # now confirms against provider-normalized router echoes, and the reviewed
+    # model bytes stay the recorded predecessor for the engine.
     assert manifest["files"]["szl_agentic_loop.py"] == MESH_SHA256
     for relative, expected in model["files"].items():
-        if relative not in {"szl_operator_auth.py", "tests/test_replication_shared_payload.py"}:
+        if relative not in {"szl_operator_auth.py", "tests/test_replication_shared_payload.py",
+                            "a11oy_code_engine.py"}:
             assert manifest["files"][relative] == expected
+    assert manifest["files"][ENGINE] == ROUTER_ECHO_ENGINE_SHA256
     for relative, expected in anatomy["files"].items():
         if relative != "tests/test_replication_shared_payload.py":
             assert manifest["files"][relative] == expected

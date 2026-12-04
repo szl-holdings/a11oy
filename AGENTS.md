@@ -55,6 +55,7 @@ review.
 - **HONEST BLOCKED BEATS FAKE GREEN.** A truthful BLOCKED/DENY is better than a fabricated pass.
 - **NEVER WEAKEN A CI GATE.** Do not relax the doctrine-grep gate, the demo-critical route
   guard, or any honest-status check to make a diff pass.
+- **SOLO GREEN LANE.** An owner-authored pull request from a same-repository `solo/` branch may merge without submitted human approval only through `.github/workflows/solo-green-merge.yml`. That lane must prove complete review and thread inventories, zero unresolved threads, exact-head check-run and legacy-status inventories, all completed checks green, and a `--match-head-commit` merge. Other pull requests retain their configured approval requirements.
 - **CITE PRIOR ART.** External ideas (e.g. Ponytail restraint, the references in
   `docs/architecture.md`) are cited, never claimed as ours.
 

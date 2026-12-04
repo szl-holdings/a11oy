@@ -249,10 +249,10 @@ class ExecutionHandoffTests(unittest.TestCase):
         self.assertFalse(report["provider_state_changed"])
         self.assertEqual(report["source_revision"], context.source_revision)
         with mock.patch.object(HANDOFF.collector(), "bracket",
-                               side_effect=[snapshot, {"storage_epoch": 2}] * 5) as read:
+                               side_effect=[snapshot, {"storage_epoch": 2}] * HANDOFF.BRACKET_ROUNDS) as read:
             with self.assertRaisesRegex(HANDOFF.HandoffBlocked, "SOURCE_RUNTIME_OR_STORAGE_CHANGED"):
                 HANDOFF.admit(object(), context, pins)
-        self.assertEqual(read.call_count, 10)
+        self.assertEqual(read.call_count, 2 * HANDOFF.BRACKET_ROUNDS)
 
     def test_transient_flush_between_brackets_still_admits_stable_store(self):
         context, pins = self.context()
