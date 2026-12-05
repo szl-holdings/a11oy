@@ -1149,20 +1149,20 @@ def strict_transport_preflight(model_slug):
 
 
 def _canonical_model_identity(model: object) -> str:
-    """Case- and separator-insensitive fold for model-id identity comparison.
+    """Fold a qualified owner/model slug without discarding its punctuation.
 
-    router.huggingface.co providers echo a normalized id for the served model
-    (a request for "Qwen/Qwen2.5-Coder-32B-Instruct" is served and echoed as
-    "qwen/qwen-2.5-coder-32b-instruct"), so exact-string echo equality can
-    never confirm a current router response. The fold discards only casing
-    and separator characters; any different alphanumeric identity (a
-    different model, a local artifact path, a base-model swap) still fails
-    the strict identity check, and an absent or non-string echo folds to
-    an empty string and fails closed.
+    Exact slugs compare case-insensitively. The sole spelling alias is the
+    verified router echo for Qwen/Qwen2.5-Coder-32B-Instruct. Non-string,
+    malformed and unqualified values return an empty string.
     """
     if not isinstance(model, str):
         return ""
-    return re.sub(r"[^a-z0-9]", "", model.lower())
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*", model) is None:
+        return ""
+    identity = model.lower()
+    if identity == "qwen/qwen-2.5-coder-32b-instruct":
+        return "qwen/qwen2.5-coder-32b-instruct"
+    return identity
 
 def _strict_hf_chat(messages, max_tokens, want_model, execution_budget):
     """One selected-model HTTP dispatch; remote provider internals are unknown."""
