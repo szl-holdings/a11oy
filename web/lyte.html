@@ -47,7 +47,7 @@ h1 .holo-word{background:linear-gradient(100deg,var(--cream) 30%,var(--teal) 55%
 .badge.ok{color:var(--live);border-color:rgba(101,217,174,.45);background:rgba(101,217,174,.08);}
 .lede{color:var(--paragraph);font-size:.95rem;line-height:1.7;max-width:78ch;margin:.6rem 0 1rem;text-wrap:pretty;}
 .lede b{color:var(--cream);font-weight:600;}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:.9rem;margin:1.2rem 0;perspective:1200px;}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:.9rem;margin:1.2rem 0;perspective:1200px;}
 .card{position:relative;border:1px solid var(--line);background:linear-gradient(160deg,var(--panel2),var(--panel) 55%);border-radius:var(--r);padding:.95rem 1rem;transform-style:preserve-3d;transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease;overflow:hidden;}
 .card::before{content:"";position:absolute;inset:-1px;border-radius:var(--r);padding:1px;background:conic-gradient(from var(--sheen,0deg),transparent 0 70%,rgba(85,231,223,.65) 82%,rgba(201,183,135,.5) 90%,transparent 100%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:0;transition:opacity .25s;pointer-events:none;}
 .card:hover::before{opacity:1;animation:sheen 2.2s linear infinite;}
@@ -226,7 +226,7 @@ code{font-family:var(--mono);color:var(--teal);}
     ["N24", "Browser", "Playwright / Stagehand / Browserbase", "LIVE hologram", "green"],
     ["N25", "Policy", "AWS Cedar / OPA", "LIVE hologram", "green"]
   ];
-  var REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var HAS_WINDOW = (typeof window !== "undefined"); var REDUCED = (HAS_WINDOW && typeof window.matchMedia === "function") ? window.matchMedia("(prefers-reduced-motion: reduce)").matches : false;
 
   function setText(id, value) { var el = document.getElementById(id); if (el) el.textContent = value; }
   function pill(text, kind) { return '<span class="pill ' + kind + '">' + text + "</span>"; }
@@ -263,20 +263,20 @@ code{font-family:var(--mono);color:var(--teal);}
   }
 
   var NS = "http://www.w3.org/2000/svg";
-  function el(name, attrs) { var e = document.createElementNS(NS, name); for (var k in attrs) e.setAttribute(k, attrs[k]); return e; }
+  function el(name, attrs) { if (typeof document.createElementNS !== "function") return { setAttribute: function () {}, textContent: "" }; var e = document.createElementNS(NS, name); for (var k in attrs) e.setAttribute(k, attrs[k]); return e; } function svgHost(id) { var s = document.getElementById(id); return (s && typeof s.appendChild === "function") ? s : null; }
   function paintGauge(state) {
-    var svg = document.getElementById("gGauge"); svg.innerHTML = "";
+    var svg = svgHost("gGauge"); if (!svg) { setText("gState", state); return; } svg.innerHTML = "";
     var col = state === "BIND" ? "#65d9ae" : (state === "CONNECTING" ? "#d6a85f" : "#ef746f");
     var frac = state === "BIND" ? 1 : (state === "CONNECTING" ? 0.35 : 0.08);
-    svg.appendChild(el("path", { d: "M10 66 A52 52 0 0 1 110 66", fill: "none", stroke: "rgba(243,247,245,.08)", "stroke-width": 9, "stroke-linecap": "round" }));
+    svg.appendChild(el("path", { d: "M10 66 A52 52 0 0 1 110 66", fill: "none", stroke: "rgba(243,247,245,.08)", "stroke-width": 9, "stroke-linecap": "round" })); if (!svg) { setText("gState", state); return; }
     var len = 2 * Math.PI * 52 * 0.5;
     svg.appendChild(el("path", { d: "M10 66 A52 52 0 0 1 110 66", fill: "none", stroke: col, "stroke-width": 9, "stroke-linecap": "round", "stroke-dasharray": (len * frac) + " " + len, style: "filter:drop-shadow(0 0 6px " + col + ")" }));
     var t = el("text", { x: 60, y: 58, "text-anchor": "middle", fill: col, "font-size": 15, "font-family": "ui-monospace,monospace", "font-weight": 700 });
-    t.textContent = state; svg.appendChild(t);
+    t.textContent = state; if (svg) svg.appendChild(t);
     setText("gState", state);
   }
   function paintBars(rows) {
-    var svg = document.getElementById("gBars"); svg.innerHTML = "";
+    var svg = svgHost("gBars"); if (svg) svg.innerHTML = "";
     var counts = { green: 0, yellow: 0, red: 0 };
     rows.forEach(function (r) {
       var h = String(r.honesty || r[3] || "");
@@ -289,17 +289,16 @@ code{font-family:var(--mono);color:var(--teal);}
     var cols = [["#65d9ae", counts.green], ["#d6a85f", counts.yellow], ["#ef746f", counts.red]];
     cols.forEach(function (c) {
       var w = Math.max(0, (c[1] / total) * W);
-      if (w > 0) svg.appendChild(el("rect", { x: x, y: y, width: w, height: H, rx: 3, fill: c[0], opacity: .85 }));
+      if (w > 0 && svg) svg.appendChild(el("rect", { x: x, y: y, width: w, height: H, rx: 3, fill: c[0], opacity: .85 }));
       x += w + 3;
     });
     var t = el("text", { x: 6, y: 70, fill: "#65747a", "font-size": 9, "font-family": "ui-monospace,monospace" });
-    t.textContent = "hologram " + counts.green + " · structural " + counts.yellow + " · unavail " + counts.red;
-    svg.appendChild(t);
+    t.textContent = "hologram " + counts.green + " · structural " + counts.yellow + " · unavail " + counts.red; if (svg) svg.appendChild(t);
     setText("gFrontier", rows.length + " cells");
   }
   var latBuf = [];
   function paintSpark() {
-    var svg = document.getElementById("gSpark"); svg.innerHTML = "";
+    var svg = svgHost("gSpark"); if (!svg) { setText("gLat", latBuf.length ? Math.round(latBuf[latBuf.length - 1]) + " ms" : "-"); return; } svg.innerHTML = "";
     var W = 220, H = 74, pad = 6;
     if (!latBuf.length) {
       var t0 = el("text", { x: W / 2, y: H / 2 + 4, "text-anchor": "middle", fill: "#46545b", "font-size": 10, "font-family": "ui-monospace,monospace" });
@@ -321,7 +320,7 @@ code{font-family:var(--mono);color:var(--teal);}
   }
   var hexBuf = "";
   function paintHex() {
-    var svg = document.getElementById("gHexSvg"); svg.innerHTML = "";
+    var svg = svgHost("gHexSvg"); if (!svg) { setText("gHex", hexBuf ? hexBuf.length + " hex chars" : "-"); return; } svg.innerHTML = "";
     var s = hexBuf || "· · ·";
     var t = el("text", { x: 6, y: 24, fill: "#c9b787", "font-size": 11, "font-family": "ui-monospace,monospace", "letter-spacing": "2" });
     t.textContent = s.slice(0, 30); svg.appendChild(t);
@@ -332,12 +331,12 @@ code{font-family:var(--mono);color:var(--teal);}
   }
 
   async function requestJSON(url) {
-    var t0 = (window.performance && performance.now) ? performance.now() : 0;
+    var t0 = (HAS_WINDOW && window.performance && window.performance.now) ? window.performance.now() : 0;
     try {
       var r = await fetch(url, { cache: "no-store" });
       var data = null;
       try { data = await r.json(); } catch (e) { return { ok: false, status: r.status, error: "invalid JSON response", data: null, ms: 0 }; }
-      var ms = (window.performance && performance.now) ? Math.round(performance.now() - t0) : 0;
+      var ms = (HAS_WINDOW && window.performance && window.performance.now) ? Math.round(window.performance.now() - t0) : 0;
       if (!r.ok) return { ok: false, status: r.status, error: "HTTP " + r.status, data: data, ms: ms };
       return { ok: true, status: r.status, error: null, data: data, ms: ms };
     } catch (e) {
@@ -371,10 +370,7 @@ code{font-family:var(--mono);color:var(--teal);}
     if (Array.isArray(s.frontiers) && s.frontiers.length) paintCells(s.frontiers); else paintCells(FALLBACK);
   }
 
-  function startHolo() {
-    var cv = document.getElementById("holo");
-    var ctx = cv.getContext("2d");
-    if (!ctx) return;
+  function startHolo() { if (!HAS_WINDOW) return; var cv = document.getElementById("holo"); if (!cv || typeof cv.getContext !== "function") return; var ctx = cv.getContext("2d"); if (!ctx) return;
     var pts = [], edges = [];
     var N = 26;
     for (var i = 0; i < N; i++) {
@@ -418,8 +414,7 @@ code{font-family:var(--mono);color:var(--teal);}
     (function loop(t) { draw(t || 0); requestAnimationFrame(loop); })(0);
   }
 
-  function startTilt() {
-    if (REDUCED || !window.matchMedia("(pointer: fine)").matches) return;
+  function startTilt() { if (REDUCED || !HAS_WINDOW || typeof window.matchMedia !== "function" || !window.matchMedia("(pointer: fine)").matches) return; if (typeof document.querySelectorAll !== "function") return;
     document.querySelectorAll("[data-tilt]").forEach(function (card) {
       card.addEventListener("pointermove", function (e) {
         var r = card.getBoundingClientRect();
