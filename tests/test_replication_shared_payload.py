@@ -17,7 +17,7 @@ SNOWFLAKE = ".github/shared-source-payloads/snowflake-account-host-boundary-2026
 PROOF = ".github/shared-source-payloads/snowflake-proof-retention-20261103-v1.json"
 DSSE = ".github/shared-source-payloads/dsse-finite-reload-20261112-v1.json"
 MESH_SHA256 = "b30b02886292d38b0d369d19314a24eec57bb499683ccfda57b62301cd6a6510"
-ROUTER_ECHO_ENGINE_SHA256 = "7df93238d54fc024402db978fbce9ca6c80f4545681bc344d1e4ecd5995f8740"
+ROUTER_ECHO_ENGINE_SHA256 = "44d5e97ee3b0f81b9a64adaa959a9308fa8100f0e1bd9b9b12b5381f3683041b"
 INSPECTION = ".github/shared-source-payloads/dsse-finite-reload-20261112-v1-f8ce1270f5d6.json"
 ANATOMY_INSPECTION = ".github/shared-source-payloads/dsse-finite-reload-inspection-20261116-v1.json"
 ANATOMY = ".github/shared-source-payloads/anatomy-observation-20261116-v1.json"
@@ -219,7 +219,7 @@ def _assert_current_shared_payload(root):
 
     manifest = json.loads((root / ACTIVE).read_bytes())
     assert manifest["schema"] == "szl-shared-source-payload/v1"
-    assert manifest["payload_id"] == "router-echo-identity-20261202"
+    assert manifest["payload_id"] == "router-echo-namespace-bound-20261202-v1"
     assert set(manifest["files"]) == set(model["files"]) | set(anatomy["files"]) | {
         MODEL, ANATOMY, "szl_agentic_loop.py",
     }
