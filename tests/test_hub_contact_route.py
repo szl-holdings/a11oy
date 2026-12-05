@@ -48,7 +48,7 @@ class ContactRouteTests(unittest.TestCase):
         self.assertEqual(len(matches), 1)
         self.assertEqual(matches[0]["status"], "AMBER")
         self.assertIn("delivery", matches[0]["purpose"].lower())
-        self.assertIn("contact", szl_hub.register.__doc__.lower())
+        self.assertEqual(matches[0]["source"], "customer_surface")
 
     def test_contacts_are_source_approved_and_no_tracking_or_payment(self) -> None:
         html = CONTACT_PAGE.read_text(encoding="utf-8").lower()
