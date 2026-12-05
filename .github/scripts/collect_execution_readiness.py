@@ -94,12 +94,16 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
                         content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
                         encoding = response.headers.get("content-encoding", "identity").lower()
                         declared = response.headers.get("content-length")
-                        bounded = declared is None or (declared.isdigit() and 0 < int(declared) <= MAX_BYTES)
+                        bounded = declared is not None and declared.isdigit() and 0 < int(declared) <= MAX_BYTES
                         if content_type == "application/json" and encoding == "identity" and bounded:
-                            raw_conflict = response.read()
-                            if len(raw_conflict) <= MAX_BYTES and (declared is None or len(raw_conflict) == int(declared)):
+                            raw_conflict = bytearray()
+                            for chunk in response.iter_bytes():
+                                require(time.monotonic() <= deadline, "READ_DEADLINE_EXCEEDED")
+                                raw_conflict.extend(chunk)
+                                require(len(raw_conflict) <= MAX_BYTES, "READ_SIZE_INVALID")
+                            if len(raw_conflict) == int(declared):
                                 try:
-                                    conflict = gate.acceptance.strict_json(raw_conflict)
+                                    conflict = gate.acceptance.strict_json(bytes(raw_conflict))
                                 except Exception:
                                     conflict = None
                                 if (type(conflict) is dict
@@ -124,6 +128,9 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
             return result
         except CollectionBlocked:
             raise
+        except httpx.ReadTimeout:
+            # Bounded body reads fail closed; connect-phase errors stay retryable.
+            raise CollectionBlocked("READ_TRANSPORT_OR_BODY_UNAVAILABLE") from None
         except httpx.RequestError:
             if attempt == 2:
                 # Never copy URLs containing signed material, bodies, tokens or
