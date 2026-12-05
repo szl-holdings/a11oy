@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-12-03T21:48:40Z",
+  "observedAt": "2026-12-05T04:00:47Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
@@ -26,9 +26,9 @@
   "machineGeneratedCounts": {
     "githubReadinessEntries": 19,
     "huggingFacePublic": {
-      "models": 89,
-      "datasets": 168,
-      "spaces": 76,
+      "models": 91,
+      "datasets": 171,
+      "spaces": 77,
       "kernels": 14
     },
     "huggingFaceScope": {
@@ -1424,6 +1424,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/szl-infra-bins",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/szl-infra-bins"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/szl-invariants",
       "repoType": "model",
       "stage": "inventory",
@@ -1604,6 +1614,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/szl-train-puzzles-7b-v1",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/szl-train-puzzles-7b-v1"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/szl-triage-qwen3.5-0.8b-lora",
       "repoType": "model",
       "stage": "inventory",
@@ -1773,6 +1793,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/datasets/SZLHOLDINGS/acoustic-governance-sft-v1"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/ai-mindmeld-study",
+      "repoType": "dataset",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/datasets/SZLHOLDINGS/ai-mindmeld-study"
       ]
     },
     {
@@ -2156,6 +2186,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/frontier-negative-results-2026-12",
+      "repoType": "dataset",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/datasets/SZLHOLDINGS/frontier-negative-results-2026-12"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/frontier-rewards",
       "repoType": "dataset",
       "stage": "inventory",
@@ -2386,16 +2426,6 @@
       ]
     },
     {
-      "id": "SZLHOLDINGS/khipu-structure-sft-v3",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/khipu-structure-sft-v3"
-      ]
-    },
-    {
       "id": "SZLHOLDINGS/khipu-v2-abstention-curriculum",
       "repoType": "dataset",
       "stage": "inventory",
@@ -2413,6 +2443,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/datasets/SZLHOLDINGS/khipu-yachay-research-v0"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/killinchu-osint-corpus",
+      "repoType": "dataset",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/datasets/SZLHOLDINGS/killinchu-osint-corpus"
       ]
     },
     {
@@ -2783,6 +2823,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/datasets/SZLHOLDINGS/ring-ouro-curriculum-v1"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/salad-lpb117-smoke",
+      "repoType": "dataset",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/datasets/SZLHOLDINGS/salad-lpb117-smoke"
       ]
     },
     {
@@ -3373,6 +3423,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/spaces/SZLHOLDINGS/a11oy-factory"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/abstention-receipt-wall",
+      "repoType": "space",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/spaces/SZLHOLDINGS/abstention-receipt-wall"
       ]
     },
     {
