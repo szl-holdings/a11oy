@@ -268,11 +268,11 @@ code{font-family:var(--mono);color:var(--teal);}
     var svg = svgHost("gGauge"); if (!svg) { setText("gState", state); return; } svg.innerHTML = "";
     var col = state === "BIND" ? "#65d9ae" : (state === "CONNECTING" ? "#d6a85f" : "#ef746f");
     var frac = state === "BIND" ? 1 : (state === "CONNECTING" ? 0.35 : 0.08);
-    svg.appendChild(el("path", { d: "M10 66 A52 52 0 0 1 110 66", fill: "none", stroke: "rgba(243,247,245,.08)", "stroke-width": 9, "stroke-linecap": "round" })); if (!svg) { setText("gState", state); return; }
+    svg.appendChild(el("path", { d: "M10 66 A52 52 0 0 1 110 66", fill: "none", stroke: "rgba(243,247,245,.08)", "stroke-width": 9, "stroke-linecap": "round" }));
     var len = 2 * Math.PI * 52 * 0.5;
     svg.appendChild(el("path", { d: "M10 66 A52 52 0 0 1 110 66", fill: "none", stroke: col, "stroke-width": 9, "stroke-linecap": "round", "stroke-dasharray": (len * frac) + " " + len, style: "filter:drop-shadow(0 0 6px " + col + ")" }));
     var t = el("text", { x: 60, y: 58, "text-anchor": "middle", fill: col, "font-size": 15, "font-family": "ui-monospace,monospace", "font-weight": 700 });
-    t.textContent = state; if (svg) svg.appendChild(t);
+    t.textContent = state; svg.appendChild(t);
     setText("gState", state);
   }
   function paintBars(rows) {
