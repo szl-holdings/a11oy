@@ -956,3 +956,38 @@ def test_immutable_readback_uses_canonical_space_route_and_bounded_body(sentra_w
     with pytest.raises(sentra_wrapper.SentraPublicationError):
         sentra_wrapper._sentra_file_bytes(_TX_PARENT, "../unowned.py")
     assert len(requests) == 1
+
+
+def test_generated_cards_carry_canonical_estate_banner_after_frontmatter() -> None:
+    module = load_overlay()
+    for row in module.FLAGSHIPS:
+        card = module.readme(row)
+        if row["slug"] in ("terra", "sentra", "counsel", "finance"):
+            assert card.count(module.ESTATE_CARD_BANNER_V2_START) == 1
+            assert card.count(module.ESTATE_CARD_BANNER_V2_END) == 1
+            boundary = card.index("\n---\n", 4) + len("\n---\n")
+            assert card[boundary:boundary + len(module.ESTATE_CARD_BANNER_V2)] == module.ESTATE_CARD_BANNER_V2
+
+
+def test_estate_banner_is_idempotent_when_base_already_canonical(monkeypatch) -> None:
+    module = load_overlay()
+    row = next(r for r in module.FLAGSHIPS if r["slug"] == "finance")
+    original = module._base_readme(row)
+    already = original.replace("\n---\n", "\n---\n" + module.ESTATE_CARD_BANNER_V2, 1)
+    monkeypatch.setattr(module, "_base_readme", lambda item: already)
+    card = module.readme(row)
+    assert card.count(module.ESTATE_CARD_BANNER_V2_START) == 1
+    assert card.count(module.ESTATE_CARD_BANNER_V2_END) == 1
+
+
+def test_estate_banner_guard_fails_closed_on_partial_or_conflicting_markers() -> None:
+    module = load_overlay()
+    with pytest.raises(ValueError):
+        module._estate_banner_state("plain card " + module.ESTATE_CARD_BANNER_V2_START)
+    with pytest.raises(ValueError):
+        module._estate_banner_state(
+            module.ESTATE_CARD_BANNER_V2
+            + module.ESTATE_CARD_BANNER_V2_START
+            + " stray "
+            + module.ESTATE_CARD_BANNER_V2_END
+        )
