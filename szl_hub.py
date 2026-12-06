@@ -12,7 +12,7 @@ take down the SPA or the gates API (register() is try/except-guarded in serve.py
 
 What it adds (every concern produced by the parallel agents gets a place here):
   HTML tabs (served from /app/pages/, dedicated GET routes):
-    /docs /pricing /api-keys /sdk /status /observability /security
+    /docs /pricing /contact /api-keys /sdk /status /observability /security
     /compliance /cued-engagement /uds /counter-uas /audit /gap-report /hub
   JSON endpoints (local, no Node, Khipu-receipted):
     /api/a11oy/v1/hub/manifest
@@ -92,6 +92,7 @@ TABS = [
     {"route": "/api/a11oy/code/ide", "name": "a11oy.code", "purpose": "Conversational orchestrator (7-tier unified LLM router)", "source": "a11oy_code_orchestrator", "status": "GREEN"},
     {"route": "/docs", "name": "Docs", "purpose": "Customer-facing documentation index", "source": "customer_surface", "status": "GREEN"},
     {"route": "/pricing", "name": "Pricing", "purpose": "Commercial tiers (Demo→DoD); no usage metering or billing is live", "source": "customer_surface", "status": "AMBER"},
+    {"route": "/contact", "name": "Contact", "purpose": "Direct email channels; delivery and conversion unverified", "source": "customer_surface", "status": "AMBER"},
     {"route": "/api-keys", "name": "API Keys", "purpose": "Operator-issued keys stored as salted digests, per-key rpm limit; no portal, scopes, rotation or cosign signing", "source": "customer_surface", "status": "AMBER"},
     {"route": "/sdk", "name": "SDK", "purpose": "SDK roadmap; no SDK is published (HTTP API and OpenAI-compatible route only)", "source": "customer_surface", "status": "AMBER"},
     {"route": "/status", "name": "Status", "purpose": "Live per-flagship status feed", "source": "resilience_observability", "status": "GREEN"},
@@ -449,7 +450,7 @@ def register(app: FastAPI) -> None:
 
     # Dedicated static-HTML tabs (additive; registered before /{full_path}).
     for route, fname in [
-        ("/docs", "docs"), ("/pricing", "pricing"), ("/api-keys", "api-keys"),
+        ("/docs", "docs"), ("/pricing", "pricing"), ("/contact", "contact"), ("/api-keys", "api-keys"),
         ("/sdk", "sdk"), ("/status", "status"), ("/observability", "observability"),
         ("/security", "security"), ("/compliance", "compliance"),
         ("/cued-engagement", "cued-engagement"), ("/uds", "uds"),
