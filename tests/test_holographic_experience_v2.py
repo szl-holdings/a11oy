@@ -224,6 +224,9 @@ class HolographicExperienceV2Contract(unittest.TestCase):
         self.assertFalse(is_bound(decoy_style))
         self.assertFalse(is_bound(decoy_script))
 
+    def test_lyte_uses_valid_external_holographic_assets(self) -> None:
+        self.assertTrue(is_bound((ROOT / "web" / "lyte.html").read_text(encoding="utf-8")))
+
     def test_rollout_state_enforces_exact_bindings_when_active(self) -> None:
         self.assertIn(self.state["state"], {"ASSETS_READY", "ROLLED_OUT"})
         if self.state["state"] != "ROLLED_OUT":
