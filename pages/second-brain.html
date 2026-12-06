@@ -130,7 +130,7 @@ function paintMembrane(box, membrane){
   chip(box,"grounded turn · "+evidence.grounded_state);
   chip(box,"capabilities · "+evidence.capability_state);
   chip(box,"build source (self-reported) · "+source);
-  chip(box,"formulas endpoint · "chip(box,"honest endpoint "+(honest.ok?"REACHABLE":"UNAVAILABLE"));
+  chip(box,"honest endpoint "+(honest.ok?"REACHABLE":"UNAVAILABLE"));
   chip(box,"formulas endpoint · "+(formulas.ok?"HTTP REACHABLE":"UNAVAILABLE"));
   chip(box,"corpus identity · SZLHOLDINGS/szl-second-brain-inrepo");
   chip(box,"production admission · NOT ASSERTED");
