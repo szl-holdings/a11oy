@@ -11,7 +11,7 @@ This is a local operations tool in the tools layer, not a new application route.
 
 ## Run
 
-Requires Python 3.11 or 3.12 and PyYAML 6.0.3. The accompanying hash-pinned
+Requires Python 3.11 or 3.12 and PyYAML 6.0.4. The accompanying hash-pinned
 requirements file covers Windows x64 and Linux x64 CPython wheels.
 
 ```powershell
