@@ -90,6 +90,25 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
                 if export and authorization is not None:
                     require(response.status_code not in (401, 403), "EXPORT_ACCESS_DENIED")
                     require(response.status_code != 404, "EXPORT_NOT_FOUND")
+                    if response.status_code == 409:
+                        content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                        encoding = response.headers.get("content-encoding", "identity").lower()
+                        declared = response.headers.get("content-length")
+                        bounded = declared is not None and declared.isdigit() and 0 < int(declared) <= MAX_BYTES
+                        if content_type == "application/json" and encoding == "identity" and bounded:
+                            raw_conflict = bytearray()
+                            for chunk in response.iter_bytes():
+                                require(time.monotonic() <= deadline, "READ_DEADLINE_EXCEEDED")
+                                raw_conflict.extend(chunk)
+                                require(len(raw_conflict) <= MAX_BYTES, "READ_SIZE_INVALID")
+                            if len(raw_conflict) == int(declared):
+                                try:
+                                    conflict = gate.acceptance.strict_json(bytes(raw_conflict))
+                                except Exception:
+                                    conflict = None
+                                if (type(conflict) is dict
+                                        and conflict.get("error") == "OBSERVATION_EXPORT_UNAVAILABLE"):
+                                    raise CollectionBlocked("OBSERVATION_EXPORT_UNAVAILABLE")
                 require(response.status_code == 200, "READ_RESPONSE_UNAVAILABLE")
                 require(response.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/json",
                         "READ_JSON_REQUIRED")
@@ -109,6 +128,9 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
             return result
         except CollectionBlocked:
             raise
+        except httpx.ReadTimeout:
+            # Bounded body reads fail closed; connect-phase errors stay retryable.
+            raise CollectionBlocked("READ_TRANSPORT_OR_BODY_UNAVAILABLE") from None
         except httpx.RequestError:
             if attempt == 2:
                 # Never copy URLs containing signed material, bodies, tokens or
