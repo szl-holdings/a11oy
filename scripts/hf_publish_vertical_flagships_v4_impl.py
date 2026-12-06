@@ -650,7 +650,7 @@ _base_readme = _BASE.readme
 ESTATE_CARD_BANNER_V2_START = "<!-- SZL-ESTATE-CARD:v2:START -->"
 ESTATE_CARD_BANNER_V2_END = "<!-- SZL-ESTATE-CARD:v2:END -->"
 ESTATE_CARD_BANNER_V2 = (
-    '\n<!-- SZL-ESTATE-CARD:v2:START -->\n<p align="center"><a href="https://a-11-oy.com/"><img src="https://huggingface.co/spaces/SZLHOLDINGS/README/resolve/main/assets/estate-banner-v2.svg" alt="SZL Holdings — governed, receipted, verifiable" width="100%"></a></p>\n\n**Control before action. Evidence after.**\n\n[Product](https://a-11-oy.com) · [Proof](https://a11oy.net) · [GitHub](https://github.com/szl-holdings) · [HF org](https://huggingface.co/SZLHOLDINGS)\n<!-- SZL-ESTATE-CARD:v2:END -->\n'
+    '\n<!-- SZL-ESTATE-CARD:v2:START -->\n<p align="center"><a href="https://a-11-oy.com/"><img src="https://huggingface.co/spaces/SZLHOLDINGS/README/resolve/main/assets/estate-banner-v2.svg" alt="SZL Holdings — governed, receipted, verifiable" width="480"></a></p>\n\n**Control before action. Evidence after.**\n\n[Product](https://a-11-oy.com) · [Proof](https://a11oy.net) · [GitHub](https://github.com/szl-holdings) · [HF org](https://huggingface.co/SZLHOLDINGS)\n<!-- SZL-ESTATE-CARD:v2:END -->\n'
 )
 
 
