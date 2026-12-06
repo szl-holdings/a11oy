@@ -71,6 +71,7 @@ class PublicEstateAlignmentTests(unittest.TestCase):
             inventory_only,
             [
                 "SZLHOLDINGS/a11oy-factory",
+                "SZLHOLDINGS/abstention-receipt-wall",
                 "SZLHOLDINGS/agents-studio",
                 "SZLHOLDINGS/ayllu",
                 "SZLHOLDINGS/counsel-assurance",
