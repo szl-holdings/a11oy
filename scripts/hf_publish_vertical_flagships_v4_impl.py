@@ -647,6 +647,28 @@ _BASE.upload_text = upload_text
 _base_readme = _BASE.readme
 
 
+ESTATE_CARD_BANNER_V2_START = "<!-- SZL-ESTATE-CARD:v2:START -->"
+ESTATE_CARD_BANNER_V2_END = "<!-- SZL-ESTATE-CARD:v2:END -->"
+ESTATE_CARD_BANNER_V2 = (
+    '\n<!-- SZL-ESTATE-CARD:v2:START -->\n<p align="center"><a href="https://a-11-oy.com/"><img src="https://huggingface.co/spaces/SZLHOLDINGS/README/resolve/main/assets/estate-banner-v2.svg" alt="SZL Holdings — governed, receipted, verifiable" width="480"></a></p>\n\n**Control before action. Evidence after.**\n\n[Product](https://a-11-oy.com) · [Proof](https://a11oy.net) · [GitHub](https://github.com/szl-holdings) · [HF org](https://huggingface.co/SZLHOLDINGS)\n<!-- SZL-ESTATE-CARD:v2:END -->\n'
+)
+
+
+def _estate_banner_state(card: str) -> str:
+    """Classify the canonical estate-card banner state of a rendered card.
+
+    A card may carry the banner exactly once, byte-exact, or not at all.
+    Partial, duplicated, or noncanonical markers fail closed.
+    """
+    starts = card.count(ESTATE_CARD_BANNER_V2_START)
+    ends = card.count(ESTATE_CARD_BANNER_V2_END)
+    if starts == 0 and ends == 0:
+        return "absent"
+    if starts == 1 and ends == 1 and ESTATE_CARD_BANNER_V2 in card:
+        return "canonical"
+    raise ValueError("estate-card banner markers are partial, conflicting, or noncanonical")
+
+
 def readme(item: dict[str, Any]) -> str:
     """Present the four generated cards without changing their original evidence."""
     _sync_contract()
@@ -655,6 +677,8 @@ def readme(item: dict[str, Any]) -> str:
         return original
     boundary = original.index("\n---\n", 4) + len("\n---\n")
     front_matter, body = original[:boundary], original[boundary:]
+    banner_state = _estate_banner_state(original)
+    banner = ESTATE_CARD_BANNER_V2 if banner_state == "absent" else ""
     descriptions = {
         "terra": "Inspect property evidence, ownership context and underwriting assumptions in a governed decision workspace.",
         "sentra": "Inspect receipt-verification contracts and hand an explicit receipt to the existing verifier.",
@@ -685,7 +709,7 @@ def readme(item: dict[str, Any]) -> str:
 
 <!-- szl:preserved-source-body:start -->
 '''
-    card = (front_matter + lead + body
+    card = (front_matter + banner + lead + body
             + "\n<!-- szl:preserved-source-body:end -->\n\n</details>\n")
     card = card.replace(
         '<img src="https://raw.githubusercontent.com/szl-holdings/.github/main/profile/assets/szl/logos/szl_mark_holographic.svg" alt="SZL Holdings" width="112" />',

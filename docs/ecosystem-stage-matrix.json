@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-12-05T04:00:47Z",
+  "observedAt": "2026-12-05T05:18:05Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
