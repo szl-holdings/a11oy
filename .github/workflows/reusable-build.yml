@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: Apache-2.0
+# (c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173
+name: Reusable protected build boundary
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Fixed canonical image repository
+        type: string
+        required: false
+        default: ghcr.io/szl-holdings/a11oy
+    outputs:
+      image_digest:
+        description: Immutable digest produced and attested inside this workflow
+        value: ${{ jobs.build.outputs.digest }}
+
+permissions: {}
+
+jobs:
+  build:
+    environment: production
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+      packages: write
+    steps:
+      - name: Validate fixed release boundary
+        env:
+          REQUESTED_IMAGE: ${{ inputs.image }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${REQUESTED_IMAGE}" = "ghcr.io/szl-holdings/a11oy"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Pinned: the buildx v0.39.0 on runner image 20261116.202 rejects this
+          # Dockerfile's build-context request with HTTP 431; v0.38.2 does not.
+          version: v0.38.2
+
+      - name: Build and publish from this source checkout
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ inputs.image }}:sha-${{ github.sha }}
+          build-args: |
+            REVISION=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Fail closed on missing immutable digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]
+
+      - name: Generate SPDX JSON SBOM for the exact image digest
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ inputs.image }}@${{ steps.build.outputs.digest }}
+          format: spdx-json
+          output-file: evidence/sbom.spdx.json
+          upload-artifact: false
+
+      - name: Scan the exact image digest
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        id: scan
+        with:
+          image: ${{ inputs.image }}@${{ steps.build.outputs.digest }}
+          output-format: sarif
+          output-file: evidence/vulnerability-report.sarif
+          fail-build: true
+          severity-cutoff: high
+
+      - name: Generate GitHub artifact attestation for the exact digest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ inputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Keyless sign immutable digest only
+        env:
+          IMAGE: ${{ inputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cosign sign --yes "${IMAGE}@${DIGEST}"
+          cosign verify \
+            --certificate-identity-regexp '^https://github.com/szl-holdings/a11oy/.github/workflows/reusable-build.yml@refs/(heads|tags)/' \
+            --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+            "${IMAGE}@${DIGEST}" > evidence/cosign-verification.json
+
+      - name: Record immutable build evidence
+        env:
+          IMAGE: ${{ inputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          required = [
+              Path("evidence/sbom.spdx.json"),
+              Path("evidence/vulnerability-report.sarif"),
+              Path("evidence/cosign-verification.json"),
+          ]
+          missing = [str(path) for path in required if not path.is_file() or path.stat().st_size == 0]
+          if missing:
+              raise SystemExit("mandatory evidence missing: " + ", ".join(missing))
+          Path("evidence/build-identity.json").write_text(json.dumps({
+              "source_commit": os.environ["GITHUB_SHA"],
+              "image": os.environ["IMAGE"],
+              "digest": os.environ["DIGEST"],
+              "workflow": "reusable-build.yml",
+              "run_id": os.environ["GITHUB_RUN_ID"],
+          }, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Upload complete evidence bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: operation-verified-build-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 90

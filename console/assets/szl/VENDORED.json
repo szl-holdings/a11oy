@@ -1,0 +1,15 @@
+{
+  "schema": "szl.kanchay-vendored-subset/v1",
+  "scope": "STATIC_PRESENTATION_ASSETS_ONLY",
+  "upstream": {
+    "repository": "szl-holdings/szl-brand",
+    "revision": "218476fd5eb54393eefbc153e5223c0f73194495",
+    "manifest_path": "kanchay/SOURCE.json",
+    "manifest_sha256": "b243c96a93ab5b78e8093ae08e098ce051c8f61b6e45b90a9ebdce32fba36924"
+  },
+  "files": {
+    "logos/szl_favicon_square.svg": "a8573d0c685637e6be29ec9c27b98294fec2ff4db4ba962c6d640ab12ba5ad52",
+    "szl-console.css": "df066d54d0b8b6bb2f5bf281cd990f65055b32bc71309bb2fc5868b6e40b6c6b",
+    "szl-design-system.css": "fc1706e3cc3cab6027317d108f1d6fe5b6e3bdddfee483f04e44f3b078f7f89a"
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "algorithm": "sha256-canonical-json-chain",
+  "chain_tip": "3a92d21e4389e3c77db9b6681ad568954a53fa0e191c138b764c3b1f5ec077b8",
+  "config_sha256": "4b85cb67e7003cee620119835c91a92e954f3c863fc2faa505b07aeb4a1c2a46",
+  "events": [
+    {
+      "artifact_sha256": "fff684aaf74bed5f033acdfc098f6ffacdb637e67924ff9c6203d5c53490344b",
+      "chain_hash": "857356fc400b31c5ef77567dfc6fa5f655adbcdb1e3c9ac132c6633d1033f681",
+      "kind": "generated-index",
+      "path": "counsel/index.html",
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "artifact_sha256": "5928e967da372835d095ba72717ede844382eed2054ea35951be743c987e417a",
+      "chain_hash": "98f6f0bb89ff3684e7b31dd11297bb3e3a962c31ae9f1a54c3a5ca6f1e11c0c2",
+      "kind": "generated-index",
+      "path": "david-leads/index.html",
+      "prev_hash": "857356fc400b31c5ef77567dfc6fa5f655adbcdb1e3c9ac132c6633d1033f681"
+    },
+    {
+      "artifact_sha256": "28351afe26bedc4d48fa790e80fbb89510cbb9e97a3f208f2ddad81288478b37",
+      "chain_hash": "07ac9d12a5b3ef26daf4a5f93b6dbfe6aed7c29ce6f0e37053763dd67f497ba7",
+      "kind": "generated-index",
+      "path": "finance/index.html",
+      "prev_hash": "98f6f0bb89ff3684e7b31dd11297bb3e3a962c31ae9f1a54c3a5ca6f1e11c0c2"
+    },
+    {
+      "artifact_sha256": "712aec0e2327d3a6361f8d6c406d42dfe4dd0cd0e5ba14a7ef2ae484119f10c0",
+      "chain_hash": "c6dd171cf1a4869cdaa6655bb41ff9979da4c33a3f0c3303027b1ef0580970cd",
+      "kind": "generated-index",
+      "path": "killinchu/index.html",
+      "prev_hash": "07ac9d12a5b3ef26daf4a5f93b6dbfe6aed7c29ce6f0e37053763dd67f497ba7"
+    },
+    {
+      "artifact_sha256": "ea89ce81e35066459059cd739b1adfe574635252719858cb22bcbb3996d052b9",
+      "chain_hash": "d71e2cb54b4ee536b39019773c876b885f31004183bb116351d4e54323704b7e",
+      "kind": "generated-index",
+      "path": "lyte/index.html",
+      "prev_hash": "c6dd171cf1a4869cdaa6655bb41ff9979da4c33a3f0c3303027b1ef0580970cd"
+    },
+    {
+      "artifact_sha256": "e1f4202c77c377672e57ae0b6e0d8683b3d0bfff161dcaedaf5c92b9eaa9b408",
+      "chain_hash": "4342b0db1b189aa667a3f5485f0ff40e4a019d95da29a7c879686402abc71cac",
+      "kind": "generated-index",
+      "path": "puriq/index.html",
+      "prev_hash": "d71e2cb54b4ee536b39019773c876b885f31004183bb116351d4e54323704b7e"
+    },
+    {
+      "artifact_sha256": "2d1010d3ff6ebd7cc15634738f64beece27133525b71d16f9caea3ec6b250847",
+      "chain_hash": "6c727e934498f4bf0519c2e4d9374a2f13bc8fa86eff1cc8ce570dfadb6efb82",
+      "kind": "generated-index",
+      "path": "sentra/index.html",
+      "prev_hash": "4342b0db1b189aa667a3f5485f0ff40e4a019d95da29a7c879686402abc71cac"
+    },
+    {
+      "artifact_sha256": "628b3e722af6a007903641ed822457b08547d761d89bd994bbbd225249c027bd",
+      "chain_hash": "3a92d21e4389e3c77db9b6681ad568954a53fa0e191c138b764c3b1f5ec077b8",
+      "kind": "generated-index",
+      "path": "terra/index.html",
+      "prev_hash": "6c727e934498f4bf0519c2e4d9374a2f13bc8fa86eff1cc8ce570dfadb6efb82"
+    }
+  ],
+  "generator": "szl-vertical-forge/0.2.3",
+  "genesis": "0000000000000000000000000000000000000000000000000000000000000000",
+  "master_hash": "8aa52d124c5cf883ed2cfe9f0ecf476f010a5afd5d51a3f5d5ad7332038ea901",
+  "schema": "szl.vertical-forge.receipt/v4",
+  "vertical_count": 8
+}

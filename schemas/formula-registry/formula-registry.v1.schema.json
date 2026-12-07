@@ -1,0 +1,395 @@
+{
+  "$defs": {
+    "formalSource": {
+      "additionalProperties": false,
+      "properties": {
+        "commit": {
+          "const": "c497b4ed402249f23da7f290426f0e21c70ab926"
+        },
+        "locked_count_source_asset": {
+          "const": "locked-count"
+        },
+        "locked_count_theorem": {
+          "const": "Lutar.Wave8.AxiomDisclosure.locked_count_eight"
+        },
+        "repository": {
+          "const": "szl-holdings/lutar-lean"
+        }
+      },
+      "required": [
+        "repository",
+        "commit",
+        "locked_count_theorem",
+        "locked_count_source_asset"
+      ],
+      "type": "object"
+    },
+    "formula": {
+      "additionalProperties": false,
+      "properties": {
+        "applicability_required": {
+          "const": true
+        },
+        "can_authorize_action": {
+          "const": false
+        },
+        "can_constrain_execution": {
+          "type": "boolean"
+        },
+        "caveat": {
+          "minLength": 30,
+          "type": "string"
+        },
+        "id": {
+          "enum": [
+            "F1",
+            "F4",
+            "F7",
+            "F11",
+            "F12",
+            "F18",
+            "F19",
+            "F22",
+            "F23"
+          ]
+        },
+        "locked_proven": {
+          "type": "boolean"
+        },
+        "maturity": {
+          "enum": [
+            "LOCKED_PROVEN",
+            "LOCKED_PROVEN_LIMITED_FRAGMENT",
+            "CONJECTURE_1_ADVISORY"
+          ]
+        },
+        "name": {
+          "minLength": 3,
+          "type": "string"
+        },
+        "scope": {
+          "minLength": 30,
+          "type": "string"
+        },
+        "source_asset": {
+          "enum": [
+            "proved-formulas",
+            "lambda-boundary"
+          ]
+        },
+        "theorem_refs": {
+          "items": {
+            "minLength": 3,
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "maturity",
+        "locked_proven",
+        "theorem_refs",
+        "source_asset",
+        "scope",
+        "caveat",
+        "applicability_required",
+        "can_constrain_execution",
+        "can_authorize_action"
+      ],
+      "type": "object"
+    },
+    "kernelSource": {
+      "additionalProperties": false,
+      "properties": {
+        "callable_formula_count": {
+          "const": 21
+        },
+        "commit": {
+          "const": "46cfa948367e8133eaa8dd6bcfb781b19165b9bb"
+        },
+        "f_id_to_callable_mapping": {
+          "const": "UNKNOWN_NOT_ASSERTED"
+        },
+        "repository": {
+          "const": "szl-holdings/szl-formulas"
+        }
+      },
+      "required": [
+        "repository",
+        "commit",
+        "callable_formula_count",
+        "f_id_to_callable_mapping"
+      ],
+      "type": "object"
+    },
+    "lambdaRule": {
+      "additionalProperties": false,
+      "properties": {
+        "can_authorize": {
+          "const": false
+        },
+        "can_be_sole_allow_basis": {
+          "const": false
+        },
+        "formula_id": {
+          "const": "F23"
+        },
+        "status": {
+          "const": "CONJECTURE_1_ADVISORY"
+        }
+      },
+      "required": [
+        "formula_id",
+        "status",
+        "can_authorize",
+        "can_be_sole_allow_basis"
+      ],
+      "type": "object"
+    },
+    "policy": {
+      "additionalProperties": false,
+      "properties": {
+        "applicability_rule": {
+          "minLength": 40,
+          "type": "string"
+        },
+        "authorization_rule": {
+          "minLength": 40,
+          "type": "string"
+        },
+        "identity_rule": {
+          "minLength": 40,
+          "type": "string"
+        },
+        "lambda_rule": {
+          "minLength": 40,
+          "type": "string"
+        },
+        "namespace_rule": {
+          "minLength": 40,
+          "type": "string"
+        },
+        "training_rule": {
+          "minLength": 40,
+          "type": "string"
+        }
+      },
+      "required": [
+        "identity_rule",
+        "applicability_rule",
+        "namespace_rule",
+        "authorization_rule",
+        "lambda_rule",
+        "training_rule"
+      ],
+      "type": "object"
+    },
+    "sourceAsset": {
+      "additionalProperties": false,
+      "properties": {
+        "blob_sha": {
+          "pattern": "^[0-9a-f]{40}$",
+          "type": "string"
+        },
+        "commit": {
+          "const": "c497b4ed402249f23da7f290426f0e21c70ab926"
+        },
+        "id": {
+          "enum": [
+            "locked-count",
+            "proved-formulas",
+            "lambda-boundary"
+          ]
+        },
+        "path": {
+          "enum": [
+            "Lutar/Wave8/AxiomDisclosure.lean",
+            "Lutar/Puriq/Formulas/ProvedFormulas.lean",
+            "Lutar/Round13/Lambda_Uniqueness.lean"
+          ]
+        },
+        "repository": {
+          "const": "szl-holdings/lutar-lean"
+        },
+        "role": {
+          "minLength": 30,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "repository",
+        "commit",
+        "path",
+        "blob_sha",
+        "role"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://a11oy.net/schemas/formula-authority/formula-authority.v2.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "payload": {
+      "additionalProperties": false,
+      "properties": {
+        "authority": {
+          "const": "FORMAL_SOURCE_PINNED"
+        },
+        "coverage_scope": {
+          "minLength": 100,
+          "type": "string"
+        },
+        "covered_formula_ids": {
+          "const": [
+            "F1",
+            "F4",
+            "F7",
+            "F11",
+            "F12",
+            "F18",
+            "F19",
+            "F22",
+            "F23"
+          ]
+        },
+        "doctrine_version": {
+          "const": "v11"
+        },
+        "exhaustive": {
+          "const": false
+        },
+        "formal_source": {
+          "$ref": "#/$defs/formalSource"
+        },
+        "formulas": {
+          "items": {
+            "$ref": "#/$defs/formula"
+          },
+          "maxItems": 9,
+          "minItems": 9,
+          "type": "array"
+        },
+        "historical_non_authorities": {
+          "const": [
+            "static/thesis.json",
+            "corpus/formulas/lutar-lean__PROVEN_FORMULAS.md",
+            "proofs/lutar-lean/**",
+            "knowledge.json"
+          ]
+        },
+        "kernel_source": {
+          "$ref": "#/$defs/kernelSource"
+        },
+        "lambda": {
+          "$ref": "#/$defs/lambdaRule"
+        },
+        "locked_proven_count": {
+          "const": 8
+        },
+        "locked_proven_ids": {
+          "const": [
+            "F1",
+            "F4",
+            "F7",
+            "F11",
+            "F12",
+            "F18",
+            "F19",
+            "F22"
+          ]
+        },
+        "policy": {
+          "$ref": "#/$defs/policy"
+        },
+        "registry_version": {
+          "const": "2.0.0"
+        },
+        "source_assets": {
+          "items": {
+            "$ref": "#/$defs/sourceAsset"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        }
+      },
+      "required": [
+        "registry_version",
+        "doctrine_version",
+        "authority",
+        "coverage_scope",
+        "exhaustive",
+        "covered_formula_ids",
+        "formal_source",
+        "kernel_source",
+        "locked_proven_count",
+        "locked_proven_ids",
+        "lambda",
+        "policy",
+        "source_assets",
+        "formulas",
+        "historical_non_authorities"
+      ],
+      "type": "object"
+    },
+    "registry_digest": {
+      "additionalProperties": false,
+      "properties": {
+        "algorithm": {
+          "const": "sha256"
+        },
+        "canonicalization": {
+          "const": "UTF-8 JSON; object keys sorted; separators ',', ':'; ensure_ascii=false; digest scope=payload"
+        },
+        "scope": {
+          "const": "payload"
+        },
+        "value": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "algorithm",
+        "canonicalization",
+        "scope",
+        "value"
+      ],
+      "type": "object"
+    },
+    "schema_version": {
+      "const": "szl.formula-authority.v2"
+    },
+    "signature": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "minLength": 80,
+          "type": "string"
+        },
+        "status": {
+          "const": "UNSIGNED"
+        }
+      },
+      "required": [
+        "status",
+        "reason"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version",
+    "registry_digest",
+    "signature",
+    "payload"
+  ],
+  "title": "SZL Formula Authority v2",
+  "type": "object"
+}

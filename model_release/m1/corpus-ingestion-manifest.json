@@ -1,0 +1,129 @@
+{
+  "candidate_id": "a11oy-evidence-1.5b-sft-lora",
+  "coverage": {
+    "abstention_examples": 123,
+    "distinct_artifacts": 4249,
+    "formula_records_current_versioned_sources": 123,
+    "formula_requested_200_claim": "NOT_VERIFIED_BY_CURRENT_VERSIONED_SOURCES",
+    "formula_roles": {
+      "HOLDOUT_ABSTENTION": 123
+    },
+    "formula_status": {
+      "CONDITIONAL": 0,
+      "KERNEL_ACCEPTED": 0,
+      "OPEN": 123,
+      "REFUTED": 0
+    },
+    "formula_status_vocabulary": [
+      "KERNEL_ACCEPTED",
+      "CONDITIONAL",
+      "OPEN",
+      "REFUTED"
+    ],
+    "missing_item_level_license_nodes": 9310,
+    "missing_source_timestamp_nodes": 9276,
+    "negative_examples": 0,
+    "node_decision_coverage": 1.0,
+    "node_decisions": {
+      "QUARANTINE": 9484
+    },
+    "node_decisions_expected": 9484,
+    "node_decisions_total": 9484,
+    "node_safety": {
+      "QUARANTINE_LICENSE_UNKNOWN": 4066,
+      "QUARANTINE_PERSON_METADATA": 5235,
+      "QUARANTINE_RAW_GRAPH_DUPLICATE_FORMULA": 32,
+      "QUARANTINE_RAW_GRAPH_NOT_ADMITTED": 151
+    },
+    "person_metadata": 5235,
+    "quarantined_or_excluded_nodes": 9484,
+    "raw_nodes_training_quarantined": 9484,
+    "training_eligible_nodes": 0
+  },
+  "leakage_policy": "all rows from one source_family have exactly one split; formula families are HOLDOUT; quarantined rows are never training text",
+  "ledgers": {
+    "brain_nodes": {
+      "bytes": 13406983,
+      "path": "brain-ingest-ledger.jsonl",
+      "rows": 9484,
+      "schema": "szl.m1-brain-ingest-decision/v1",
+      "sha256": "b52d060db04b6f2550208275a7c41f09565cadcfb299a30525d39fb47a9dfeaa"
+    },
+    "formulas": {
+      "bytes": 202738,
+      "path": "formula-curriculum-ledger.jsonl",
+      "rows": 123,
+      "schema": "szl.m1-formula-curriculum-decision/v1",
+      "sha256": "2d12e3fb3d07cc5cf87f353bd3a9294a1e8150ac0e85051ee59d9a9b2080668d"
+    }
+  },
+  "quality_claim": "NOT_ESTABLISHED",
+  "release_state": "NOT_PROMOTED",
+  "resulting_evaluation_receipt": {
+    "bytes": 1253,
+    "path": "evaluation-manifest.json",
+    "promotion_decision": "NOT_PROMOTED",
+    "receipt_id": "m1-evaluation:sha256:620518beedbd9de22b6e7a68031c4b26793f070318429664d0f2e0aa8c8ba63e",
+    "sha256": "620518beedbd9de22b6e7a68031c4b26793f070318429664d0f2e0aa8c8ba63e",
+    "state": "INCOMPLETE"
+  },
+  "schema": "szl.m1-corpus-ingestion-manifest/v1",
+  "source_family_split": {
+    "a11oy-versioned-runtime": {
+      "rows": 151,
+      "split": "QUARANTINE"
+    },
+    "academic-publication-metadata": {
+      "rows": 1492,
+      "split": "QUARANTINE"
+    },
+    "authorship-person-metadata": {
+      "rows": 5235,
+      "split": "QUARANTINE"
+    },
+    "brain-raw-formal-index": {
+      "rows": 9,
+      "split": "QUARANTINE"
+    },
+    "brain-raw-formula-index": {
+      "rows": 23,
+      "split": "QUARANTINE"
+    },
+    "dataset-benchmark-metadata": {
+      "rows": 44,
+      "split": "QUARANTINE"
+    },
+    "other-graph-metadata": {
+      "rows": 3,
+      "split": "QUARANTINE"
+    },
+    "puriq-numeric-demonstrations": {
+      "rows": 23,
+      "split": "HOLDOUT"
+    },
+    "repository-metadata": {
+      "rows": 2362,
+      "split": "QUARANTINE"
+    },
+    "research-landscape-metadata": {
+      "rows": 165,
+      "split": "QUARANTINE"
+    },
+    "thesis-formula-corpus": {
+      "rows": 100,
+      "split": "HOLDOUT"
+    }
+  },
+  "source_snapshot": {
+    "brain_graph_receipt_id": "brain-graph:sha256:ec3135fe5ca73c691c25ca938dc01b8631a5aa8e554617e77b8e13bf746dd231",
+    "brain_graph_sha256": "ec3135fe5ca73c691c25ca938dc01b8631a5aa8e554617e77b8e13bf746dd231",
+    "distinct_artifact_count": 4249,
+    "link_count_reported_by_graph": 14296,
+    "network_fetches": 0,
+    "person_metadata_count": 5235,
+    "raw_node_count": 9484,
+    "versioned_sources_only": true
+  },
+  "training_relation": "PROPOSAL_ONLY_NOT_USED_BY_EXISTING_ADAPTER",
+  "training_state": "NOT_RUN"
+}

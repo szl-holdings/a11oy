@@ -1,0 +1,765 @@
+{
+  "authorization": {
+    "deployed": false,
+    "promoted": false,
+    "trained": false,
+    "uploaded": false
+  },
+  "digest_test_vectors": [
+    {
+      "basename": "model.safetensors",
+      "bytes": 34,
+      "content_base64": "c3psLXJlY2VpcHRhZ2VudC1kaWdlc3QtZG9tYWluLXYxCg==",
+      "raw_sha256": "d081995f74ba2a83fb15c242844cfdabf332ad0b0fd2cc6ddb08566ed2c4b96a",
+      "receipt_directory_sha256": "6c4719c5ea6daade6e9d6bed79c85cfc7fe583f5742ad5f235947c25424203bf"
+    },
+    {
+      "basename": "adapter_model.safetensors",
+      "bytes": 34,
+      "content_base64": "c3psLXJlY2VpcHRhZ2VudC1kaWdlc3QtZG9tYWluLXYxCg==",
+      "raw_sha256": "d081995f74ba2a83fb15c242844cfdabf332ad0b0fd2cc6ddb08566ed2c4b96a",
+      "receipt_directory_sha256": "0448ef08a8fcde60dd78675bd404f70c38f34e1ed94746ad4e1b5df8f590d09d"
+    }
+  ],
+  "git_object_evidence": {
+    "public_head": {
+      "commit_object_base64": "dHJlZSAxOWZjZTZmMGEzOTdjMTUwNzhiNDE3MTg1MTUwMmNiNWQyYjllYjFlCnBhcmVudCBhMjhkMTAyZWE4ZmQ3MTI3MjNlYzBmYmQxYTg2MmRkZjQ2YWMxODFiCmF1dGhvciBTdGVwaGVuIFBhdWwgTHV0YXIgSlIgPGJldHRlcndpdGhhZ2VAdXNlcnMubm9yZXBseS5odWdnaW5nZmFjZS5jbz4gMTc5NjA0MDExOCArMDAwMApjb21taXR0ZXIgc3lzdGVtIDxzeXN0ZW1AaHVnZ2luZ2ZhY2UuY28+IDE3OTYwNDAxMTggKzAwMDAKZ3Bnc2lnIC0tLS0tQkVHSU4gUEdQIFNJR05BVFVSRS0tLS0tCiAKIHdzRnpCQUVCQ0FBbkJRSnJEV1cyQ1JCcVVvNDQ0SE0wWnhZaEJNaW9GNFlQaTZaR3Z3WVNrV3BTampqZ2N6Um4KIEFBRGVyUS8vUnVqYk1nb3hYYVYyYTY5Y3YyYmRHeUg4dFJhZUkwUkZNaXE2UW5BdEp2cEhLSlpCeE1uTTZjQ2sKIHpDS1plUkNMMEtjZ0cwbW9qTjMyYUdzcEtzRU9aUEx0ZlJrR0gyQm9TK1F3NVphSDdtM0s3YjRibmxaL21pdW4KIHliazY0UFdMejJRYVc1d3NxWS9WYlMxRjRNdW9SWlFLVnRGYTVTc3BYZGN5M1phSFpUM2NNbEJDT2VLWmxHRk0KIG9GdmNlVnpXekV3MWNidEthS3Jkdy9McFloMzg2YU4vV3czQ2RhVFVuS3hyY0JQQXI1L0txK01VbGhQeGcyck0KIHpoNlVoTnd4RlVxSXZuSEVBRnlBa3I1SXpCd1M1dmJGMXRsL2F0TUdxai96Y3JLRXMrRnVLZGkxb0cvZHNFL0UKIFcrS1JsZ2MzWVFKY2QwOG1sUXgxSVliTlhjWExXN1dnVmc0ZmlMK1dZS292a3R5ZlZKQ0xJM3J5NDAwV0hMRGkKICtDVHZCMDlTWGNiY1Jnd2RtS2NzMnFaSkpmUnFiQU8rNnlzMEs4d0xjb2pVTW12TGhRdEZUM0tadGQwQ3E3ZUMKICtWWU1RRFZpTG1zVW9LbWpBUkJsaVVCTjVSMlBUQmdHSlpwWTBtQnlYTTdSNmJZcEh1NGl3WCs1OFFlUjBEeFgKIEVxak5iRFUwS1lPQ00vOTdkVjgxNXkxUGpCK1lLQUJaK0FYV3hPSWExc1lXSDJaczlzWlgvZWpxci96N2hjb3YKIGpNSWZzZHo0Y0NHM0taNnpKVmYwcDBrLzdQZUw0Y1k0WFFTNUQyRm41cVhXbzRYWWs3d0gycjdzTUlTUkRnd20KIHlUcGF6YTgyZnpDL2lLaUxWOXpQSlZRNmgrYjdDZTljbnc2M1VNVC9FdDRYQm9FeWVYWT0KID1JcVFUCiAtLS0tLUVORCBQR1AgU0lHTkFUVVJFLS0tLS0KCkJpbmQgY2Fub25pY2FsIHNvdXJjZSBkNDk1YWYwZDg1YjM=",
+      "revision": "9dbf6240d26b025805c5619bd01e555d94ce4344",
+      "trees": [
+        {
+          "entries": [
+            {
+              "mode": "100644",
+              "name": ".gitattributes",
+              "object_sha1": "218b0aa1423fc93b7129c5b8993d4835298227a8",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "LICENSE",
+              "object_sha1": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "PROMOTION_READINESS_AUDIT.json",
+              "object_sha1": "41e476699c82c48a6f46674a51d8eba8fbc62b47",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "README.md",
+              "object_sha1": "2976a8a9069b3ec9c23a2eda8525f44a17f027a4",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "SZL_ESTATE_MANAGED.json",
+              "object_sha1": "422df3133b04fb05cb2e039d58ed37feca833605",
+              "type": "blob"
+            },
+            {
+              "mode": "040000",
+              "name": "adapter",
+              "object_sha1": "9cdbf3706cf26fd51c50b848e7ee5a819cf0488b",
+              "type": "tree"
+            },
+            {
+              "mode": "040000",
+              "name": "assets",
+              "object_sha1": "bbaea32f72571e0c3295dfc040607b9f65f82009",
+              "type": "tree"
+            },
+            {
+              "mode": "040000",
+              "name": "bom",
+              "object_sha1": "1f15040f243fd2235b81051458b02ce409e23982",
+              "type": "tree"
+            },
+            {
+              "mode": "100644",
+              "name": "chat_template.jinja",
+              "object_sha1": "9840d40f49842423ad9d3c92bbedac488564c088",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "config.json",
+              "object_sha1": "8e6225ec48fb9ae0169b89eac1d42f2a5b5474b6",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "eval_receipt.signed.json",
+              "object_sha1": "380df800183f7f15fad4e90c333569d3dece04dc",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "generation_config.json",
+              "object_sha1": "82ca3814da7e7349d09c77d93eafe37b77105da5",
+              "type": "blob"
+            },
+            {
+              "mode": "040000",
+              "name": "holo",
+              "object_sha1": "bcc07e665f309ead5d87500921721cc2fdb12d4e",
+              "type": "tree"
+            },
+            {
+              "mode": "100644",
+              "name": "model.safetensors",
+              "object_sha1": "1a6ef2a0a8e2281b4d543060f9df5f766d6ee764",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "model_receipt.json",
+              "object_sha1": "c79c6706a73b355c7b78e4f763d7a379ea7f70d1",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "owner_pubkey.json",
+              "object_sha1": "2f555637d88534305ec846a4102f65ce35fea78d",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "publication.json",
+              "object_sha1": "544c2894d0c9ac7494bc0b51ee5610c600e07bcc",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "receiptagent.schema.json",
+              "object_sha1": "00db5a7f765e8dca49c4ffad0f0725ca4c26f120",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "tokenizer.json",
+              "object_sha1": "d73428d91463b495bc017fb6a2fb3a656646482b",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "tokenizer_config.json",
+              "object_sha1": "5ed51702c01bac3f955bb72cafeba92a7427e829",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "training_receipt.signed.json",
+              "object_sha1": "0c03f078d9c829c108e48e35e6df1f31ca72866c",
+              "type": "blob"
+            }
+          ],
+          "path": "",
+          "tree_sha1": "19fce6f0a397c15078b4171851502cb5d2b9eb1e"
+        },
+        {
+          "entries": [
+            {
+              "mode": "100644",
+              "name": "README.md",
+              "object_sha1": "51eed4427294f266f7e5960ae82b1eb27aaba74d",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "adapter_config.json",
+              "object_sha1": "cc95e3ab87a880ca9b1c72f440c0e4b5440e5b49",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "adapter_model.safetensors",
+              "object_sha1": "0cb49f48902ad765f489fd45b21cc186afca93ad",
+              "type": "blob"
+            }
+          ],
+          "path": "adapter",
+          "tree_sha1": "9cdbf3706cf26fd51c50b848e7ee5a819cf0488b"
+        },
+        {
+          "entries": [
+            {
+              "mode": "100644",
+              "name": "banner.svg",
+              "object_sha1": "2a54eaa9d942aa4318ce93f2b3ff617b53ba2702",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "chart-data.json",
+              "object_sha1": "6253c0745b1d87c8ea33b1d2ccdec31914216cf6",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "eval-chart.png",
+              "object_sha1": "c6459f1239619238279f859fb224164a43c346c1",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "holo_stats_3d.svg",
+              "object_sha1": "7d4aadacc187120e0504bd4018da6ff3a7d42ea8",
+              "type": "blob"
+            },
+            {
+              "mode": "040000",
+              "name": "szl-card-v1",
+              "object_sha1": "2df002e882b589a2e13752363239ec0d95de83ef",
+              "type": "tree"
+            },
+            {
+              "mode": "040000",
+              "name": "szl-card",
+              "object_sha1": "fec8b1f5566c2fc237824935485230e6986cea97",
+              "type": "tree"
+            },
+            {
+              "mode": "100644",
+              "name": "szl-khipu-banner.png",
+              "object_sha1": "54268d9ab9b879c8d44ae52eccdd04a690005a49",
+              "type": "blob"
+            }
+          ],
+          "path": "assets",
+          "tree_sha1": "bbaea32f72571e0c3295dfc040607b9f65f82009"
+        },
+        {
+          "entries": [
+            {
+              "mode": "100644",
+              "name": "eval-2026-11-25.png",
+              "object_sha1": "a030572b575f2788142bf4be0b1d7456a0436548",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "mesh-receipts.svg",
+              "object_sha1": "bcd9ce2a93031ddbc006438def71b55c08958af9",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "org-context.svg",
+              "object_sha1": "5c282c7a932c0cf24f0ee04a54fadf783c7ba4b7",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "org-leaderboard-2026-11-25.svg",
+              "object_sha1": "e1413fc56731cb94c2e1cb4bce2b3f4a0487ebee",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "training-2026-11-25.png",
+              "object_sha1": "cc43552b1bf3e688af167bc49fbd98f5186e6c9d",
+              "type": "blob"
+            }
+          ],
+          "path": "assets/szl-card",
+          "tree_sha1": "fec8b1f5566c2fc237824935485230e6986cea97"
+        },
+        {
+          "entries": [
+            {
+              "mode": "100644",
+              "name": "badge-github.svg",
+              "object_sha1": "ef6dbc20260f03d23a6c8983515ee71f4fef68dc",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "badge-receipts.svg",
+              "object_sha1": "41d36a35460e730634b07e0cc680416e3072e3dc",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "badge-stdbench.svg",
+              "object_sha1": "830d13d4690ac1926cd2c40643847841455a7542",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "benchmarks.png",
+              "object_sha1": "72e4e485668664cf6724a155851b6993ed3f4114",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "hero-lattice.gif",
+              "object_sha1": "91ad152b0112b78a87cea3a51c9dc079bfe95b7b",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "hero-lattice.png",
+              "object_sha1": "24b8ab8380a12141dad806166042f34cab0b07d9",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "outcomes-3d.png",
+              "object_sha1": "6df1937c0c9b446b9c1752141b844d48165be446",
+              "type": "blob"
+            }
+          ],
+          "path": "assets/szl-card-v1",
+          "tree_sha1": "2df002e882b589a2e13752363239ec0d95de83ef"
+        },
+        {
+          "entries": [
+            {
+              "mode": "100644",
+              "name": "model-bom.cdx.json",
+              "object_sha1": "0b061f7713d47f4f8c819e48bd7e6c328195bfc5",
+              "type": "blob"
+            }
+          ],
+          "path": "bom",
+          "tree_sha1": "1f15040f243fd2235b81051458b02ce409e23982"
+        },
+        {
+          "entries": [
+            {
+              "mode": "100644",
+              "name": "banner.svg",
+              "object_sha1": "4d12a7e42c6d00f3e668e23f78f5ff058709787b",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "chain.svg",
+              "object_sha1": "1012abc9f080bca960096a4f8706e83f2a341890",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "holo-manifest-v1-1.json",
+              "object_sha1": "b695dfd6027493393916b1de65620dffdda2a533",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "holo-manifest-v1-1.json.sig",
+              "object_sha1": "92139dba15a35b965c3276f651aa3710f9aa0081",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "metrics.svg",
+              "object_sha1": "9e8de0a81d8ce4bd596725dde30da145c9d4e0ac",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "receipt-chain-3d-v1-1.svg",
+              "object_sha1": "c04c259bcd53b6025a48af560c91a2620a586000",
+              "type": "blob"
+            }
+          ],
+          "path": "holo",
+          "tree_sha1": "bcc07e665f309ead5d87500921721cc2fdb12d4e"
+        }
+      ]
+    },
+    "qualified": {
+      "commit_object_base64": "dHJlZSBkMGZhN2UxN2EwMmM3NTFiODA3OGU3NDBkM2U1ZDU1ODZmMTlmMGJkCnBhcmVudCBjYjdlNDVmYjU5MTJmZmQ1MDFiZWU1ZWU2NDhjZmE4ZTUzNTc0Y2RmCmF1dGhvciBTdGVwaGVuIFBhdWwgTHV0YXIgSlIgPGJldHRlcndpdGhhZ2VAdXNlcnMubm9yZXBseS5odWdnaW5nZmFjZS5jbz4gMTc4NDYwNDQxNiArMDAwMApjb21taXR0ZXIgc3lzdGVtIDxzeXN0ZW1AaHVnZ2luZ2ZhY2UuY28+IDE3ODQ2MDQ0MTYgKzAwMDAKZ3Bnc2lnIC0tLS0tQkVHSU4gUEdQIFNJR05BVFVSRS0tLS0tCiAKIHdzRnpCQUVCQ0FBbkJRSnFYdWNBQ1JCcVVvNDQ0SE0wWnhZaEJNaW9GNFlQaTZaR3Z3WVNrV3BTampqZ2N6Um4KIEFBQ2Zzdy8vVHh6ait4WUcvbk1MdHIwZVFpWkxVVFB5VS9qZUo2MjBaMTUxN2ZMSmhPU0x4eFMzanN2T1ZkaVoKIHdsNDJqTFRRejdiUFBRb21HUjhSZGJ0TEgySDNhTk9vNmFMTmRlYkhSZmd6NlBiMWJxWEJyRCtOMGJxWFMrc24KIElzTmhHM0R6M1BHQ0ZrWlJxQ0NTbFFXaGlsSTRYVkpVbUdRTFVRVS9wZUUzV1ZOc0pReCsveTJzK2NKWHVGVkYKIDBkWHJMZFJMNHJxbThROHVvN0pzdnVKNS9JNUZBTzRIZDdYdmZRU0lXb3VzOHJ4eExkLzIyWmRkWld3ZGhtczYKIHNLQ3NnM0sveHdZWGNManJ1WnROaFJIbWVRQmxTZGRMU0pGWnhFVll0dVBxR2lkTjRIZDBkVkY3dGRyRUtCZlYKIGdoYTZXdEVYZG14RTloSDJOZ2RkWk9DSTczQjYrSWZSeHVsREljdkZzT3ZhNlN1dk1TRzg0ampXSXpITFdjMFYKIFFiZjRtWkcxVGFGYlhqai9ld2hDNmZkR3VnV08rWjJhVGVaVmI5ekRlb2huK3orTWpOWkw0dEk2REVUa2N1am0KIGZCM3ZPYVJtSWVNaFpkUzZRVE5KbTZwdko3UTBXNFpMUmNKejAvb3JVQWpMRnhMblc5UFMvVDhBYk00cXIrZWYKIFdSNmNzNEtYRGgyQm9XUnJFV1lZc2grR2x0Q1N5cGZkK2lzNHJMdHFtc2dvZjROWE5SWXIvT1F4WFUySkZrT1gKIHFYY0xBQlRrMlBsVHJ5a2liVUZNRDEyYm55aThOWklwRjZ4bUMzWW5Kd2JRSW81dDZXMWVtZm9KYW01amkyamkKIDFsUzgySkwvVExQMFcxY1RoS0k5WTJFcktWcmJvdjlOWlU4aW1pWVIyWklsRDVXY0xBRT0KID11RDd6CiAtLS0tLUVORCBQR1AgU0lHTkFUVVJFLS0tLS0KCmNhcmQ6IGFkZCBHaXRIdWIgc291cmNlIGNyb3NzLWxpbmsgKHN6bC1ob2xkaW5ncy9zemwtZm9yZ2UgZm9yZ2Uga2l0KQ==",
+      "revision": "fa73dc1bd8eeece727d0b5c1db52448ec0703e8b",
+      "trees": [
+        {
+          "entries": [
+            {
+              "mode": "100644",
+              "name": ".gitattributes",
+              "object_sha1": "52373fe24473b1aa44333d318f578ae6bf04b49b",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "LICENSE",
+              "object_sha1": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "README.md",
+              "object_sha1": "4a0d6eefab177fc13f4c2d6f8701259b21a5802c",
+              "type": "blob"
+            },
+            {
+              "mode": "040000",
+              "name": "adapter",
+              "object_sha1": "9cdbf3706cf26fd51c50b848e7ee5a819cf0488b",
+              "type": "tree"
+            },
+            {
+              "mode": "100644",
+              "name": "chat_template.jinja",
+              "object_sha1": "9840d40f49842423ad9d3c92bbedac488564c088",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "config.json",
+              "object_sha1": "8e6225ec48fb9ae0169b89eac1d42f2a5b5474b6",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "eval_receipt.signed.json",
+              "object_sha1": "380df800183f7f15fad4e90c333569d3dece04dc",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "generation_config.json",
+              "object_sha1": "82ca3814da7e7349d09c77d93eafe37b77105da5",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "model.safetensors",
+              "object_sha1": "1a6ef2a0a8e2281b4d543060f9df5f766d6ee764",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "owner_pubkey.json",
+              "object_sha1": "2f555637d88534305ec846a4102f65ce35fea78d",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "receiptagent.schema.json",
+              "object_sha1": "00db5a7f765e8dca49c4ffad0f0725ca4c26f120",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "tokenizer.json",
+              "object_sha1": "d73428d91463b495bc017fb6a2fb3a656646482b",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "tokenizer_config.json",
+              "object_sha1": "5ed51702c01bac3f955bb72cafeba92a7427e829",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "training_receipt.signed.json",
+              "object_sha1": "0c03f078d9c829c108e48e35e6df1f31ca72866c",
+              "type": "blob"
+            }
+          ],
+          "path": "",
+          "tree_sha1": "d0fa7e17a02c751b8078e740d3e5d5586f19f0bd"
+        },
+        {
+          "entries": [
+            {
+              "mode": "100644",
+              "name": "README.md",
+              "object_sha1": "51eed4427294f266f7e5960ae82b1eb27aaba74d",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "adapter_config.json",
+              "object_sha1": "cc95e3ab87a880ca9b1c72f440c0e4b5440e5b49",
+              "type": "blob"
+            },
+            {
+              "mode": "100644",
+              "name": "adapter_model.safetensors",
+              "object_sha1": "0cb49f48902ad765f489fd45b21cc186afca93ad",
+              "type": "blob"
+            }
+          ],
+          "path": "adapter",
+          "tree_sha1": "9cdbf3706cf26fd51c50b848e7ee5a819cf0488b"
+        }
+      ]
+    }
+  },
+  "inference_bearing_blobs": [
+    {
+      "inference_bearing": true,
+      "path": "adapter/adapter_config.json",
+      "public_head_git_blob_sha1": "cc95e3ab87a880ca9b1c72f440c0e4b5440e5b49",
+      "qualified_git_blob_sha1": "cc95e3ab87a880ca9b1c72f440c0e4b5440e5b49"
+    },
+    {
+      "inference_bearing": true,
+      "path": "adapter/adapter_model.safetensors",
+      "public_head_git_blob_sha1": "0cb49f48902ad765f489fd45b21cc186afca93ad",
+      "qualified_git_blob_sha1": "0cb49f48902ad765f489fd45b21cc186afca93ad"
+    },
+    {
+      "inference_bearing": true,
+      "path": "chat_template.jinja",
+      "public_head_git_blob_sha1": "9840d40f49842423ad9d3c92bbedac488564c088",
+      "qualified_git_blob_sha1": "9840d40f49842423ad9d3c92bbedac488564c088"
+    },
+    {
+      "inference_bearing": true,
+      "path": "config.json",
+      "public_head_git_blob_sha1": "8e6225ec48fb9ae0169b89eac1d42f2a5b5474b6",
+      "qualified_git_blob_sha1": "8e6225ec48fb9ae0169b89eac1d42f2a5b5474b6"
+    },
+    {
+      "inference_bearing": true,
+      "path": "eval_receipt.signed.json",
+      "public_head_git_blob_sha1": "380df800183f7f15fad4e90c333569d3dece04dc",
+      "qualified_git_blob_sha1": "380df800183f7f15fad4e90c333569d3dece04dc"
+    },
+    {
+      "inference_bearing": true,
+      "path": "generation_config.json",
+      "public_head_git_blob_sha1": "82ca3814da7e7349d09c77d93eafe37b77105da5",
+      "qualified_git_blob_sha1": "82ca3814da7e7349d09c77d93eafe37b77105da5"
+    },
+    {
+      "inference_bearing": true,
+      "path": "model.safetensors",
+      "public_head_git_blob_sha1": "1a6ef2a0a8e2281b4d543060f9df5f766d6ee764",
+      "qualified_git_blob_sha1": "1a6ef2a0a8e2281b4d543060f9df5f766d6ee764"
+    },
+    {
+      "inference_bearing": true,
+      "path": "owner_pubkey.json",
+      "public_head_git_blob_sha1": "2f555637d88534305ec846a4102f65ce35fea78d",
+      "qualified_git_blob_sha1": "2f555637d88534305ec846a4102f65ce35fea78d"
+    },
+    {
+      "inference_bearing": true,
+      "path": "receiptagent.schema.json",
+      "public_head_git_blob_sha1": "00db5a7f765e8dca49c4ffad0f0725ca4c26f120",
+      "qualified_git_blob_sha1": "00db5a7f765e8dca49c4ffad0f0725ca4c26f120"
+    },
+    {
+      "inference_bearing": true,
+      "path": "tokenizer.json",
+      "public_head_git_blob_sha1": "d73428d91463b495bc017fb6a2fb3a656646482b",
+      "qualified_git_blob_sha1": "d73428d91463b495bc017fb6a2fb3a656646482b"
+    },
+    {
+      "inference_bearing": true,
+      "path": "tokenizer_config.json",
+      "public_head_git_blob_sha1": "5ed51702c01bac3f955bb72cafeba92a7427e829",
+      "qualified_git_blob_sha1": "5ed51702c01bac3f955bb72cafeba92a7427e829"
+    },
+    {
+      "inference_bearing": true,
+      "path": "training_receipt.signed.json",
+      "public_head_git_blob_sha1": "0c03f078d9c829c108e48e35e6df1f31ca72866c",
+      "qualified_git_blob_sha1": "0c03f078d9c829c108e48e35e6df1f31ca72866c"
+    }
+  ],
+  "non_claims": [
+    "NOT_A_NEW_QUALIFICATION_RUN",
+    "NOT_A_TRAINING_RUN",
+    "NOT_A_PROMOTION",
+    "NOT_A_DEPLOYMENT",
+    "NOT_INDEPENDENT_OWNER_IDENTITY_ASSURANCE",
+    "NOT_GENERAL_CAPABILITY_EVIDENCE"
+  ],
+  "observed_at": "2026-11-30T21:14:00.772272Z",
+  "public_head_delta": [
+    {
+      "change": "MODIFIED",
+      "inference_bearing": false,
+      "path": ".gitattributes"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "PROMOTION_READINESS_AUDIT.json"
+    },
+    {
+      "change": "MODIFIED",
+      "inference_bearing": false,
+      "path": "README.md"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "SZL_ESTATE_MANAGED.json"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/banner.svg"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/chart-data.json"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/eval-chart.png"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/holo_stats_3d.svg"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/szl-card-v1/badge-github.svg"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/szl-card-v1/badge-receipts.svg"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/szl-card-v1/badge-stdbench.svg"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/szl-card-v1/benchmarks.png"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/szl-card-v1/hero-lattice.gif"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/szl-card-v1/hero-lattice.png"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/szl-card-v1/outcomes-3d.png"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/szl-card/eval-2026-11-25.png"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/szl-card/mesh-receipts.svg"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/szl-card/org-context.svg"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/szl-card/org-leaderboard-2026-11-25.svg"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/szl-card/training-2026-11-25.png"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "assets/szl-khipu-banner.png"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "bom/model-bom.cdx.json"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "holo/banner.svg"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "holo/chain.svg"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "holo/holo-manifest-v1-1.json"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "holo/holo-manifest-v1-1.json.sig"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "holo/metrics.svg"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "holo/receipt-chain-3d-v1-1.svg"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "model_receipt.json"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
+      "path": "publication.json"
+    }
+  ],
+  "public_head_revision": "9dbf6240d26b025805c5619bd01e555d94ce4344",
+  "qualification_receipt": {
+    "artifact_binding": {
+      "adapter_file": {
+        "bytes": 147770496,
+        "path": "adapter/adapter_model.safetensors",
+        "raw_sha256": "706aff139489d62cb1ac221c0f92a1a8595cd6a42032c542efe8028684e57cf2",
+        "receipt_directory_sha256": "5eb426c1a4cd17faa4c46590d3aff22671023f64a179e7b47b5bcab4c59e47cd"
+      },
+      "digest_domain": "SHA256_UTF8_BASENAME_CONCAT_RAW_FILE_BYTES",
+      "model_file": {
+        "bytes": 3087467144,
+        "path": "model.safetensors",
+        "raw_sha256": "a797592fb35c32cc6ebf5739c0a1d9312123300acaf09987d207d86196bc6e7d",
+        "receipt_directory_sha256": "851af12990cc2077bb610ebe3e4511a077f1fc59f8e7ebe21d40c73a7da64c69"
+      }
+    },
+    "path": "model_release/receipt-agent/qualification/fa73dc1-cpu-qualification-receipt.json",
+    "receipt_sha256": "5abc85af639477f32951784c372beef33a608375586c111e517692207074ba7b"
+  },
+  "qualified_revision": "fa73dc1bd8eeece727d0b5c1db52448ec0703e8b",
+  "repository": "SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent",
+  "schema_version": "szl.receiptagent-artifact-reconciliation-fixture.v1",
+  "signature_evidence": {
+    "evaluation": {
+      "canonical_sha256": "45fe059812d791400650e3171b72e5bd9846d6ce5d5c9ee1351a195ceba81fcd",
+      "key_id": "e7f01810aaa97394",
+      "verified": true
+    },
+    "training": {
+      "canonical_sha256": "9f342f33f295888f95490359bc87c2425ce80866dce8d4f1aa38ed5dcb54d93e",
+      "key_id": "e7f01810aaa97394",
+      "verified": true
+    },
+    "trust_boundary": "REPOSITORY_DECLARED_KEY_NOT_INDEPENDENTLY_PINNED"
+  }
+}

@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: Apache-2.0
+name: HF Vertical Services v2 contract
+
+# Source-neutral trusted retrigger after the deterministic doctrine repair.
+# The path filter is a superset of the convergent publisher's inputs
+# (scripts/hf_vertical_convergence.py:workflow_push_paths(), asserted by
+# tests/test_hf_vertical_convergence.py), so a PR that changes what the
+# renderer reads runs the input-table test itself.
+on:
+  pull_request:
+    branches:
+    - main
+    paths:
+    - .github/workflows/hf-publish-vertical-flagships.yml
+    - .github/workflows/hf-sync.yml
+    - .github/workflows/hf-vertical-drift.yml
+    - .github/workflows/hf-vertical-services-v2-contract.yml
+    - .github/scripts/install_playwright_chromium.sh
+    - deployments/vertical-forge/terra/**
+    - scripts/_hf_publish_vertical_flagships_v4_impl_base.py
+    - scripts/hf_existing_space_guard.py
+    - scripts/hf_finance_functional_gate.py
+    - scripts/hf_finance_projection_manifest.py
+    - scripts/hf_finance_read_proxy.py
+    - scripts/hf_finance_research_workspace.py
+    - scripts/hf_finance_signed_workspace.py
+    - scripts/hf_finance_workspace.py
+    - scripts/hf_flagship_runtime_contract.py
+    - scripts/hf_publish_lyte_enterprise.py
+    - scripts/hf_publish_vertical_flagships_v2.py
+    - scripts/hf_publish_vertical_flagships_v4.py
+    - scripts/hf_publish_vertical_flagships_v4_impl.py
+    - scripts/hf_publish_vertical_services.py
+    - scripts/hf_sentra_upstream.py
+    - scripts/hf_vertical_convergence.py
+    - scripts/lyte_enterprise_live_contract.py
+    - scripts/szl_release_guard.py
+    - verticals/puriq-markets/runtime/components/finance_v2/source.json
+    - verticals/puriq-markets/runtime/components/puriq_verity/source.json
+    - tests/test_hf_publish_vertical_flagships_v3.py
+    - scripts/hf_vertical_native_presentation.py
+    - scripts/hf_vertical_native.css
+    - tests/test_hf_vertical_native.py
+    - tests/materialize_vertical_native.py
+    - tests/browser_vertical_native.mjs
+    - console/assets/szl/**
+    - tests/test_hf_publish_vertical_flagships_v4.py
+    - tests/test_hf_vertical_convergence.py
+    - tests/test_sentra_upstream_backoff.py
+    - tests/test_vertical_publication_scope.py
+    - tests/test_vertical_shell_healthz_process_scoped.py
+    - tests/test_w46_durability_admission.py
+  push:
+    branches:
+    - main
+    paths:
+    - .github/workflows/hf-publish-vertical-flagships.yml
+    - .github/workflows/hf-sync.yml
+    - .github/workflows/hf-vertical-drift.yml
+    - .github/workflows/hf-vertical-services-v2-contract.yml
+    - .github/scripts/install_playwright_chromium.sh
+    - deployments/vertical-forge/terra/**
+    - scripts/_hf_publish_vertical_flagships_v4_impl_base.py
+    - scripts/hf_existing_space_guard.py
+    - scripts/hf_finance_functional_gate.py
+    - scripts/hf_finance_projection_manifest.py
+    - scripts/hf_finance_read_proxy.py
+    - scripts/hf_finance_research_workspace.py
+    - scripts/hf_finance_signed_workspace.py
+    - scripts/hf_finance_workspace.py
+    - scripts/hf_flagship_runtime_contract.py
+    - scripts/hf_publish_lyte_enterprise.py
+    - scripts/hf_publish_vertical_flagships_v2.py
+    - scripts/hf_publish_vertical_flagships_v4.py
+    - scripts/hf_publish_vertical_flagships_v4_impl.py
+    - scripts/hf_publish_vertical_services.py
+    - scripts/hf_sentra_upstream.py
+    - scripts/hf_vertical_convergence.py
+    - scripts/lyte_enterprise_live_contract.py
+    - scripts/szl_release_guard.py
+    - verticals/puriq-markets/runtime/components/finance_v2/source.json
+    - verticals/puriq-markets/runtime/components/puriq_verity/source.json
+    - tests/test_hf_publish_vertical_flagships_v3.py
+    - scripts/hf_vertical_native_presentation.py
+    - scripts/hf_vertical_native.css
+    - tests/test_hf_vertical_native.py
+    - tests/materialize_vertical_native.py
+    - tests/browser_vertical_native.mjs
+    - console/assets/szl/**
+    - tests/test_hf_publish_vertical_flagships_v4.py
+    - tests/test_hf_vertical_convergence.py
+    - tests/test_sentra_upstream_backoff.py
+    - tests/test_vertical_publication_scope.py
+    - tests/test_vertical_shell_healthz_process_scoped.py
+    - tests/test_w46_durability_admission.py
+  workflow_dispatch: null
+  merge_group:
+    types:
+    - checks_requested
+    branches:
+    - main
+permissions:
+  contents: read
+
+jobs:
+  operational-v2-contract:
+    name: Lock exact v2 source, routes, and live-proof contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install hash-locked test closure
+        run: >-
+          python -m pip install --disable-pip-version-check
+          --require-hashes -r .github/requirements/ci-core.txt
+
+      - name: Compile canonical publishers
+        run: >-
+          python -m py_compile
+          scripts/hf_publish_vertical_flagships_v4.py
+          scripts/hf_publish_vertical_flagships_v4_impl.py
+          scripts/hf_publish_vertical_services.py
+          scripts/hf_vertical_convergence.py
+
+      - name: Prove exact source and operational-v2 contracts
+        run: >-
+          python -m pytest
+          tests/test_hf_publish_vertical_flagships_v4.py
+          tests/test_vertical_shell_healthz_process_scoped.py
+          tests/test_hf_vertical_convergence.py
+          tests/test_w46_durability_admission.py
+          tests/test_sentra_upstream_backoff.py
+          tests/test_vertical_publication_scope.py
+          tests/test_hf_publish_vertical_flagships_v3.py -q
+          tests/test_hf_vertical_native.py
+          tests/test_hf_vertical_card_presentation.py -q
+
+  native-presentation:
+    name: Native vertical generated-page browser qualification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+      - name: Identify the runner image for the Chromium package cache
+        id: chromium-image
+        run: |
+          echo "os=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      - name: Restore cached Chromium OS packages
+        id: chromium-debs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/szl-chromium-debs
+          key: szl-chromium-debs-${{ runner.os }}-${{ runner.arch }}-${{ steps.chromium-image.outputs.os }}-vertical-v2-${{ steps.chromium-image.outputs.version }}-${{ hashFiles('.github/scripts/install_playwright_chromium.sh') }}
+          restore-keys: |
+            szl-chromium-debs-${{ runner.os }}-${{ runner.arch }}-${{ steps.chromium-image.outputs.os }}-vertical-v2-
+      - name: Install isolated qualification tools
+        env:
+          SZL_PW_DEB_CACHE: ~/.cache/szl-chromium-debs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check --require-hashes -r .github/requirements/ci-core.txt
+          npm install --prefix "$RUNNER_TEMP/vertical-browser" --ignore-scripts --no-audit --no-fund playwright@1.62.0
+          bash .github/scripts/install_playwright_chromium.sh "$RUNNER_TEMP/vertical-browser/node_modules/.bin/playwright"
+          mkdir -p "$RUNNER_TEMP/vertical-observations"
+      - name: Save Chromium OS packages for later jobs
+        if: success() && steps.chromium-debs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/szl-chromium-debs
+          key: ${{ steps.chromium-debs.outputs.cache-primary-key }}
+      - name: Qualify generated HTML with unavailable API fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tests/browser_vertical_native.mjs --out "$RUNNER_TEMP/vertical-observations" --module "$RUNNER_TEMP/vertical-browser/node_modules/playwright/index.mjs"
+      - name: Retain unsigned generated-page observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-vertical-pages-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/vertical-observations/vertical-native-*/
+          if-no-files-found: warn
+          retention-days: 30

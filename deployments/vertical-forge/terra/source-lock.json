@@ -1,0 +1,9 @@
+{
+  "artifact_sha256": "628b3e722af6a007903641ed822457b08547d761d89bd994bbbd225249c027bd",
+  "fleet_master_hash": "8aa52d124c5cf883ed2cfe9f0ecf476f010a5afd5d51a3f5d5ad7332038ea901",
+  "generator": "szl-vertical-forge/0.2.3",
+  "schema": "szl.vertical-shell.source-lock/v1",
+  "source_pull_request": "https://github.com/szl-holdings/szl-vertical-forge/pull/14",
+  "source_repository": "szl-holdings/szl-vertical-forge",
+  "source_revision": "67a3cf2d6281035af237a6f97486069a345d496b"
+}

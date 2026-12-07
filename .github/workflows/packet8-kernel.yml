@@ -1,0 +1,37 @@
+name: Packet 8 Decision Integrity Kernel
+
+on:
+  pull_request:
+    paths:
+    - verticals/**
+    - .github/workflows/packet8-kernel.yml
+  push:
+    branches:
+    - main
+    paths:
+    - verticals/**
+    - .github/workflows/packet8-kernel.yml
+  workflow_dispatch: {}
+  merge_group:
+    types:
+    - checks_requested
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    name: Evaluate frozen Packet 8 vertical cases
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Run kernel unit tests
+        run: python -m unittest -v verticals/_kernel/test_a11oy_kernel.py

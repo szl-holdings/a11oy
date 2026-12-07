@@ -1,0 +1,11 @@
+Contact: https://github.com/szl-holdings/a11oy/security/advisories/new
+Contact: mailto:security@szlholdings.com
+Expires: 2027-06-01T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://szlholdings-amaru.hf.space/.well-known/security.txt
+Policy: https://github.com/szl-holdings/a11oy/blob/main/SECURITY.md
+Acknowledgments: https://github.com/szl-holdings/a11oy/blob/main/SECURITY.md#acknowledgments
+
+# SZL Holdings — Doctrine v11 LOCKED | SLSA L1 honest | Section 889: 5 vendors
+# RFC 9116 https://www.rfc-editor.org/rfc/rfc9116
+# No Encryption field: no published PGP key exists (honest UNKNOWN).

@@ -1,0 +1,18 @@
+{
+  "files": {
+    ".github/shared-source-payloads/execution-observer-operator-auth-20261016-v1.json": "90c2ad5b0ab4074404f812139c080a9ce4bd659dd8a2a106d3d2cb4d4dab8850",
+    ".github/shared-source-payloads/model-credential-origin-20261017-v1.json": "7122181968d324220828f638f199e953b878796e46d06fd385cf6454631a4d2b",
+    ".github/shared-source-payloads/replication-origin-index-20261017-v1.json": "c2d035de6ef4d4bbdfa308d9d6834fd9aaba0cc4854f35eb255e3b9f060d0af0",
+    ".github/shared-source-payloads/replication-payload-integrity-20261017-v1.json": "12b46c750905e8e5dab97adad577fefcf7b8f1815bd0c2ee2c383c165bde3cc8",
+    "a11oy_code_engine.py": "5994454fb6b699f94aec417ea637dec4459a6d2abcc1654df4a7f4bfba0ee67c",
+    "docs/bonsai-model-binding.md": "f1e4791000f515604f9576abd454038546d86dd43fed705357dd2e5a0beb5fb7",
+    "scripts/sync_from_monorepo.sh": "fdd0775f1c57e79e091b6d7a8b25e116ba6d06010d230cb271dacdb78ebc1c73",
+    "szl_khipu_lmdb.py": "2a915a03b9092b7f6ddab84609e0108c70ce0371323084193f6b5c9fc690435c",
+    "szl_khipu_replicate.py": "392b6dc7e2e5d9d8ac629de73df2a486f1fa17c19fc54d0bb323b23d07574ddd",
+    "szl_unay_routes.py": "1fefe85eb25a289c492bdb8b0ec17e69fa647a675e0b2caf8c579cdb1ca733f9",
+    "tests/test_unay_write_authorization.py": "ec36d86eed8e36d45d56cb00c67e7adc7a1976cb1185614fb5370f8ce7271adf",
+    "tests/test_vendor_sync_contract.py": "44b3d28b669abd479b3b9dd9817d827bf03b09e6e0227987d8e8fb7d00056cba"
+  },
+  "payload_id": "bonsai-model-catalog-20261017-v1",
+  "schema": "szl-shared-source-payload/v1"
+}

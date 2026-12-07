@@ -1,0 +1,82 @@
+name: HF Lyte Enterprise source-owned contract
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/hf_publish_vertical_flagships_v4.py
+      - scripts/hf_publish_lyte_enterprise.py
+      - scripts/lyte_enterprise_live_contract.py
+      - scripts/lyte_forecast_risk_live_contract.py
+      - governance/public-estate.v1.json
+      - tests/test_hf_publish_lyte_enterprise.py
+      - tests/test_lyte_publisher_source_resolution.py
+      - tests/test_lyte_release_transaction.py
+      - .github/workflows/hf-publish-vertical-flagships.yml
+      - .github/workflows/hf-sync.yml
+      - tests/test_lyte_enterprise_live_contract.py
+      - tests/test_lyte_forecast_risk_live_contract.py
+      - tests/test_lyte_monitoring_contract.py
+      - .github/workflows/hf-lyte-enterprise-contract.yml
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hf-lyte-enterprise-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    name: Exact source, Docker closure, live proof, and non-authority
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.14"
+
+      - name: Checkout the byte-pinned transaction controller for offline CLI proof
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: szl-holdings/.github
+          ref: 163a61fd9759e5ecc3c2daf13e528f7b281ff81d
+          path: .release-controller-peer
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Install the pinned offline contract test runner
+        run: python -m pip install --disable-pip-version-check --no-cache-dir pytest==9.0.3
+
+      - name: Compile source-owned publisher chain
+        run: >-
+          python -m py_compile
+          scripts/hf_publish_vertical_flagships_v4.py
+          scripts/hf_publish_lyte_enterprise.py
+          scripts/lyte_enterprise_live_contract.py
+          scripts/lyte_forecast_risk_live_contract.py
+
+      - name: Prove Lyte publication contract and behavioral negative controls
+        env:
+          SZL_RELEASE_CONTROLLER_ROOT: ${{ github.workspace }}/.release-controller-peer
+        run: >-
+          python -m pytest
+          tests/test_hf_publish_lyte_enterprise.py
+          tests/test_lyte_publisher_source_resolution.py
+          tests/test_lyte_release_transaction.py
+          tests/test_lyte_enterprise_live_contract.py
+          tests/test_lyte_forecast_risk_live_contract.py
+          tests/test_lyte_monitoring_contract.py -q

@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EU AI Act Article 12 — Technical Logging Map | SZL Holdings</title>
+<meta name="description" content="A declared technical mapping of selected Article 12 logging considerations to GovernedAction/v1 fields. This is not a compliance or certification claim.">
+<style>
+  :root{--cream:#F7F6F2;--ink:#1B474D;--teal:#01696F;--gold:#C8B26A;--line:#d8d4c8}
+  *{box-sizing:border-box}html,body{overflow-x:hidden}
+  body{margin:0;background:var(--cream);color:var(--ink);font-family:Georgia,'Times New Roman',serif;line-height:1.6}
+  header,main,footer{max-width:72rem;margin:0 auto;padding:0 1.25rem}
+  .eyebrow{letter-spacing:.18em;text-transform:uppercase;font-size:.75rem;color:var(--teal);font-family:ui-monospace,Menlo,monospace}
+  h1{font-size:2.25rem;line-height:1.2;margin:.5rem 0 1rem}
+  h2{font-size:1.5rem;margin-top:3rem;border-bottom:2px solid var(--gold);padding-bottom:.4rem}
+  h3{font-size:1.1rem;margin-bottom:.25rem}
+  .lead{font-size:1.15rem;max-width:56rem}
+  .label{display:inline-block;font-family:ui-monospace,Menlo,monospace;font-size:.7rem;letter-spacing:.08em;border:1px solid var(--teal);color:var(--teal);padding:.15rem .5rem;border-radius:999px;vertical-align:middle}
+  .label.roadmap{border-color:var(--gold);color:#7a6a35}
+  table{width:100%;border-collapse:collapse;margin:1.25rem 0;font-size:.95rem;background:#fff}
+  th,td{border:1px solid var(--line);padding:.65rem .8rem;text-align:left;vertical-align:top}
+  th{background:var(--ink);color:var(--cream);font-weight:600}
+  tr:nth-child(even) td{background:#f1efe8}
+  .card{border:1px solid var(--line);border-left:4px solid var(--teal);background:#fff;padding:1rem 1.25rem;margin:1rem 0}
+  .honest{border-left-color:var(--gold)}
+  a{color:var(--teal)}
+  a.btn,nav a{display:inline-block;min-height:44px;min-width:44px;padding:.7rem 1.1rem;margin:.25rem .5rem .25rem 0;border:1px solid var(--teal);border-radius:.4rem;text-decoration:none;font-family:ui-monospace,Menlo,monospace;font-size:.9rem}
+  a.btn.primary{background:var(--teal);color:var(--cream)}
+  ul{padding-left:1.25rem} li{margin:.35rem 0}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:.9em;background:#efece4;padding:.1rem .3rem;border-radius:.25rem}
+  footer{margin-top:4rem;padding-top:1.5rem;border-top:1px solid var(--line);font-size:.85rem;color:#4a5a5e}
+</style>
+  <link rel="stylesheet" href="/assets/szl-flow.css" data-szl-flow-asset="style" />
+  <link rel="stylesheet" href="/assets/szl-holo-v2.css" data-szl-holo-asset="style-v2" />
+</head>
+<body>
+<header>
+  <p class="eyebrow">SZL HOLDINGS · DECLARED TECHNICAL MAPPING</p>
+  <h1>EU AI Act Article 12: a technical logging map.</h1>
+  <p class="lead">Article 12 of Regulation (EU) 2024/1689 describes logging capabilities for high-risk AI systems. This page maps selected provisions to fields in a self-authored GovernedAction/v1 conformance profile. It does not determine whether a system is high-risk, whether a deployment records and retains the required logs, or whether that system complies with the Act.</p>
+  <nav aria-label="Primary">
+    <a class="btn primary" href="https://github.com/szl-holdings/a11oy/blob/main/evidence/conformance/eu-ai-act-article-12.v1.yaml">Read the source profile</a>
+    <a class="btn" href="/compliance">View the compliance roadmap</a>
+  </nav>
+</header>
+<main>
+  <h2>Application dates in the consolidated text</h2>
+  <div class="card">
+    <p>As of 7 October 2026, Article 113 of the <a href="https://eur-lex.europa.eu/eli/reg/2024/1689/2026-07-27/eng">consolidated Regulation (EU) 2024/1689</a> schedules Chapter III, Sections 1–3, including Article 12, to apply from <strong>2 December 2027</strong> for Annex III high-risk systems and <strong>2 August 2028</strong> for Annex I high-risk systems. Articles 19(1) and 26(6) describe a minimum six-month retention period for logs under the provider's or deployer's control, subject to applicable Union or national law. The <a href="https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai">European Commission's AI Act timeline</a> reflects those dates.</p>
+  </div>
+
+  <h2>What the declared profile checks</h2>
+  <p>The source profile names selected fields and structural validators. A passing structural check would establish only that the supplied artifact has those fields. It would not prove that a deployed system automatically logs every relevant event or retains the logs. The specific minimum fields in Article 12(3) apply to the biometric systems described in Annex III, point 1(a), rather than every high-risk system.</p>
+  <table>
+    <thead><tr><th>Selected consideration</th><th>Profile field and check</th><th>Proof still needed</th></tr></thead>
+    <tbody>
+      <tr><td>Event identity</td><td><code>$.receipt_id</code> must be a nonempty string.</td><td>Evidence that events are actually emitted and stored.</td></tr>
+      <tr><td>Period of use, where Article 12(3)(a) applies</td><td><code>$.observation_window.start</code> and <code>.end</code> must be timestamps.</td><td>Evidence that the timestamps bound each real use of the system.</td></tr>
+      <tr><td>Retention</td><td><code>$.retention_days</code> must be at least 180 in the supplied artifact.</td><td>Storage policy, durable records, and a retention readback.</td></tr>
+      <tr><td>Human verifier, where Article 12(3)(d) applies</td><td><code>$.predicate.actor.actor_id</code> must be nonempty.</td><td>Identity and role verification for the actual workflow.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Evidence boundary</h2>
+  <div class="card">
+    <p><span class="label">DECLARED</span> The mapping is recorded in <a href="https://github.com/szl-holdings/a11oy/blob/main/evidence/conformance/eu-ai-act-article-12.v1.yaml">the profile</a> and its <a href="https://github.com/szl-holdings/a11oy/blob/main/tools/demo_harness.py">demo harness</a>. <span class="label">UNKNOWN</span> This page has no deployment-specific readback of automatic capture, durable retention, signing-key trust, or external verification. Those require separate evidence for the system and workflow being assessed.</p>
+  </div>
+
+  <h2>Scope</h2>
+  <div class="card honest">
+    <ul>
+      <li>This technical map is not legal advice. Whether a particular system is in scope, and which obligations apply, needs a deployment-specific assessment.</li>
+      <li>The profile is a self-assessment artifact, not an EU conformity assessment or certification.</li>
+      <li>A receipt or verifier result can support an integrity review only after its key, issuer, payload, and storage boundary are independently established. It does not establish that the recorded event is factually correct.</li>
+    </ul>
+  </div>
+
+</main>
+<footer>
+  <p>SZL Holdings, LLC · Product <a href="/">a-11-oy.com</a> · Evidence <a href="https://a11oy.net">a11oy.net</a> · Source <a href="https://github.com/szl-holdings">github.com/szl-holdings</a></p>
+  <p>Regulatory source: <a href="https://eur-lex.europa.eu/eli/reg/2024/1689/2026-07-27/eng">Regulation (EU) 2024/1689, consolidated 27 July 2026</a>, Articles 12, 19(1), 26(6), and 113.</p>
+</footer>
+  <script src="/assets/szl-flow.js" defer data-szl-flow-asset="script"></script>
+  <script src="/assets/szl-holo-v2.js" defer data-szl-holo-asset="script-v2"></script>
+</body>
+</html>

@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en" data-surface="light">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>a11oy — governance substrate · SZL Holdings</title>
+  <meta name="description" content="/v1/policy/evaluate · /v1/verify · /v1/ledger — one substrate, hash-chained, deny by default."/>
+  <meta property="og:title" content="a11oy — governance substrate · SZL Holdings"/>
+  <meta property="og:description" content="/v1/policy/evaluate · /v1/verify · /v1/ledger — one substrate, hash-chained, deny by default."/>
+  <meta property="og:image" content="assets/hero_a11oy.png"/>
+  <meta property="og:type" content="website"/>
+  <link rel="icon" type="image/svg+xml" href="szl/logos/szl_favicon_square.svg"/>
+  <!-- SZL KANCHAY v1.1.1 (founder direction): tokens + components, system fonts, no CDN. -->
+  <link rel="stylesheet" href="szl/szl-design-system.css"/>
+  <link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+
+<a href="#main" class="skip-link">Skip to main content</a>
+
+<!-- ===== HEADER: identity (left) + secondary CTA (right) ===== -->
+<header class="nav site-header">
+  <a class="nav__brand brand" href="#main">
+    <span class="brand-mark mono" aria-hidden="true">A</span>
+    <span class="brand-name">a11oy</span>
+    <span class="brand-tag mono">/ governance substrate</span>
+  </a>
+  <div class="nav__links">
+    <a class="btn btn-secondary btn-sm cta-pill" href="#try-it">
+      Try it live <span class="cta-arrow" aria-hidden="true">→</span>
+    </a>
+  </div>
+</header>
+
+<!-- ===== HERO: one silver orbit (-22°), one coral moment = the primary CTA ===== -->
+<main id="main">
+  <section class="hero">
+    <div class="hero__orbit" aria-hidden="true"></div>
+
+    <div class="hero-rail hero-rail-left mono" aria-hidden="true">
+      <span>BASIN · GLOBAL</span><span>FEED · SIGNED</span><span>POSTURE · UNDERWAY</span>
+    </div>
+    <div class="hero-rail hero-rail-right mono" aria-hidden="true">
+      <span>NODE · A11OY-01</span><span>EPOCH · 2026.Q2</span>
+      <span class="rail-live"><span class="dot"></span>LIVE · RT</span>
+    </div>
+
+    <div class="hero__inner">
+      <p class="eyebrow">· Governance substrate · Series A</p>
+
+      <h1 class="hero__title">
+        Every action signed. Every decision gated. Every receipt verifiable.
+      </h1>
+
+      <p class="hero__sub support">/v1/policy/evaluate · /v1/verify · /v1/ledger — one substrate, hash-chained, deny by default.</p>
+
+      <div class="cluster hero-ctas">
+        <a class="btn btn-primary btn-lg" href="/console/">
+          Open console <span class="cta-arrow" aria-hidden="true">→</span>
+        </a>
+      </div>
+
+    </div>
+  </section>
+
+  <div class="container"><div class="orbit-rule" aria-hidden="true"></div></div>
+
+  <!-- ===== TRY IT PANEL (below founder-locked hero) ===== -->
+  <section class="reasoner-section" id="try-it" aria-label="a11oy live API demo">
+    <div class="reasoner-inner">
+      <p class="eyebrow">· Governance substrate · API surface</p>
+      <h2 class="reasoner-heading">a11oy — policy gates &amp; receipts</h2>
+      <p class="reasoner-sub">Evaluate a policy action, inspect the receipt ledger, and verify chain integrity — directly against the live API. 749 decl / 14 axioms / 168 sorries.</p>
+
+      <div class="cluster reasoner-controls">
+        <button class="btn btn-secondary" id="btn-evaluate" onclick="runEvaluate()">Evaluate sample policy</button>
+        <button class="btn btn-secondary" id="btn-ledger" onclick="showLedger()">Show receipt ledger</button>
+        <button class="btn btn-secondary" id="btn-verify" onclick="runVerify()">Verify a receipt</button>
+      </div>
+
+      <!-- Terminal output stays dark on the light surface (founder rule: code blocks are dark on both). -->
+      <div class="reasoner-output">
+        <div class="output-label">
+          <span id="output-title">OUTPUT</span>
+          <span class="output-status">
+            <span class="status-dot" id="status-dot"></span>
+            <span id="status-text">idle</span>
+          </span>
+        </div>
+        <pre class="output-pre" id="output-pre" role="log" aria-live="polite" aria-label="API response output"></pre>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-brand">
+      <span class="footer-name">a11oy</span>
+      <span class="mono footer-by">/ by SZL Holdings</span>
+    </div>
+    <span class="mono footer-note">Counsel-governed · A11oy-orchestrated</span>
+  </div>
+</footer>
+
+
+<script>
+/* a11oy try-it panel — Hampichiq II hardening pass */
+const API_BASE = '/api/a11oy';
+
+function setStatus(state, text) {
+  const dot = document.getElementById('status-dot');
+  const stxt = document.getElementById('status-text');
+  dot.className = 'status-dot ' + (state || '');
+  stxt.textContent = text || state || 'idle';
+}
+
+function setOutput(title, text) {
+  document.getElementById('output-title').textContent = title || 'OUTPUT';
+  document.getElementById('output-pre').textContent = text;
+}
+
+function formatJson(obj) {
+  return JSON.stringify(obj, null, 2);
+}
+
+function disableButtons(disabled) {
+  ['btn-evaluate', 'btn-ledger', 'btn-verify'].forEach(function(id) {
+    document.getElementById(id).disabled = disabled;
+  });
+}
+
+async function runEvaluate() {
+  disableButtons(true);
+  setStatus('loading', 'evaluating policy…');
+  setOutput('POLICY EVALUATE', '');
+  try {
+    const res = await fetch(API_BASE + '/v1/policy/evaluate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        actionId: 'landing-demo',
+        severity: 'medium',
+        confidence: 0.9,
+        witnesses: ['agent-a', 'agent-b']
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error('HTTP ' + res.status + ': ' + JSON.stringify(data));
+    // HTTP 200 is REACHABLE, never MEASURED/ALLOW from r.ok.
+    setStatus('ok', 'REACHABLE');
+    setOutput('POLICY EVALUATE — REACHABLE', formatJson(data));
+  } catch (err) {
+    setStatus('err', 'UNAVAILABLE');
+    setOutput('POLICY EVALUATE — UNAVAILABLE', String(err));
+  } finally {
+    disableButtons(false);
+  }
+}
+
+async function showLedger() {
+  disableButtons(true);
+  setStatus('loading', 'fetching ledger…');
+  setOutput('RECEIPT LEDGER', '');
+  try {
+    const res = await fetch(API_BASE + '/v1/ledger?limit=10');
+    const data = await res.json();
+    if (!res.ok) throw new Error('HTTP ' + res.status + ': ' + JSON.stringify(data));
+    setStatus('ok', 'REACHABLE');
+    setOutput('RECEIPT LEDGER — REACHABLE', formatJson(data));
+  } catch (err) {
+    setStatus('err', 'UNAVAILABLE');
+    setOutput('RECEIPT LEDGER — UNAVAILABLE', String(err));
+  } finally {
+    disableButtons(false);
+  }
+}
+
+async function runVerify() {
+  disableButtons(true);
+  setStatus('loading', 'verifying receipt chain…');
+  setOutput('VERIFY RECEIPT', '');
+  try {
+    const res = await fetch(API_BASE + '/v1/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ledger: [] }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error('HTTP ' + res.status + ': ' + JSON.stringify(data));
+    setStatus('ok', 'REACHABLE');
+    setOutput('VERIFY RECEIPT — REACHABLE', formatJson(data));
+  } catch (err) {
+    setStatus('err', 'UNAVAILABLE');
+    setOutput('VERIFY RECEIPT — UNAVAILABLE', String(err));
+  } finally {
+    disableButtons(false);
+  }
+}
+</script>
+
+</body>
+</html>

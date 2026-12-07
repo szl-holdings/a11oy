@@ -1,0 +1,117 @@
+name: Trivy + Grype container vulnerability scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 1'  # Weekly Monday 06:00 UTC
+
+permissions:
+  contents: read
+jobs:
+  trivy-scan:
+    name: Trivy filesystem scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Trivy vulnerability scan (filesystem)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+          severity: 'HIGH,CRITICAL'
+          exit-code: '0'  # Don't fail on scan (gate in grype job)
+
+      - name: Upload Trivy SARIF to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-results.sarif
+
+    permissions:
+      contents: read
+      security-events: write
+  grype-gate:
+    name: Grype CVE gate (fail on HIGH/CRITICAL)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify Grype gate cannot swallow scanner failure
+        run: python3 tests/test_grype_gate_contract.py
+
+      - name: Scan with Grype (fail build on HIGH/CRITICAL)
+        id: grype
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          path: "."
+          fail-build: true
+          severity-cutoff: high
+          output-format: sarif
+          output-file: grype-results.sarif
+          cache-db: true
+          config: .github/grype-gate-ignore.yaml
+
+      - name: Summarize actionable Grype findings
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("grype-results.sarif")
+          if not path.is_file():
+              print("GRYPE_SUMMARY: SARIF file unavailable")
+              raise SystemExit(0)
+
+          payload = json.loads(path.read_text(encoding="utf-8"))
+          findings = []
+          for run in payload.get("runs", []):
+              rules = {
+                  rule.get("id"): rule
+                  for rule in run.get("tool", {}).get("driver", {}).get("rules", [])
+                  if rule.get("id")
+              }
+              for result in run.get("results", []):
+                  rule_id = result.get("ruleId") or "UNKNOWN"
+                  rule = rules.get(rule_id, {})
+                  properties = rule.get("properties", {})
+                  severity = (
+                      properties.get("security-severity")
+                      or properties.get("severity")
+                      or result.get("level")
+                      or "unknown"
+                  )
+                  message = result.get("message", {}).get("text", "")
+                  locations = []
+                  for location in result.get("locations", []):
+                      physical = location.get("physicalLocation", {})
+                      artifact = physical.get("artifactLocation", {}).get("uri")
+                      region = physical.get("region", {})
+                      line = region.get("startLine")
+                      if artifact:
+                          locations.append(f"{artifact}:{line}" if line else artifact)
+                  findings.append((rule_id, str(severity), message, ", ".join(locations)))
+
+          print(f"GRYPE_SUMMARY: findings={len(findings)}")
+          for rule_id, severity, message, locations in findings:
+              print(f"GRYPE_FINDING rule={rule_id} severity={severity} location={locations}")
+              print(f"  {message}")
+          PY
+
+      - name: Upload Grype SARIF
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: always()
+        continue-on-error: true  # Reporting must not replace the scanner's exit status.
+        with:
+          sarif_file: grype-results.sarif
+    permissions:
+      contents: read
+      security-events: write

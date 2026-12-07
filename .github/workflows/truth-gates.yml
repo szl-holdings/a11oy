@@ -1,0 +1,103 @@
+# truth-gates.yml — round-10 payload truth gates, wired as CI; only the
+# commercial release gate is still observe-mode.
+#
+#   1. py_compile of tools/*.py and src/          hard gate (syntax)
+#   2. docs lexicon gate                          hard gate: its finding list
+#      was worked to zero on 2026-11-06, so it was flipped per
+#      docs/RUNBOOK_WEEK1.md and a new banned phrase now fails the run.
+#   3. commercial release gate                    continue-on-error (observe):
+#      COMMERCIAL_LEDGER rows that block a raise are still UNKNOWN (22 of 24
+#      on 2026-11-06) — that is the real work (CANON section 8), not a CI bug.
+#   4. demo harness                               hard gate: the 12-step
+#      acceptance demo must stay 12/12 on every PR.
+#
+# The commercial gate flips to a hard gate once its finding list is worked
+# to zero; flip procedure: docs/RUNBOOK_WEEK1.md.
+
+name: truth-gates
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  truth-gates:
+    runs-on: ubuntu-latest
+    steps:
+      # Org policy: all actions pinned to full-length commit SHAs (same pins
+      # as the existing workflows in this repo).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install demo-slice runtime deps (pydantic, cryptography)
+        run: python3 -m pip install --quiet "pydantic>=2" "cryptography>=42"
+
+      - name: Compile check (tools/*.py and src/)
+        run: |
+          python3 -m py_compile tools/*.py
+          find src -name '*.py' -print0 | xargs -0 python3 -m py_compile
+
+      - name: Docs lexicon gate (hard gate)
+        run: python3 tools/docs_lexicon_gate.py --root .
+
+      - name: Commercial release gate (observe mode — continue-on-error initially)
+        continue-on-error: true
+        run: |
+          set +e
+          python3 tools/commercial_release_gate.py --root .
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "::notice title=commercial release gate (observe mode)::exit $rc — expected while raise-blocking COMMERCIAL_LEDGER rows are UNKNOWN; the open raise-blocking rows printed above are the real work (CANON section 8)"
+          fi
+          exit "$rc"
+
+      - name: Acceptance demo (12 steps — hard gate)
+        run: >-
+          python3 tools/demo_harness.py --root .
+          --conformance evidence/conformance/eu-ai-act-article-12.v1.yaml
+
+  workspace-disposition-contract:
+    name: Workspace receipt identity and proxy contract (${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - name: Checkout exact candidate source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install existing locked core test dependencies
+        run: python -m pip install --require-hashes -r .github/requirements/ci-core.txt
+      - name: Verify exact source and run workspace contracts
+        env:
+          EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_SHA"
+          python -m pytest -q \
+            tests/test_workspace_disposition.py \
+            tests/test_workspace_disposition_identity.py \
+            tests/test_workspace_disposition_ci.py \
+            --junitxml=workspace-disposition-tests.xml
+      - name: Retain workspace contract results including failures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workspace-contract-${{ matrix.python }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: workspace-disposition-tests.xml
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,8 @@
+{
+  "files": {
+    "a11oy_code_engine.py": "a03aa1c294b69c8dfe3ce20d85aaf2347fac93ad7cba3544c1697d381639ac6f",
+    "szl_meter_access.py": "9dafe5a73055bce5f6e08b37feeb4d17d01e925e6056aa8b4bbed6ccb490ba9a"
+  },
+  "payload_id": "code-engine-bounded-model-20261015-v1",
+  "schema": "szl-shared-source-payload/v1"
+}

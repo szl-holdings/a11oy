@@ -1,0 +1,75 @@
+as_of: "2026-09-04"
+state: APPLY
+policy_amended_at: "2026-11-07"
+policy_version: cyber-resilience-consolidation-v3
+product: https://a-11-oy.com/products/
+proof: https://a11oy.net
+organization_hub: https://huggingface.co/SZLHOLDINGS
+keep:
+  - id: SZLHOLDINGS/a11oy
+    owner_class: organization
+    role: command
+  - id: SZLHOLDINGS/killinchu
+    owner_class: organization
+    role: cyber_physical_resilience
+    source: szl-holdings/killinchu
+    capability_planes:
+      - sentra
+      - immune
+      - vessels
+      - counter-uas
+      - evidence
+  - id: SZLHOLDINGS/terra
+    owner_class: organization
+    role: real_estate
+  - id: SZLHOLDINGS/counsel
+    owner_class: organization
+    role: legal
+  - id: SZLHOLDINGS/finance
+    owner_class: organization
+    role: finance
+  - id: SZLHOLDINGS/lyte
+    owner_class: organization
+    role: business_observability
+  - id: SZLHOLDINGS/curation-atlas
+    owner_class: organization
+    role: read_only_public_curation_audit_api
+    source: szl-holdings/curation-atlas
+    source_path: backend
+    live_origin: https://szlholdings-curation-atlas.hf.space
+    hardware_target: cpu-basic
+  - id: SZLHOLDINGS/david-leads
+    owner_class: organization
+    role: insurance
+  - id: SZLHOLDINGS/szl-foundation-confirmation
+    owner_class: organization
+    role: exploratory_synthetic_cpu_trials
+    source: szl-holdings/szl-forge
+    source_path: spaces/szl-foundation-confirmation
+    live_origin: https://szlholdings-szl-foundation-confirmation.hf.space
+    product_path: /research/confirmation/workbench
+    registered_scientific_gate: FAILED
+    wider_system_qualified: false
+    qualification_source_revision: b961baae9a4ff6d7091fe9c685448be2a2357945
+    qualification_hf_revision: 8bdf8c8ce97c45a3eb3f31e1bc54a85ebf4f7119
+    qualification_workflow: https://github.com/szl-holdings/szl-forge/actions/runs/36802030123
+    qualification_scope: three_public_model_trials_and_receipt_hash_readbacks
+  - id: SZLHOLDINGS/anatomy
+    owner_class: organization
+    role: living_system_atlas
+    live_origin: https://szlholdings-anatomy.hf.space
+    dest: https://a-11-oy.com/living-anatomy
+    source: szl-holdings/anatomy
+    dependencies:
+      - szl-holdings/szl-second-brain
+retire_into_killinchu:
+  - id: SZLHOLDINGS/vessels
+    state: REFERENCE_CLEANUP_REQUIRED
+  - id: SZLHOLDINGS/aegis-assurance
+    state: DELETE_READY_AFTER_REFERENCE_CLEANUP
+  - id: SZLHOLDINGS/sentra
+    state: MIGRATION_REQUIRED
+  - id: SZLHOLDINGS/immune
+    state: MIGRATION_REQUIRED
+  - id: SZLHOLDINGS/immune-lattice
+    state: PARITY_AUDIT_REQUIRED

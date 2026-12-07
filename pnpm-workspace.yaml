@@ -1,0 +1,27 @@
+packages:
+  - "packages/a11oy-knowledge"
+  - "packages/qec-integrity"
+  - "packages/mesh-router"
+  - "packages/policy"
+  - "packages/receipt-substrate"
+  - "artifacts/a11oy-uds"
+  - "web/packages/a11oy-core"
+  - "web/packages/a11oy-connection"
+
+linkWorkspacePackages: true
+
+allowBuilds:
+  esbuild@0.28.1: true
+  unrs-resolver@1.12.2: true
+
+# pnpm 11 reads workspace-wide overrides here.
+overrides:
+  vite: 6.4.5
+  esbuild: 0.28.1
+  js-yaml@<4.3.2: 4.3.2
+  brace-expansion: 5.0.12
+  fast-uri@<3.1.9: 3.1.9
+  browserslist: 4.28.8
+  source-map-js: 1.2.2
+  glob@>=10.0.0 <15.0.0: 14.0.6
+  test-exclude>minimatch: 11.0.10

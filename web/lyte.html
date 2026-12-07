@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en" data-szl-holo="v2">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>LYTE lattice — BIND hologram · SZL Holdings</title>
+<meta name="description" content="BIND_AS_A11OY_PACKAGE. Named frontiers N1–N25 cited from GitHub szl-holdings/lyte-lattice. Not a second flagship. Not a production certificate of a-11-oy.com. Lyte is STRUCTURAL-ONLY. Energy joule UNAVAILABLE unless RAPL reads. Occupancy UNAVAILABLE. Receipts UNSIGNED-honest. Hub RUNNING only after Immune readback."/>
+<!-- 0 runtime CDN (doctrine v11): system fonts only, no external assets, no network fetches beyond same-origin /api. All 3D/canvas/SVG is inline vanilla. -->
+<style>
+:root{
+  --ground:#06090d; --deep:#020405; --panel:#0b1116; --panel2:#0e151c;
+  --gold:#c9b787; --teal:#55e7df; --teal-dim:rgba(85,231,223,.14);
+  --cream:#f3f7f5; --paragraph:#9cabb1; --muted:#65747a; --dim:#46545b;
+  --line:rgba(201,183,135,.14); --line-soft:rgba(243,247,245,.07);
+  --live:#65d9ae; --err:#ef746f; --warn:#d6a85f;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Cascadia Code",monospace;
+  --display:ui-sans-serif,system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --r:14px;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;padding:0;background:var(--deep);color:var(--cream);font-family:var(--display);-webkit-font-smoothing:antialiased;overflow-x:clip;}
+a{color:inherit;text-decoration:none;}
+a:hover{color:var(--teal);}
+#holo{position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.55;}
+body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+  background:
+    radial-gradient(60rem 30rem at 80% -10%,rgba(85,231,223,.07),transparent 60%),
+    radial-gradient(50rem 26rem at 8% 110%,rgba(201,183,135,.06),transparent 60%),
+    linear-gradient(rgba(243,247,245,.025) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(243,247,245,.025) 1px,transparent 1px);
+  background-size:auto,auto,44px 44px,44px 44px;}
+.topbar{position:sticky;top:0;z-index:60;display:flex;align-items:center;gap:1rem;flex-wrap:wrap;padding:.5rem 1.1rem;background:rgba(2,4,5,.88);backdrop-filter:blur(12px);border-bottom:1px solid var(--line);font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);}
+.topbar .sep{color:var(--dim);}
+.topbar .live{display:inline-flex;align-items:center;gap:.4rem;color:var(--cream);}
+.live-dot{width:7px;height:7px;border-radius:50%;background:var(--warn);box-shadow:0 0 8px var(--warn);animation:pulse 1.6s ease-in-out infinite;}
+.live-dot.ready{background:var(--live);box-shadow:0 0 8px var(--live);animation:none;}
+.live-dot.error{background:var(--err);box-shadow:0 0 8px var(--err);animation:none;}
+@keyframes pulse{50%{opacity:.35;}}
+.switcher{margin-left:auto;display:flex;align-items:center;gap:.3rem;}
+.flag{padding:.24rem .6rem;border-radius:7px;border:1px solid transparent;color:var(--muted);transition:.15s;font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;}
+.flag:hover{color:var(--cream);border-color:var(--line);background:rgba(201,183,135,.05);}
+.flag.active{color:#06090d;background:var(--gold);border-color:var(--gold);font-weight:700;}
+.wrap{position:relative;z-index:1;max-width:1180px;margin:0 auto;padding:1.8rem 1.4rem 4rem;}
+h1{font-size:clamp(1.6rem,1.2rem+2vw,2.5rem);font-weight:650;margin:.2rem 0 .3rem;letter-spacing:-.03em;text-wrap:balance;}
+h1 .holo-word{background:linear-gradient(100deg,var(--cream) 30%,var(--teal) 55%,var(--gold) 80%);-webkit-background-clip:text;background-clip:text;color:transparent;}
+.badge{display:inline-block;font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--warn);border:1px solid rgba(214,168,95,.45);background:rgba(214,168,95,.08);padding:.28rem .65rem;border-radius:6px;margin-left:.5rem;vertical-align:middle;}
+.badge.ok{color:var(--live);border-color:rgba(101,217,174,.45);background:rgba(101,217,174,.08);}
+.lede{color:var(--paragraph);font-size:.95rem;line-height:1.7;max-width:78ch;margin:.6rem 0 1rem;text-wrap:pretty;}
+.lede b{color:var(--cream);font-weight:600;}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:.9rem;margin:1.2rem 0;perspective:1200px;}
+.card{position:relative;border:1px solid var(--line);background:linear-gradient(160deg,var(--panel2),var(--panel) 55%);border-radius:var(--r);padding:.95rem 1rem;transform-style:preserve-3d;transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease;overflow:hidden;}
+.card::before{content:"";position:absolute;inset:-1px;border-radius:var(--r);padding:1px;background:conic-gradient(from var(--sheen,0deg),transparent 0 70%,rgba(85,231,223,.65) 82%,rgba(201,183,135,.5) 90%,transparent 100%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:0;transition:opacity .25s;pointer-events:none;}
+.card:hover::before{opacity:1;animation:sheen 2.2s linear infinite;}
+@keyframes sheen{to{--sheen:360deg;}}
+.card:hover{border-color:rgba(85,231,223,.35);box-shadow:0 18px 50px rgba(0,0,0,.45),0 0 24px rgba(85,231,223,.08);}
+.card .lbl{font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);}
+.card .big{font-size:1.2rem;font-weight:650;margin:.4rem 0 .2rem;color:var(--teal);font-variant-numeric:tabular-nums;letter-spacing:-.01em;}
+.card .big.warn{color:var(--warn);} .card .big.err{color:var(--err);} .card .big.ok{color:var(--live);}
+.card .sub{font-family:var(--mono);font-size:10.5px;color:var(--muted);line-height:1.5;}
+.simnote{border:1px solid rgba(214,168,95,.55);background:rgba(214,168,95,.06);border-radius:10px;padding:.75rem 1rem;margin:.9rem 0 0;font-family:var(--mono);font-size:11px;color:#d8c39a;line-height:1.7;}
+.panel{position:relative;border:1px solid var(--line);background:linear-gradient(170deg,var(--panel2),var(--panel));border-radius:var(--r);padding:1.05rem 1.15rem;margin-bottom:1rem;overflow:hidden;}
+.panel::after{content:"";position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,rgba(85,231,223,.5),transparent);opacity:.6;}
+.panel h2{font-size:1.02rem;font-weight:650;margin:0 0 .4rem;letter-spacing:-.01em;}
+.panel h2 .meta{font-family:var(--mono);font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:.08em;font-weight:500;margin-left:.55rem;}
+.kv{font-family:var(--mono);font-size:12px;color:var(--paragraph);line-height:2;margin-top:.5rem;}
+.kv .k{color:var(--dim);display:inline-block;min-width:150px;}
+.kv .v{color:var(--cream);}
+.pill{display:inline-block;font-family:var(--mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;padding:.2rem .55rem;border-radius:6px;border:1px solid var(--line);white-space:nowrap;}
+.pill.green{color:var(--live);border-color:rgba(101,217,174,.4);background:rgba(101,217,174,.08);}
+.pill.yellow{color:var(--warn);border-color:rgba(214,168,95,.4);background:rgba(214,168,95,.08);}
+.pill.red{color:var(--err);border-color:rgba(239,116,111,.4);background:rgba(239,116,111,.08);}
+.pill.dim{color:var(--muted);}
+.table-scroll{max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain;-webkit-overflow-scrolling:touch;}
+.table-scroll table{min-width:680px;}
+table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:11.5px;margin-top:.5rem;}
+th,td{text-align:left;padding:.36rem .55rem;border-bottom:1px solid var(--line-soft);color:var(--paragraph);vertical-align:top;}
+th{color:var(--dim);text-transform:uppercase;letter-spacing:.08em;font-size:9.5px;}
+.pins{display:flex;flex-wrap:wrap;gap:.55rem .9rem;margin:.8rem 0 0;font-family:var(--mono);font-size:12px;}
+.pins a{color:var(--teal);border-bottom:1px solid rgba(85,231,223,.3);}
+code{font-family:var(--mono);color:var(--teal);}
+.footnote{font-family:var(--mono);font-size:10px;color:var(--dim);margin-top:1.8rem;line-height:1.8;}
+.digest{color:var(--gold);word-break:break-all;}
+.graphs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:.9rem;margin:0 0 1.1rem;}
+.graph{border:1px solid var(--line);background:linear-gradient(170deg,var(--panel2),var(--panel));border-radius:var(--r);padding:.9rem 1rem;}
+.graph .lbl{font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);margin-bottom:.5rem;display:flex;justify-content:space-between;gap:.5rem;}
+.graph .lbl .val{color:var(--teal);}
+.graph svg{display:block;width:100%;height:auto;}
+@media(max-width:760px){
+  .topbar{position:static;padding:.55rem .8rem;gap:.55rem;}
+  .switcher{order:3;width:100%;margin-left:0;flex-wrap:nowrap;overflow-x:auto;padding-bottom:.15rem;}
+  .flag{flex:0 0 auto;min-height:44px;display:inline-flex;align-items:center;}
+  .wrap{padding:1.15rem .85rem 3rem;}
+  .badge{display:block;width:max-content;max-width:100%;margin:.55rem 0 0;white-space:normal;}
+  .panel{padding:.85rem;}
+  .kv .k{min-width:130px;}
+}
+@media(max-width:420px){
+  .cards{grid-template-columns:minmax(0,1fr);}
+  .kv>div{display:grid;grid-template-columns:minmax(0,.7fr) minmax(0,1.3fr);gap:.5rem;}
+  .kv .k{min-width:0;}
+  .kv .v,.digest{overflow-wrap:anywhere;word-break:break-word;}
+}
+@media(prefers-reduced-motion:reduce){
+  .live-dot{animation:none;}
+  .card::before{animation:none !important;}
+  .card{transition:none;}
+}
+</style>
+  <link rel="stylesheet" href="/assets/szl-flow.css" data-szl-flow-asset="style" />
+  <link rel="stylesheet" href="/assets/szl-holo-v2.css" data-szl-holo-asset="style-v2" />
+</head>
+<body>
+<canvas id="holo" aria-hidden="true"></canvas>
+<div class="topbar">
+  <span>SZL HOLDINGS</span><span class="sep">/</span><span>a11oy</span>
+  <span class="live"><span class="live-dot" id="liveDot"></span><span id="liveTag" aria-live="polite">LYTE · CONNECTING</span></span>
+  <span class="switcher">
+    <a class="flag active" href="/lyte">LYTE lattice</a>
+    <a class="flag" href="/immune">Immune</a>
+    <a class="flag" href="/factory">Factory</a>
+    <a class="flag" href="/console">Command</a>
+    <a class="flag" href="/">Home</a>
+  </span>
+</div>
+
+<div class="wrap">
+  <h1><span class="holo-word">LYTE lattice</span><span class="badge" id="organBadge">BIND · connecting</span></h1>
+  <p class="lede">
+    <b>BIND_AS_A11OY_PACKAGE.</b> This tab cites the named-frontier hologram at
+    <a href="https://github.com/szl-holdings/lyte-lattice"><code>szl-holdings/lyte-lattice</code></a>
+    @ <code id="ledeSha">2773eba</code>. It is <b>not a second flagship</b> and <b>not a production certificate</b>
+    of a-11-oy.com. Cite the leader. Take the job. Do not rehost. Factory remains a bind
+    (<a href="https://github.com/szl-holdings/a11oy-factory"><code>a11oy-factory</code></a>),
+    not a compiler rehost. Hub is the artifact registry, not the front door.
+  </p>
+  <p class="lede">
+    First paint is <b>CONNECTING</b>. This page never fabricates <b>LIVE</b>, <b>RUNNING</b>, or <b>PASS</b>.
+    No receipt or signature state is inferred by this page. Graphs plot only measured same-origin probes.
+  </p>
+
+  <div class="cards">
+    <article class="card" data-tilt><div class="lbl">Bind</div><div class="big warn" id="cBind">CONNECTING</div><div class="sub">package, not flagship</div></article>
+    <article class="card" data-tilt><div class="lbl">Certificate</div><div class="big warn" id="cCert">CONNECTING</div><div class="sub">a-11-oy.com production cert</div></article>
+    <article class="card" data-tilt><div class="lbl">Hub</div><div class="big warn" id="cHub">CONNECTING</div><div class="sub">RUNNING only after Immune readback</div></article>
+    <article class="card" data-tilt><div class="lbl">Joule</div><div class="big warn" id="cJoule">CONNECTING</div><div class="sub">RAPL energy_uj or UNAVAILABLE</div></article>
+    <article class="card" data-tilt><div class="lbl">Occupancy</div><div class="big warn" id="cOcc">CONNECTING</div><div class="sub">not MLS</div></article>
+    <article class="card" data-tilt><div class="lbl">Trust</div><div class="big warn" id="cTrust">CONNECTING</div><div class="sub">proven_trust stays false</div></article>
+  </div>
+
+  <div class="simnote" id="bindNote">
+    Required evidence unavailable until <code>GET /api/a11oy/v1/lyte/status</code> answers.
+    Status is CONNECTING, BIND, or UNAVAILABLE — never fabricated LIVE or PASS.
+  </div>
+
+  <div class="graphs" style="margin-top:1.1rem">
+    <div class="graph"><div class="lbl"><span>Organ state</span><span class="val" id="gState">CONNECTING</span></div><svg id="gGauge" viewBox="0 0 120 74" role="img" aria-label="Organ state gauge"></svg></div>
+    <div class="graph"><div class="lbl"><span>Frontier evidence classes</span><span class="val" id="gFrontier">—</span></div><svg id="gBars" viewBox="0 0 220 74" role="img" aria-label="Frontier evidence classes"></svg></div>
+    <div class="graph"><div class="lbl"><span>Same-origin probe latency</span><span class="val" id="gLat">— ms</span></div><svg id="gSpark" viewBox="0 0 220 74" role="img" aria-label="Probe latency sparkline"></svg></div>
+    <div class="graph"><div class="lbl"><span>Receipt digest stream</span><span class="val" id="gHex">—</span></div><svg id="gHexSvg" viewBox="0 0 220 74" role="img" aria-label="Receipt digest hex stream"></svg></div>
+  </div>
+
+  <div class="panel">
+    <h2>Honesty pins<span class="meta">same-origin status</span></h2>
+    <div class="kv" id="pins">
+      <div><span class="k">status</span><span class="v" id="kStatus">CONNECTING</span></div>
+      <div><span class="k">source</span><span class="v"><a href="https://github.com/szl-holdings/lyte-lattice">github.com/szl-holdings/lyte-lattice</a></span></div>
+      <div><span class="k">sha</span><span class="v digest" id="kSha">2773eba55805894db8511d3dc8acd30dea25efc5</span></div>
+      <div><span class="k">order</span><span class="v">AO-2026-08-29-001</span></div>
+      <div><span class="k">receipt</span><span class="v" id="kReceipt">UNSIGNED-honest · connecting</span></div>
+    </div>
+    <div class="pins">
+      <a href="https://github.com/szl-holdings/lyte-lattice">source</a>
+      <a href="https://a11oy.net">proof a11oy.net</a>
+      <a href="/immune">IMMUNE</a>
+      <a href="/factory">Factory bind</a>
+      <a href="https://github.com/szl-holdings/lyte-services">LYTE window</a>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Named frontiers<span class="meta">cite · do not rehost</span></h2>
+    <p class="lede" style="margin-top:0">N1–N25 run as stdlib Python organs in the cited GitHub console. This tab lists the job. It does not vendor the leader.</p>
+    <div class="table-scroll" role="region" aria-label="Named frontiers">
+      <table>
+        <thead><tr><th>Cell</th><th>Cited job</th><th>Honesty</th></tr></thead>
+        <tbody id="cells">
+          <tr><td colspan="3">CONNECTING — waiting on same-origin status.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <p class="footnote">
+    Λ = Conjecture 1 · locked-8 untouched {F1,F4,F7,F11,F12,F18,F19,F22} @ c7c0ba17 ·
+    Doctrine v11 LOCKED · Apache-2.0 · Never a11oy.com · Hugging Face is not a front door ·
+    holo-v3: overlay assets removed; all visuals inline, same-origin, 0 runtime CDN.
+  </p>
+</div>
+<script>
+(function () {
+  "use strict";
+  var BASE = "/api/a11oy/v1/lyte";
+  var FALLBACK = [
+    ["lyte", "Lyte", "owner-admitted design-partner cell", "STRUCTURAL-ONLY", "yellow"],
+    ["N1", "Serve", "vLLM / SGLang / Ollama / TensorRT-LLM", "LIVE hologram", "green"],
+    ["N2", "Graph", "LangGraph", "LIVE hologram", "green"],
+    ["N3", "Guard", "Llama Guard", "LIVE hologram", "green"],
+    ["N4", "Mosaic", "MosaicML / Databricks", "LIVE hologram", "green"],
+    ["N5", "Lattice", "SENTRA / YAWAR", "LIVE hologram", "green"],
+    ["N6", "Cover", "Guidewire P&C", "LIVE hologram", "green"],
+    ["N7", "Quant", "QuantConnect LEAN", "LIVE hologram", "green"],
+    ["N8", "Title", "Zillow / public records", "LIVE hologram · occupancy UNAVAILABLE", "green"],
+    ["N9", "Retrieve", "LlamaIndex / Haystack / Letta", "LIVE hologram", "green"],
+    ["N10", "Observe", "Phoenix / LangSmith / Langfuse / DeepEval", "LIVE hologram", "green"],
+    ["N11", "Tune", "Unsloth LoRA / QLoRA", "LIVE hologram", "green"],
+    ["N12", "Schema", "Outlines / Instructor", "LIVE hologram", "green"],
+    ["N13", "Energy", "RAPL / NVML joule channel", "LIVE probe · joule UNAVAILABLE", "green"],
+    ["N14", "Tool", "Anthropic MCP", "LIVE hologram", "green"],
+    ["N15", "Memory", "Mem0 / Zep Graphiti", "LIVE hologram", "green"],
+    ["N16", "Eval", "RAGAS / HELM / LMSYS Arena", "LIVE hologram", "green"],
+    ["N17", "Mesh", "NVIDIA Dynamo / Ray Serve / llm-d", "LIVE hologram", "green"],
+    ["N18", "Route", "LiteLLM / OpenRouter / RouteLLM", "LIVE hologram", "green"],
+    ["N19", "Cache", "LMCache / Mooncake / GPTCache", "LIVE hologram", "green"],
+    ["N20", "Voice", "LiveKit / Cartesia / Deepgram", "LIVE hologram", "green"],
+    ["N21", "Sandbox", "Daytona / E2B", "LIVE hologram", "green"],
+    ["N22", "Identity", "SPIFFE / SPIRE / Astrix NHI", "LIVE hologram · unsigned", "green"],
+    ["N23", "Rails", "NVIDIA NeMo Guardrails", "LIVE hologram", "green"],
+    ["N24", "Browser", "Playwright / Stagehand / Browserbase", "LIVE hologram", "green"],
+    ["N25", "Policy", "AWS Cedar / OPA", "LIVE hologram", "green"]
+  ];
+  var HAS_WINDOW = (typeof window !== "undefined"); var REDUCED = (HAS_WINDOW && typeof window.matchMedia === "function") ? window.matchMedia("(prefers-reduced-motion: reduce)").matches : false;
+
+  function setText(id, value) { var el = document.getElementById(id); if (el) el.textContent = value; }
+  function pill(text, kind) { return '<span class="pill ' + kind + '">' + text + "</span>"; }
+  function paintCells(rows) {
+    document.getElementById("cells").innerHTML = rows.map(function (r) {
+      var n = r.n || r[0], t = r.title || r[1], c = r.cited || r[2], h = r.honesty || r[3];
+      var k = (String(h).indexOf("STRUCTURAL") >= 0) ? "yellow" : (String(h).indexOf("UNAVAILABLE") === 0 ? "red" : "green");
+      return "<tr><td>" + n + " " + t + "</td><td>" + c + "</td><td>" + pill(h, k) + "</td></tr>";
+    }).join("");
+    paintBars(rows);
+  }
+  function connectionState(ok) {
+    var dot = document.getElementById("liveDot");
+    var tag = document.getElementById("liveTag");
+    var badge = document.getElementById("organBadge");
+    if (ok) {
+      dot.className = "live-dot ready"; tag.textContent = "LYTE · BIND";
+      badge.textContent = "BIND · not certified"; badge.className = "badge ok";
+    } else {
+      dot.className = "live-dot error"; tag.textContent = "LYTE · UNAVAILABLE";
+      badge.textContent = "BIND · status UNAVAILABLE"; badge.className = "badge";
+    }
+    paintGauge(ok ? "BIND" : "UNAVAILABLE");
+  }
+  function big(id, value, cls) { var el = document.getElementById(id); if (el) { el.textContent = value; el.className = "big " + cls; } }
+  function unavailable(noteText) {
+    connectionState(false);
+    big("cBind", "UNAVAILABLE", "err"); big("cCert", "not certified", "warn");
+    big("cHub", "UNAVAILABLE", "err"); big("cJoule", "UNAVAILABLE", "err");
+    big("cOcc", "UNAVAILABLE", "err"); big("cTrust", "false", "warn");
+    setText("kStatus", "UNAVAILABLE");
+    document.getElementById("bindNote").textContent = noteText;
+    paintCells(FALLBACK);
+  }
+
+  var NS = "http://www.w3.org/2000/svg";
+  function el(name, attrs) { if (typeof document.createElementNS !== "function") return { setAttribute: function () {}, textContent: "" }; var e = document.createElementNS(NS, name); for (var k in attrs) e.setAttribute(k, attrs[k]); return e; } function svgHost(id) { var s = document.getElementById(id); return (s && typeof s.appendChild === "function") ? s : null; }
+  function paintGauge(state) {
+    var svg = svgHost("gGauge"); if (!svg) { setText("gState", state); return; } svg.innerHTML = "";
+    var col = state === "BIND" ? "#65d9ae" : (state === "CONNECTING" ? "#d6a85f" : "#ef746f");
+    var frac = state === "BIND" ? 1 : (state === "CONNECTING" ? 0.35 : 0.08);
+    svg.appendChild(el("path", { d: "M10 66 A52 52 0 0 1 110 66", fill: "none", stroke: "rgba(243,247,245,.08)", "stroke-width": 9, "stroke-linecap": "round" }));
+    var len = 2 * Math.PI * 52 * 0.5;
+    svg.appendChild(el("path", { d: "M10 66 A52 52 0 0 1 110 66", fill: "none", stroke: col, "stroke-width": 9, "stroke-linecap": "round", "stroke-dasharray": (len * frac) + " " + len, style: "filter:drop-shadow(0 0 6px " + col + ")" }));
+    var t = el("text", { x: 60, y: 58, "text-anchor": "middle", fill: col, "font-size": 15, "font-family": "ui-monospace,monospace", "font-weight": 700 });
+    t.textContent = state; svg.appendChild(t);
+    setText("gState", state);
+  }
+  function paintBars(rows) {
+    var svg = svgHost("gBars"); if (svg) svg.innerHTML = "";
+    var counts = { green: 0, yellow: 0, red: 0 };
+    rows.forEach(function (r) {
+      var h = String(r.honesty || r[3] || "");
+      if (h.indexOf("STRUCTURAL") >= 0) counts.yellow++;
+      else if (h.indexOf("UNAVAILABLE") === 0) counts.red++;
+      else counts.green++;
+    });
+    var total = rows.length || 1;
+    var x = 6, W = 208, H = 46, y = 14;
+    var cols = [["#65d9ae", counts.green], ["#d6a85f", counts.yellow], ["#ef746f", counts.red]];
+    cols.forEach(function (c) {
+      var w = Math.max(0, (c[1] / total) * W);
+      if (w > 0 && svg) svg.appendChild(el("rect", { x: x, y: y, width: w, height: H, rx: 3, fill: c[0], opacity: .85 }));
+      x += w + 3;
+    });
+    var t = el("text", { x: 6, y: 70, fill: "#65747a", "font-size": 9, "font-family": "ui-monospace,monospace" });
+    t.textContent = "hologram " + counts.green + " · structural " + counts.yellow + " · unavail " + counts.red; if (svg) svg.appendChild(t);
+    setText("gFrontier", rows.length + " cells");
+  }
+  var latBuf = [];
+  function paintSpark() {
+    var svg = svgHost("gSpark"); if (!svg) { setText("gLat", latBuf.length ? Math.round(latBuf[latBuf.length - 1]) + " ms" : "-"); return; } svg.innerHTML = "";
+    var W = 220, H = 74, pad = 6;
+    if (!latBuf.length) {
+      var t0 = el("text", { x: W / 2, y: H / 2 + 4, "text-anchor": "middle", fill: "#46545b", "font-size": 10, "font-family": "ui-monospace,monospace" });
+      t0.textContent = "no measured probes yet"; svg.appendChild(t0); return;
+    }
+    var max = Math.max.apply(null, latBuf) || 1;
+    var pts = latBuf.map(function (v, i) {
+      var x = pad + (i / Math.max(1, latBuf.length - 1)) * (W - pad * 2);
+      var y = H - pad - (v / max) * (H - pad * 2 - 8);
+      return x.toFixed(1) + "," + y.toFixed(1);
+    });
+    svg.appendChild(el("polyline", { points: pts.join(" "), fill: "none", stroke: "#55e7df", "stroke-width": 1.6, style: "filter:drop-shadow(0 0 4px rgba(85,231,223,.6))" }));
+    latBuf.forEach(function (v, i) {
+      var x = pad + (i / Math.max(1, latBuf.length - 1)) * (W - pad * 2);
+      var y = H - pad - (v / max) * (H - pad * 2 - 8);
+      svg.appendChild(el("circle", { cx: x, cy: y, r: 1.8, fill: "#c9b787" }));
+    });
+    setText("gLat", Math.round(latBuf[latBuf.length - 1]) + " ms");
+  }
+  var hexBuf = "";
+  function paintHex() {
+    var svg = svgHost("gHexSvg"); if (!svg) { setText("gHex", hexBuf ? hexBuf.length + " hex chars" : "-"); return; } svg.innerHTML = "";
+    var s = hexBuf || "· · ·";
+    var t = el("text", { x: 6, y: 24, fill: "#c9b787", "font-size": 11, "font-family": "ui-monospace,monospace", "letter-spacing": "2" });
+    t.textContent = s.slice(0, 30); svg.appendChild(t);
+    var t2 = el("text", { x: 6, y: 44, fill: "#65747a", "font-size": 9, "font-family": "ui-monospace,monospace" });
+    t2.textContent = hexBuf ? s.slice(30, 60) : "receipt UNAVAILABLE — unsigned-honest";
+    svg.appendChild(t2);
+    setText("gHex", hexBuf ? hexBuf.length + " hex chars" : "—");
+  }
+
+  async function requestJSON(url) {
+    var t0 = (HAS_WINDOW && window.performance && window.performance.now) ? window.performance.now() : 0;
+    try {
+      var r = await fetch(url, { cache: "no-store" });
+      var data = null;
+      try { data = await r.json(); } catch (e) { return { ok: false, status: r.status, error: "invalid JSON response", data: null, ms: 0 }; }
+      var ms = (HAS_WINDOW && window.performance && window.performance.now) ? Math.round(window.performance.now() - t0) : 0;
+      if (!r.ok) return { ok: false, status: r.status, error: "HTTP " + r.status, data: data, ms: ms };
+      return { ok: true, status: r.status, error: null, data: data, ms: ms };
+    } catch (e) {
+      return { ok: false, status: null, error: (e && e.message) || String(e), data: null, ms: 0 };
+    }
+  }
+  async function loadStatus() {
+    var result = await requestJSON(BASE + "/status");
+    if (result.ok && result.ms) { latBuf.push(result.ms); if (latBuf.length > 40) latBuf.shift(); paintSpark(); }
+    if (!result.ok || !result.data) {
+      var status = result.status == null ? "network error" : "HTTP " + result.status;
+      unavailable("Required evidence unavailable (" + status + "). Cite GitHub. Do not fabricate LIVE.");
+      return;
+    }
+    var s = result.data;
+    if (s.ok !== true || s.state !== "BIND") {
+      unavailable("Required evidence unavailable (source contract did not admit BIND). Cite GitHub. Do not fabricate LIVE.");
+      return;
+    }
+    connectionState(true);
+    big("cBind", "BIND package", "ok"); big("cCert", "not certified", "warn");
+    big("cHub", (s.hub && s.hub.state) ? String(s.hub.state) : "UNAVAILABLE", (s.hub && s.hub.state === "RUNNING") ? "ok" : "err");
+    big("cJoule", "UNAVAILABLE", "err"); big("cOcc", "UNAVAILABLE", "err"); big("cTrust", "false", "warn");
+    setText("kStatus", "BIND");
+    if (s.source && s.source.sha) { setText("kSha", s.source.sha); setText("ledeSha", String(s.source.sha).slice(0, 7)); }
+    var rec = s.khipu_receipt || {};
+    var dig = rec.digest ? String(rec.digest) : "";
+    setText("kReceipt", (rec.kind || "UNSIGNED-honest") + (dig ? " · " + dig.slice(0, 16) : ""));
+    if (dig) { hexBuf = dig.replace(/[^0-9a-fA-F]/g, "").slice(0, 64); paintHex(); }
+    document.getElementById("bindNote").textContent = s.state_note || "BIND hologram. Not a flagship. Not a certificate. Hub RUNNING UNAVAILABLE.";
+    if (Array.isArray(s.frontiers) && s.frontiers.length) paintCells(s.frontiers); else paintCells(FALLBACK);
+  }
+
+  function startHolo() { if (!HAS_WINDOW) return; var cv = document.getElementById("holo"); if (!cv || typeof cv.getContext !== "function") return; var ctx = cv.getContext("2d"); if (!ctx) return;
+    var pts = [], edges = [];
+    var N = 26;
+    for (var i = 0; i < N; i++) {
+      var y = 1 - (i / (N - 1)) * 2, r = Math.sqrt(Math.max(0, 1 - y * y)), th = i * 2.399963;
+      pts.push([r * Math.cos(th), y, r * Math.sin(th)]);
+    }
+    for (var a = 0; a < N; a++) for (var b = a + 1; b < N; b++) {
+      var d = Math.hypot(pts[a][0] - pts[b][0], pts[a][1] - pts[b][1], pts[a][2] - pts[b][2]);
+      if (d < 0.62) edges.push([a, b]);
+    }
+    function size() { cv.width = window.innerWidth; cv.height = window.innerHeight; }
+    size(); window.addEventListener("resize", size);
+    var mx = 0.5, my = 0.35;
+    window.addEventListener("pointermove", function (e) { mx = e.clientX / window.innerWidth; my = e.clientY / window.innerHeight; }, { passive: true });
+    function draw(t) {
+      var w = cv.width, h = cv.height;
+      ctx.clearRect(0, 0, w, h);
+      var cx = w * (0.5 + (mx - 0.5) * 0.12), cy = h * (0.42 + (my - 0.5) * 0.1);
+      var R = Math.min(w, h) * 0.34, rot = t * 0.00012, rot2 = t * 0.00007 + 0.6;
+      var cos = Math.cos(rot), sin = Math.sin(rot), cos2 = Math.cos(rot2), sin2 = Math.sin(rot2);
+      var proj = pts.map(function (p) {
+        var x = p[0] * cos - p[2] * sin, z = p[0] * sin + p[2] * cos, y = p[1];
+        var y2 = y * cos2 - z * sin2, z2 = y * sin2 + z * cos2;
+        var s = 3.2 / (3.2 + z2);
+        return [cx + x * R * s, cy + y2 * R * s, z2, s];
+      });
+      ctx.lineWidth = 1;
+      edges.forEach(function (e) {
+        var p = proj[e[0]], q = proj[e[1]];
+        var alpha = Math.max(0, Math.min(1, (p[3] + q[3]) / 2 - 0.35));
+        ctx.strokeStyle = "rgba(85,231,223," + (alpha * 0.5).toFixed(3) + ")";
+        ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
+      });
+      proj.forEach(function (p) {
+        var alpha = Math.max(0.15, Math.min(1, p[3] - 0.3));
+        ctx.fillStyle = "rgba(201,183,135," + alpha.toFixed(3) + ")";
+        ctx.beginPath(); ctx.arc(p[0], p[1], Math.max(0.6, 2.4 * p[3]), 0, 6.2832); ctx.fill();
+      });
+    }
+    if (REDUCED) { draw(4000); return; }
+    (function loop(t) { draw(t || 0); requestAnimationFrame(loop); })(0);
+  }
+
+  function startTilt() { if (REDUCED || !HAS_WINDOW || typeof window.matchMedia !== "function" || !window.matchMedia("(pointer: fine)").matches) return; if (typeof document.querySelectorAll !== "function") return;
+    document.querySelectorAll("[data-tilt]").forEach(function (card) {
+      card.addEventListener("pointermove", function (e) {
+        var r = card.getBoundingClientRect();
+        var px = (e.clientX - r.left) / r.width - 0.5, py = (e.clientY - r.top) / r.height - 0.5;
+        card.style.transform = "rotateY(" + (px * 10).toFixed(2) + "deg) rotateX(" + (-py * 10).toFixed(2) + "deg) translateZ(6px)";
+      });
+      card.addEventListener("pointerleave", function () { card.style.transform = ""; });
+    });
+  }
+
+  paintGauge("CONNECTING");
+  paintCells(FALLBACK);
+  paintSpark(); paintHex();
+  startHolo(); startTilt();
+  loadStatus();
+})();
+</script>
+<script src="/assets/szl-holo-v2.js" defer data-szl-holo-asset="script-v2"></script>
+  <script src="/assets/szl-flow.js" defer data-szl-flow-asset="script"></script>
+</body>
+</html>

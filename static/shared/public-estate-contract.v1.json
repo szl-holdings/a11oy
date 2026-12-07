@@ -1,0 +1,670 @@
+{
+  "schema": "szl.public-estate/v1",
+  "version": "1.0.2",
+  "canonical": {
+    "product": "https://a-11-oy.com",
+    "proof": "https://a11oy.net",
+    "source": "https://github.com/szl-holdings/a11oy",
+    "githubOrganization": "https://github.com/szl-holdings",
+    "huggingFaceOrganization": "https://huggingface.co/SZLHOLDINGS"
+  },
+  "fabric": {
+    "id": "a11oy",
+    "name": "A11oy",
+    "role": "governed intelligence and command fabric",
+    "productPath": "/",
+    "githubRepository": "szl-holdings/a11oy",
+    "huggingFaceRepository": "SZLHOLDINGS/a11oy"
+  },
+  "publicDomainBodies": [
+    {
+      "id": "killinchu",
+      "name": "Killinchu",
+      "domain": "cyber-physical resilience intelligence",
+      "productPath": "/killinchu",
+      "githubRepository": "szl-holdings/killinchu",
+      "huggingFaceRepositories": [
+        "SZLHOLDINGS/killinchu"
+      ],
+      "truth": "SOURCE_OWNED_RUNTIME"
+    },
+    {
+      "id": "lyte",
+      "name": "Lyte",
+      "domain": "business observability",
+      "productPath": "/lyte",
+      "githubRepository": "szl-holdings/lyte-services",
+      "huggingFaceRepositories": [
+        "SZLHOLDINGS/lyte"
+      ],
+      "truth": "SOURCE_OWNED_RUNTIME"
+    },
+    {
+      "id": "terra",
+      "name": "Terra",
+      "domain": "real-estate intelligence",
+      "productPath": "/terra",
+      "githubRepository": "szl-holdings/szl-real-estate",
+      "huggingFaceRepositories": [
+        "SZLHOLDINGS/terra"
+      ],
+      "truth": "PUBLIC_SOURCE_EVIDENCE"
+    },
+    {
+      "id": "counsel",
+      "name": "PRISM Counsel",
+      "domain": "legal matter intelligence",
+      "productPath": "/counsel",
+      "githubRepository": "szl-holdings/a11oy",
+      "githubPath": "verticals/counsel",
+      "huggingFaceRepositories": [
+        "SZLHOLDINGS/counsel"
+      ],
+      "truth": "PUBLIC_SOURCE_EVIDENCE"
+    },
+    {
+      "id": "finance",
+      "name": "PURIQ Finance",
+      "domain": "financial intelligence",
+      "productPath": "/finance",
+      "githubRepository": "szl-holdings/puriq-live",
+      "huggingFaceRepositories": [
+        "SZLHOLDINGS/finance"
+      ],
+      "truth": "PUBLIC_SOURCE_EVIDENCE"
+    }
+  ],
+  "internalEngines": [
+    {
+      "id": "living-anatomy",
+      "name": "Living Anatomy",
+      "authority": "ADVISORY_ONLY",
+      "huggingFaceRepositories": [
+        "SZLHOLDINGS/anatomy"
+      ],
+      "binding_note": "Owner decision 2026-11-07: the canonical Living Anatomy destination is the organization Space SZLHOLDINGS/anatomy (anatomy PR #115/#117; Actions run #874 verified publish + readback). The retired creator-profile destination is recorded in DESTINATION_DECISION.json."
+    },
+    {
+      "id": "formula-kernel",
+      "name": "Locked Formula Kernel",
+      "lockedProvenCount": 8,
+      "lambdaStatus": "CONJECTURE_1_OPEN_ADVISORY_ONLY",
+      "authority": "ADVISORY_ONLY"
+    },
+    {
+      "id": "second-brain",
+      "name": "Governed Second Brain",
+      "publicProjection": "HANDLES_REVISIONS_COUNTS_DIGESTS_ONLY",
+      "authority": "NO_EXECUTION_AUTHORITY"
+    },
+    {
+      "id": "inference",
+      "name": "Governed Inference",
+      "authority": "PROPOSAL_ONLY"
+    },
+    {
+      "id": "hatun-policy",
+      "name": "Hatun and Covenant Policy",
+      "authority": "HUMAN_APPROVAL_REQUIRED"
+    },
+    {
+      "id": "proof-chain",
+      "name": "Proof Chain and Outcome Graph",
+      "authority": "EVIDENCE_AND_VERIFICATION"
+    }
+  ],
+  "supportingSystems": [
+    {
+      "id": "sentra",
+      "name": "Sentra Assurance Command",
+      "githubRepository": "szl-holdings/szl-defensive-control-plane",
+      "huggingFaceRepositories": [],
+      "classification": "CONTROL_PLANE"
+    },
+    {
+      "id": "vertical-services",
+      "name": "Vertical Services",
+      "githubRepository": "szl-holdings/vertical-services",
+      "huggingFaceRepositories": [],
+      "classification": "SHARED_EVIDENCE_RUNTIME"
+    },
+    {
+      "id": "curation-atlas",
+      "name": "Curation Atlas",
+      "githubRepository": "szl-holdings/curation-atlas",
+      "huggingFaceRepositories": [
+        "SZLHOLDINGS/curation-atlas"
+      ],
+      "classification": "READ_ONLY_PUBLIC_REPOSITORY_AUDIT_API"
+    }
+  ],
+  "laboratorySurfaces": [
+    "SZLHOLDINGS/david-leads",
+    "SZLHOLDINGS/khipu-hologram",
+    "SZLHOLDINGS/szl-command-lab",
+    "SZLHOLDINGS/szl-foundation-confirmation",
+    "SZLHOLDINGS/szl-frontier",
+    "SZLHOLDINGS/szl-model-inference-lab",
+    "SZLHOLDINGS/szl-science-gate-studio",
+    "SZLHOLDINGS/vertical-services",
+    "SZLHOLDINGS/wink-observatory"
+  ],
+  "inventoryOnlyHuggingFaceRepositories": [
+    {
+      "id": "SZLHOLDINGS/abstention-receipt-wall",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/yarqa",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/training-ledger-explorer",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/terra-assurance",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szlholdings-si",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-typesafe-triage",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-seismic-review",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-second-brain",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-research-council",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-receipts-chain",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-provenance-pitch",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-marketing-1-1",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-khipu",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-infra-warden",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-frontier-deck",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-energy-ledger",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-energy-hologram",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-dream-architect",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-cyber-shield",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-chief-engineer",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-brand-campaign",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-atelier",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/puriq-markets",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/prove-it",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/oac-system-health-lab",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/nexus",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/newton-trust-upgrade",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/measured-honesty-census",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/living-anatomy",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/khipu-yachay",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/khipu-playground",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/holographic-unify",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/governed-receipt-verifier",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/governed-agent-bench",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/gdw-frontier",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/frontier-showcase",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/foundation-confirmation-v2",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/eternal-auditor",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/estate-holo",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/estate-gardener",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/counsel-assurance",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/agents-studio",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/a11oy-factory",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/ayllu",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/frontier-console",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/khipu-proof-loom",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/llm-router-live",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/README",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "ORG_CARD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/sentra",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-bench-suite",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-command-center",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-constellation",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-cram-demo",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-forge-lab",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-marketing",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-muhu-frontier",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-router-control",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/the-grid",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/truth-router",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    },
+    {
+      "id": "SZLHOLDINGS/szl-receipt-constellation",
+      "classification": "INVENTORY_ONLY",
+      "governedKeep": false,
+      "disposition": "FOLD",
+      "policySource": "docs/series-a/hf-space-keep-list.yaml"
+    }
+  ],
+  "historicalBindings": [
+    {
+      "id": "vessels",
+      "state": "FOLDED_INTO_KILLINCHU",
+      "retirementPolicy": "PRESERVE_UNTIL_SOURCE_BINDING_AND_ROLLBACK_RECEIPTS_EXIST"
+    },
+    {
+      "id": "immune",
+      "state": "FOLDING_INTO_KILLINCHU",
+      "retirementPolicy": "PRESERVE_UNTIL_SOURCE_BINDING_AND_ROLLBACK_RECEIPTS_EXIST"
+    }
+  ],
+  "truthVocabulary": [
+    "PROVED",
+    "MEASURED",
+    "REPORTED",
+    "MODELED",
+    "SIMULATED",
+    "CONJECTURE",
+    "ROADMAP",
+    "UNKNOWN",
+    "UNAVAILABLE"
+  ],
+  "authority": {
+    "externalWrites": "DISABLED_BY_DEFAULT",
+    "publicEffectors": [],
+    "automaticRemediation": false,
+    "productionAuthorization": false,
+    "humanApprovalRequired": true
+  },
+  "alignmentConsumers": [
+    {
+      "repository": "szl-holdings/a11oy",
+      "surfaces": [
+        "product navigation",
+        "public API",
+        "Hugging Face publisher"
+      ]
+    },
+    {
+      "repository": "szl-holdings/.github",
+      "surfaces": [
+        "organization profile",
+        "public surface atlas",
+        "Hugging Face organization card"
+      ]
+    },
+    {
+      "repository": "szl-holdings/a11oy-net",
+      "surfaces": [
+        "proof estate",
+        "diligence catalog"
+      ]
+    }
+  ],
+  "foldExecution": {
+    "2026-11-14": {
+      "flippedPrivate": 40,
+      "held": [
+        "SZLHOLDINGS/immune"
+      ],
+      "heldReason": "killinchu /immune route 404; MIGRATION_REQUIRED per keep-list",
+      "publicRemaining": 11,
+      "keepers": 10,
+      "executor": "owner-delegated audit pass (decisions.md 2026-11-14 recommendation, user instruction 'use dc handle it all')",
+      "log": "pvf_flip_log.jsonl on owner machine C:\\SZL\\estate-audit"
+    },
+    "2026-11-15-batch2": {
+      "flippedPrivate": 13,
+      "folded": [
+        "SZLHOLDINGS/estate-gardener",
+        "SZLHOLDINGS/eternal-auditor",
+        "SZLHOLDINGS/immune",
+        "SZLHOLDINGS/oac-system-health-lab",
+        "SZLHOLDINGS/sentra",
+        "SZLHOLDINGS/szl-chief-engineer",
+        "SZLHOLDINGS/szl-cyber-shield",
+        "SZLHOLDINGS/szl-dream-architect",
+        "SZLHOLDINGS/szl-energy-ledger",
+        "SZLHOLDINGS/szl-infra-warden",
+        "SZLHOLDINGS/szl-marketing-1-1",
+        "SZLHOLDINGS/szl-provenance-pitch",
+        "SZLHOLDINGS/szl-research-council"
+      ],
+      "immuneHoldCleared": "killinchu /immune route live (HTTP 200 measured 2026-11-15)",
+      "held": [
+        "SZLHOLDINGS/szl-constellation"
+      ],
+      "heldReason": "owner-gated public-vs-private decision pending (production publish workflow requires public)",
+      "publicRemaining": 22,
+      "keepers": 10,
+      "executor": "owner-delegated CTO pass (user instruction 2026-11-15: handle it all use dc and edge)",
+      "log": "pvf_flip_log.jsonl on owner machine C:\\SZL\\estate-audit",
+      "verify": "private=True readback on all 13 (pvf2_batch2_summary.json)"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "_comment": "Client example for POST /mcp/ JSON-RPC. GET /mcp/ returns the runtime catalog and does not mint a receipt. sign_receipt requires the operator bearer. This file does not authorize payment or settlement. Doctrine v11 · Apache-2.0.",
+  "mcpServers": {
+    "szl-hatun": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "https://szlholdings-a11oy.hf.space/mcp/",
+        "--header",
+        "Accept: application/json, text/event-stream"
+      ]
+    }
+  }
+}

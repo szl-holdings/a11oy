@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: Apache-2.0
+(c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173 -->
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>a11oy — Trust Center</title>
+<meta name="description" content="a11oy trust center: the four honest proof tiers, the locked-8 with truthful Lean labels, Theorem U vs Conjecture 1, SLSA posture, and a receipt you can verify yourself offline. Every claim links to its check."/>
+<link rel="canonical" href="https://a-11-oy.com/trust"/>
+<meta property="og:type" content="website"/>
+<meta property="og:url" content="https://a-11-oy.com/trust"/>
+<meta property="og:title" content="a11oy — Trust Center"/>
+<meta name="twitter:card" content="summary"/>
+<meta name="twitter:url" content="https://a-11-oy.com/trust"/>
+<style>
+/* KANCHAY palette — one palette org-wide. Purple is BANNED. 0 runtime CDN:
+   named families degrade to the system stack, no @import to any font host. */
+:root{
+  --void:#080c14; --void-2:#0c1320; --panel:#0f1726; --panel-2:#121d30;
+  --border:#1d2a40; --border-hi:#2b3d5c;
+  --proof:#3af4c8;      /* LOCKED-PROVEN / verified-true */
+  --lattice:#5b8dee;    /* SEMANTIC-VERIFIED — the real trust math */
+  --gold:#d7b96b;       /* evidence-backed */
+  --gray:#7e8aa3;       /* CONJECTURE + honest-N/A — NEVER green */
+  --red:#f0795f;
+  --ink:#e8edf6; --ink-dim:#9aa7bf; --ink-mute:#5f6d88;
+  --sans:'Space Grotesk','Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --body:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --mono:'JetBrains Mono','SFMono-Regular',ui-monospace,'Cascadia Code',monospace;
+  --maxw:1080px;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--void);color:var(--ink);font-family:var(--body);
+  font-size:16px;line-height:1.65;-webkit-font-smoothing:antialiased;
+  background-image:radial-gradient(1200px 600px at 70% -5%,rgba(91,141,238,.07),transparent 60%),
+    radial-gradient(900px 500px at 10% 5%,rgba(58,244,200,.045),transparent 55%);}
+a{color:var(--lattice);text-decoration:none}
+a:hover{text-decoration:underline}
+code,.mono{font-family:var(--mono)}
+.wrap{max-width:var(--maxw);margin:0 auto;padding:0 24px}
+
+/* header */
+header.site{position:sticky;top:0;z-index:20;backdrop-filter:blur(10px);
+  background:rgba(8,12,20,.78);border-bottom:1px solid var(--border)}
+header.site .wrap{display:flex;align-items:center;gap:18px;height:60px}
+.brand{display:flex;align-items:center;gap:10px;font-family:var(--sans);
+  font-weight:600;letter-spacing:-.01em;color:var(--ink)}
+.brand .dot{width:10px;height:10px;border-radius:50%;background:var(--proof);
+  box-shadow:0 0 12px var(--proof)}
+nav.top{margin-left:auto;display:flex;gap:20px;font-size:14px}
+nav.top a{color:var(--ink-dim)}
+nav.top a:hover{color:var(--ink);text-decoration:none}
+
+/* hero */
+.hero{padding:84px 0 56px}
+.eyebrow{font-family:var(--mono);font-size:12.5px;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--proof);margin-bottom:18px}
+.hero h1{font-family:var(--sans);font-weight:600;font-size:clamp(34px,5vw,56px);
+  line-height:1.05;letter-spacing:-.025em;max-width:18ch}
+.hero p.lede{margin-top:22px;font-size:clamp(17px,2vw,21px);color:var(--ink-dim);
+  max-width:62ch;line-height:1.6}
+.hero .cta{margin-top:32px;display:flex;gap:14px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:8px;font-family:var(--sans);
+  font-weight:500;font-size:14.5px;padding:11px 20px;border-radius:9px;
+  border:1px solid var(--border-hi);color:var(--ink);background:var(--panel);
+  cursor:pointer;transition:border-color .15s,background .15s}
+.btn:hover{border-color:var(--lattice);text-decoration:none}
+.btn.primary{background:linear-gradient(180deg,rgba(58,244,200,.16),rgba(58,244,200,.06));
+  border-color:rgba(58,244,200,.5);color:#d7fff4}
+.btn.primary:hover{border-color:var(--proof)}
+
+/* sections */
+section{padding:54px 0;border-top:1px solid var(--border)}
+.sec-label{font-family:var(--mono);font-size:12px;letter-spacing:.16em;
+  text-transform:uppercase;color:var(--ink-mute);margin-bottom:14px}
+h2{font-family:var(--sans);font-weight:600;font-size:clamp(24px,3vw,32px);
+  letter-spacing:-.02em;line-height:1.15}
+h2+p.intro{margin-top:14px;color:var(--ink-dim);max-width:64ch}
+h3{font-family:var(--sans);font-weight:600;font-size:18px;letter-spacing:-.01em;margin-bottom:6px}
+
+/* tier grid */
+.tiers{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px;margin-top:30px}
+.tier{border:1px solid var(--border);border-radius:13px;padding:20px;background:var(--panel);
+  position:relative;overflow:hidden}
+.tier::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--c)}
+.tier .cnt{font-family:var(--sans);font-weight:600;font-size:38px;line-height:1;color:var(--c)}
+.tier .cnt .lbl{display:block;font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;
+  color:var(--ink-mute);margin-top:8px;font-family:var(--mono);font-weight:400}
+.tier h3{margin-top:16px;color:var(--ink)}
+.tier p{font-size:13.5px;color:var(--ink-dim);margin-top:6px}
+.tier .pill{display:inline-block;margin-top:12px;font-family:var(--mono);font-size:10.5px;
+  letter-spacing:.08em;text-transform:uppercase;padding:3px 9px;border-radius:20px;
+  border:1px solid var(--c);color:var(--c)}
+.tier.locked{--c:var(--proof)}
+.tier.semantic{--c:var(--lattice)}
+.tier.evidence{--c:var(--gold)}
+.tier.conjecture{--c:var(--gray)}  /* gray — never green */
+/* Genome catalog tag LOCKED-PROVEN (25 of 144) is not the kernel chip and is never green. */
+.genome-catalog{margin-top:18px;color:var(--gray);font-size:13.5px;line-height:1.55}
+.genome-catalog .n{font-family:var(--mono)}
+
+/* formula rows */
+.rows{margin-top:26px;border:1px solid var(--border);border-radius:13px;overflow:hidden;background:var(--panel)}
+.frow{display:grid;grid-template-columns:84px 1fr;gap:16px;padding:16px 20px;border-top:1px solid var(--border)}
+.frow:first-child{border-top:none}
+.frow .id{font-family:var(--mono);font-weight:600;color:var(--proof);font-size:15px}
+.frow.sem .id{color:var(--lattice)}
+.frow .name{font-family:var(--sans);font-weight:600;color:var(--ink);font-size:15px}
+.frow .proves{color:var(--ink-dim);font-size:13.5px;margin-top:3px}
+.frow .notclaim{color:var(--red);font-size:12.5px;margin-top:5px;font-family:var(--mono)}
+.frow .lean{margin-top:8px;font-family:var(--mono);font-size:11.5px;color:var(--ink-mute);
+  word-break:break-word}
+.frow .lean b{color:var(--gold);font-weight:500}
+
+/* two-column compare (Theorem U vs Conjecture 1) */
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:28px}
+.card{border:1px solid var(--border);border-radius:13px;padding:22px;background:var(--panel)}
+.card.proven{border-color:rgba(58,244,200,.35)}
+.card.open{border-color:rgba(126,138,163,.4)}
+.card .tag{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;
+  padding:3px 9px;border-radius:20px;display:inline-block;margin-bottom:14px}
+.card.proven .tag{color:var(--proof);border:1px solid var(--proof)}
+.card.open .tag{color:var(--gray);border:1px solid var(--gray)}  /* gray, never green */
+.card p{font-size:14px;color:var(--ink-dim);margin-top:10px}
+.card .lref{margin-top:14px;font-family:var(--mono);font-size:11.5px;color:var(--ink-mute);word-break:break-word}
+
+/* slsa */
+.slsa{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin-top:26px}
+.lvl{border:1px solid var(--border);border-radius:12px;padding:18px;background:var(--panel)}
+.lvl .n{font-family:var(--sans);font-weight:600;font-size:20px}
+.lvl.ok .n{color:var(--proof)}
+.lvl.att .n{color:var(--lattice)}
+.lvl.road .n{color:var(--gray)}
+.lvl .s{font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;
+  margin-top:6px;color:var(--ink-mute)}
+.lvl p{font-size:13px;color:var(--ink-dim);margin-top:10px}
+
+/* verify panel */
+.verify{margin-top:26px;border:1px solid var(--border);border-radius:13px;background:var(--panel);padding:24px}
+.verify .steps{font-family:var(--mono);font-size:13px;color:var(--ink-dim);margin:14px 0 18px;line-height:1.9}
+.verify .steps b{color:var(--proof)}
+#tv-status{font-family:var(--mono);font-size:13px;color:var(--ink-dim);min-height:20px;margin-top:8px}
+#tv-verdict{margin-top:16px}
+.banner{border-radius:10px;padding:14px 16px;font-family:var(--sans);font-weight:600;font-size:15px}
+.banner.ok{background:rgba(58,244,200,.1);border:1px solid rgba(58,244,200,.5);color:#bff7e9}
+.banner.dim{background:rgba(126,138,163,.1);border:1px solid rgba(126,138,163,.45);color:var(--gray)}
+.banner.fail{background:rgba(240,121,95,.1);border:1px solid rgba(240,121,95,.5);color:#ffc9bd}
+.banner small{display:block;font-weight:400;font-size:12.5px;color:var(--ink-dim);margin-top:6px}
+.kv{display:flex;gap:10px;font-family:var(--mono);font-size:12px;margin-top:8px;flex-wrap:wrap}
+.kv .k{color:var(--ink-mute)}
+.kv .v{color:var(--ink)}
+.chip{font-family:var(--mono);font-size:10.5px;padding:2px 8px;border-radius:14px;border:1px solid var(--border-hi);color:var(--ink-dim)}
+.chip.ok{color:var(--proof);border-color:var(--proof)}
+.chip.err{color:var(--red);border-color:var(--red)}
+pre.out{margin-top:16px;background:var(--void-2);border:1px solid var(--border);border-radius:9px;
+  padding:14px;overflow:auto;max-height:320px;font-family:var(--mono);font-size:11.5px;color:var(--ink-dim);line-height:1.55}
+
+/* claim→check links */
+.claimlist{margin-top:24px;border:1px solid var(--border);border-radius:13px;overflow:hidden}
+.claimlist .c{display:grid;grid-template-columns:1fr auto;gap:16px;align-items:center;
+  padding:13px 18px;border-top:1px solid var(--border);font-size:14px}
+.claimlist .c:first-child{border-top:none}
+.claimlist .c .t{color:var(--ink-dim)}
+.claimlist .c a{font-family:var(--mono);font-size:12.5px}
+
+.note{font-size:13px;color:var(--ink-mute);margin-top:18px;font-style:italic}
+footer{border-top:1px solid var(--border);padding:40px 0 60px;color:var(--ink-mute);font-size:13px}
+footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:14px}
+.live-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--gray);margin-right:6px;vertical-align:middle}
+.live-dot.up{background:var(--proof);box-shadow:0 0 8px var(--proof)}
+.live-dot.down{background:var(--red)}
+@media(max-width:720px){.compare{grid-template-columns:1fr}.frow{grid-template-columns:1fr}
+  nav.top{display:none}.hero{padding:56px 0 40px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+  <link rel="stylesheet" href="/assets/szl-flow.css" data-szl-flow-asset="style" />
+  <link rel="stylesheet" href="/assets/szl-holo-v2.css" data-szl-holo-asset="style-v2" />
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <span class="brand"><span class="dot"></span>a11oy</span>
+    <nav class="top">
+      <a href="/console">Command</a>
+      <a href="https://a11oy.net" target="_blank" rel="noopener noreferrer">Proof registry ↗</a>
+      <a href="/console?view=genome">Genome</a>
+      <a href="/proof">Proof</a>
+      <a href="/verify">Verify</a>
+      <a href="/trust" aria-current="page" style="color:var(--ink)">Trust</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <!-- HERO -->
+  <div class="hero"><div class="wrap">
+    <div class="eyebrow">Trust Center</div>
+    <h1>Trust you can check, not trust you're asked to take.</h1>
+    <p class="lede">
+      a11oy signs its work and refuses to lie. This page is the inverse of a green badge:
+      every claim below is tied to a machine-checkable artifact — a named Lean theorem, a live
+      endpoint, or a receipt you can verify yourself, offline, with a hash function and our
+      public key. Where we have not proven something, we say so plainly. A conjecture is never
+      rendered as proven. The lasting public copy of a receipt (the RECORD) lives on
+      <a href="https://a11oy.net">a11oy.net</a>. This site’s
+      <a href="/verify">/verify</a> page is the interactive checker on a-11-oy.com.
+      Those are two different hosts with two different jobs; they are not merged, and
+      the unhyphenated furniture shop is not ours.
+    </p>
+    <div class="cta">
+      <a class="btn primary" href="#verify-it">Verify a receipt yourself</a>
+      <a class="btn" href="#tiers">The four honest tiers</a>
+      <a class="btn" href="/api/a11oy/v1/genome">Raw genome JSON →</a>
+    </div>
+  </div></div>
+
+  <!-- THE FOUR TIERS -->
+  <section id="tiers"><div class="wrap">
+    <div class="sec-label">01 — The honesty model</div>
+    <h2>Four tiers. Kernel locked-proven from <code>/api/a11oy/v1/honest</code>; catalog counts from <code>/api/a11oy/v1/genome</code>.</h2>
+    <p class="intro">
+      Every formula in the genome carries exactly one tier. The tier says precisely how strong
+      the claim is — from a kernel-checked Lean theorem down to an honest "no proof claimed".
+      The locked-proven chip is the Lean-8 kernel, not the genome catalog tag LOCKED-PROVEN
+      (a larger catalog count). The labels are conservative on purpose, so a buyer's auditor
+      finds the math is <em>stronger</em> than the label, never weaker.
+    </p>
+    <div class="tiers">
+      <div class="tier locked">
+        <div class="cnt" id="cnt-locked">—<span class="lbl">Kernel · Lean-8</span></div>
+        <h3>Locked-proven · kernel</h3>
+        <p>Bound from <code>/api/a11oy/v1/honest</code> <code>locked_formula_count</code>
+           (ids F1,F4,F7,F11,F12,F18,F19,F22). Not the genome catalog tag LOCKED-PROVEN.</p>
+        <span class="pill">kernel-checked</span>
+      </div>
+      <div class="tier semantic">
+        <div class="cnt" id="cnt-semantic">—<span class="lbl">Semantic-verified</span></div>
+        <h3>SEMANTIC-VERIFIED</h3>
+        <p>Sorry-free real theorems proving a governance property, outside the frozen baseline:
+           the Λ aggregate bounds, Theorem U (conditional), DSSE verifiability. This is where
+           the real trust math lives.</p>
+        <span class="pill">machine-checked</span>
+      </div>
+      <div class="tier evidence">
+        <div class="cnt" id="cnt-evidence">—<span class="lbl">Evidence-backed</span></div>
+        <h3>EVIDENCE-BACKED</h3>
+        <p>Real runtime/algorithmic code with tests and live endpoints, but no formal proof
+           claim. Honest operational tier — never dressed up as proven.</p>
+        <span class="pill">runtime / tested</span>
+      </div>
+      <div class="tier conjecture">
+        <div class="cnt" id="cnt-conjecture">—<span class="lbl">Conjecture</span></div>
+        <h3>CONJECTURE / ADVISORY</h3>
+        <p>Λ unconditional uniqueness = <b>Conjecture 1</b> (machine-checked false as stated).
+           BFT safety = Conjecture 2, liveness = Conjecture 3. Rendered gray. <b>Never green.</b></p>
+        <span class="pill">open — advisory</span>
+      </div>
+    </div>
+    <p class="genome-catalog">Genome catalog (not the kernel):
+      LOCKED-PROVEN tag = <span class="n" id="cnt-genome-locked">—</span>
+      of <span class="n" id="cnt-genome-total">—</span> entries.
+      Never shown as Lean-8. Never green.</p>
+    <p class="note" id="genome-src">Loading live counts from the genome endpoint…</p>
+  </div></section>
+
+  <!-- LOCKED-8 -->
+  <section id="locked8"><div class="wrap">
+    <div class="sec-label">02 — The locked-8, labelled truthfully</div>
+    <h2>What the frozen baseline actually proves.</h2>
+    <p class="intro">
+      The console once labelled these as semantic governance theorems with anchor files that
+      do not exist. The truth is more modest and more defensible: the locked-8 live in
+      <code>Lutar/Puriq/Formulas/ProvedFormulas.lean</code> and prove conservative arithmetic
+      surrogates. We label each with what it proves — and, in red, the overclaim it is <em>not</em>.
+      Rows are the /honest locked-formula ids; genome supplies the catalog text for those ids only.
+    </p>
+    <div class="rows" id="locked8-rows">
+      <div class="frow"><div class="id">…</div><div><div class="name">Loading locked-8 from /api/a11oy/v1/honest …</div></div></div>
+    </div>
+  </div></section>
+
+  <!-- SEMANTIC-VERIFIED -->
+  <section id="semantic"><div class="wrap">
+    <div class="sec-label">03 — The real trust math</div>
+    <h2>SEMANTIC-VERIFIED: sorry-free theorems, outside the frozen baseline.</h2>
+    <p class="intro">
+      These are the proofs that actually govern trust. They are not in the locked-8 set, but they
+      are real, kernel-checked, and zero-sorry. We present them proudly and precisely — including
+      the one axiom we depend on, disclosed.
+    </p>
+    <div class="rows" id="semantic-rows">
+      <div class="frow sem"><div class="id">…</div><div><div class="name">Loading SEMANTIC-VERIFIED from /api/a11oy/v1/genome …</div></div></div>
+    </div>
+  </div></section>
+
+  <!-- THEOREM U vs CONJECTURE 1 -->
+  <section id="lambda"><div class="wrap">
+    <div class="sec-label">04 — Theorem U vs Conjecture 1</div>
+    <h2>The Λ uniqueness question, answered honestly.</h2>
+    <p class="intro">
+      Λ is our 13-axis weighted geometric-mean trust aggregate (advisory, floor 0.90). People ask:
+      "is Λ the unique correct aggregate?" The honest answer has two halves — one proven, one open.
+    </p>
+    <div class="compare">
+      <div class="card proven">
+        <span class="tag">Proven · conditional · axiom-free</span>
+        <h3>Theorem U — conditional uniqueness</h3>
+        <p>Under a stated separability hypothesis, Λ is the unique aggregate satisfying the axioms.
+           This is a real, sorry-free Lean theorem. The bounds <code>min ≤ Λ ≤ max</code> are also
+           proven (<code>Λ_le_max</code>, <code>min_le_Λ</code>, 0 sorries).</p>
+        <div class="lref">Lutar/Round13/LambdaSeparable.lean::lambda_unique_of_separable<br/>
+          Lutar/Bound.lean::Λ_le_max · ::min_le_Λ</div>
+      </div>
+      <div class="card open">
+        <span class="tag">Conjecture 1 · open · gray</span>
+        <h3>Unconditional uniqueness — NOT proven</h3>
+        <p>Drop the separability hypothesis and the claim is <b>machine-checked false as stated</b>
+           (<code>maxAgg_ne_Lambda</code> is a counterexample witness). So unconditional Λ-uniqueness
+           is Conjecture 1 — advisory, never a theorem, never rendered green. We surface it as open
+           precisely because hiding it would be the lie.</p>
+        <div class="lref">Conjecture 1 (advisory). Khipu BFT safety = Conjecture 2; liveness = Conjecture 3.</div>
+      </div>
+    </div>
+  </div></section>
+
+  <!-- SLSA -->
+  <section id="slsa"><div class="wrap">
+    <div class="sec-label">05 — Supply-chain posture</div>
+    <h2>SLSA: L1 honest, L2 attested, L3 roadmap.</h2>
+    <p class="intro">
+      We state the supply-chain level we actually hold, and link to the live disclosure so you can
+      check it. We do not claim L3, Iron Bank, FedRAMP, CMMC, or ATO — those are roadmap.
+    </p>
+    <div class="slsa">
+      <div class="lvl ok"><div class="n">L1</div><div class="s">honest · held</div>
+        <p>The deployed image is cosign-signed and publicly verifiable (Rekor inclusion). Real
+           signature, real transparency-log entry.</p></div>
+      <div class="lvl att"><div class="n">L2</div><div class="s">attested · verifiable</div>
+        <p>Signed SLSA build-provenance attestation (Sigstore keyless, Fulcio+Rekor), verifiable
+           via <code>gh attestation verify</code> / <code>cosign verify-attestation</code>. Emitted,
+           not third-party audited.</p></div>
+      <div class="lvl road"><div class="n">L3</div><div class="s">roadmap · not claimed</div>
+        <p>Hardened, isolated, fully-attested build with non-falsifiable provenance. Not yet held —
+           labelled ROADMAP, never green.</p></div>
+    </div>
+    <div class="claimlist" style="margin-top:18px">
+      <div class="c"><span class="t">Full doctrine + SLSA disclosure (live)</span>
+        <a href="/api/a11oy/v1/honest">GET /api/a11oy/v1/honest →</a></div>
+    </div>
+  </div></section>
+
+  <!-- VERIFY IT YOURSELF -->
+  <section id="verify-it"><div class="wrap">
+    <div class="sec-label">06 — Verify a receipt yourself</div>
+    <h2>Don't trust this page. Check it.</h2>
+    <p class="intro">
+      Inspect one public <code>POST /api/a11oy/v1/govern/infer</code> response.
+      This route normally returns an <strong>unsigned governance receipt</strong>.
+      If a supported DSSE envelope is supplied, WebCrypto checks its exact bytes and
+      compares the signed input, policy and chain references with this response.
+      The generated answer, full chain, freshness and execution authority are not verified here.
+    </p>
+    <div class="verify">
+      <div class="steps">
+        <b>1.</b> inspect the returned evidence &nbsp;·&nbsp;
+        <b>2.</b> if signed, fetch the matching same-origin public key &nbsp;·&nbsp;
+        <b>3.</b> verify DSSE PAE &nbsp;·&nbsp;
+        <b>4.</b> check supported signed references.
+        A same-origin key is not an independently pinned signer identity.
+      </div>
+      <button class="btn primary" id="tv-run" onclick="trustVerify()">Inspect inference evidence</button>
+      <div id="tv-status"></div>
+      <div id="tv-verdict"></div>
+      <pre class="out" id="tv-out" style="display:none"></pre>
+      <p class="note">
+        The computed DSSE payload SHA-256 identifies those exact signed bytes.
+        Khipu's SHA3-256 payload and chain digests identify different subjects and
+        are not compared to that SHA-256 value. A matching signed reference does
+        not recompute the complete receipt chain. Use <a href="/verify">the receipt verifier</a>
+        for a separately supplied envelope and public key. This inspection makes
+        one request and never retries automatically.
+      </p>
+    </div>
+  </div></section>
+
+  <!-- EVERY CLAIM → ITS CHECK -->
+  <section id="checks"><div class="wrap">
+    <div class="sec-label">07 — Every claim links to its check</div>
+    <h2>The index of verifiable artifacts.</h2>
+    <div class="claimlist">
+      <div class="c"><span class="t"><span class="live-dot" id="d-genome"></span>The four tiers + per-formula Lean refs</span><a href="/api/a11oy/v1/genome">/api/a11oy/v1/genome</a></div>
+      <div class="c"><span class="t"><span class="live-dot" id="d-honest"></span>Doctrine, locked-count = 8, Λ = Conjecture 1, SLSA</span><a href="/api/a11oy/v1/honest">/api/a11oy/v1/honest</a></div>
+      <div class="c"><span class="t"><span class="live-dot" id="d-lambda"></span>13-axis Λ, advisory floor 0.90, per-vertical: SAMPLE default constants (not measured) unless inputs.class is SUPPLIED</span><a href="/api/a11oy/v1/lambda/org">/api/a11oy/v1/lambda/org</a></div>
+      <div class="c"><span class="t"><span class="live-dot" id="d-ledger"></span>The one SHA3-256 receipt chain</span><a href="/api/a11oy/v1/ledger">/api/a11oy/v1/ledger</a></div>
+      <div class="c"><span class="t">a11oy's in-image public signing key (PEM)</span><a href="/cosign.pub">/cosign.pub</a></div>
+      <div class="c"><span class="t">In-browser Lean 4 proof replay of the locked-8</span><a href="/proof">/proof</a></div>
+      <div class="c"><span class="t">The source of truth — open Lean repo</span><a href="https://github.com/szl-holdings/lutar-lean">szl-holdings/lutar-lean</a></div>
+    </div>
+  </div></section>
+</main>
+
+<footer><div class="wrap">
+  <span>a11oy · governed-AI substrate · honest by construction</span>
+  <span>Locked-proven: 8 · Λ = Conjecture 1 · SLSA L1+L2, L3 roadmap</span>
+</div></footer>
+
+<script>
+/* ---------- helpers ---------- */
+const $=id=>document.getElementById(id);
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+async function getJSON(u){const r=await fetch(u);if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}
+function kernelFromHonest(h){
+  if(!h||typeof h!=='object') return {count:null, ids:[]};
+  const lock=h.doctrine_lock||{};
+  const count=(typeof h.locked_formula_count==='number')?h.locked_formula_count
+    :(typeof lock.locked_formula_count==='number')?lock.locked_formula_count:null;
+  const ids=Array.isArray(h.locked_formula_ids)?h.locked_formula_ids
+    :(Array.isArray(lock.locked_formula_ids)?lock.locked_formula_ids:[]);
+  return {count, ids};
+}
+
+/* ---------- fail-closed guard for the five absent legacy Lean anchor files ---------- */
+const absentLeanAnchorFiles=[
+  'Lutar/Soundness.lean::', 'Lutar/STL.lean::', 'Lutar/Gates.lean::',
+  'Lutar/Receipt.lean::', 'Lutar/Lambda.lean::'
+];
+function hasAbsentLeanAnchor(value){
+  return typeof value==='string'&&absentLeanAnchorFiles.some(path=>value.includes(path));
+}
+function semanticRowHasUsableRef(e){
+  if(!e||e.tag!=='SEMANTIC-VERIFIED'||typeof e.lean_ref!=='string'||!e.lean_ref.includes('::'))return false;
+  return ![e.name,e.meaning,e.math,e.lean_ref].some(hasAbsentLeanAnchor);
+}
+function semanticDisplayState(entries,reportedCount){
+  const tagged=entries.filter(e=>e&&e.tag==='SEMANTIC-VERIFIED');
+  const rows=tagged.filter(semanticRowHasUsableRef);
+  const withheld=tagged.length-rows.length;
+  const count=Number.isInteger(reportedCount)&&reportedCount===tagged.length&&withheld===0?rows.length:null;
+  return {rows,withheld,count};
+}
+
+/* Kernel locked-proven (#cnt-locked, locked-8 rows) from /honest. Genome catalog is not the kernel. */
+(async function loadTiers(){
+  let kernelCount=null, kernelIds=[];
+  try{
+    const h=await getJSON('/api/a11oy/v1/honest');
+    const k=kernelFromHonest(h);
+    kernelCount=k.count;
+    kernelIds=k.ids.slice();
+    $('d-honest').classList.add('up');
+  }catch(_){
+    $('d-honest').classList.add('down');
+  }
+  /* Kernel chip #cnt-locked: /honest only. Never tc['LOCKED-PROVEN']. */
+  $('cnt-locked').firstChild.nodeValue=(kernelCount==null)?'N/A':kernelCount;
+
+  try{
+    const h=await getJSON('/api/a11oy/v1/honest');
+    const kernel=(h&&h.locked_formula_count===8)?8:null;
+    $('cnt-locked').firstChild.nodeValue=(kernel==null?'N/A':kernel);
+    const g=await getJSON('/api/a11oy/v1/genome');
+    if(!g||!Array.isArray(g.entries))throw new Error('invalid genome entries');
+    const tc=g.tier_counts||{};
+    const entries=g.entries;
+    const semantic=semanticDisplayState(entries,tc['SEMANTIC-VERIFIED']);
+    $('cnt-semantic').firstChild.nodeValue=(semantic.count==null?'N/A':semantic.count);
+    $('cnt-evidence').firstChild.nodeValue=(tc['evidence-backed']??'N/A');
+    $('cnt-conjecture').firstChild.nodeValue=(tc['CONJECTURE']??'N/A');
+    const genomeLp=tc['LOCKED-PROVEN'];
+    const gLockedEl=$('cnt-genome-locked');
+    if(gLockedEl) gLockedEl.textContent=(genomeLp==null)?'N/A':genomeLp;
+    const gTotEl=$('cnt-genome-total');
+    if(gTotEl) gTotEl.textContent=(g.count==null)?'N/A':g.count;
+    const naExtra=(tc['honest-N/A']!=null)?(' · '+tc['honest-N/A']+' honest-N/A'):'';
+    const cat=tc['LOCKED-PROVEN'];
+    $('genome-src').textContent='Kernel locked_formula_count='+(kernel==null?'N/A':kernel)+' from /api/a11oy/v1/honest {F1,F4,F7,F11,F12,F18,F19,F22}. Genome catalog LOCKED-PROVEN='+(cat??'N/A')+' (catalog, not kernel). Lean-8 is not genome-144. Genome entries: '+(g.count??'?')+naExtra+'.'+(semantic.count==null?' SEMANTIC-VERIFIED source binding unavailable or inconsistent; affected rows withheld and semantic count N/A.':'');
+    $('d-genome').classList.add(semantic.count==null?'down':'up');
+
+    const allowed=new Set(kernelIds);
+    const seen=new Set();const locked=[];
+    for(const e of entries){
+      const id=e.id||'';
+      if(!allowed.has(id))continue;
+      if(!/^F\d+$/.test(id))continue;
+      if(seen.has(id))continue;seen.add(id);
+      locked.push(e);
+    }
+    locked.sort((a,b)=>parseInt(a.id.slice(1),10)-parseInt(b.id.slice(1),10));
+    if(!allowed.size){
+      $('locked8-rows').innerHTML='<div class="frow"><div class="id">N/A</div><div><div class="name">Kernel locked-formula ids unavailable from /honest — rows are not filled from the genome catalog tag.</div></div></div>';
+    }else{
+      $('locked8-rows').innerHTML = locked.length? locked.map(e=>{
+        const proves=esc(e.meaning||e.math||'');
+        const notC=e.notes&&/not\b/i.test(e.notes)?('<div class="notclaim">NOT: '+esc(e.notes)+'</div>'):'';
+        const lean=e.lean_ref&&!hasAbsentLeanAnchor(e.lean_ref)?('<div class="lean">Lean: <b>'+esc(e.lean_ref)+'</b></div>')
+          :(hasAbsentLeanAnchor(e.lean_ref)?'<div class="notclaim">Lean declaration withheld: absent legacy anchor.</div>':'');
+        return '<div class="frow"><div class="id">'+esc(e.id)+'</div><div>'+
+          '<div class="name">'+esc((e.name||'').replace(/^F\d+\s*·?\s*/,''))+'</div>'+
+          (proves?'<div class="proves">'+proves+'</div>':'')+notC+lean+'</div></div>';
+      }).join('') : '<div class="frow"><div class="id">N/A</div><div><div class="name">No genome rows matched the /honest locked-formula ids.</div></div></div>';
+    }
+
+    // SEMANTIC-VERIFIED rows (catalog)
+    const sem=semantic.rows;
+    const withheld=semantic.withheld?'<div class="frow sem"><div class="id">N/A</div><div><div class="notclaim">'+semantic.withheld+' SEMANTIC-VERIFIED row(s) withheld: missing or absent Lean reference.</div></div></div>':'';
+    $('semantic-rows').innerHTML = withheld+(sem.length? sem.map(e=>{
+      const proves=esc(e.meaning||e.math||'');
+      const lean=e.lean_ref?('<div class="lean">Lean: <b>'+esc(e.lean_ref)+'</b></div>'):'';
+      return '<div class="frow sem"><div class="id">'+esc(e.id||'·')+'</div><div>'+
+        '<div class="name">'+esc(e.name||'')+'</div>'+
+        (proves?'<div class="proves">'+proves+'</div>':'')+lean+'</div></div>';
+    }).join('') : '<div class="frow sem"><div class="id">N/A</div><div><div class="name">No source-bound SEMANTIC-VERIFIED entries available.</div></div></div>');
+  }catch(e){
+    $('genome-src').textContent='Honest/genome probe UNAVAILABLE ('+e.message+') — counts shown as N/A, never fabricated.';
+    for(const id of ['cnt-semantic','cnt-evidence','cnt-conjecture'])
+      $(id).firstChild.nodeValue='N/A';
+    $('d-genome').classList.add('down');
+    if(kernelIds.length){
+      $('locked8-rows').innerHTML='<div class="frow"><div class="id">N/A</div><div><div class="name">Genome unavailable — kernel ids from /honest are '+kernelIds.map(esc).join(', ')+' but catalog rows were not loaded.</div></div></div>';
+    }
+    $('semantic-rows').innerHTML='<div class="frow sem"><div class="id">N/A</div><div><div class="name">SEMANTIC-VERIFIED rows unavailable — genome probe failed.</div></div></div>';
+  }
+})();
+
+/* ---------- honest probes for the claim→check dots ---------- */
+(async function probeChecks(){
+  const probe=async(id,url)=>{try{const r=await fetch(url);$(id).classList.add(r.ok?'up':'down');}catch(_){$(id).classList.add('down');}};
+  probe('d-honest','/api/a11oy/v1/honest');
+  probe('d-lambda','/api/a11oy/v1/lambda/org');
+  probe('d-ledger','/api/a11oy/v1/ledger');
+})();
+
+/* ---------- verify-it-yourself: scoped governance evidence ---------- */
+const TRUST_PAYLOAD_TYPE='application/vnd.szl.khipu+json';
+const TRUST_DIGEST=/^[a-f0-9]{64}$/;
+function trustObject(value){return value!==null&&typeof value==='object'&&!Array.isArray(value);}
+function trustRequire(condition,code){if(!condition)throw new Error(code);}
+function trustKeys(value,keys){return trustObject(value)&&Object.keys(value).sort().join('|')===keys.slice().sort().join('|');}
+function b64Decode(value,maxBytes=65536){
+  trustRequire(typeof value==='string'&&value.length>0&&value.length<=Math.ceil(maxBytes/3)*4,'INVALID_BASE64_SIZE');
+  trustRequire(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value),'INVALID_BASE64');
+  const binary=atob(value);
+  trustRequire(binary.length<=maxBytes&&btoa(binary)===value,'INVALID_BASE64');
+  return Uint8Array.from(binary,char=>char.charCodeAt(0));
+}
+function derToRaw(der){
+  // P-256 DER needs only short-form lengths. Do not guess DER from raw byte 0.
+  trustRequire(der.length>=8&&der.length<=72&&der[0]===0x30&&der[1]===der.length-2,'INVALID_DER');
+  let offset=2;
+  function integer(){
+    trustRequire(der[offset++]===2,'INVALID_DER_INTEGER');
+    const size=der[offset++];
+    trustRequire(size>=1&&size<=33&&offset+size<=der.length,'INVALID_DER_INTEGER');
+    let value=der.slice(offset,offset+size);offset+=size;
+    trustRequire((value[0]&0x80)===0,'NEGATIVE_DER_INTEGER');
+    if(value.length>1&&value[0]===0){
+      trustRequire((value[1]&0x80)!==0,'NONCANONICAL_DER_INTEGER');value=value.slice(1);
+    }
+    trustRequire(value.length<=32&&value.some(byte=>byte!==0),'INVALID_DER_INTEGER');
+    const result=new Uint8Array(32);result.set(value,32-value.length);return result;
+  }
+  const r=integer(),s=integer();trustRequire(offset===der.length,'TRAILING_DER_DATA');
+  const result=new Uint8Array(64);result.set(r);result.set(s,32);return result;
+}
+function buildPAE(type,body){
+  const encoder=new TextEncoder(),t=encoder.encode(type);
+  const prefix=encoder.encode('DSSEv1 '+t.length+' '),middle=encoder.encode(' '+body.length+' ');
+  const result=new Uint8Array(prefix.length+t.length+middle.length+body.length);
+  let offset=0;for(const bytes of [prefix,t,middle,body]){result.set(bytes,offset);offset+=bytes.length;}
+  return result;
+}
+async function sha256(bytes){
+  const result=await crypto.subtle.digest('SHA-256',bytes);
+  return Array.from(new Uint8Array(result),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+async function importPub(pem){
+  trustRequire(typeof pem==='string'&&pem.length<=8192,'INVALID_PUBLIC_KEY');
+  const match=pem.trim().match(/^-----BEGIN PUBLIC KEY-----\s+([A-Za-z0-9+/=\s]+)-----END PUBLIC KEY-----$/);
+  trustRequire(match,'INVALID_PUBLIC_KEY');
+  const encoded=match[1].replace(/\s/g,''),raw=b64Decode(encoded,4096);
+  const key=await crypto.subtle.importKey('spki',raw,{name:'ECDSA',namedCurve:'P-256'},true,['verify']);
+  const canonicalBytes=new Uint8Array(await crypto.subtle.exportKey('spki',key));
+  const canonical=btoa(String.fromCharCode(...canonicalBytes));
+  const normalized='-----BEGIN PUBLIC KEY-----\n'+canonical.match(/.{1,64}/g).join('\n')+'\n-----END PUBLIC KEY-----';
+  return {key,fingerprint:await sha256(new TextEncoder().encode(normalized))};
+}
+function trustGates(value){
+  if(!Array.isArray(value)||value.length>32)return null;
+  const rows=[];
+  for(const item of value){
+    if(!trustObject(item)||typeof item.gate!=='string'||!item.gate||item.gate.length>128||
+       typeof item.fired!=='boolean'||!['allow','review','deny'].includes(item.decision))return null;
+    rows.push([item.gate,item.fired,item.decision]);
+  }
+  return JSON.stringify(rows);
+}
+async function verifyTrustEvidence(data,prompt,loadPublicKey){
+  trustRequire(trustObject(data),'INVALID_INFERENCE_RESPONSE');
+  const receipt=trustObject(data.receipt)?data.receipt:{};
+  const result={
+    verdict:'UNSIGNED',signature:'UNSIGNED',key_identity:'NOT_CHECKED',
+    input_binding:'NOT_CHECKED',receipt_reference_binding:'NOT_CHECKED',policy_binding:'NOT_CHECKED',
+    chain_integrity:'NOT_CHECKED',answer_binding:'NOT_COVERED',freshness:'NOT_ESTABLISHED',
+    signer_trust:'SAME_ORIGIN_KEY_NOT_INDEPENDENTLY_PINNED',execution_authority:'NOT_ESTABLISHED',
+    server_chain_claim:typeof receipt.chain_verified==='boolean'?receipt.chain_verified:null,
+  };
+  const envelope=data.dsse;
+  if(envelope==null)return result;
+  trustRequire(trustObject(envelope),'INVALID_ENVELOPE');
+  trustRequire(envelope.signed===undefined||typeof envelope.signed==='boolean','INVALID_SIGNED_FLAG');
+  const signatures=envelope.signatures;
+  if(signatures===undefined||Array.isArray(signatures)&&signatures.length===0){
+    trustRequire(envelope.signed!==true,'MISSING_SIGNATURE');return result;
+  }
+  trustRequire(Array.isArray(signatures)&&signatures.length===1&&trustObject(signatures[0]),'INVALID_SIGNATURE_SET');
+  trustRequire(envelope.signed!==false,'CONTRADICTORY_SIGNED_FLAG');
+  trustRequire(envelope.payloadType===TRUST_PAYLOAD_TYPE,'UNSUPPORTED_PAYLOAD_TYPE');
+  const signature=signatures[0],keyid=signature.keyid;
+  trustRequire(typeof keyid==='string'&&(TRUST_DIGEST.test(keyid)||['demo-signing-key','szlholdings-cosign'].includes(keyid)),'UNSUPPORTED_KEY_ID');
+  const body=b64Decode(envelope.payload),encodedSignature=b64Decode(signature.sig,72);
+  const rawSignature=encodedSignature.length===64?encodedSignature:derToRaw(encodedSignature);
+  const path=keyid==='demo-signing-key'?'/demo-cosign.pub':'/cosign.pub';
+  const published=await importPub(await loadPublicKey(path));
+  result.keyid=keyid;result.public_key_sha256=published.fingerprint;
+  result.key_identity=keyid==='demo-signing-key'?'DEMO_ALIAS':keyid==='szlholdings-cosign'?'LEGACY_ALIAS':keyid===published.fingerprint?'MATCH':'MISMATCH';
+  result.payload_sha256=await sha256(body);
+  const signatureValid=await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},published.key,rawSignature,buildPAE(envelope.payloadType,body));
+  result.signature=signatureValid?'VALID':'INVALID';
+  if(!signatureValid||result.key_identity==='MISMATCH'){result.verdict='MISMATCH';return result;}
+  const statement=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body));
+  if(!trustObject(statement)||statement.statement_type!=='A11OY_GOVERNANCE_STATEMENT_V1'||statement.schema_version!==1){
+    result.verdict='UNSUPPORTED';
+    result.input_binding=result.receipt_reference_binding=result.policy_binding='UNSUPPORTED';
+    return result;
+  }
+  const chain=trustObject(statement.chain)?statement.chain:{};
+  const actor=trustObject(statement.actor)?statement.actor:{};
+  const statementKeys=['statement_type','schema_version','chain','actor','policy','content_digests','privacy'];
+  const shapeValid=(trustKeys(statement,statementKeys)||trustKeys(statement,[...statementKeys,'neuro_citations']))&&
+    trustKeys(chain,['organ','namespace','digest','payload_digest','action'])&&
+    trustKeys(statement.content_digests,['input_sha256','context_sha256'])&&
+    trustKeys(actor,['actor_type','owner_id','namespace','key_id','scope'])&&
+    actor.actor_type==='credential'&&actor.scope==='vertical:govern'&&actor.namespace===chain.namespace&&
+    ['owner_id','namespace','key_id'].every(key=>typeof actor[key]==='string'&&actor[key].length>0&&actor[key].length<=4096);
+  if(!shapeValid){
+    result.verdict='UNSUPPORTED';
+    result.input_binding=result.receipt_reference_binding=result.policy_binding='UNSUPPORTED';
+    return result;
+  }
+  const references=[['organ','organ'],['namespace','ns'],['action','action'],['digest','digest'],['payload_digest','payload_digest']];
+  const referenceMatch=statement.privacy==='NO_RAW_INPUT_OR_CONTEXT'&&
+    chain.organ==='vertical-general'&&chain.namespace==='a11oy'&&chain.action==='inference'&&
+    references.every(([signed,returned])=>typeof chain[signed]==='string'&&chain[signed]===receipt[returned])&&
+    TRUST_DIGEST.test(chain.digest)&&TRUST_DIGEST.test(chain.payload_digest);
+  result.receipt_reference_binding=referenceMatch?'MATCH':'MISMATCH';
+  const digests=trustObject(statement.content_digests)?statement.content_digests:{};
+  const encoder=new TextEncoder();
+  result.input_binding=typeof prompt==='string'&&
+    digests.input_sha256===await sha256(encoder.encode(prompt))&&
+    digests.context_sha256===await sha256(encoder.encode('{}'))?'MATCH':'MISMATCH';
+  const policy=trustObject(statement.policy)?statement.policy:{},governance=trustObject(data.governance)?data.governance:{};
+  const gates=trustGates(policy.gates),reportedGates=trustGates(governance.gates);
+  const policyMatch=policy.policy_id==='a11oy.vertical-govern.v1'&&policy.server_action==='inference'&&
+    policy.sensitivity==='PUBLIC'&&['allow','review','deny'].includes(policy.decision)&&policy.decision===data.decision&&
+    ['lambda','lambda_floor'].every(key=>typeof policy[key]==='number'&&Number.isFinite(policy[key])&&policy[key]>=0&&policy[key]<=1&&policy[key]===governance[key])&&
+    gates!==null&&gates===reportedGates;
+  result.policy_binding=policyMatch?'MATCH':'MISMATCH';
+  result.verdict=[result.input_binding,result.receipt_reference_binding,result.policy_binding].every(value=>value==='MATCH')?'PARTIAL':'MISMATCH';
+  return result;
+}
+async function trustRead(response,maxBytes){
+  const reader=response.body?.getReader();
+  trustRequire(reader,'RESPONSE_STREAM_UNAVAILABLE');
+  const chunks=[];let size=0;
+  try{
+    while(true){
+      const {done,value}=await reader.read();if(done)break;
+      size+=value.byteLength;trustRequire(size<=maxBytes,'RESPONSE_TOO_LARGE');chunks.push(value);
+    }
+  }catch(error){try{await reader.cancel();}catch(_){}throw error;}
+  finally{reader.releaseLock();}
+  const bytes=new Uint8Array(size);let offset=0;
+  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+  return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+}
+let trustBusy=false;
+async function trustVerify(){
+  if(trustBusy)return;
+  trustBusy=true;
+  const button=$('tv-run'),controller=new AbortController();
+  button.disabled=true;
+  $('tv-verdict').replaceChildren();$('tv-out').textContent='';$('tv-out').style.display='none';
+  $('tv-status').textContent='Requesting one public inference and inspecting its evidence. No automatic retry.';
+  let timer;
+  try{
+    const operation=(async()=>{
+      const response=await fetch('/api/a11oy/v1/govern/infer',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:'hello',vertical:'general',declared:'PUBLIC'}),
+        credentials:'omit',cache:'no-store',redirect:'error',signal:controller.signal,
+      });
+      trustRequire(response.ok,'INFERENCE_HTTP_'+response.status);
+      trustRequire(/^application\/json(?:;|$)/i.test(response.headers.get('content-type')||''),'NON_JSON_RESPONSE');
+      const data=JSON.parse(await trustRead(response,262144));
+      return verifyTrustEvidence(data,'hello',async path=>{
+        const key=await fetch(path,{credentials:'omit',cache:'no-store',redirect:'error',signal:controller.signal});
+        trustRequire(key.ok,'PUBLIC_KEY_HTTP_'+key.status);
+        return trustRead(key,8192);
+      });
+    })();
+    const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error('OUTCOME_UNCERTAIN_TIMEOUT'));},45000);});
+    const result=await Promise.race([operation,deadline]);
+    const banner=document.createElement('div');
+    banner.className='banner '+(result.verdict==='MISMATCH'?'fail':'dim');
+    banner.textContent=result.verdict==='UNSIGNED'
+      ?'UNSIGNED — no verifiable DSSE signature was supplied. Chain integrity was not checked.'
+      :result.verdict==='MISMATCH'
+        ?'MISMATCH — the signature, key identity, or signed references do not agree.'
+        :result.verdict==='UNSUPPORTED'
+          ?'UNSUPPORTED — a signature verifies, but this payload has no supported statement binding.'
+          :'PARTIAL — signature and signed references agree'+(result.key_identity==='DEMO_ALIAS'?' under the DEMO key.':'.');
+    $('tv-verdict').appendChild(banner);
+    $('tv-out').textContent=JSON.stringify(result,null,2);$('tv-out').style.display='block';
+    $('tv-status').textContent='Inspection complete. This does not verify the generated answer, full chain, freshness, independent signer identity, or execution authority.';
+  }catch(error){
+    $('tv-status').textContent='Evidence unavailable ('+(error instanceof Error?error.message:'INVALID_RESPONSE')+'). The inference outcome may be unknown; no retry was made.';
+  }finally{
+    clearTimeout(timer);controller.abort();trustBusy=false;button.disabled=false;
+  }
+}
+</script>
+  <script src="/assets/szl-flow.js" defer data-szl-flow-asset="script"></script>
+  <script src="/assets/szl-holo-v2.js" defer data-szl-holo-asset="script-v2"></script>
+</body>
+</html>

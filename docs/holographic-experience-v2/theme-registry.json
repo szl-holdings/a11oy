@@ -1,0 +1,194 @@
+{
+  "schema": "szl.holographic-experience/v2",
+  "version": "2.1.0",
+  "name": "SZL Obsidian Signal",
+  "purpose": "One premium interaction grammar with a distinct visual instrument for every SZL product, proof surface, and application Space.",
+  "inspiration_principles": {
+    "editorial_clarity": "Large human-readable typography, calm hierarchy, generous whitespace, and precise language.",
+    "orbital_depth": "Cinematic spatial composition, mission-control framing, and disciplined darkness without game-like chrome.",
+    "performance_materiality": "Dimensional surfaces, restrained specular light, progressive enhancement, and small runtime budgets.",
+    "observability_legibility": "Operational information is organized by signal, state, confidence, evidence, and action.",
+    "agentic_workflows": "Human and machine handoffs remain visible without implying unmeasured autonomy.",
+    "premium_storytelling": "Product narrative and interaction hierarchy carry the experience; ornament never competes with evidence."
+  },
+  "originality_boundary": [
+    "No copied source code, graphics, trademarks, layouts, illustrations, motion sequences, or proprietary assets.",
+    "Reference companies inform design principles only; all implementation, motifs, tokens, copy, and components are SZL-original.",
+    "Decorative motion is labeled and never presented as measured telemetry.",
+    "Operational claims remain bound to measured evidence and existing honesty contracts."
+  ],
+  "shared_contract": {
+    "minimum_touch_target_px": 44,
+    "supported_viewports_px": [320, 360, 390, 768, 1024, 1440, 1920],
+    "reduced_motion": "required",
+    "forced_colors": "required",
+    "prefers_contrast": "required",
+    "keyboard_navigation": "required",
+    "safe_area_support": "required",
+    "horizontal_overflow": "forbidden",
+    "third_party_runtime_assets": "forbidden",
+    "analytics_or_tracking": "not included",
+    "progressive_enhancement": "CSS first; decorative Canvas is optional; content and evidence remain usable without motion",
+    "pathways": ["Understand", "Build", "Verify"],
+    "state_vocabulary": ["LIVE", "MEASURED", "REPORTED", "DECLARED", "DEGRADED", "UNAVAILABLE"],
+    "performance_budget": {
+      "core_css_gzip_kb_max": 24,
+      "core_js_gzip_kb_max": 18,
+      "long_task_ms_max": 50,
+      "animation_fps_target": 60,
+      "animation_fps_low_power": 30,
+      "continuous_animation_layers_max": 3
+    }
+  },
+  "origins": {
+    "product": {
+      "host": "a-11-oy.com",
+      "instrument": "command-constellation",
+      "personality": "decisive, spatial, operational",
+      "material": "obsidian and bone with cold cyan signal light",
+      "motif": "governed orbit paths and evidence vectors"
+    },
+    "proof": {
+      "host": "a11oy.net",
+      "instrument": "evidence-vault",
+      "personality": "forensic, archival, exact",
+      "material": "graphite and bone with mint and amber evidence light",
+      "motif": "ledger lanes and checksum constellations"
+    },
+    "field": {
+      "host": "szlholdings-killinchu.hf.space",
+      "instrument": "field-vector",
+      "personality": "tactical, restrained, geospatial",
+      "material": "carbon field glass with glacier teal and one copper signal",
+      "motif": "terrain vectors, radar arcs, and track corridors"
+    },
+    "gateway": {
+      "host": "a-11-oy.com/wires",
+      "instrument": "gateway-weave",
+      "personality": "protocol-first, connective, exact",
+      "material": "indigo-black glass with frost-blue context threads and one amber proof signal",
+      "motif": "woven context lines and source-bound handoffs"
+    }
+  },
+  "surfaces": {
+    "a11oy": {
+      "label": "A11oy Command",
+      "archetype": "command",
+      "motif": "command-constellation",
+      "palette": ["#05070a", "#0b1017", "#f1f4f6", "#98a6b5", "#57ebff", "#31e6d1"],
+      "motion": "slow evidence orbit and pointer-proximate signal field",
+      "density": "balanced"
+    },
+    "hatun": {
+      "label": "Hatun Gateway",
+      "archetype": "context-gateway",
+      "motif": "gateway-weave",
+      "palette": ["#060711", "#0d1020", "#f1f3f6", "#9aa5b7", "#9e9bff", "#70dbff"],
+      "motion": "woven context lines and source-bound handoff pulses",
+      "density": "balanced"
+    },
+    "lyte": {
+      "label": "Lyte",
+      "archetype": "observability",
+      "motif": "signal-aurora",
+      "palette": ["#03100f", "#0a211d", "#effffb", "#92bdb2", "#50ffd0", "#78a8ff"],
+      "motion": "signal ribbons and anomaly pulses",
+      "density": "high"
+    },
+    "vessels": {
+      "label": "Vessels",
+      "archetype": "maritime",
+      "motif": "bathymetric-radar",
+      "palette": ["#020d18", "#09243a", "#effbff", "#8cb5c9", "#50ddff", "#2d7cff"],
+      "motion": "radar sweep and route wake",
+      "density": "high"
+    },
+    "terra": {
+      "label": "Terra",
+      "archetype": "real-estate",
+      "motif": "topographic-parcels",
+      "palette": ["#06110b", "#12271a", "#f5fff7", "#9db7a3", "#7bea98", "#d9a45c"],
+      "motion": "parcel reveal and topographic drift",
+      "density": "balanced"
+    },
+    "aegis": {
+      "label": "Aegis",
+      "archetype": "security",
+      "motif": "threat-lattice",
+      "palette": ["#120606", "#281010", "#fff4f2", "#c6a19c", "#ff625b", "#ffb34d"],
+      "motion": "threat triangulation and shield lock",
+      "density": "high"
+    },
+    "prism-counsel": {
+      "label": "PRISM Counsel",
+      "archetype": "legal",
+      "motif": "case-facets",
+      "palette": ["#070b18", "#141a31", "#f8f9ff", "#a8b0ca", "#7da8ff", "#d7c4ff"],
+      "motion": "deadline line and evidence facet",
+      "density": "balanced"
+    },
+    "carlota-jo": {
+      "label": "Carlota Jo",
+      "archetype": "advisory",
+      "motif": "editorial-orbit",
+      "palette": ["#140a17", "#2b1330", "#fff7ff", "#c6a8c7", "#e2a8ff", "#ef9b67"],
+      "motion": "editorial reveal and relationship orbit",
+      "density": "low"
+    },
+    "nexus": {
+      "label": "Nexus",
+      "archetype": "integration",
+      "motif": "connection-field",
+      "palette": ["#070918", "#151831", "#f7f7ff", "#a5aac8", "#9a8cff", "#53e9ff"],
+      "motion": "node routing and handshake traces",
+      "density": "high"
+    },
+    "factory": {
+      "label": "A11oy Factory",
+      "archetype": "build-system",
+      "motif": "assembly-circuit",
+      "palette": ["#070c07", "#171f13", "#fafff5", "#abb9a4", "#c9ff5c", "#7e9cff"],
+      "motion": "assembly lanes and artifact promotion",
+      "density": "high"
+    },
+    "ouroboros": {
+      "label": "Ouroboros",
+      "archetype": "research",
+      "motif": "recursive-ring",
+      "palette": ["#100b05", "#24180b", "#fffaf0", "#c4b59b", "#ffd36e", "#c094ff"],
+      "motion": "recursive rings and loop closure",
+      "density": "balanced"
+    },
+    "khipu": {
+      "label": "KHIPU",
+      "archetype": "kernel",
+      "motif": "woven-proof",
+      "palette": ["#120b05", "#271a0e", "#fff9ee", "#c6b39b", "#e9c66e", "#c87945"],
+      "motion": "woven trace and knot confirmation",
+      "density": "high"
+    },
+    "killinchu": {
+      "label": "Killinchu Field",
+      "archetype": "defense-command",
+      "motif": "field-vector",
+      "palette": ["#050a0c", "#0a1316", "#f0f5f3", "#91a7aa", "#68e8d8", "#d9955b"],
+      "motion": "terrain vectors, track corridors, and bounded radar arcs",
+      "density": "high"
+    },
+    "proof": {
+      "label": "A11oy Proof Network",
+      "archetype": "evidence",
+      "motif": "evidence-vault",
+      "palette": ["#060a10", "#101722", "#f1f5f8", "#9eabb6", "#76d8aa", "#e2bb6d"],
+      "motion": "checksum shimmer only on interactive pages; static ledger on zero-JavaScript records",
+      "density": "balanced"
+    }
+  },
+  "shared_journeys": [
+    {"id": "understand", "label": "Understand", "href": "https://a-11-oy.com/"},
+    {"id": "build", "label": "Build", "href": "https://a-11-oy.com/code"},
+    {"id": "verify", "label": "Verify", "href": "https://a11oy.net/record/"},
+    {"id": "source", "label": "Source", "href": "https://github.com/szl-holdings"},
+    {"id": "spaces", "label": "Spaces", "href": "https://huggingface.co/SZLHOLDINGS"}
+  ]
+}

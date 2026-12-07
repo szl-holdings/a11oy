@@ -1,0 +1,164 @@
+/* =========================================================
+   a11oy landing — SZL KANCHAY v1.1.1 (founder direction)
+   Light marketing surface (<html data-surface="light">). Requires
+   szl/szl-design-system.css linked first: tokens, base, .nav, .hero,
+   .hero__orbit/.hero__node, .btn, .eyebrow, .orbit-rule, .skip-link.
+   This sheet only lays out what the system does not ship. Every colour is a
+   var(--…) from the system; the one translucent form is color-mix(… transparent).
+   © 2026 Stephen P. Lutar Jr. — SZL Holdings · Doctrine v7
+   ========================================================= */
+
+/* ===== HEADER (.nav) ===== */
+.brand { gap: 0.6rem; min-width: 0; }
+.brand-mark {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border: var(--border-hairline) solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+.brand-name { font-size: var(--text-base); white-space: nowrap; }
+.brand-tag {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  color: var(--text-ghost);
+  white-space: nowrap;
+}
+.cta-arrow { font-size: 0.9em; }
+@media (max-width: 480px) { .brand-tag { display: none; } }
+
+/* ===== HERO =====
+   The system hero paints a navy radial for the dark surface; on the light
+   marketing surface the ground stays plain so body text keeps its contrast. */
+[data-surface="light"] .hero { background: var(--bg); }
+/* Decorative rails (aria-hidden). The hero copy is left-aligned, so only the right
+   rail shows, low in the hero, on wide screens. */
+.hero-rail {
+  position: absolute;
+  bottom: var(--space-8);
+  z-index: 1;
+  display: none;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-caps);
+  color: var(--text-ghost);
+}
+.hero-rail-left { left: var(--space-6); align-items: flex-start; }
+.hero-rail-right { right: var(--space-6); align-items: flex-end; }
+.rail-live { display: inline-flex; align-items: center; gap: var(--space-2); }
+.rail-live .dot {
+  width: 6px; height: 6px; border-radius: var(--radius-full);
+  background: var(--color-success);
+  animation: live-pulse 2.2s var(--ease-standard) infinite;
+}
+@keyframes live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@media (min-width: 1280px) { .hero-rail-right { display: flex; } }
+
+.hero .eyebrow { margin-bottom: var(--space-6); }
+.hero__sub { font-family: var(--font-mono); font-size: var(--text-base); }
+.hero-ctas { margin-bottom: var(--space-12); }
+
+/* Light surface: white on the coral hover is 3.11:1, so hover presses darker. */
+[data-surface="light"] .btn-primary:hover {
+  background: var(--accent-press);
+  border-color: var(--accent-press);
+}
+
+/* ===== TRY-IT / REASONER SECTION ===== */
+.reasoner-section {
+  padding: var(--space-8) 0 var(--space-20);
+}
+/* Same column as .hero__inner, so the page keeps one left edge. */
+.reasoner-inner {
+  max-width: var(--container);
+  margin-inline: auto;
+  padding-inline: var(--space-6);
+}
+.reasoner-section .eyebrow { margin: 0 0 var(--space-4); }
+.reasoner-heading { font-size: var(--text-2xl); margin-bottom: var(--space-3); }
+.reasoner-sub { margin-bottom: var(--space-8); }
+.reasoner-controls { margin-bottom: var(--space-6); }
+
+/* Terminal output: code stays dark on both surfaces (founder rule), so this
+   well uses the dark scale steps directly instead of the light surface roles. */
+.reasoner-output {
+  position: relative;
+  overflow: hidden;
+  border: var(--border-hairline) solid var(--color-gray-600);
+  border-radius: var(--radius-md);
+  background: var(--color-space-900);
+  color-scheme: dark;
+}
+.output-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: var(--border-hairline) solid var(--color-gray-600);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--color-gray-400);
+}
+.output-status { display: inline-flex; align-items: center; gap: var(--space-2); }
+.status-dot {
+  width: 6px; height: 6px; flex: none; border-radius: var(--radius-full);
+  background: var(--color-gray-500);
+  transition: background-color var(--duration-base) var(--ease-standard);
+}
+.status-dot.ok { background: var(--color-success); }
+.status-dot.err { background: var(--color-error); }
+.status-dot.loading { background: var(--color-silver-300); animation: live-pulse 1s var(--ease-standard) infinite; }
+.output-pre {
+  margin: 0;
+  padding: var(--space-4);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  font-variant-numeric: tabular-nums lining-nums;
+  color: var(--color-gray-200);
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 360px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-gray-600) transparent;
+}
+.output-pre:empty::before {
+  content: "— awaiting command —";
+  color: var(--color-gray-400);
+  font-style: italic;
+}
+
+/* ===== FOOTER ===== */
+.site-footer {
+  border-top: var(--border-hairline) solid var(--border);
+  padding: var(--space-10) 0;
+}
+.footer-inner {
+  max-width: var(--container);
+  margin: 0 auto;
+  padding-inline: var(--space-6);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.footer-brand { display: flex; align-items: center; gap: 0.6rem; }
+.footer-name { font-family: var(--font-display); font-weight: var(--weight-semibold); color: var(--text); }
+.footer-by, .footer-note { font-size: var(--text-xs); color: var(--text-ghost); }
+.footer-note { letter-spacing: var(--tracking-caps); text-transform: uppercase; }
+
+@media (forced-colors: active) {
+  .rail-live .dot, .status-dot { border: 1px solid currentColor; }
+}

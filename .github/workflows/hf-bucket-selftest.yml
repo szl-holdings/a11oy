@@ -1,0 +1,52 @@
+name: HF bucket self-test
+
+# Network-free stdlib self-test for the shared Hugging Face Dataset "bucket"
+# client (szl_hf_bucket.py). The module is BYTE-IDENTICAL across a11oy and
+# killinchu (enforced by shared-file-drift via the Dockerfile COPY list); this
+# workflow is likewise byte-identical in both repos. It runs the injected-
+# transport unit tests (idempotency, content-addressed dedup, offline queue +
+# flush, retry/backoff, honest status) with NO network and NO huggingface_hub
+# install required — construction is side-effect-free and the live Hub path is
+# exercised separately via a real smoke test, never in CI.
+
+on:
+  push:
+    branches:
+    - main
+    paths:
+    - szl_hf_bucket.py
+    - test_szl_hf_bucket.py
+    - .github/workflows/hf-bucket-selftest.yml
+  pull_request:
+    branches:
+    - main
+    paths:
+    - szl_hf_bucket.py
+    - test_szl_hf_bucket.py
+    - .github/workflows/hf-bucket-selftest.yml
+  workflow_dispatch: null
+  merge_group:
+    types:
+    - checks_requested
+    branches:
+    - main
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'merge_group' }}
+
+jobs:
+  selftest:
+    name: szl_hf_bucket stdlib self-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Run self-test (offline, stdlib only)
+        run: python3 test_szl_hf_bucket.py

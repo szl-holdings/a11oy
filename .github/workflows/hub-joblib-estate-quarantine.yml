@@ -1,0 +1,48 @@
+name: Hub joblib estate quarantine PRs
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/hub-joblib-estate-quarantine.yml"
+      - ".github/workflows/hub-joblib-estate-merge.yml"
+      - "scripts/hub_quarantine_joblib_estate.py"
+      - "scripts/hub_merge_joblib_quarantine_prs.py"
+      - "tests/test_hub_joblib_quarantine.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hub-joblib-quarantine-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quarantine:
+    name: Open exact Hub PRs deleting model.joblib
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Hub client
+        run: python -m pip install --disable-pip-version-check "huggingface_hub==1.23.0"
+
+      - name: Open or reuse exact-parent quarantine PRs
+        env:
+          HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}
+        run: python scripts/hub_quarantine_joblib_estate.py
