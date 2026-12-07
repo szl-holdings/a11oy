@@ -1,5 +1,5 @@
 {
-  "examined_documents": 115,
+  "examined_documents": 116,
   "injected_documents": [
     "a11oy_landing.html",
     "cathedral_genius.html",
@@ -28,6 +28,7 @@
     "pages/compliance.html",
     "pages/console.html",
     "pages/constellation.html",
+    "pages/contact.html",
     "pages/counter-uas.html",
     "pages/cued-engagement.html",
     "pages/decision.html",
