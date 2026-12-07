@@ -128,6 +128,22 @@ jobs:
           artifact-ids: ${{ needs.materialize.outputs.artifact_id }}
           merge-multiple: true
           path: .
+      - name: Configure commit signing (fail-closed)
+        if: needs.materialize.result == 'success'
+        env:
+          BRAIN_FRONTIER_SIGNING_KEY: ${{ secrets.BRAIN_FRONTIER_SIGNING_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$BRAIN_FRONTIER_SIGNING_KEY" ]; then
+            echo "BRAIN_FRONTIER_SIGNING_KEY secret missing; refusing unsigned materialization (fail-closed)"
+            exit 1
+          fi
+          mkdir -p "$HOME/.config/git-signing"
+          printf '%s\n' "$BRAIN_FRONTIER_SIGNING_KEY" > "$HOME/.config/git-signing/brain-frontier-signing-key"
+          chmod 600 "$HOME/.config/git-signing/brain-frontier-signing-key"
+          git config --global gpg.format ssh
+          git config --global user.signingkey "$HOME/.config/git-signing/brain-frontier-signing-key"
       - name: Reconcile one content-addressed branch and open review PR
         id: proposal
         # A held credential still exits 1 so the receipt stays REVIEW_PR_BLOCKED.
@@ -137,6 +153,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.BRAIN_FRONTIER_PR_TOKEN || github.token }}
           CREDENTIAL_KIND: ${{ secrets.BRAIN_FRONTIER_PR_TOKEN != '' && 'automation-token' || 'github-token' }}
+          BRAIN_FRONTIER_SIGN: "1"
+          BRAIN_FRONTIER_COMMITTER_NAME: "Lutar, Stephen P."
+          BRAIN_FRONTIER_COMMITTER_EMAIL: "stephenlutar2@gmail.com"
         shell: bash
         run: |
           set -euo pipefail
