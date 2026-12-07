@@ -38,6 +38,7 @@ RETIRED_JOBS = (
 )
 POST_DEPLOY_JOBS = (
     "runtime-config",
+    "execution-pin-refresh",
     "execution-handoff",
     "readiness-verdict",
     "execution-readiness",
@@ -132,7 +133,7 @@ def execution_handoff_violations(blocks: dict[str, str]) -> list[str]:
     """Verification may reuse the runtime, never mutable expected context."""
     violations = []
     handoff = blocks.get("execution-handoff", "")
-    if (job_needs(handoff) != ["source-admission", "runtime-config"]
+    if (job_needs(handoff) != ["source-admission", "runtime-config", "execution-pin-refresh"]
             or "needs.runtime-config.result == 'skipped'" not in handoff
             or "needs.runtime-config.result == 'success'" not in handoff
             or "github.event_name == 'workflow_dispatch'" not in handoff):
@@ -141,8 +142,23 @@ def execution_handoff_violations(blocks: dict[str, str]) -> list[str]:
         violations.append("verification can reach preflight provider writes")
     if "--validate-invocation" not in blocks.get("source-admission", ""):
         violations.append("verification invocation is not validated before provider writes")
-    if "secrets." in handoff or "HF_TOKEN" in handoff:
+    if "HF_TOKEN" in handoff:
         violations.append("execution handoff has provider write credentials")
+    fresh_marker = "- name: Fresh-read execution pins from repository configuration"
+    if fresh_marker not in handoff:
+        violations.append("execution handoff lacks the fresh pin read")
+    else:
+        fresh = handoff.split(fresh_marker, 1)[1].split("- name: ", 1)[0]
+        if "read_execution_pins.py" not in fresh or "secrets.SZL_ORG_PAT" not in fresh:
+            violations.append("execution handoff fresh pin read is not the reviewed reader")
+        for pin_name in ("A11OY_EXECUTION_HF_REVISION", "A11OY_EXECUTION_BOOT_ID",
+                         "A11OY_EXECUTION_RUN_NONCE"):
+            if pin_name not in fresh:
+                violations.append("fresh pin read missing: " + pin_name)
+        if "vars.A11OY_EXECUTION_" in fresh:
+            violations.append("fresh pin read bypasses repository configuration")
+        if "secrets." in handoff.replace(fresh_marker + fresh, ""):
+            violations.append("execution handoff has provider write credentials")
     for name in ("execution-readiness", "relock"):
         consumer = blocks.get(name, "")
         if "vars.A11OY_EXECUTION_" in consumer:
@@ -150,6 +166,27 @@ def execution_handoff_violations(blocks: dict[str, str]) -> list[str]:
         for output in ("hf_revision", "boot_id", "run_nonce", "authority_pins"):
             if f"${{{{ needs.execution-handoff.outputs.{output} }}}}" not in consumer:
                 violations.append(f"frozen execution context missing in {name}: {output}")
+    return violations
+
+
+def execution_pin_refresh_violations(blocks: dict[str, str]) -> list[str]:
+    """Pins advance only from the attested deployed runtime, never a guess."""
+    violations = []
+    refresh = blocks.get("execution-pin-refresh", "")
+    if not refresh:
+        return ["execution pin refresh job missing"]
+    if job_needs(refresh) != ["source-admission", "preflight", "deploy", "runtime-config"]:
+        violations.append("execution pin refresh lacks the deploy path gate")
+    if "advance_execution_pins.py" not in refresh:
+        violations.append("execution pin refresh does not advance pins through the reviewed script")
+    if "hf_exact_main_ownership.py" not in refresh:
+        violations.append("execution pin refresh skips protected main re-admission")
+    if "secrets.SZL_ORG_PAT" not in refresh:
+        violations.append("execution pin refresh lacks the dedicated pin-writer identity")
+    if "HF_TOKEN" in refresh:
+        violations.append("execution pin refresh has provider write credentials")
+    if "!inputs.verify_current_deployment" not in refresh:
+        violations.append("verification can reach the pin writer")
     return violations
 
 
@@ -189,6 +226,7 @@ def contract_violations(text: str) -> list[str]:
                 violations.append(f"post-deploy convergence without a serving wait in {name}")
         violations.extend(verdict_channel_violations(blocks))
         violations.extend(execution_handoff_violations(blocks))
+        violations.extend(execution_pin_refresh_violations(blocks))
         preflight = blocks["preflight"]
         # Admission precedes every provider effect, and the deploy window gates
         # every write and the deploy itself while SQLite lives on the bucket.

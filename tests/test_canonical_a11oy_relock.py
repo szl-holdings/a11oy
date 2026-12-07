@@ -1367,7 +1367,7 @@ class HfSyncWorkflowContractTests(unittest.TestCase):
             "  readiness-verdict:", 1
         )[1].split("\n  relock:", 1)[0]
         handoff = self.workflow.split("  execution-handoff:", 1)[1].split("\n  readiness-verdict:", 1)[0]
-        self.assertIn("needs: [source-admission, runtime-config]", handoff)
+        self.assertIn("needs: [source-admission, runtime-config, execution-pin-refresh]", handoff)
         self.assertIn("needs.runtime-config.result == 'success'", handoff)
         self.assertIn("needs.runtime-config.result == 'skipped'", handoff)
         self.assertIn("needs: execution-handoff", readiness_verdict)

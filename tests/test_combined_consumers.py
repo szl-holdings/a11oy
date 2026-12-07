@@ -420,7 +420,9 @@ def test_sole_workflow_passes_raw_separate_evidence_and_independent_context():
     assert "--passive-verdict" in fragment and fragment.count("--execution-bundle") == 2
     handoff = text[text.index("  execution-handoff:"):text.index("  readiness-verdict:")]
     assert handoff.count("vars.A11OY_EXECUTION_AUTHORITY_PINS_JSON") == 1
-    assert handoff.count("vars.A11OY_EXECUTION_RUN_NONCE") == 1
+    assert handoff.count("vars.A11OY_EXECUTION_RUN_NONCE") == 0
+    assert "read_execution_pins.py" in handoff
+    assert "A11OY_EXECUTION_RUN_NONCE" in handoff
     assert "vars.A11OY_EXECUTION_" not in fragment
     assert fragment.count("needs.execution-handoff.outputs.authority_pins") == 2
     assert fragment.count("needs.execution-handoff.outputs.run_nonce") == 2
