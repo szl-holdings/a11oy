@@ -74,7 +74,13 @@ class CommandBrowserTests(unittest.TestCase):
                 self.page.set_viewport_size({"width": width, "height": height})
                 self.assertFalse(self.page.evaluate("document.documentElement.scrollWidth > innerWidth"))
                 self.assertTrue(self.page.locator(".brand img").evaluate("image => image.complete && image.naturalWidth > 0"))
-                self.assertEqual(self.page.locator('link[rel="stylesheet"]').count(), 2)
+                stylesheets = self.page.locator('link[rel="stylesheet"]')
+                self.assertEqual(stylesheets.count(), 3)
+                self.assertEqual(
+                    self.page.locator('link[rel="stylesheet"][data-szl-holo-asset="style-v2"]').count(),
+                    1,
+                    "command-v2 must ship the holo-v2 stylesheet binding",
+                )
                 self.page.screenshot(path=str(EVIDENCE / f"command-{width}.png"))
                 before = len(self.requests)
                 self.page.get_by_role("button", name="Inspect Recent receipts source", exact=True).click()
