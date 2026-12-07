@@ -406,15 +406,16 @@ def create_commit(
         {
             "GIT_AUTHOR_NAME": "github-actions[bot]",
             "GIT_AUTHOR_EMAIL": "41898282+github-actions[bot]@users.noreply.github.com",
-            "GIT_COMMITTER_NAME": "github-actions[bot]",
-            "GIT_COMMITTER_EMAIL": "41898282+github-actions[bot]@users.noreply.github.com",
+            "GIT_COMMITTER_NAME": os.environ.get("BRAIN_FRONTIER_COMMITTER_NAME", "github-actions[bot]"),
+            "GIT_COMMITTER_EMAIL": os.environ.get("BRAIN_FRONTIER_COMMITTER_EMAIL", "41898282+github-actions[bot]@users.noreply.github.com"),
         }
     )
     parents = ("-p", parent)
     if source_parent is not None and source_parent != parent:
         parents += ("-p", source_parent)
+    sign_args = ("-S",) if os.environ.get("BRAIN_FRONTIER_SIGN") == "1" else ()
     result = runner.run(
-        ("git", "commit-tree", tree, *parents, "-F", "-"),
+        ("git", "commit-tree", *sign_args, tree, *parents, "-F", "-"),
         input_text=message,
         env=environment,
     )
