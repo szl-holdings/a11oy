@@ -1,0 +1,154 @@
+{
+  "schema": "szl.github-hf-alignment-audit/v1",
+  "observedAt": "2026-12-07T21:50:00Z",
+  "canonicalSource": {
+    "repository": "szl-holdings/a11oy",
+    "protectedMain": "624708a21dacba56876d8f50ea609f0130764ce7",
+    "policy": "GitHub protected main, CI, releases, manifests, checksums, and DOI records remain canonical; Hugging Face is an immutable, observed runtime and discovery mirror."
+  },
+  "method": {
+    "scope": "Direct public Hugging Face API observations cross-checked against the GitHub ecosystem manifest and model inference support registry.",
+    "noMutation": "This receipt records observations only. It does not publish, promote, or change Hugging Face assets.",
+    "leaderEvidence": "Hugging Face public metadata does not expose repository leaders. Repository CODEOWNERS and protected-review evidence remain the authority for maintainers."
+  },
+  "assets": [
+    {
+      "kind": "model",
+      "id": "SZLHOLDINGS/a11oy-r1",
+      "revision": "c66309d3fd39565482d280cc2b366ce4d8796464",
+      "lastModified": "2026-11-29",
+      "observedState": "public",
+      "license": "Apache-2.0",
+      "binding": "a11oy",
+      "operationalClaim": "held",
+      "holdReason": "PEFT adapter over unsloth/Qwen3.5-0.8B; requires a reviewed base-merge handler, deterministic evaluation, and an immutable source pin before production routing."
+    },
+    {
+      "kind": "model",
+      "id": "SZLHOLDINGS/terra-r1",
+      "revision": "8cad7ba2558544be4352eb64c3506264fc22254b",
+      "lastModified": "2026-11-29",
+      "observedState": "public",
+      "license": "Apache-2.0",
+      "binding": "szl-vertical-forge",
+      "operationalClaim": "held",
+      "holdReason": "PEFT adapter; no evidence in this audit that the declared base-merge and serving handler are production-qualified."
+    },
+    {
+      "kind": "model",
+      "id": "SZLHOLDINGS/killinchu-r1",
+      "revision": "ba03d7fa56c03b4ba0678f2779c1f8e7ac536bf5",
+      "lastModified": "2026-11-29",
+      "observedState": "public",
+      "license": "Apache-2.0",
+      "binding": "killinchu",
+      "operationalClaim": "held",
+      "holdReason": "PEFT adapter; production status remains held until base merge, handler, eval, and source-pinning evidence are reviewed."
+    },
+    {
+      "kind": "dataset",
+      "id": "SZLHOLDINGS/szl-lake",
+      "revision": "0040bbf16ac6e86f7ebc7faf54e32bab26504cce",
+      "lastModified": "observed",
+      "observedState": "public",
+      "license": "CC-BY-4.0",
+      "binding": "szl-lake",
+      "operationalClaim": "inventory",
+      "holdReason": "Exact revision is recorded; admission and downstream use still require the owning repository's provenance and policy checks."
+    },
+    {
+      "kind": "dataset",
+      "id": "SZLHOLDINGS/a11oy-verifiable-corpus",
+      "revision": "37536562d5962c208428bcfdadb35647e5a73534",
+      "lastModified": "observed",
+      "observedState": "public",
+      "license": "Apache-2.0",
+      "binding": ".github",
+      "operationalClaim": "inventory",
+      "holdReason": "The corpus is mapped to the governance repository; owner/CODEOWNERS and provenance links must be reviewed before training or admission."
+    },
+    {
+      "kind": "dataset",
+      "id": "SZLHOLDINGS/killinchu-osint-corpus",
+      "revision": "1320666d2198b367ef53f1e6640073314726aa98",
+      "lastModified": "observed",
+      "observedState": "public",
+      "license": "other",
+      "binding": "killinchu",
+      "operationalClaim": "held",
+      "holdReason": "Rights, consent, privacy, and admissibility policy are unresolved; no training or production admission is permitted from this receipt."
+    },
+    {
+      "kind": "space",
+      "id": "SZLHOLDINGS/a11oy-factory",
+      "revision": "8e1765faec597728c6e36b8f55f5800eb708c7f7",
+      "observedState": "RUNNING",
+      "hardware": "cpu-basic",
+      "binding": "a11oy-factory",
+      "operationalClaim": "observed-runtime",
+      "holdReason": "RUNNING is a live Hub observation, not proof of GitHub parity, readiness, or production qualification."
+    },
+    {
+      "kind": "space",
+      "id": "SZLHOLDINGS/holographic-unify",
+      "revision": "a854fa3413c1d2808e9e92348e07afcbb9d9aa9b",
+      "observedState": "RUNNING",
+      "hardware": "cpu-basic",
+      "binding": "holographic-unify",
+      "operationalClaim": "observed-runtime",
+      "holdReason": "RUNNING is a live Hub observation, not proof of GitHub parity, readiness, or production qualification."
+    },
+    {
+      "kind": "space",
+      "id": "SZLHOLDINGS/szl-khipu",
+      "revision": "e091a12ab4a00c5e13b188fc48362dd3ed295c30",
+      "observedState": "RUNNING",
+      "hardware": "cpu-basic",
+      "binding": "szl-khipu",
+      "operationalClaim": "observed-runtime",
+      "holdReason": "RUNNING is a live Hub observation, not proof of GitHub parity, readiness, or production qualification."
+    },
+    {
+      "kind": "space",
+      "id": "SZLHOLDINGS/llm-router-live",
+      "revision": "37a366ac91e1494a6faf6ca9e58abd1d2a82df1b",
+      "observedState": "RUNNING",
+      "hardware": "cpu-basic",
+      "binding": "szl-router",
+      "operationalClaim": "observed-runtime",
+      "holdReason": "The repository card links this Space; GitHub source parity and readiness evidence still have to be proven by the canonical workflow."
+    }
+  ],
+  "wiringGaps": [
+    {
+      "id": "stage-matrix-drift",
+      "severity": "medium",
+      "evidence": "The four Spaces above were observed RUNNING while docs/ecosystem-stage-matrix.json still classifies them as inventory.",
+      "repair": "Regenerate the matrix from the governed manifest after the observations are reviewed; do not hand-edit the generated JSON."
+    },
+    {
+      "id": "adapter-serving",
+      "severity": "high",
+      "evidence": "a11oy docs/model-inference-support.json classifies the three R1 models as NOT_STANDALONE_PROVIDER_MODEL.",
+      "repair": "Add and review a base-merge handler, deterministic eval receipt, and immutable source pin before changing operational status."
+    },
+    {
+      "id": "osint-rights",
+      "severity": "high",
+      "evidence": "killinchu-osint-corpus reports license=other.",
+      "repair": "Resolve rights, consent, privacy, and admissibility policy before training or production admission."
+    },
+    {
+      "id": "maintainer-provenance",
+      "severity": "medium",
+      "evidence": "HF metadata has no authoritative leader field.",
+      "repair": "Use GitHub CODEOWNERS, required reviewers, and signed commit/release evidence as the leader and authority record."
+    }
+  ],
+  "nextActions": [
+    "Review this receipt with owners of a11oy, szl-vertical-forge, killinchu, szl-lake, and .github.",
+    "Regenerate the stage matrix through its checked-in generator after the evidence is accepted.",
+    "Keep adapter-backed models held until handler, evaluation, and source-pin gates pass.",
+    "Keep killinchu-osint-corpus held until rights and consent are explicit."
+  ]
+}
