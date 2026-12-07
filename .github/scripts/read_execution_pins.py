@@ -53,7 +53,7 @@ def read_variable(token, repository, name, timeout):
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         raise PinReadFailure("PIN_VARIABLE_READ_FAILED")
     value = body.get("value", "")
-    if not isinstance(value, str) or not value or not SAFE_VALUE.match(value):
+    if not isinstance(value, str) or not value or not SAFE_VALUE.fullmatch(value):
         raise PinReadFailure("PIN_VARIABLE_INVALID")
     return value
 
