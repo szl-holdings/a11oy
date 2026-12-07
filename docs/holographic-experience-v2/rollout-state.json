@@ -13,7 +13,6 @@
     "console/static/viz/router/index.html",
     "govern_showcase.html",
     "pages/anatomy-v5.html",
-    "pages/anatomy-v6.html",
     "pages/api-keys.html",
     "pages/assurance.html",
     "pages/atelier.html",
@@ -55,7 +54,6 @@
     "pages/landing.html",
     "pages/mesh.html",
     "pages/model-pretraining.html",
-    "pages/oac.html",
     "pages/observability.html",
     "pages/operator-pane.html",
     "pages/operator_organ.html",
@@ -124,10 +122,13 @@
     "web/v4_fleet_panel.html",
     "web/verify-receipt.html"
   ],
-  "bound_documents": 119,
+  "bound_documents": 117,
   "decorative_motion_is_measured_telemetry": false,
   "examined_documents": 119,
-  "opt_out_documents": [],
+  "opt_out_documents": [
+    "pages/anatomy-v6.html",
+    "pages/oac.html"
+  ],
   "product_origin": "https://a-11-oy.com",
   "proof_origin": "https://a11oy.net",
   "schema": "szl.holographic-experience-rollout/v2",
