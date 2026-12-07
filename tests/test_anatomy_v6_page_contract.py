@@ -297,7 +297,10 @@ def test_refresh_and_failure_clear_counts_instead_of_substituting_evidence() -> 
 def test_navigation_accessibility_and_small_screen_contracts_are_present() -> None:
     html = _read()
     structure = _structure()
-    assert '<html lang="en">' in html
+    roots = [attrs for tag, attrs in structure.elements if tag == "html"]
+    assert len(roots) == 1
+    assert roots[0].get("lang") == "en"
+    assert "data-szl-holo-disabled" in roots[0]
     assert '<main id="main"' in html
     assert 'href="#main">Skip to evidence' in html
     assert 'role="status" aria-live="polite" aria-atomic="true"' in html

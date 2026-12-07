@@ -6,6 +6,8 @@ import importlib.util
 import json
 import re
 import unittest
+import tempfile
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -224,6 +226,30 @@ class HolographicExperienceV2Contract(unittest.TestCase):
         self.assertFalse(is_bound(decoy_style))
         self.assertFalse(is_bound(decoy_script))
 
+    def test_restricted_surfaces_cannot_be_reinjected_or_extended_by_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            pages = root / "pages"
+            pages.mkdir()
+            restricted = pages / "oac.html"
+            safe = "<html data-szl-holo-disabled><head></head><body></body></html>"
+            restricted.write_text(safe, encoding="utf-8")
+            with patch.object(_BINDER_MODULE, "ROOT", root):
+                self.assertEqual(_BINDER_MODULE.bind(restricted), "opt-out")
+                self.assertEqual(restricted.read_text(encoding="utf-8"), safe)
+                for bad in (
+                    safe.replace(" data-szl-holo-disabled", ""),
+                    safe.replace("</body>", _BINDER_MODULE.SCRIPT + "</body>"),
+                    safe.replace("</head>", '<link rel="stylesheet" href="/assets/szl-holo-v2.css"></head>'),
+                ):
+                    restricted.write_text(bad, encoding="utf-8")
+                    with self.assertRaises(RuntimeError):
+                        _BINDER_MODULE.bind(restricted)
+                other = pages / "other.html"
+                other.write_text(safe, encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, "unreviewed"):
+                    _BINDER_MODULE.bind(other)
+
     def test_lyte_uses_valid_external_holographic_assets(self) -> None:
         self.assertTrue(is_bound((ROOT / "web" / "lyte.html").read_text(encoding="utf-8")))
 
@@ -234,7 +260,20 @@ class HolographicExperienceV2Contract(unittest.TestCase):
         bindings = self.state.get("bindings", [])
         self.assertIn("a11oy_landing.html", bindings)
         self.assertEqual(self.state["bound_documents"], len(bindings))
-        self.assertEqual(self.state["examined_documents"], len(bindings))
+        restricted = set(self.state.get("opt_out_documents", []))
+        expected = {"pages/anatomy-v6.html", "pages/oac.html"}
+        self.assertEqual(restricted, expected)
+        self.assertTrue(restricted.isdisjoint(bindings))
+        discovered = {path.relative_to(ROOT).as_posix() for path in _BINDER_MODULE.documents()}
+        self.assertEqual(set(bindings) | restricted, discovered)
+        self.assertEqual(self.state["examined_documents"], len(discovered))
+        for relative in restricted:
+            path = ROOT / relative
+            text = path.read_text(encoding="utf-8")
+            self.assertTrue(_BINDER_MODULE.restricted_surface(path, text))
+            self.assertFalse(is_bound(text))
+            self.assertNotIn(STYLE_MARKER, text)
+            self.assertNotIn(SCRIPT_MARKER, text)
         self.assertEqual(set(self.state.get("source_managed_documents", [])), SOURCE_MANAGED)
         self.assertTrue(SOURCE_MANAGED.isdisjoint(bindings))
         for relative in SOURCE_MANAGED:
