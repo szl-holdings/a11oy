@@ -36,7 +36,8 @@ EXPECTED_DEPENDENCIES = {
     "deploy": ["source-admission", "preflight"],
     "runtime-config": ["preflight", "deploy"],
     "publish-vertical-flagships": ["source-admission", "deploy"],
-    "execution-handoff": ["source-admission", "runtime-config"],
+    "execution-pin-refresh": ["source-admission", "preflight", "deploy", "runtime-config"],
+    "execution-handoff": ["source-admission", "runtime-config", "execution-pin-refresh"],
     "readiness-verdict": ["execution-handoff"],
     "execution-readiness": ["readiness-verdict", "execution-handoff"],
     "relock": ["execution-handoff", "execution-readiness"],
@@ -48,8 +49,9 @@ EXPECTED_CONDITIONS = {
     "preflight": "${{ !inputs.verify_current_deployment && needs.source-admission.result == 'success' && needs.source-admission.outputs.publish == 'true' }}",
     "deploy": "${{ needs.source-admission.outputs.publish == 'true' && needs.preflight.result == 'success' && needs.preflight.outputs.publish == 'true' }}",
     "runtime-config": None,
+    "execution-pin-refresh": "${{ !inputs.verify_current_deployment && needs.source-admission.outputs.publish == 'true' && needs.deploy.result == 'success' && needs.runtime-config.result == 'success' }}",
     "publish-vertical-flagships": "${{ needs.source-admission.outputs.publish == 'true' && needs.deploy.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.publish_vertical_flagships }}",
-    "execution-handoff": "${{ always() && needs.source-admission.result == 'success' && needs.source-admission.outputs.publish == 'true' && ((github.event_name == 'workflow_dispatch' && inputs.verify_current_deployment && needs.runtime-config.result == 'skipped') || (!inputs.verify_current_deployment && needs.runtime-config.result == 'success')) }}",
+    "execution-handoff": "${{ always() && needs.source-admission.result == 'success' && needs.source-admission.outputs.publish == 'true' && ((github.event_name == 'workflow_dispatch' && inputs.verify_current_deployment && needs.runtime-config.result == 'skipped' && needs.execution-pin-refresh.result == 'skipped') || (!inputs.verify_current_deployment && needs.runtime-config.result == 'success' && needs.execution-pin-refresh.result == 'success')) }}",
     "readiness-verdict": "${{ always() && needs.execution-handoff.result == 'success' }}",
     "execution-readiness": "${{ always() && needs.readiness-verdict.result == 'success' && needs.execution-handoff.result == 'success' }}",
     "relock": "${{ always() && needs.execution-handoff.result == 'success' && needs.execution-readiness.result == 'success' }}",
@@ -323,7 +325,7 @@ def simulate(jobs: dict, *, event="push", attempt=1, vertical=False, verify=Fals
     return results
 
 
-DEPLOY_PATH = ("preflight", "deploy", "runtime-config", "execution-handoff", "readiness-verdict", "execution-readiness", "relock",
+DEPLOY_PATH = ("preflight", "deploy", "runtime-config", "execution-pin-refresh", "execution-handoff", "readiness-verdict", "execution-readiness", "relock",
                "post-deployment-parity", "terminal-source-authorization")
 
 
@@ -351,7 +353,8 @@ class HFSyncLivelockFreeGraphTests(unittest.TestCase):
 
     def test_verification_dispatch_reaches_fresh_evidence_without_provider_jobs(self) -> None:
         results = simulate(self.jobs, event="workflow_dispatch", verify=True)
-        for name in ("preflight", "deploy", "runtime-config", "publish-vertical-flagships"):
+        for name in ("preflight", "deploy", "runtime-config", "execution-pin-refresh",
+                     "publish-vertical-flagships"):
             self.assertEqual(results[name], "skipped", name)
         for name in ("source-admission", "execution-handoff", "readiness-verdict",
                      "execution-readiness", "relock", "post-deployment-parity",
@@ -409,7 +412,8 @@ class HFSyncLivelockFreeGraphTests(unittest.TestCase):
         self.assertEqual(results["terminal-source-authorization"], "success")
 
     def test_failed_effects_never_reach_terminal_authorization(self) -> None:
-        for failed in ("preflight", "deploy", "runtime-config", "execution-handoff", "readiness-verdict",
+        for failed in ("preflight", "deploy", "runtime-config", "execution-pin-refresh",
+                       "execution-handoff", "readiness-verdict",
                        "execution-readiness", "relock", "post-deployment-parity"):
             with self.subTest(failed=failed):
                 results = simulate(self.jobs, failures=(failed,))
@@ -577,18 +581,28 @@ class HFSyncSupersessionContractTests(unittest.TestCase):
         before = step_block(job, "Re-admit protected main before runtime handoff")
         after = step_block(job, "Re-admit protected main after runtime handoff")
         self.assertIn("contents: read", job)
-        self.assertNotIn("secrets.", job)
+        fresh = step_block(job, "Fresh-read execution pins from repository configuration")
+        self.assertIn("secrets.SZL_ORG_PAT", fresh)
+        self.assertIn("read_execution_pins.py", fresh)
+        self.assertNotIn("secrets.", job.replace(fresh, ""))
+        self.assertNotIn("HF_TOKEN", job)
         for step in (before, after):
             self.assertIn("scripts/hf_exact_main_ownership.py", step)
             self.assertIn('--expected-sha "$GITHUB_SHA"', step)
             self.assertIn("grep -Fqx 'publish=true'", step)
-        self.assertLess(job.index(before), job.index(context))
+        self.assertLess(job.index(before), job.index(fresh))
+        self.assertLess(job.index(fresh), job.index(context))
         self.assertLess(job.index(context), job.index(after))
         self.assertIn('--github-output "$GITHUB_OUTPUT"', context)
         for output, variable in (("hf_revision", "HF_REVISION"), ("boot_id", "BOOT_ID"),
                                  ("run_nonce", "RUN_NONCE"), ("authority_pins", "AUTHORITY_PINS_JSON")):
             self.assertIn(f"{output}: ${{{{ steps.context.outputs.{output} }}}}", job)
-            self.assertEqual(self.workflow.count(f"${{{{ vars.A11OY_EXECUTION_{variable} }}}}"), 1)
+            if variable == "AUTHORITY_PINS_JSON":
+                self.assertEqual(self.workflow.count(f"${{{{ vars.A11OY_EXECUTION_{variable} }}}}"), 1)
+                continue
+            self.assertEqual(self.workflow.count(f"${{{{ vars.A11OY_EXECUTION_{variable} }}}}"), 0)
+            self.assertIn(f"A11OY_EXECUTION_{variable}", fresh)
+            self.assertIn(f"A11OY_EXECUTION_{variable}: ${{{{ env.A11OY_EXECUTION_{variable} }}}}", context)
             for consumer in ("Collect and verify admitted execution evidence", "Prove exact live source, runtime, routes, and singleton state"):
                 block = job_block(self.workflow, consumer)
                 self.assertIn(f"${{{{ needs.execution-handoff.outputs.{output} }}}}", block)

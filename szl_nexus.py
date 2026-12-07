@@ -5,15 +5,10 @@
 szl_nexus.py — BIND_AS_A11OY_PACKAGE status surface.
 
 This module cites [szl-holdings/nexus](https://github.com/szl-holdings/nexus)
-@ bf7765c as a pinned historical snapshot for the BIND hologram
-(order AO-2026-08-29-003). That SHA is not current Nexus source and is not
-the running Space. It does not rehost Loihi, BrainScaleS, or THAT silicon.
-It does not open a fourth flagship. It does not add nexus.a-11-oy.com (no
-second HF custom domain). Energy joule stays UNAVAILABLE. This surface does
-not probe the Hub Space and does not mint LIVE or RUNNING. A dated
-observation on 2026-12-03 found SZLHOLDINGS/nexus public and RUNNING at
-source-bound revision 638792dc; that observation is not a production
-certificate and is not a claim that the Space matches main.
+@ bf7765c. It does not rehost Loihi, BrainScaleS, or THAT silicon. It does not
+open a fourth flagship. It does not add nexus.a-11-oy.com (no second HF custom
+domain). Energy joule stays UNAVAILABLE. Hub Space SZLHOLDINGS/nexus is private
+and is not a public product origin.
 
 Honesty (Doctrine v11 LOCKED):
   - NEXUS is SOFTWARE. Analog physics runs in the cited GitHub console.
@@ -21,7 +16,7 @@ Honesty (Doctrine v11 LOCKED):
   - Five organs: YACHAY, YUYAY, YAWAR, OTel, KHIPU. WILLAY is a second-brain
     gate, not a sixth organ and not a seventh module.
   - Energy joule stays UNAVAILABLE unless RAPL energy_uj is actually read.
-  - This surface does not probe the Hub Space and does not mint LIVE or RUNNING.
+  - Hub RUNNING stays UNAVAILABLE (Space is private; no fabricated LIVE).
   - Receipts are UNSIGNED-honest. proven_trust stays false.
   - a-11-oy.com is not certified by this bind.
   - Λ = Conjecture 1. Locked-8 untouched.
@@ -76,7 +71,7 @@ _FRONTIERS: List[Dict[str, str]] = [
     {"n": "SCH", "title": "Schmitt", "cited": "hysteresis clock for S&H", "honesty": "SOFTWARE"},
     {"n": "HYB", "title": "Hybrid IC", "cited": "sequencer samples correlator; REP accent loads analog IC", "honesty": "SOFTWARE"},
     {"n": "E", "title": "Energy", "cited": "RAPL / NVML joule channel", "honesty": "UNAVAILABLE unless RAPL reads"},
-    {"n": "HUB", "title": "Hub Space", "cited": "SZLHOLDINGS/nexus", "honesty": "REPORTED public · dated 2026-12-03 observation, not a live probe"},
+    {"n": "HUB", "title": "Hub Space", "cited": "SZLHOLDINGS/nexus", "honesty": "UNAVAILABLE · Hub Space private"},
 ]
 
 
@@ -109,15 +104,7 @@ def healthz() -> Dict[str, Any]:
         "certified": False,
         "proven_trust": False,
         "hub_running": False,
-        "hub_public": True,
-        "hub_observation": {
-            "observed_at": "2026-12-04T02:15:00Z",
-            "public": True,
-            "runtime_stage": "RUNNING",
-            "source_revision": "638792dc4b8f1a0e8655fae70c1a440d5df8bdf7",
-            "evidence_class": "REPORTED",
-            "note": "Dated observation only. This endpoint does not probe the Space and does not mint LIVE or RUNNING.",
-        },
+        "hub_public": False,
         "source": _SOURCE,
         "sha": _SOURCE_SHA,
         "modules": ["grid", "scope", "tape", "patch", "seq", "voice"],
@@ -139,7 +126,7 @@ def status() -> Dict[str, Any]:
         "modules": "exactly six (Grid, Scope, Tape, Patch, Seq, Voice). HOLO is a CRT mode.",
         "organs": "exactly five (YACHAY, YUYAY, YAWAR, OTel, KHIPU). WILLAY is a gate.",
         "energy_joule": "UNAVAILABLE unless RAPL energy_uj is actually read. Watts are not joules.",
-        "hub": "REPORTED public (dated 2026-12-03 9:15 PM ET observation). This surface does not probe RUNNING. Not a public product origin.",
+        "hub": "PRIVATE. RUNNING UNAVAILABLE. Not a public product origin.",
         "subdomain": "nexus.a-11-oy.com must not be added (no second HF custom domain).",
         "receipts": "UNSIGNED-honest",
         "proven_trust": False,
@@ -159,14 +146,9 @@ def status() -> Dict[str, Any]:
         "organ": _ORGAN_NAME,
         "state": "BIND",
         "state_note": (
-            "BIND hologram cited from a pinned historical GitHub snapshot (bf7765ce), "
-            "not current Nexus source. Not a flagship. Not a production certificate "
-            "of a-11-oy.com. The prior Hub note 'private / RUNNING UNAVAILABLE' is "
-            "withdrawn. Dated 2026-12-03 9:15 PM ET observation: SZLHOLDINGS/nexus "
-            "was public and RUNNING at source-bound 638792dc, not current with main "
-            "684a2cd1. This surface does not probe the Space and does not mint LIVE "
-            "or RUNNING. Six modules. Five organs. WILLAY is a second-brain gate. "
-            "Energy UNAVAILABLE."
+            "BIND hologram cited from GitHub. Not a flagship. Not a production "
+            "certificate of a-11-oy.com. Hub Space is private; RUNNING is UNAVAILABLE. "
+            "Six modules. Five organs. WILLAY is a second-brain gate. Energy UNAVAILABLE."
         ),
         "bind": _BIND,
         "order": _ORDER,
@@ -174,19 +156,15 @@ def status() -> Dict[str, Any]:
             "url": _SOURCE,
             "sha": _SOURCE_SHA,
             "evidence_class": "REPORTED",
-            "canonical": False,
-            "pinned_historical_snapshot": True,
-            "note": "Pinned BIND hologram snapshot for order AO-2026-08-29-003. Not current Nexus source and not the running Space. Nexus main observed 2026-12-03 9:15 PM ET: 684a2cd1f5dd908d9b7674102c6af8c2b6142e51. Public Space served 638792dc4b8f1a0e8655fae70c1a440d5df8bdf7.",
+            "canonical": True,
         },
         "hub": {
             "url": _HUB_SPACE,
             "running": False,
-            "public": True,
-            "state": "OBSERVED",
-            "evidence_class": "REPORTED",
-            "observed_at": "2026-12-04T02:15:00Z",
-            "source_revision": "638792dc4b8f1a0e8655fae70c1a440d5df8bdf7",
-            "note": "The prior 'private / RUNNING UNAVAILABLE' note is withdrawn. Dated observation 2026-12-03 9:15 PM ET: the Space was public and RUNNING and served source-bound build 638792dc, which was not current with main 684a2cd1. This status surface does not probe the Space on each request and does not mint LIVE or RUNNING (hub.running stays false for that reason). Hugging Face is the artifact registry, not the front door. Not a production certificate.",
+            "public": False,
+            "state": "UNAVAILABLE",
+            "evidence_class": "UNAVAILABLE",
+            "note": "Hugging Face is the artifact registry, not the front door. Space is private. Do not 307 visitors onto a 401/404 origin.",
         },
         "factory": {"url": _FACTORY, "role": "Decision Cell Compiler", "bind": True, "flagship": False},
         "product": {"url": _PRODUCT, "path": "/nexus", "certified": False},
@@ -212,7 +190,7 @@ def status() -> Dict[str, Any]:
         "certified": False,
         "proven_trust": False,
         "hub_running": False,
-        "hub_public": True,
+        "hub_public": False,
         "energy_joule": "UNAVAILABLE",
         "modules": 6,
         "organs": 5,
@@ -253,7 +231,7 @@ def register(app, ns: str = "a11oy") -> Dict[str, Any]:
 
     print(
         f"[{ns}] szl_nexus routes registered "
-        f"(BIND hologram, {len(routes)} routes, not a flagship, not certified, hub observed public)",
+        f"(BIND hologram, {len(routes)} routes, not a flagship, not certified, hub private)",
         flush=True,
     )
     return {"ok": True, "ns": ns, "organ": _ORGAN_NAME, "bind": _BIND, "certified": False, "routes": routes}
@@ -263,8 +241,7 @@ def _selftest() -> Dict[str, Any]:
     h = healthz()
     s = status()
     assert h["ok"] is True and h["certified"] is False and h["hub_running"] is False
-    assert h["hub_public"] is True
-    assert h["hub_observation"]["evidence_class"] == "REPORTED"
+    assert h["hub_public"] is False
     assert h["energy_joule"] == "UNAVAILABLE"
     assert h["modules"] == ["grid", "scope", "tape", "patch", "seq", "voice"]
     assert len(h["organs"]) == 5
@@ -275,13 +252,9 @@ def _selftest() -> Dict[str, Any]:
     assert s["honesty"]["nexus"] == "SOFTWARE"
     assert "UNAVAILABLE" in s["honesty"]["energy_joule"]
     assert s["hub"]["running"] is False
-    assert s["hub"]["public"] is True
-    assert s["hub"]["state"] == "OBSERVED"
-    assert s["source"]["canonical"] is False
-    assert s["source"]["pinned_historical_snapshot"] is True
+    assert s["hub"]["public"] is False
+    assert s["hub"]["state"] == "UNAVAILABLE"
     assert s["source"]["sha"] == _SOURCE_SHA
-    assert "private" not in s["state_note"].lower() or "withdrawn" in s["state_note"].lower()
-    assert "RUNNING UNAVAILABLE" not in s["honesty"]["hub"]
     assert len(s["frontiers"]) == 20
     assert s["product"]["path"] == "/nexus"
     assert s["product"]["certified"] is False

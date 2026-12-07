@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Pin refresh and fresh pin read fail closed and advance only attested pins.
+
+Reviewed rulings: SZL-KIMI-LAP119-HFSYNC-PIN-ORDERING (ruling A) and
+SZL-KIMI-LAP119-RUNNONCE-DEVIATION (ruling A): the two measurable execution
+pins advance only from a bracket-stable live runtime that proves the
+attested source SHA, the run nonce is never written automatically, and the
+handoff fresh-read accepts only safe repository configuration values.
+"""
+import importlib.util
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+import urllib.error
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / ".github" / "scripts"
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+advance = load("advance_execution_pins")
+reader = load("read_execution_pins")
+
+SHA = "b" * 40
+OTHER_SHA = "c" * 40
+BOOT = "boot_fixture_0"
+
+
+def sample(stage="RUNNING", runtime_sha=None, boot_id=BOOT):
+    return {
+        "space_sha": SHA,
+        "runtime_sha": runtime_sha or SHA,
+        "runtime_stage": stage,
+        "build_revision": SHA,
+        "boot_id": boot_id,
+    }
+
+
+class FakeGitHub:
+    """In-memory Actions variables API with injectable failures."""
+
+    def __init__(self, variables=None):
+        self.variables = dict(variables or {})
+        self.calls = []
+        self.fail_on = None
+        self.corrupt_read = False
+
+    def __call__(self, token, repository, method, path, body=None):
+        self.calls.append((method, path))
+        if self.fail_on == (method, path):
+            return 500, {}
+        if method == "GET":
+            name = path.rsplit("/", 1)[1]
+            if name in self.variables:
+                value = self.variables[name]
+                if self.corrupt_read:
+                    return 200, {"name": name, "value": value + "corrupted"}
+                return 200, {"name": name, "value": value}
+            return 404, {}
+        if method == "PATCH":
+            name = path.rsplit("/", 1)[1]
+            if name not in self.variables:
+                return 404, {}
+            self.variables[name] = body["value"]
+            return 204, {}
+        if method == "POST":
+            self.variables[body["name"]] = body["value"]
+            return 201, {}
+        return 400, {}
+
+
+class AdvanceExecutionPinsTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.receipt = str(Path(tmp.name) / "receipt.json")
+        self.output = str(Path(tmp.name) / "output.txt")
+        self.github = FakeGitHub({"A11OY_EXECUTION_HF_REVISION": OTHER_SHA,
+                                  "A11OY_EXECUTION_BOOT_ID": "boot_prior"})
+        self.args = ["--repository", "szl-holdings/a11oy",
+                     "--expected-sha", SHA,
+                     "--space", "SZLHOLDINGS/a11oy",
+                     "--origin", "https://example.invalid",
+                     "--receipt", self.receipt,
+                     "--github-output", self.output,
+                     "--bracket-delay", "0",
+                     "--budget-seconds", "2"]
+
+    def run_main(self, measured=None, measure=None, env=None):
+        with mock.patch.dict(os.environ, env or {"GITHUB_TOKEN": "token"}, clear=False), \
+                mock.patch.object(advance, "measure", measure or (lambda *a, **k: measured)), \
+                mock.patch.object(advance, "api_request", self.github), \
+                redirect_stdout(io.StringIO()) as captured:
+            rc = advance.main(self.args)
+        return rc, captured.getvalue()
+
+    def receipt_json(self):
+        return json.loads(Path(self.receipt).read_text(encoding="utf-8"))
+
+    def test_green_path_writes_exactly_the_two_measurable_pins(self):
+        rc, stdout = self.run_main(measured=sample())
+        self.assertEqual(rc, 0)
+        self.assertIn("PIN_REFRESH_GREEN", stdout)
+        receipt = self.receipt_json()
+        self.assertEqual(receipt["outcome"], "PIN_REFRESH_GREEN")
+        self.assertEqual(self.github.variables["A11OY_EXECUTION_HF_REVISION"], SHA)
+        self.assertEqual(self.github.variables["A11OY_EXECUTION_BOOT_ID"], BOOT)
+        output = Path(self.output).read_text(encoding="utf-8")
+        self.assertIn("pins_refreshed=true", output)
+        self.assertIn("hf_revision=" + SHA, output)
+        self.assertIn("boot_id=" + BOOT, output)
+
+    def test_missing_credential_fails_closed(self):
+        rc, stdout = self.run_main(measured=sample(), env={"GITHUB_TOKEN": ""})
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_CREDENTIAL_MISSING", stdout)
+        self.assertEqual(self.receipt_json()["outcome"], "PIN_CREDENTIAL_MISSING")
+
+    def test_runtime_not_running_fails_closed(self):
+        rc, stdout = self.run_main(measured=sample(stage="BUILDING"))
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_RUNTIME_NOT_RUNNING", stdout)
+        self.assertEqual(self.github.calls, [])
+
+    def test_unstable_bracket_fails_closed(self):
+        counter = {"n": 0}
+
+        def flip(*args, **kwargs):
+            counter["n"] += 1
+            return sample(runtime_sha=SHA if counter["n"] % 2 else OTHER_SHA)
+
+        self.args[self.args.index("--budget-seconds") + 1] = "0.05"
+        rc, stdout = self.run_main(measure=flip)
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_BRACKET_UNSTABLE", stdout)
+        self.assertEqual(self.github.calls, [])
+
+    def test_unproven_revision_fails_closed(self):
+        rc, stdout = self.run_main(measured=sample(runtime_sha=OTHER_SHA))
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_ATTESTED_REVISION_MISMATCH", stdout)
+        self.assertEqual(self.github.calls, [])
+
+    def test_missing_boot_id_fails_closed(self):
+        rc, stdout = self.run_main(measured=sample(boot_id=None))
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_BOOT_ID_MISSING", stdout)
+        self.assertEqual(self.github.calls, [])
+
+    def test_write_failure_rolls_back_and_fails_closed(self):
+        self.github.fail_on = ("PATCH", "/actions/variables/A11OY_EXECUTION_BOOT_ID")
+        rc, stdout = self.run_main(measured=sample())
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_VARIABLE_WRITE_FAILED", stdout)
+        receipt = self.receipt_json()
+        self.assertEqual(receipt["outcome"], "PIN_VARIABLE_WRITE_FAILED")
+        self.assertEqual(receipt["rollback"],
+                         [{"name": "A11OY_EXECUTION_HF_REVISION", "restored": True}])
+        self.assertEqual(self.github.variables["A11OY_EXECUTION_HF_REVISION"], OTHER_SHA)
+        self.assertEqual(self.github.variables["A11OY_EXECUTION_BOOT_ID"], "boot_prior")
+
+    def test_verify_mismatch_fails_closed(self):
+        self.github.corrupt_read = True
+        rc, stdout = self.run_main(measured=sample())
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_VERIFY_MISMATCH", stdout)
+        self.assertEqual(self.receipt_json()["outcome"], "PIN_VERIFY_MISMATCH")
+
+
+class ReadExecutionPinsTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.envfile = str(Path(tmp.name) / "github_env")
+
+    class FakeResponse:
+        def __init__(self, payload, status=200):
+            self.payload = payload
+            self.status = status
+
+        def read(self):
+            return json.dumps(self.payload).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def run_reader(self, names="A11OY_EXECUTION_HF_REVISION,A11OY_EXECUTION_BOOT_ID,A11OY_EXECUTION_RUN_NONCE"):
+        argv = ["--repository", "szl-holdings/a11oy",
+                "--names", names,
+                "--github-env", self.envfile]
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "token"}, clear=False), \
+                redirect_stdout(io.StringIO()) as captured:
+            rc = reader.main(argv)
+        return rc, captured.getvalue()
+
+    def test_green_read_writes_safe_assignments(self):
+        variables = {"A11OY_EXECUTION_HF_REVISION": SHA,
+                     "A11OY_EXECUTION_BOOT_ID": BOOT,
+                     "A11OY_EXECUTION_RUN_NONCE": "d" * 64}
+        values = iter(variables.items())
+
+        def fake_urlopen(request, timeout=None):
+            name = request.full_url.rsplit("/", 1)[1]
+            return self.FakeResponse({"name": name, "value": variables[name]})
+
+        with mock.patch.object(reader.urllib.request, "urlopen", fake_urlopen):
+            rc, stdout = self.run_reader()
+        self.assertEqual(rc, 0)
+        self.assertIn("PIN_READ_GREEN 3", stdout)
+        content = Path(self.envfile).read_text(encoding="utf-8")
+        self.assertIn("A11OY_EXECUTION_HF_REVISION=" + SHA, content)
+        self.assertIn("A11OY_EXECUTION_BOOT_ID=" + BOOT, content)
+        self.assertIn("A11OY_EXECUTION_RUN_NONCE=" + "d" * 64, content)
+
+    def test_missing_variable_fails_closed(self):
+        def raise_404(request, timeout=None):
+            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
+
+        with mock.patch.object(reader.urllib.request, "urlopen", raise_404):
+            rc, stdout = self.run_reader()
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_VARIABLE_MISSING", stdout)
+        self.assertFalse(Path(self.envfile).exists())
+
+    def test_injected_value_fails_closed(self):
+        def fake_urlopen(request, timeout=None):
+            return self.FakeResponse({"name": "x", "value": "safe\ninjected=true"})
+
+        with mock.patch.object(reader.urllib.request, "urlopen", fake_urlopen):
+            rc, stdout = self.run_reader(names="A11OY_EXECUTION_HF_REVISION")
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_VARIABLE_INVALID", stdout)
+        self.assertFalse(Path(self.envfile).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -68,6 +68,8 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             "tools/readiness-harness/canonical_unavailable.mjs",
             "tools/readiness-harness/tabs.json",
             ".github/scripts/verify_canonical_a11oy.py",
+            ".github/scripts/read_execution_pins.py",
+            ".github/scripts/advance_execution_pins.py",
             ".github/scripts/collect_execution_readiness.py",
             ".github/scripts/admit_execution_handoff.py",
             "scripts/estate_repair_dispatch.py",
@@ -523,10 +525,16 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
 
     def test_handoff_cannot_gain_credentials_execute_or_skip_independent_admission(self) -> None:
         job = self.fixture_job("execution-handoff")
-        self.assertNotIn("secrets.", job)
+        # Ruling SZL-KIMI-LAP119-HFSYNC-PIN-ORDERING: only the reviewed
+        # fresh-read pin step may hold the scoped org PAT; every other part
+        # of the handoff job stays secret-free.
+        head, rest = job.split("      - name: Fresh-read execution pins from repository configuration", 1)
+        fresh, tail = rest.split("\n      # Expected context is selected before this run.", 1)
+        self.assertIn("GITHUB_TOKEN: ${{ secrets.SZL_ORG_PAT }}", fresh)
+        self.assertNotIn("secrets.", head + tail)
         self.assertNotIn("HF_TOKEN", job)
         mutations = (
-            ("    needs: [source-admission, runtime-config]\n", "    needs: source-admission\n"),
+            ("    needs: [source-admission, runtime-config, execution-pin-refresh]\n", "    needs: source-admission\n"),
             ("needs.runtime-config.result == 'skipped'", "needs.runtime-config.result != 'success'"),
             ("needs.source-admission.result == 'success'", "true"),
             ("github.event_name == 'workflow_dispatch'", "true"),
@@ -537,7 +545,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             (".github/scripts/admit_execution_handoff.py", "scripts/execute_acceptance_plan.py"),
             ('--output "$RUNNER_TEMP/execution-handoff.json"', '--output "$RUNNER_TEMP/execution-handoff.json" --execute'),
             ("grep -Fqx 'publish=true'", "true # grep -Fqx 'publish=true'"),
-            ("${{ vars.A11OY_EXECUTION_BOOT_ID }}", "${{ steps.context.outputs.boot_id }}"),
+            ("${{ env.A11OY_EXECUTION_BOOT_ID }}", "${{ steps.context.outputs.boot_id }}"),
             ("    outputs:\n", "    continue-on-error: true\n    outputs:\n"),
         )
         for original, replacement in mutations:

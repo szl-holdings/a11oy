@@ -305,7 +305,7 @@ RUN_VERDICT = "${{ needs.execution-readiness.outputs.verdict }}"
 # Reviewed publisher 5f140bab: isolated identity attestation and exact-main gates.
 REVIEWED_DEPLOY_JOB_SHA256 = "e127459c58a84fcc6e89f5aec6ae4f93cd355b914bb19949d96bf98b6ac4ebce"
 REVIEWED_RELOCK_JOB_SHA256 = "7ecd3eb7e956dc1d87af222b81841f600c0f058a69c8db1caf2584903d65c94b"
-REVIEWED_HANDOFF_JOB_SHA256 = "7b0a748ea12b5cc3eb43d4238031138dfa3531fe51baa1236b96e1dc0ba531b9"
+REVIEWED_HANDOFF_JOB_SHA256 = "5d26ccde7ca818ecb9420d669728a1ccd89f257c51f129e2ab809fdfbba3f1b0"
 
 
 def exact_job_digest(source: str, name: str) -> str:
@@ -470,8 +470,14 @@ def assert_deploy_path_contract(source):
         "run": "python3 -I -B .github/scripts/admit_execution_handoff.py --validate-invocation",
     }, "verification invocation must reject contradictory provider inputs")
     handoff = jobs["execution-handoff"]
-    if (handoff.get("permissions") != {"contents": "read"}
-            or "secrets." in json.dumps(handoff)
+    # Ruling SZL-KIMI-LAP119-HFSYNC-PIN-ORDERING: only the reviewed fresh-read
+    # pin step may hold the scoped org PAT; every other part of the handoff
+    # job stays secret-free and read-only.
+    fresh_read = named_step(handoff, "Fresh-read execution pins from repository configuration")
+    if (fresh_read.get("env") != {"GITHUB_TOKEN": "${{ secrets.SZL_ORG_PAT }}"}
+            or "secrets." in json.dumps({key: value for key, value in handoff.items() if key != "steps"})
+            or any("secrets." in json.dumps(step) for step in handoff["steps"] if step is not fresh_read)
+            or handoff.get("permissions") != {"contents": "read"}
             or "HF_TOKEN" in json.dumps(handoff)
             or exact_job_digest(source, "execution-handoff") != REVIEWED_HANDOFF_JOB_SHA256):
         raise WorkflowContractError("execution handoff read-only authority contract changed")

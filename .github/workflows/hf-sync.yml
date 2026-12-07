@@ -605,10 +605,62 @@ jobs:
           if-no-files-found: error
           retention-days: 180
 
+  execution-pin-refresh:
+    name: Refresh execution pins from the attested deployed runtime
+    needs: [source-admission, preflight, deploy, runtime-config]
+    if: ${{ !inputs.verify_current_deployment && needs.source-admission.outputs.publish == 'true' && needs.deploy.result == 'success' && needs.runtime-config.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact protected source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+
+      # A superseded re-run must never advance pins for an older source.
+      - name: Re-admit protected main before pin refresh
+        id: owner
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B scripts/hf_exact_main_ownership.py --repository "$GITHUB_REPOSITORY" --expected-sha "$GITHUB_SHA" --receipt "$RUNNER_TEMP/pin-refresh-owner.json" --github-output "$GITHUB_OUTPUT"
+          grep -Fqx 'publish=true' "$GITHUB_OUTPUT"
+
+      # Ruling SZL-KIMI-LAP119-HFSYNC-PIN-ORDERING: pins advance only from
+      # the attested deployed runtime, bracket-stable, with a dedicated
+      # pin-writer identity; the nonce stays with the operator flow
+      # (SZL-KIMI-LAP119-RUNNONCE-DEVIATION).
+      - name: Advance execution pins to the attested deployed runtime
+        id: pins
+        env:
+          GITHUB_TOKEN: ${{ secrets.SZL_ORG_PAT }}
+          CANONICAL_SPACE: ${{ env.CANONICAL_SPACE }}
+          CANONICAL_ORIGIN: ${{ env.CANONICAL_ORIGIN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B .github/scripts/advance_execution_pins.py --repository "$GITHUB_REPOSITORY" --expected-sha "$GITHUB_SHA" --space "$CANONICAL_SPACE" --origin "$CANONICAL_ORIGIN" --receipt "$RUNNER_TEMP/execution-pin-refresh.json" --github-output "$GITHUB_OUTPUT"
+
+      - name: Retain pin refresh evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canonical-a11oy-pin-refresh-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/execution-pin-refresh.json
+            ${{ runner.temp }}/pin-refresh-owner.json
+          if-no-files-found: error
+          retention-days: 90
+
   execution-handoff:
     name: Admit the unchanged runtime and freeze independent execution context
-    needs: [source-admission, runtime-config]
-    if: ${{ always() && needs.source-admission.result == 'success' && needs.source-admission.outputs.publish == 'true' && ((github.event_name == 'workflow_dispatch' && inputs.verify_current_deployment && needs.runtime-config.result == 'skipped') || (!inputs.verify_current_deployment && needs.runtime-config.result == 'success')) }}
+    needs: [source-admission, runtime-config, execution-pin-refresh]
+    if: ${{ always() && needs.source-admission.result == 'success' && needs.source-admission.outputs.publish == 'true' && ((github.event_name == 'workflow_dispatch' && inputs.verify_current_deployment && needs.runtime-config.result == 'skipped' && needs.execution-pin-refresh.result == 'skipped') || (!inputs.verify_current_deployment && needs.runtime-config.result == 'success' && needs.execution-pin-refresh.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -650,14 +702,26 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
           grep -Fqx 'publish=true' "$GITHUB_OUTPUT"
 
+      # Ruling SZL-KIMI-LAP119-HFSYNC-PIN-ORDERING: the vars context snapshot
+      # timing is ambiguous, so the admission variables are read fresh from
+      # repository configuration at job start. Values are repository
+      # variables, never live health responses.
+      - name: Fresh-read execution pins from repository configuration
+        id: fresh_pins
+        env:
+          GITHUB_TOKEN: ${{ secrets.SZL_ORG_PAT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B .github/scripts/read_execution_pins.py --repository "$GITHUB_REPOSITORY" --names "A11OY_EXECUTION_HF_REVISION,A11OY_EXECUTION_BOOT_ID,A11OY_EXECUTION_RUN_NONCE" --github-env "$GITHUB_ENV"
       # Expected context is selected before this run. Neither live health nor
       # the export can select its own authority. No challenge or execution POST.
       - name: Admit exact current runtime with independent context
         id: context
         env:
-          A11OY_EXECUTION_HF_REVISION: ${{ vars.A11OY_EXECUTION_HF_REVISION }}
-          A11OY_EXECUTION_BOOT_ID: ${{ vars.A11OY_EXECUTION_BOOT_ID }}
-          A11OY_EXECUTION_RUN_NONCE: ${{ vars.A11OY_EXECUTION_RUN_NONCE }}
+          A11OY_EXECUTION_HF_REVISION: ${{ env.A11OY_EXECUTION_HF_REVISION }}
+          A11OY_EXECUTION_BOOT_ID: ${{ env.A11OY_EXECUTION_BOOT_ID }}
+          A11OY_EXECUTION_RUN_NONCE: ${{ env.A11OY_EXECUTION_RUN_NONCE }}
           A11OY_EXECUTION_AUTHORITY_PINS_JSON: ${{ vars.A11OY_EXECUTION_AUTHORITY_PINS_JSON }}
         run: >-
           python -I -B .github/scripts/admit_execution_handoff.py

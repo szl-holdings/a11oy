@@ -21,10 +21,7 @@ def test_first_paint_is_connecting_never_live_or_running() -> None:
     assert "First paint is <b>CONNECTING</b>" in PAGE
     assert "never fabricates <b>LIVE</b>, <b>RUNNING</b>, or <b>PASS</b>" in PAGE
     assert "NEXUS · LIVE" not in PAGE
-    assert "pinned historical snapshot" in PAGE
-    assert "observed public" in PAGE
-    assert "Hub Space is <b>private</b>" not in PAGE
-    assert "private · RUNNING UNAVAILABLE" not in PAGE
+    assert "Hub Space is <b>private</b>" in PAGE
 
 
 def test_page_does_not_claim_certificate_or_flagship() -> None:
@@ -44,13 +41,9 @@ def test_status_is_bind_unsigned_and_unmeasured() -> None:
     assert s["honesty"]["nexus"] == "SOFTWARE"
     assert "UNAVAILABLE" in s["honesty"]["energy_joule"]
     assert s["hub"]["running"] is False
-    assert s["hub"]["public"] is True
-    assert s["hub"]["state"] == "OBSERVED"
+    assert s["hub"]["public"] is False
+    assert s["hub"]["state"] == "UNAVAILABLE"
     assert s["source"]["sha"].startswith("bf7765ce")
-    assert s["source"]["canonical"] is False
-    assert s["source"]["pinned_historical_snapshot"] is True
-    assert "RUNNING UNAVAILABLE" not in s["honesty"]["hub"]
-    assert "withdrawn" in s["state_note"]
     assert s["khipu_receipt"]["proven_trust"] is False
     assert s["product"]["certified"] is False
     assert s["product"]["path"] == "/nexus"
@@ -64,8 +57,7 @@ def test_healthz_never_claims_hub_running() -> None:
     h = nexus.healthz()
     assert h["ok"] is True
     assert h["hub_running"] is False
-    assert h["hub_public"] is True
-    assert h["hub_observation"]["evidence_class"] == "REPORTED"
+    assert h["hub_public"] is False
     assert h["certified"] is False
     assert h["proven_trust"] is False
     assert h["energy_joule"] == "UNAVAILABLE"

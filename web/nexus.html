@@ -4,7 +4,7 @@
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>NEXUS — analog BIND hologram · SZL Holdings</title>
-<meta name="description" content="BIND_AS_A11OY_PACKAGE. Analog workstation cited from a pinned historical GitHub snapshot szl-holdings/nexus @ bf7765c, not current source. Six modules. Five organs. WILLAY is a second-brain gate. Not a fourth flagship. Not a production certificate of a-11-oy.com. Energy joule UNAVAILABLE. Hub Space observed public (dated, not a live probe). Receipts UNSIGNED-honest."/>
+<meta name="description" content="BIND_AS_A11OY_PACKAGE. Analog workstation cited from GitHub szl-holdings/nexus @ bf7765c. Six modules. Five organs. WILLAY is a second-brain gate. Not a fourth flagship. Not a production certificate of a-11-oy.com. Energy joule UNAVAILABLE. Hub Space private. Receipts UNSIGNED-honest."/>
 <!-- 0 runtime CDN (doctrine v11): system fonts only — no Google Fonts, no external assets. -->
 <style>
 :root{
@@ -102,14 +102,12 @@ code{font-family:var(--mono);color:var(--teal);}
   <p class="lede">
     <b>BIND_AS_A11OY_PACKAGE.</b> This tab cites the analog workstation at
     <a href="https://github.com/szl-holdings/nexus"><code>szl-holdings/nexus</code></a>
-    @ <code>bf7765c</code> as a <b>pinned historical snapshot</b>, not current Nexus source.
-    It is <b>not a fourth flagship</b> and <b>not a production certificate</b>
+    @ <code>bf7765c</code>. It is <b>not a fourth flagship</b> and <b>not a production certificate</b>
     of a-11-oy.com. Six modules only (Grid, Scope, Tape, Patch, Seq, Voice). HOLO is a CRT mode.
     Five organs (YACHAY, YUYAY, YAWAR, OTel, KHIPU). WILLAY is a holographic second-brain gate,
     not a sixth organ. Cite the job. Do not clone Loihi or BrainScaleS silicon. Factory remains a bind
     (<a href="https://github.com/szl-holdings/a11oy-factory"><code>a11oy-factory</code></a>).
-    Hub is the artifact registry, not the front door. The Hub Space was <b>observed public</b>
-    on 2026-12-03 (source-bound build 638792dc); this tab does not probe it and does not mint RUNNING.
+    Hub is the artifact registry, not the front door. The Hub Space is <b>private</b>.
   </p>
   <p class="lede">
     First paint is <b>CONNECTING</b>. This page never fabricates <b>LIVE</b>, <b>RUNNING</b>, or <b>PASS</b>.
@@ -119,7 +117,7 @@ code{font-family:var(--mono);color:var(--teal);}
   <div class="cards">
     <article class="card"><div class="lbl">Bind</div><div class="big" id="cBind">CONNECTING</div><div class="sub">package, not flagship</div></article>
     <article class="card"><div class="lbl">Certificate</div><div class="big" id="cCert">CONNECTING</div><div class="sub">a-11-oy.com production cert</div></article>
-    <article class="card"><div class="lbl">Hub</div><div class="big" id="cHub">CONNECTING</div><div class="sub">dated observation · not a live probe</div></article>
+    <article class="card"><div class="lbl">Hub</div><div class="big" id="cHub">CONNECTING</div><div class="sub">private · RUNNING UNAVAILABLE</div></article>
     <article class="card"><div class="lbl">Joule</div><div class="big" id="cJoule">CONNECTING</div><div class="sub">RAPL energy_uj or UNAVAILABLE</div></article>
     <article class="card"><div class="lbl">Modules</div><div class="big" id="cOcc">CONNECTING</div><div class="sub">exactly six · HOLO is a CRT mode</div></article>
     <article class="card"><div class="lbl">Trust</div><div class="big" id="cTrust">CONNECTING</div><div class="sub">proven_trust stays false</div></article>
@@ -189,7 +187,7 @@ code{font-family:var(--mono);color:var(--teal);}
     ["SCH", "Schmitt", "hysteresis clock for S&H", "SOFTWARE", "green"],
     ["HYB", "Hybrid IC", "sequencer samples correlator; REP accent loads analog IC", "SOFTWARE", "green"],
     ["E", "Energy", "RAPL / NVML joule channel", "UNAVAILABLE unless RAPL reads", "red"],
-    ["HUB", "Hub Space", "SZLHOLDINGS/nexus", "REPORTED public · dated observation, not a live probe", "teal"]
+    ["HUB", "Hub Space", "SZLHOLDINGS/nexus", "UNAVAILABLE · Hub Space private", "red"]
   ];
 
   function present(v) {
@@ -274,7 +272,7 @@ code{font-family:var(--mono);color:var(--teal);}
     if (s.source && s.source.sha) setText("kSha", s.source.sha);
     var rec = s.khipu_receipt || {};
     setText("kReceipt", (rec.kind || "UNSIGNED-honest") + (rec.digest ? " · " + rec.digest.slice(0, 16) : ""));
-    note.textContent = s.state_note || "BIND hologram cited from a pinned historical snapshot. Not a flagship. Not a certificate. Hub note is a dated observation, not a live probe. Energy UNAVAILABLE.";
+    note.textContent = s.state_note || "BIND hologram. Not a flagship. Not a certificate. Hub private. Energy UNAVAILABLE.";
     if (Array.isArray(s.frontiers) && s.frontiers.length) paintCells(s.frontiers);
     else paintCells(FALLBACK);
   }

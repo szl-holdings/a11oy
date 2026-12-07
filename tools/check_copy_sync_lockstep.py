@@ -835,7 +835,7 @@ REVIEWED_RELOCK_JOB_SHA256 = "7ecd3eb7e956dc1d87af222b81841f600c0f058a69c8db1caf
 REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "239455a278adc2cd0909442a75b92911d9e0b428f11dd3b1bd12f743003043a3"
 # The GET-only handoff freezes independent expected context and authority pins.
 # Its manual verification branch excludes every provider configuration/deploy job.
-REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "7b0a748ea12b5cc3eb43d4238031138dfa3531fe51baa1236b96e1dc0ba531b9"
+REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "5d26ccde7ca818ecb9420d669728a1ccd89f257c51f129e2ab809fdfbba3f1b0"
 REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # Reviewed GET-only handoff, collection, public authority materialization and crypto closure.
     ".github/scripts/admit_execution_handoff.py": "13deb6753d9d5125428ab356f6ae2fce1210b5b63063d21c9d4bcc04b9d1f7ee",
@@ -875,6 +875,9 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     "tools/readiness-harness/tabs.json": "612c58b45c69811305c96b1b23fa010a842a1a1b960fc83bcaf82bc589484c0a",
     # Read-only terminal verifier used by the exact relock job.
     ".github/scripts/verify_canonical_a11oy.py": "24dda40c2c5e1e2ed6ea2b2b31e4549c093104204b8cfe29d43fc18fae1a6ad8",
+    # LAP119 execution-pin-refresh lane: fresh-read pin helpers.
+    ".github/scripts/read_execution_pins.py": "a65fdcea93699c6d6830821f1150440dccf8747381f3a27fe466d7d46a4768d6",
+    ".github/scripts/advance_execution_pins.py": "af236a655f0c4f566db71be843f9091ee8058b5910b8fa2526dab019d112c10d",
 }
 REVIEWED_DEPLOY_GATES = {
     "needs": "[source-admission, preflight]",
