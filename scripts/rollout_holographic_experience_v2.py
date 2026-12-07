@@ -48,6 +48,14 @@ SOURCE_MANAGED = {
 }
 
 
+# Reviewed local surfaces whose existing contracts prohibit the shared assets.
+# Anatomy v6 owns a fixed summary-controller asset set; OAC is non-executable.
+RESTRICTED_SURFACES = {
+    "pages/anatomy-v6.html",
+    "pages/oac.html",
+}
+
+
 def source_managed(path: Path) -> bool:
     """Return True for files whose bytes are controlled by another source repository."""
     return path.relative_to(ROOT).as_posix() in SOURCE_MANAGED
@@ -82,9 +90,17 @@ class _AssetBindingParser(HTMLParser):
         self.script_markers = 0
         self.style_bindings = 0
         self.script_bindings = 0
+        self.disabled_roots = 0
+        self.shared_asset_urls = 0
 
     def _observe(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = {name.lower(): value or "" for name, value in attrs}
+        if tag.lower() == "html" and "data-szl-holo-disabled" in values:
+            self.disabled_roots += 1
+        if tag.lower() == "link" and values.get("href") == "/assets/szl-holo-v2.css":
+            self.shared_asset_urls += 1
+        if tag.lower() == "script" and values.get("src") == "/assets/szl-holo-v2.js":
+            self.shared_asset_urls += 1
         if tag.lower() == "link" and values.get("data-szl-holo-asset") == "style-v2":
             self.style_markers += 1
             if values.get("href") == "/assets/szl-holo-v2.css":
@@ -117,12 +133,27 @@ def is_bound(text: str) -> bool:
     )
 
 
+def restricted_surface(path: Path, text: str) -> bool:
+    """Fail closed: only reviewed local pages may opt out, with no v2 assets."""
+    relative = path.relative_to(ROOT).as_posix()
+    state = binding_state(text)
+    if relative not in RESTRICTED_SURFACES:
+        if state.disabled_roots:
+            raise RuntimeError(f"unreviewed Holo-Constellation opt-out: {relative}")
+        return False
+    if state.disabled_roots != 1:
+        raise RuntimeError(f"missing or duplicate restricted-surface marker: {relative}")
+    if state.style_markers or state.script_markers or state.shared_asset_urls:
+        raise RuntimeError(f"Holo-Constellation assets on restricted surface: {relative}")
+    return True
+
+
 def bind(path: Path) -> str:
     text = _read(path)
     relative = path.relative_to(ROOT).as_posix()
     if source_managed(path):
         return "source-managed"
-    if "data-szl-holo-disabled" in text:
+    if restricted_surface(path, text):
         return "opt-out"
     if "</head>" not in text.lower() or "</body>" not in text.lower():
         return "not-document"
@@ -173,7 +204,11 @@ def run(*, check: bool) -> dict[str, object]:
     for path in documents():
         relative = path.relative_to(ROOT).as_posix()
         if check:
-            result = "present" if is_bound(_read(path)) else "missing"
+            text = _read(path)
+            if restricted_surface(path, text):
+                result = "opt-out"
+            else:
+                result = "present" if is_bound(text) else "missing"
         else:
             result = bind(path)
         rows.append({"path": relative, "result": result})
