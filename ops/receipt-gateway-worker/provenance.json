@@ -1,0 +1,13 @@
+{
+ "schema": "szl.worker-provenance/v1",
+ "worker": "szl-receipt-gateway",
+ "captured_utc": "2026-12-08T02:20:00Z",
+ "capture_method": "Cloudflare API GET /accounts/{id}/workers/scripts/szl-receipt-gateway (LAP119B)",
+ "deployed_bundle_sha256": "086ae7781416859c1103f53269433919320c4c3517e5b48aff706218ebc5bfcc",
+ "deployed_bundle_bytes": 3981,
+ "deployed_bindings": [],
+ "deployed_compatibility_date": "2026-11-01",
+ "route": "a-11-oy.com/api/estate/*",
+ "live_defect_measured": "502 upstream_401 (private dataset fetched unauthenticated)",
+ "v2_source_sha256": "79406a9b359543d6f609c9c500facdbbe590891b5c381e84282be5b25e183908"
+}
