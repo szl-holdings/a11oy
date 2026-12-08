@@ -175,6 +175,32 @@ class TestStateStoreErrorLifecycle(unittest.TestCase):
         self.assertIsNone(self.assert_recovered("snapshot:gdw")["last_error"])
         self.assertIn("gdw", self.backend.head()["snapshots"])
 
+    def test_snapshot_size_provider_failure_isolated_and_recovers(self):
+        self.store.snapshot_once(force=True)
+        previous = self.backend.head()["snapshots"]["gdw"]
+        make_db(self.store.local_path("gdw"), 1, start=3)
+        make_db(self.store.local_path("series_a"), 2)
+        size = self.objects.size
+
+        def fail_gdw_size(remote):
+            if "/gdw/" in remote:
+                raise RuntimeError("synthetic provider metadata unavailable")
+            return size(remote)
+
+        with patch.object(self.objects, "size", fail_gdw_size):
+            self.store.snapshot_once(force=True)
+        status = self.store.status()
+        self.assertEqual(status["stores"]["gdw"]["last_error_code"], "OBJECT_UNAVAILABLE")
+        self.assertEqual(status["stores"]["gdw"]["snapshot_failures"], 1)
+        self.assertIn("snapshot:gdw", status["active_errors"])
+        self.assertEqual(self.backend.head()["snapshots"]["gdw"], previous)
+        self.assertIn("series_a", self.backend.head()["snapshots"])
+        self.store.heartbeat_once()
+        self.assertIn("snapshot:gdw", self.store.status()["active_errors"])
+        self.store.snapshot_once(force=True)
+        self.assertNotEqual(self.backend.head()["snapshots"]["gdw"], previous)
+        self.assertIsNone(self.assert_recovered("snapshot:gdw")["last_error"])
+
     def test_capture_recovery_does_not_clear_new_publication_failure(self):
         with patch.object(self.objects, "put_file", side_effect=ss.StorageBlocked("OBJECT_UNAVAILABLE")):
             self.store.snapshot_once(force=True)
