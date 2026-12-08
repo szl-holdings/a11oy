@@ -1,0 +1,48 @@
+{
+ "schema": "szl.worker-provenance-captures/v1",
+ "captured_utc": "2026-12-08T02:30:00Z",
+ "method": "Cloudflare API GET script content, worker.js part extracted",
+ "workers": {
+  "puzzle-frontier": {
+   "bytes": 3005,
+   "sha256": "40537a98296fc077b92a630775513bcd5c0fc255310e29396a9569f9e3a4e797"
+  },
+  "puzzle-frontier-api": {
+   "bytes": 78220,
+   "sha256": "c030ec4dd0143ae65acf231a3364d26e8fb0d58df9dad86fbe1f5516bde35b8a"
+  },
+  "szl-a11oy-governed-inference-a2bbe97e2b1e6719": {
+   "bytes": 32603,
+   "sha256": "1f26566a30fc9c1b4a8c85665287e8e96d8118969657c085724a82ae2c8b7756"
+  },
+  "szl-alert-relay": {
+   "bytes": 19616,
+   "sha256": "049957df58a5480d97da3ff7271ea2fc0269c4d0e5cc3da38b80c8b291394d26"
+  },
+  "szl-cram-solver": {
+   "bytes": 6708,
+   "sha256": "6b5a753a877eebbe452c8d546f6945a6a3fad04ac36d225741375184a2f94f19"
+  },
+  "szl-email-sender": {
+   "bytes": 35339,
+   "sha256": "9fabad433625562e1b9718df2b91199478c8e0ee998d2efa2536520dec3f0911"
+  },
+  "szl-inference-guard": {
+   "bytes": 58798,
+   "sha256": "a4247d82f8e4ff0e3ef01beb91e19dc2cbe8f233577ab340dfff910edaa32333"
+  },
+  "szl-outside-monitor": {
+   "bytes": 5463,
+   "sha256": "5f3b75820dc1f73d9c4e29d9aaf69f2bf5685b495da16dafd191b86dc794b98a"
+  },
+  "szl-pay-alias": {
+   "bytes": 327,
+   "sha256": "0dccbebbd532ac4e4656be3f3db45291cd8030b1a499bf59ed245636621f7ab4"
+  },
+  "szl-portal-inventory": {
+   "bytes": 4207,
+   "sha256": "f6019a740b11125286fef04a2b310c839490718491d2152907b8e34c4a0f2673"
+  }
+ },
+ "extraction_note": "worker.js/index.js module part extracted from the raw multipart script body"
+}
