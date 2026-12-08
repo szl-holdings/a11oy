@@ -1,9 +1,9 @@
 {
   "schema": "szl.github-hf-alignment-audit/v1",
-  "observedAt": "2026-12-07T21:50:00Z",
+  "observedAt": "2026-12-08T00:31:29Z",
   "canonicalSource": {
     "repository": "szl-holdings/a11oy",
-    "protectedMain": "624708a21dacba56876d8f50ea609f0130764ce7",
+    "protectedMain": "67af181b33db15ff508099bb0c86b179d3d5dda9",
     "policy": "GitHub protected main, CI, releases, manifests, checksums, and DOI records remain canonical; Hugging Face is an immutable, observed runtime and discovery mirror."
   },
   "method": {
