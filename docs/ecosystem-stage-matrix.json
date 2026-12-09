@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-12-06T12:15:32Z",
+  "observedAt": "2026-12-07T22:06:42Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
@@ -27,8 +27,8 @@
     "githubReadinessEntries": 19,
     "huggingFacePublic": {
       "models": 91,
-      "datasets": 171,
-      "spaces": 77,
+      "datasets": 172,
+      "spaces": 78,
       "kernels": 14
     },
     "huggingFaceScope": {
@@ -2956,6 +2956,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/szl-evidence-schemas",
+      "repoType": "dataset",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/datasets/SZLHOLDINGS/szl-evidence-schemas"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/szl-frontier-covenant",
       "repoType": "dataset",
       "stage": "inventory",
@@ -3835,6 +3845,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/spaces/SZLHOLDINGS/szl-constellation"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/szl-cosmos",
+      "repoType": "space",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/spaces/SZLHOLDINGS/szl-cosmos"
       ]
     },
     {
