@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed - reviewed public inventory refresh: receiptagent governed revision (third) and five new spaces classified
+- The governed model `SZLHOLDINGS/SZL-Khipu-1.5B` also advanced its public
+  revision during this refresh window (second-brain navigator profile tensor
+  replay repository; observed 2026-12-09); the same source review records the
+  new exact governed revision in the tracked manifest.
+
 
 - Cures the reopened "HF Ecosystem manifest drift" INVALID (issue #1282,
   reopened 2026-12-09T04:19:20Z against protected source a450f4ae): the

@@ -57,12 +57,18 @@ def test_committed_source_matches_schema_inventory_and_actual_request_evidence(d
     # otherwise stands: five verified submissions (12783, 12784, 12785, 12787,
     # 12789) and five model-bound prior discussions (10649, 10652, 11021, 11166,
     # 12788) are carried forward verbatim.
+    # 2026-12-09 refresh source review: the public inventory measured 137 model
+    # repositories (dated record
+    # docs/reviews/MODEL_INFERENCE_INVENTORY_GAP_2026-12-09.md). KHIPU-R2 and
+    # WILLAY re-entered the public namespace, so their unmatched prior
+    # discussions 12786 and 12790 leave the unmatched list and are recorded in
+    # their model rows again as prior discussions with proof fields null; the
+    # model-bound prior discussion count is therefore 10 and only discussion
+    # 11072 (SZL-Khipu-1.5B-BrainNavigator) remains unmatched.
     assert {r["discussion_number"] for r in submitted} == set(range(12781, 12791)) - {12781, 12782, 12786, 12788, 12790}
-    assert len([r for r in requests if r["evidence_kind"] == "PRIOR_DISCUSSION"]) == 8
+    assert len([r for r in requests if r["evidence_kind"] == "PRIOR_DISCUSSION"]) == 10
     assert [(r["discussion_number"], r["model_id"]) for r in document["unmatched_prior_requests"]] == [
         (11072, "SZLHOLDINGS/SZL-Khipu-1.5B-BrainNavigator"),
-        (12786, "SZLHOLDINGS/KHIPU-R2"),
-        (12790, "SZLHOLDINGS/WILLAY"),
     ]
     assert all(r["model_revision"] is None for r in requests if r["evidence_kind"] == "PRIOR_DISCUSSION")
     assert collector.main(["--check"]) == 0
