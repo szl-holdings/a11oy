@@ -10,11 +10,11 @@
     "docs:preview": "vitepress preview docs"
   },
   "devDependencies": {
-    "@vue/compiler-dom": "3.5.46",
+    "@vue/compiler-dom": "3.5.47",
     "esbuild": "^0.25.0",
     "markdown-it-mathjax3": "^5.2.0",
-    "mermaid": "^12.3.0",
-    "vite": "8.3.8",
+    "mermaid": "^12.4.0",
+    "vite": "8.4.0",
     "vitepress": "^1.6.3",
     "vitepress-plugin-mermaid": "^2.0.17"
   },
@@ -24,7 +24,7 @@
   },
   "overrides": {
     "lodash-es": "4.18.1",
-    "vite": "8.3.8",
+    "vite": "8.4.0",
     "esbuild": "^0.25.0",
     "nanoid": "3.3.18",
     "vitepress": {
