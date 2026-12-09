@@ -1,0 +1,59 @@
+{
+ "schema": "szl.worker-provenance-captures/v1",
+ "captured_utc": "2026-12-08T02:30:00Z",
+ "method": "Cloudflare API GET script content, worker.js part extracted",
+ "workers": {
+  "puzzle-frontier": {
+   "module_bytes": 3004,
+   "module_sha256": "4764c6f8667f0cac4515793fb8bd7d1df2b70563d24eefb8d3ae0269848beb27",
+   "module_part_name": "raw"
+  },
+  "puzzle-frontier-api": {
+   "module_bytes": 78220,
+   "module_sha256": "c030ec4dd0143ae65acf231a3364d26e8fb0d58df9dad86fbe1f5516bde35b8a",
+   "module_part_name": "raw"
+  },
+  "szl-a11oy-governed-inference-a2bbe97e2b1e6719": {
+   "module_bytes": 32602,
+   "module_sha256": "dffe8d88914e79f03fbaf3ef5e148194eb6619ac1f5a51c48af5cbcb16111ccf",
+   "module_part_name": "raw"
+  },
+  "szl-alert-relay": {
+   "module_bytes": 19616,
+   "module_sha256": "049957df58a5480d97da3ff7271ea2fc0269c4d0e5cc3da38b80c8b291394d26",
+   "module_part_name": "raw"
+  },
+  "szl-cram-solver": {
+   "module_bytes": 6707,
+   "module_sha256": "aa1206584370c779f37fa01ba71172937ca66a2f1ab8887b34d894c903839520",
+   "module_part_name": "raw"
+  },
+  "szl-email-sender": {
+   "module_bytes": 35339,
+   "module_sha256": "9fabad433625562e1b9718df2b91199478c8e0ee998d2efa2536520dec3f0911",
+   "module_part_name": "raw"
+  },
+  "szl-inference-guard": {
+   "module_bytes": 58797,
+   "module_sha256": "7ea796675059ae93e060af2c9fec30efd165ce14af071d4c7ebb832de60d31b7",
+   "module_part_name": "raw"
+  },
+  "szl-outside-monitor": {
+   "module_bytes": 5462,
+   "module_sha256": "ab9677a90cad1b35e013c2533180a0032e45a3aa7496d5d1622aea640e4e2019",
+   "module_part_name": "raw"
+  },
+  "szl-pay-alias": {
+   "module_bytes": 326,
+   "module_sha256": "6080fa9e973eb47c01c8aad236de52f1f25380a54fb419c8acb034ab9055e2d4",
+   "module_part_name": "raw"
+  },
+  "szl-portal-inventory": {
+   "module_bytes": 4206,
+   "module_sha256": "935c6b59772e95d63ff171c0c8ac2b88954011ef21239c08a3bb50882f9ee5c5",
+   "module_part_name": "raw"
+  }
+ },
+ "extraction_note": "worker.js/index.js module part extracted from the raw multipart script body",
+ "extension_note": "Module bytes are stored as .js.txt: these are byte-exact provenance captures of already-deployed workers, not authored code; the .txt suffix keeps code scanners from analyzing third-party build artifacts as first-party source. Sourcemaps, when deployed, are preserved alongside as JSON."
+}
