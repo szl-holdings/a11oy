@@ -1758,11 +1758,12 @@ class StateStore:
             self.objects.put_file(snapshot, remote)
             readback = work / "readback"
             self.objects.get_file(remote, readback)
+            remote_size = self.objects.size(remote)
         except StorageBlocked:
             raise
         except Exception:
             raise StorageBlocked("OBJECT_UNAVAILABLE") from None
-        if (self.objects.size(remote) != size or readback.stat().st_size != size
+        if (remote_size != size or readback.stat().st_size != size
                 or gdw_sqlite_repair.file_sha256(readback) != digest):
             raise StorageBlocked("SNAPSHOT_READBACK_MISMATCH")
         return {"path": remote, "sha256": digest, "size": size, "kind": spec.kind,
