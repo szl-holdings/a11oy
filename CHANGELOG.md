@@ -9,6 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - reviewed public inventory refresh: receiptagent governed revision and szl-cosmos classification
+
+- Cures the standing "HF Ecosystem manifest drift" INVALID (issue #1282): the
+  governed model `SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent` advanced its public
+  revision on the Hub (observed 2026-12-07T01:05:50Z; `5ed71aa42605ae31bf51402f1263440b0cc38ba3`
+  becomes `86c8da07ced80a33fba53e7547dd84e63a28b33b`, cardSemanticSha256
+  `9ab1e57655e21ff1ee85cc6736a877e87a5b087882f7248226942e7e1e4f90b2`). This
+  source review records the new exact governed revision in the tracked
+  manifest; the rolling refresh lane's GOVERNED_REVISION_PREFLIGHT stop is the
+  designed source-review demand, satisfied here.
+- `SZLHOLDINGS/szl-cosmos`, a public docker Space first observed 2026-12-06,
+  is classified `INVENTORY_ONLY` / `governedKeep: false` / disposition `FOLD`
+  with policySource `docs/series-a/hf-space-keep-list.yaml`, mirroring the
+  conservative classification of every unlisted Space. The keep-list is
+  unchanged and no new keepers were added. The public-estate alignment test
+  list is extended to cover the new Space.
+- `docs/huggingface-ecosystem-manifest.json` is regenerated and committed at
+  2026-12-07T22:06:42Z: 91 models, 172 datasets (new:
+  `SZLHOLDINGS/szl-evidence-schemas`), 78 Spaces (new: `szl-cosmos`), and 14
+  kernels. Lockstep consumers are regenerated together: the ecosystem stage
+  matrix, the three public-estate Markdown projections, and the model
+  pretraining snapshot. The collector `--check` is CURRENT against the live
+  Hub, the renderer `--check` gates pass, and the offline admission suites
+  pass against the committed snapshot.
+
 ### Changed - refresh the tracked public inventory snapshot (2026-12-01, second pass)
 
 - Regenerated `docs/huggingface-ecosystem-manifest.json` from the anonymous
