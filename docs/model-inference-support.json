@@ -6,9 +6,9 @@
     "qualification": false,
     "routing": false
   },
-  "generated_at": "2026-12-05T05:13:27.124762+00:00",
+  "generated_at": "2026-12-09T06:11:33.765927+00:00",
   "inventory_source": {
-    "model_ids_sha256": "31c927e531bc22c73d02f08841551b8c8a4d636451bc084c21ef4f3f227bce47",
+    "model_ids_sha256": "1bdbeb1bbf93f3d5bf3dc2e3d45c4772a0288bf03daaa2d5fba0c8f1eedc19c3",
     "path": "docs/huggingface-ecosystem-manifest.json"
   },
   "max_observation_age_seconds": 86400,
@@ -32,6 +32,102 @@
         "observed_at": "2026-12-05T05:13:23.156404+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/A11OY-MINI?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "non_provider_artifact",
+        "hub_revision": "8f9f2f8ac8d29ebc34510043765a6aef6bf3c914",
+        "observed_at": "2026-12-09T06:11:33.300226+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, chatfix_Modelfile, chatfix_battery_v2.json, chatfix_chatpath_arc_results.jsonl, chatfix_chatpath_bbh_results.jsonl, and 7 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/ChaskaLLM/blob/8f9f2f8ac8d29ebc34510043765a6aef6bf3c914/README.md",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "id": "SZLHOLDINGS/ChaskaLLM",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "78b91c525f3e0c196484d0426b4be23960037c7bd77b3c7f86d7f68bd5ccca85",
+        "error": null,
+        "hub_revision": "8f9f2f8ac8d29ebc34510043765a6aef6bf3c914",
+        "observed_at": "2026-12-09T06:11:33.300226+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/ChaskaLLM?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "3489488e58119a757122ff0de751d52babfdd93b",
+        "observed_at": "2026-12-09T06:11:33.324002+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, LICENSE, README.md, RESURRECTION_RECEIPT.json, adapter_config.json, adapter_model.safetensors, and 10 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "A prior support discussion is recorded against this repository; no new submission was made in this refresh.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/KHIPU-R2/blob/3489488e58119a757122ff0de751d52babfdd93b/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/KHIPU-R2",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "d57411a8b1d21e893350ff8f063efb68b61592749846c40ada06e2d7820bad3b",
+        "error": null,
+        "hub_revision": "3489488e58119a757122ff0de751d52babfdd93b",
+        "observed_at": "2026-12-09T06:11:33.324002+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/KHIPU-R2?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [
+          {
+            "author": "betterwithage",
+            "body_sha256": null,
+            "discussion_number": 12786,
+            "evidence_kind": "PRIOR_DISCUSSION",
+            "model_id": "SZLHOLDINGS/KHIPU-R2",
+            "model_revision": null,
+            "readback_at": null,
+            "readback_body_sha256": null,
+            "readback_normalization": null,
+            "recorded_status": "open",
+            "requested_at": null,
+            "url": "https://huggingface.co/spaces/huggingface/InferenceSupport/discussions/12786"
+          }
+        ],
+        "state": "PRIOR_DISCUSSION_RECORDED"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "dbac8463d1041bb99192c6032232f9ce5dd56acb",
+        "observed_at": "2026-12-09T06:11:33.333172+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, LICENSE, README.md, adapter_config.json, adapter_model.safetensors, assets/banner.svg, and 2 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/KHIPU-R2-estate-sft-v1/blob/dbac8463d1041bb99192c6032232f9ce5dd56acb/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/KHIPU-R2-estate-sft-v1",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "e7557bf6a979ec2ec9ffc2c94798bd74136a5567c890d63ecfb00e152d9703af",
+        "error": null,
+        "hub_revision": "dbac8463d1041bb99192c6032232f9ce5dd56acb",
+        "observed_at": "2026-12-09T06:11:33.333172+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/KHIPU-R2-estate-sft-v1?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
@@ -86,6 +182,33 @@
         "observed_at": "2026-12-05T05:13:23.154943+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/Moons-Nano?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "6b0c1d05bc6486fd942302acb1b3430fb8830ab0",
+        "observed_at": "2026-12-09T06:11:33.342203+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, LICENSE, NOTICE, README.md, adapter_config.json, adapter_model.safetensors, and 3 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/Nemotron-Mini-4B-Instruct-st/blob/6b0c1d05bc6486fd942302acb1b3430fb8830ab0/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/Nemotron-Mini-4B-Instruct-st",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "afb0d12005a3937f400c37f97f1651de451dd668fe98a98a3b49e0871a07535b",
+        "error": null,
+        "hub_revision": "6b0c1d05bc6486fd942302acb1b3430fb8830ab0",
+        "observed_at": "2026-12-09T06:11:33.342203+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/Nemotron-Mini-4B-Instruct-st?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
@@ -274,6 +397,33 @@
     {
       "assessment": {
         "artifact_class": "adapter_bundle",
+        "hub_revision": "006b90ad51c9deb37ecde3ce4698a53e0c6350ba",
+        "observed_at": "2026-12-09T06:11:33.351099+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, LICENSE, README.md, adapter_config.json, adapter_model.safetensors, assets/banner.svg, and 2 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent-estate-sft-v1/blob/006b90ad51c9deb37ecde3ce4698a53e0c6350ba/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent-estate-sft-v1",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "a07ba407c51a8af8f387844461e65ee9e947625eda1162b79693c4e0a6b16e9a",
+        "error": null,
+        "hub_revision": "006b90ad51c9deb37ecde3ce4698a53e0c6350ba",
+        "observed_at": "2026-12-09T06:11:33.351099+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent-estate-sft-v1?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
         "hub_revision": "8e93459585d75908b78e6eff181d6d396542d835",
         "observed_at": "2026-12-01T05:50:44.108578+00:00",
         "qualification_note": "2026-12-01 public-inventory refresh source review: the repository lists README.md, LICENSE, PROMOTION_READINESS_AUDIT.json, SZL_ESTATE_MANAGED.json, adapter_config.json, adapter_model.safetensors, adapter/adapter_config.json, adapter/adapter_model.safetensors, and 6 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; served-adapter candidate as published.",
@@ -359,6 +509,60 @@
         "observed_at": "2026-12-05T05:13:23.466616+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Khipu-1.5B-abstain?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "4c7c87e1b19cb3d9d8aebe08a9804623f067a5fc",
+        "observed_at": "2026-12-09T06:11:33.359197+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, LICENSE, README.md, adapter_config.json, adapter_model.safetensors, assets/banner.svg, and 2 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/SZL-Khipu-1.5B-estate-sft-v1/blob/4c7c87e1b19cb3d9d8aebe08a9804623f067a5fc/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/SZL-Khipu-1.5B-estate-sft-v1",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "8d78813a71d198ddb68e4918d64da5e06281b0be4e55761155f5f185e7a75748",
+        "error": null,
+        "hub_revision": "4c7c87e1b19cb3d9d8aebe08a9804623f067a5fc",
+        "observed_at": "2026-12-09T06:11:33.359197+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Khipu-1.5B-estate-sft-v1?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "e9ca36e2d915740645f25d755eee64516380c01f",
+        "observed_at": "2026-12-09T06:11:33.367501+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, LICENSE, README.md, adapter_config.json, adapter_model.safetensors, assets/banner.svg, and 2 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/SZL-Khipu-1.5B-sft-v2/blob/e9ca36e2d915740645f25d755eee64516380c01f/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/SZL-Khipu-1.5B-sft-v2",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "3fd0c9313a28226be6a64ddd5f4ad92f997d378fb09595414b90affab4f5394d",
+        "error": null,
+        "hub_revision": "e9ca36e2d915740645f25d755eee64516380c01f",
+        "observed_at": "2026-12-09T06:11:33.367501+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Khipu-1.5B-sft-v2?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
@@ -478,6 +682,87 @@
     {
       "assessment": {
         "artifact_class": "adapter_bundle",
+        "hub_revision": "f9cfeaf7490582d36cba7f7f85f348ea8e594f56",
+        "observed_at": "2026-12-09T06:11:33.378274+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, LICENSE, NOTICE, README.md, adapter_config.json, adapter_model.safetensors, and 3 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/SZL-Nemotron-Mini-4B-Doctrine-v1/blob/f9cfeaf7490582d36cba7f7f85f348ea8e594f56/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/SZL-Nemotron-Mini-4B-Doctrine-v1",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "6079daa8dbf4b76bbec6fa3c00308fda89ac930634e2f26d55918910f2efa550",
+        "error": null,
+        "hub_revision": "f9cfeaf7490582d36cba7f7f85f348ea8e594f56",
+        "observed_at": "2026-12-09T06:11:33.378274+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Nemotron-Mini-4B-Doctrine-v1?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "9a9b9ac25a5065346b320757328769353701c056",
+        "observed_at": "2026-12-09T06:11:33.388348+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, LICENSE, NOTICE, README.md, adapter_config.json, adapter_model.safetensors, and 3 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/SZL-Nemotron-Mini-4B-Estate-DPO-v1/blob/9a9b9ac25a5065346b320757328769353701c056/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/SZL-Nemotron-Mini-4B-Estate-DPO-v1",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "aaba4336ab9cb148b60263c21d08237a9e8bbb899fa740c6e9859f121bb9146f",
+        "error": null,
+        "hub_revision": "9a9b9ac25a5065346b320757328769353701c056",
+        "observed_at": "2026-12-09T06:11:33.388348+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Nemotron-Mini-4B-Estate-DPO-v1?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "318bfe21eafac933fdee33f981ed76f6e09ed94b",
+        "observed_at": "2026-12-09T06:11:33.397145+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, LICENSE, NOTICE, README.md, SHOWCASE_20261208.md, adapter_config.json, and 4 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/SZL-Nemotron-Mini-4B-Estate-DPO-v2/blob/318bfe21eafac933fdee33f981ed76f6e09ed94b/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/SZL-Nemotron-Mini-4B-Estate-DPO-v2",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "24352f7559ee092e8735b33eae5a5d50fb20228e6aaa7886fbec5917cfaf9baf",
+        "error": null,
+        "hub_revision": "318bfe21eafac933fdee33f981ed76f6e09ed94b",
+        "observed_at": "2026-12-09T06:11:33.397145+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Nemotron-Mini-4B-Estate-DPO-v2?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
         "hub_revision": "c9dfbd17118b168fa297f65d93a977cb7d21d97f",
         "observed_at": "2026-11-28T20:49:06.445068+00:00",
         "qualification_note": "2026-11-28 public-inventory refresh source review: the repository lists LICENSE, NOTICE, README.md, adapter_config.json, adapter_model.safetensors, model_receipt.json at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
@@ -494,6 +779,33 @@
         "observed_at": "2026-12-05T05:13:23.906129+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Nemotron-Mini-4B-Estate-v1?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "non_provider_artifact",
+        "hub_revision": "dbeac6c17dd3d41d4d417da5c7e8e14d0b621b42",
+        "observed_at": "2026-12-09T06:11:33.407931+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/SZL-Nemotron-Mini-4B-Estate-v3/blob/dbeac6c17dd3d41d4d417da5c7e8e14d0b621b42/README.md",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "id": "SZLHOLDINGS/SZL-Nemotron-Mini-4B-Estate-v3",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "1d05fb16ba260eda0f5ae5dfdc2c297e6f12358adeddd380919d52a0cfbd8cad",
+        "error": null,
+        "hub_revision": "dbeac6c17dd3d41d4d417da5c7e8e14d0b621b42",
+        "observed_at": "2026-12-09T06:11:33.407931+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZL-Nemotron-Mini-4B-Estate-v3?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
@@ -710,6 +1022,75 @@
         "observed_at": "2026-12-05T05:13:24.145664+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/TinyKhipu-Nano?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "c5e1825f6c2d3ae25e63207914395ce0cafc2277",
+        "observed_at": "2026-12-09T06:11:33.416317+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, LICENSE, README.md, RESURRECTION_RECEIPT.json, adapter_config.json, adapter_model.safetensors, and 8 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "A prior support discussion is recorded against this repository; no new submission was made in this refresh.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/WILLAY/blob/c5e1825f6c2d3ae25e63207914395ce0cafc2277/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/WILLAY",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "4236d62190992f1e5f5f93af2bd6887fea61b6a8cbe66039e11a066a0ba183b6",
+        "error": null,
+        "hub_revision": "c5e1825f6c2d3ae25e63207914395ce0cafc2277",
+        "observed_at": "2026-12-09T06:11:33.416317+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/WILLAY?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [
+          {
+            "author": "betterwithage",
+            "body_sha256": null,
+            "discussion_number": 12790,
+            "evidence_kind": "PRIOR_DISCUSSION",
+            "model_id": "SZLHOLDINGS/WILLAY",
+            "model_revision": null,
+            "readback_at": null,
+            "readback_body_sha256": null,
+            "readback_normalization": null,
+            "recorded_status": "open",
+            "requested_at": null,
+            "url": "https://huggingface.co/spaces/huggingface/InferenceSupport/discussions/12790"
+          }
+        ],
+        "state": "PRIOR_DISCUSSION_RECORDED"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "7f29f2aa9f02a81d0404235714f48a40703e45ab",
+        "observed_at": "2026-12-09T06:11:33.426422+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, LICENSE, README.md, adapter_config.json, adapter_model.safetensors, assets/banner.svg, and 2 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/WILLAY-estate-sft-v1/blob/7f29f2aa9f02a81d0404235714f48a40703e45ab/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/WILLAY-estate-sft-v1",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "491caef0a74b08a72055fb65057e046b9be176668f58f86ee8d8d1f1da50d808",
+        "error": null,
+        "hub_revision": "7f29f2aa9f02a81d0404235714f48a40703e45ab",
+        "observed_at": "2026-12-09T06:11:33.426422+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/WILLAY-estate-sft-v1?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
@@ -1200,6 +1581,33 @@
     },
     {
       "assessment": {
+        "artifact_class": "standalone_weight_bundle",
+        "hub_revision": "f42b922302991efae5659abd23487912d8010e2c",
+        "observed_at": "2026-12-09T06:11:33.436312+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, added_tokens.json, chat_template.jinja, config.json, generation_config.json, and 13 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/cosmos3-nano-vlm-forge-run2/blob/f42b922302991efae5659abd23487912d8010e2c/README.md",
+        "suggested_route": "Serve the merged Transformers checkpoint locally or request a provider review; qualify exact served bytes before any deployment integration."
+      },
+      "id": "SZLHOLDINGS/cosmos3-nano-vlm-forge-run2",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "5feb09ec4b867ff9473da9b37dd03a7c0de0854a0fc3afec744848ad8cbd210b",
+        "error": null,
+        "hub_revision": "f42b922302991efae5659abd23487912d8010e2c",
+        "observed_at": "2026-12-09T06:11:33.436312+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/cosmos3-nano-vlm-forge-run2?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
         "artifact_class": "adapter_bundle",
         "hub_revision": "0cd6db7cbfb31518b030768ff36a0c0d56891169",
         "observed_at": "2026-11-25T14:37:04.177837+00:00",
@@ -1566,6 +1974,33 @@
     },
     {
       "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "3a97386cb06cda04f470558f98773e559e70e815",
+        "observed_at": "2026-12-09T06:11:33.446603+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, adapter_config.json, adapter_model.safetensors, assets/hero.svg, assets/loss_curve_holo.svg, and 1 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/nemotron-evolved-r1-lora/blob/3a97386cb06cda04f470558f98773e559e70e815/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/nemotron-evolved-r1-lora",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "f2f692bf35112d081c1f5debac5ea6cddbec196a138f888091a4c73380369bb9",
+        "error": null,
+        "hub_revision": "3a97386cb06cda04f470558f98773e559e70e815",
+        "observed_at": "2026-12-09T06:11:33.446603+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/nemotron-evolved-r1-lora?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
         "artifact_class": "non_provider_artifact",
         "hub_revision": "cba6e249e1a9eaef3e2e9e2a9569c02c334f244a",
         "observed_at": "2026-12-01T05:50:44.108578+00:00",
@@ -1610,6 +2045,438 @@
         "observed_at": "2026-12-05T05:13:25.448806+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/oac-system-health-v1?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "fdd8f1fb5375a681621f6e0d8a005a3e3a2e8e79",
+        "observed_at": "2026-12-09T06:11:33.453880+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, assets/banner.svg, assets/chart-data.json, assets/eval-chart.png, assets/holo_stats_3d.svg, and 61 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-axiom-invariants-r2/blob/fdd8f1fb5375a681621f6e0d8a005a3e3a2e8e79/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-axiom-invariants-r2",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "f8a495283c4171f784b6eaac63a7e42b10c407f639f388bae12d3f87cac87156",
+        "error": null,
+        "hub_revision": "fdd8f1fb5375a681621f6e0d8a005a3e3a2e8e79",
+        "observed_at": "2026-12-09T06:11:33.453880+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-axiom-invariants-r2?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "2a2ae32dd7c0a09837af9a3e33db1a60ab395e34",
+        "observed_at": "2026-12-09T06:11:33.466281+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, assets/banner.svg, assets/holo_stats_3d.svg, assets/szl-card/org-leaderboard-2026-11-25.svg, assets/szl-card/status-2026-11-25.png, and 61 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-best-khipu-r4/blob/2a2ae32dd7c0a09837af9a3e33db1a60ab395e34/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-best-khipu-r4",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "0f18817aa4dd4c6721c7dec064dc70632ed7b95ada32b4d9ff5141d0ab953632",
+        "error": null,
+        "hub_revision": "2a2ae32dd7c0a09837af9a3e33db1a60ab395e34",
+        "observed_at": "2026-12-09T06:11:33.466281+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-best-khipu-r4?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "475f70d347d4115c0c4c88b17cadba558fcfa4ae",
+        "observed_at": "2026-12-09T06:11:33.475621+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, assets/banner.svg, assets/holo_stats_3d.svg, assets/receipts-audit/receipts-2026-11-26.png, assets/szl-card/org-leaderboard-2026-11-25.svg, and 25 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-4b-narrow1/blob/475f70d347d4115c0c4c88b17cadba558fcfa4ae/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-chaski-frontier-4b-narrow1",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "0a6130e853f7b0b9ed783016cf71028d642120ac39cf14b0a13f7418acfb2681",
+        "error": null,
+        "hub_revision": "475f70d347d4115c0c4c88b17cadba558fcfa4ae",
+        "observed_at": "2026-12-09T06:11:33.475621+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-4b-narrow1?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "739d055491d678b9c50c82d1edd9abdb081f7e9c",
+        "observed_at": "2026-12-09T06:11:33.485752+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, assets/banner.svg, assets/holo_stats_3d.svg, assets/receipts-audit/receipts-2026-11-26.png, assets/szl-card/mesh-receipts.svg, and 36 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-4b-op1/blob/739d055491d678b9c50c82d1edd9abdb081f7e9c/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-chaski-frontier-4b-op1",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "a3d837eb49f76fd35f5b6b910318e7a333bf0d6090bb768f71344f45fdd2b56e",
+        "error": null,
+        "hub_revision": "739d055491d678b9c50c82d1edd9abdb081f7e9c",
+        "observed_at": "2026-12-09T06:11:33.485752+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-4b-op1?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "9edab2088ff8b34f4d0453dc3ee441970ca94af1",
+        "observed_at": "2026-12-09T06:11:33.494699+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, assets/banner.svg, assets/holo_stats_3d.svg, assets/receipts-audit/receipts-2026-11-26.png, assets/szl-card/org-leaderboard-2026-11-25.svg, and 26 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-narrow1/blob/9edab2088ff8b34f4d0453dc3ee441970ca94af1/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-chaski-frontier-9b-narrow1",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "892f159fad5c91915a5e1aa3db75363ce657ba490d6da65699f6723c8c389aa9",
+        "error": null,
+        "hub_revision": "9edab2088ff8b34f4d0453dc3ee441970ca94af1",
+        "observed_at": "2026-12-09T06:11:33.494699+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-narrow1?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "bc65e9028b90a7e6e49fe8ebfb56c4f61a978959",
+        "observed_at": "2026-12-09T06:11:33.503945+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, ckpt/step_114/CKPT_PARTIAL.json, ckpt/step_114/adapter_config.json, ckpt/step_114/adapter_model.safetensors, ckpt/step_228/CKPT_PARTIAL.json, and 23 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r19/blob/bc65e9028b90a7e6e49fe8ebfb56c4f61a978959/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r19",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "4f5e44da1bbfb2dccf9df096ac97c9caa9df1c5e9f85da53caea7e1e2e5b5cff",
+        "error": null,
+        "hub_revision": "bc65e9028b90a7e6e49fe8ebfb56c4f61a978959",
+        "observed_at": "2026-12-09T06:11:33.503945+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r19?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "non_provider_artifact",
+        "hub_revision": "6d0380a2fe7f28e82d7ff799cd4bd8f97b522126",
+        "observed_at": "2026-12-09T06:11:33.512601+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r34/blob/6d0380a2fe7f28e82d7ff799cd4bd8f97b522126/README.md",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r34",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "181ac856ab3ef5efc6b889f98c9c875231553ebc71047bfa0ed0d48d797aec7f",
+        "error": null,
+        "hub_revision": "6d0380a2fe7f28e82d7ff799cd4bd8f97b522126",
+        "observed_at": "2026-12-09T06:11:33.512601+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r34?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "non_provider_artifact",
+        "hub_revision": "af5029e53bbccbece234403af56d5e7ad16bb381",
+        "observed_at": "2026-12-09T06:11:33.521456+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r35/blob/af5029e53bbccbece234403af56d5e7ad16bb381/README.md",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r35",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "faf2529956501021463d075738c66b6ecf699de981677df9cebea850ad51d4fa",
+        "error": null,
+        "hub_revision": "af5029e53bbccbece234403af56d5e7ad16bb381",
+        "observed_at": "2026-12-09T06:11:33.521456+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r35?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "non_provider_artifact",
+        "hub_revision": "34737ced9e6b24367709c202cbd6c3ad8c96649e",
+        "observed_at": "2026-12-09T06:11:33.530926+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r35cei/blob/34737ced9e6b24367709c202cbd6c3ad8c96649e/README.md",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r35cei",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "9662a5114959e746ae7d0c33e3f27fb25a9e912912fedaf3a0c8a2862e92d851",
+        "error": null,
+        "hub_revision": "34737ced9e6b24367709c202cbd6c3ad8c96649e",
+        "observed_at": "2026-12-09T06:11:33.530926+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r35cei?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "non_provider_artifact",
+        "hub_revision": "70663285e06704800eed789e43f108e8bb69903b",
+        "observed_at": "2026-12-09T06:11:33.539932+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r36/blob/70663285e06704800eed789e43f108e8bb69903b/README.md",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r36",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "eecc9701f36173552a8d41441560b8848b5dc0dafe7cd4592ddad3c4eb991c5f",
+        "error": null,
+        "hub_revision": "70663285e06704800eed789e43f108e8bb69903b",
+        "observed_at": "2026-12-09T06:11:33.539932+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r36?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "non_provider_artifact",
+        "hub_revision": "9edc4beff80c8be52ae3c773b03af7d83f5a6680",
+        "observed_at": "2026-12-09T06:11:33.549381+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r37opc/blob/9edc4beff80c8be52ae3c773b03af7d83f5a6680/README.md",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r37opc",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "cce5acb3b0928c63ee6e4802f85c2c1ca0f42e61b621d7be8f2233eb19810fc6",
+        "error": null,
+        "hub_revision": "9edc4beff80c8be52ae3c773b03af7d83f5a6680",
+        "observed_at": "2026-12-09T06:11:33.549381+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r37opc?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "non_provider_artifact",
+        "hub_revision": "f51efcdea8af5795ae30f8b5678d7ac1d7991199",
+        "observed_at": "2026-12-09T06:11:33.558360+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r38rs/blob/f51efcdea8af5795ae30f8b5678d7ac1d7991199/README.md",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r38rs",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "6cf3ee7e01bd3453911d5f17e30fbd4a52bc14659d65b369998dcafb41c56fd0",
+        "error": null,
+        "hub_revision": "f51efcdea8af5795ae30f8b5678d7ac1d7991199",
+        "observed_at": "2026-12-09T06:11:33.558360+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r38rs?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "non_provider_artifact",
+        "hub_revision": "f976db86b54c4d4d7a97e0be969633390e0eac7a",
+        "observed_at": "2026-12-09T06:11:33.570695+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r39/blob/f976db86b54c4d4d7a97e0be969633390e0eac7a/README.md",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r39",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "d7d9224bede2a8baf8a64432615e44eb1555db85e28ebf34aaf397f0229db818",
+        "error": null,
+        "hub_revision": "f976db86b54c4d4d7a97e0be969633390e0eac7a",
+        "observed_at": "2026-12-09T06:11:33.570695+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r39?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "non_provider_artifact",
+        "hub_revision": "6013ebe24a9ecc252dabfc354715ba9086c11863",
+        "observed_at": "2026-12-09T06:11:33.580145+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r39dpo/blob/6013ebe24a9ecc252dabfc354715ba9086c11863/README.md",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r39dpo",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "20831eb672776fb5d629197300c0ceffe338beab119faf350aac24b029a2bf6f",
+        "error": null,
+        "hub_revision": "6013ebe24a9ecc252dabfc354715ba9086c11863",
+        "observed_at": "2026-12-09T06:11:33.580145+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r39dpo?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "non_provider_artifact",
+        "hub_revision": "a7cb901c56cc4ade674366a72574af3f2549946e",
+        "observed_at": "2026-12-09T06:11:33.589691+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r40/blob/a7cb901c56cc4ade674366a72574af3f2549946e/README.md",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r40",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "ed7424bf03c251c994090b8531ae497411a2d66e05ffe0b3b02ba84af4b17ac3",
+        "error": null,
+        "hub_revision": "a7cb901c56cc4ade674366a72574af3f2549946e",
+        "observed_at": "2026-12-09T06:11:33.589691+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r40?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "cc9755f9654f810f26d3a5c92e4943b8a1e7fd35",
+        "observed_at": "2026-12-09T06:11:33.602003+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, assets/banner.svg, assets/holo_stats_3d.svg, assets/szl-card-v1/badge-github.svg, assets/szl-card-v1/badge-receipts.svg, and 39 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r9/blob/cc9755f9654f810f26d3a5c92e4943b8a1e7fd35/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r9",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "ced4efa54e63292bd9cfefe4a84f8a810901c77b7d78180c8191748460dd32f3",
+        "error": null,
+        "hub_revision": "cc9755f9654f810f26d3a5c92e4943b8a1e7fd35",
+        "observed_at": "2026-12-09T06:11:33.602003+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r9?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
@@ -1675,6 +2542,357 @@
     {
       "assessment": {
         "artifact_class": "adapter_bundle",
+        "hub_revision": "469502fb00e1b2752394bb5edfbf53b3b0e2b943",
+        "observed_at": "2026-12-09T06:11:33.610212+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, checkpoint-1000/README.md, checkpoint-1000/adapter_config.json, checkpoint-1000/adapter_model.safetensors, checkpoint-1000/chat_template.jinja, and 483 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-flagship55-v2/blob/469502fb00e1b2752394bb5edfbf53b3b0e2b943/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-flagship55-v2",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "1c06acc3f7b9837f0d01e2bd3975bec895b4dc313cf6fd91b6328045d23518bb",
+        "error": null,
+        "hub_revision": "469502fb00e1b2752394bb5edfbf53b3b0e2b943",
+        "observed_at": "2026-12-09T06:11:33.610212+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-flagship55-v2?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "b729870a8be4b57fe187496237ce81883d0858d5",
+        "observed_at": "2026-12-09T06:11:33.622647+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, adapter_config.json, adapter_model.safetensors, assets/gauntlet_holo.svg, assets/hero.svg at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-frontier-9b-champion-r20shrink25-lora/blob/b729870a8be4b57fe187496237ce81883d0858d5/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-frontier-9b-champion-r20shrink25-lora",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "3497f38496c382baa718728115d837d7884f3cfb716d62920d43bb5cd88c1da3",
+        "error": null,
+        "hub_revision": "b729870a8be4b57fe187496237ce81883d0858d5",
+        "observed_at": "2026-12-09T06:11:33.622647+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-frontier-9b-champion-r20shrink25-lora?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "0f6c7e69ce9c172ffdbe242789426d3f136af726",
+        "observed_at": "2026-12-09T06:11:33.629892+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, adapter_config.json, adapter_model.safetensors, assets/hero.svg, assets/threshold_holo.svg at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-frontier-r33-challenger-lora/blob/0f6c7e69ce9c172ffdbe242789426d3f136af726/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-frontier-r33-challenger-lora",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "f3d3ccda9297e631396db9975d6183b1e456a9decd2616c25aedd6400a5cbf90",
+        "error": null,
+        "hub_revision": "0f6c7e69ce9c172ffdbe242789426d3f136af726",
+        "observed_at": "2026-12-09T06:11:33.629892+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-frontier-r33-challenger-lora?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "32fe1d5be9df3b638b569975fecde84d81930cd2",
+        "observed_at": "2026-12-09T06:11:33.638913+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, adapter_config.json, adapter_model.safetensors, receipts/r37opc_eval_verdict.json, receipts/r37opc_train_receipt.json at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-frontier-r37opc-challenger-lora/blob/32fe1d5be9df3b638b569975fecde84d81930cd2/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-frontier-r37opc-challenger-lora",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "8334dd3e7144e277bb709965f9cc71819f0e0e03da864cc1d5bc7a7a52f2999f",
+        "error": null,
+        "hub_revision": "32fe1d5be9df3b638b569975fecde84d81930cd2",
+        "observed_at": "2026-12-09T06:11:33.638913+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-frontier-r37opc-challenger-lora?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "ccc77c49f665dfbd03fca6ff3b87e5ace8d7ca82",
+        "observed_at": "2026-12-09T06:11:33.651347+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, adapter_config.json, adapter_model.safetensors, assets/banner.svg, assets/holo_stats_3d.svg, and 57 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-governed-distill-27b-qlora-r1/blob/ccc77c49f665dfbd03fca6ff3b87e5ace8d7ca82/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-governed-distill-27b-qlora-r1",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "26798303b2ad502ac5c08be5e8a415f3e13d585999befdabc7b3b558fae4365e",
+        "error": null,
+        "hub_revision": "ccc77c49f665dfbd03fca6ff3b87e5ace8d7ca82",
+        "observed_at": "2026-12-09T06:11:33.651347+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-governed-distill-27b-qlora-r1?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "7b4d53080d1b3c0b9288bb60aed1081064725488",
+        "observed_at": "2026-12-09T06:11:33.661046+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, adapter_config.json, adapter_model.safetensors, assets/banner.svg, assets/holo_stats_3d.svg, and 12 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-khipu-scholar-4b-v2/blob/7b4d53080d1b3c0b9288bb60aed1081064725488/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-khipu-scholar-4b-v2",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "2e02ed99d0f5f15ec588e24e1ab45996b86b52318becd9c5eff7a516df7ded58",
+        "error": null,
+        "hub_revision": "7b4d53080d1b3c0b9288bb60aed1081064725488",
+        "observed_at": "2026-12-09T06:11:33.661046+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-khipu-scholar-4b-v2?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "4590b2704ff5eda429207efc09a3d8e8051332b1",
+        "observed_at": "2026-12-09T06:11:33.671382+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, assets/banner.svg, assets/chart-data.json, assets/eval-chart.png, assets/holo_stats_3d.svg, and 112 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-ring-serve-llama1/blob/4590b2704ff5eda429207efc09a3d8e8051332b1/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-ring-serve-llama1",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "28e7f6ae281ede7a1e80551b817ad51fe414c8691eecffa6d688b62d331a6f8f",
+        "error": null,
+        "hub_revision": "4590b2704ff5eda429207efc09a3d8e8051332b1",
+        "observed_at": "2026-12-09T06:11:33.671382+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-ring-serve-llama1?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "75db016b62c143b7f7d15cb9755d82f6ce2bca0c",
+        "observed_at": "2026-12-09T06:11:33.685921+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, assets/banner.svg, assets/chart-data.json, assets/eval-chart.png, assets/holo_stats_3d.svg, and 124 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-ring-serve-mistral1/blob/75db016b62c143b7f7d15cb9755d82f6ce2bca0c/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-ring-serve-mistral1",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "e37fe9f16d40d78f4fb0c5e0f4a54f866e9d4e2076b9765ae4e79550bf28a610",
+        "error": null,
+        "hub_revision": "75db016b62c143b7f7d15cb9755d82f6ce2bca0c",
+        "observed_at": "2026-12-09T06:11:33.685921+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-ring-serve-mistral1?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "390af6223cc78d54d724ded250cb5570f5733b95",
+        "observed_at": "2026-12-09T06:11:33.694964+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, assets/banner.svg, assets/holo_stats_3d.svg, assets/szl-card/org-leaderboard-2026-11-25.svg, assets/szl-card/status-2026-11-25.png, and 109 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-ring-v1/blob/390af6223cc78d54d724ded250cb5570f5733b95/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-ring-v1",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "5b9592628c4143828d0aebe29bc6b48d761426875e706c3ffde19911c44d69f3",
+        "error": null,
+        "hub_revision": "390af6223cc78d54d724ded250cb5570f5733b95",
+        "observed_at": "2026-12-09T06:11:33.694964+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-ring-v1?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "ddfdc773831c59438b6aaeabd03d78c9117d8d1b",
+        "observed_at": "2026-12-09T06:11:33.704603+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, assets/banner.svg, assets/chart-data.json, assets/eval-chart.png, assets/holo_stats_3d.svg, and 139 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-ring-v1b/blob/ddfdc773831c59438b6aaeabd03d78c9117d8d1b/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-ring-v1b",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "136e514415e22891aea942ef44868cd03bc4c1bce7c255340bdff39131985752",
+        "error": null,
+        "hub_revision": "ddfdc773831c59438b6aaeabd03d78c9117d8d1b",
+        "observed_at": "2026-12-09T06:11:33.704603+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-ring-v1b?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "9f47201d014a7648d550fda7922372156598523f",
+        "observed_at": "2026-12-09T06:11:33.718955+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, assets/banner.svg, assets/chart-data.json, assets/eval-chart.png, assets/holo_stats_3d.svg, and 141 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-ring-v2/blob/9f47201d014a7648d550fda7922372156598523f/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-ring-v2",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "e86ea35e302fa7f7e69c96e00dd5939e7670503980c818a50c2bb8ba2d14ca6a",
+        "error": null,
+        "hub_revision": "9f47201d014a7648d550fda7922372156598523f",
+        "observed_at": "2026-12-09T06:11:33.718955+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-ring-v2?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "6a45d704dfe4df45257b463ae5430aeaafb5ad7b",
+        "observed_at": "2026-12-09T06:11:33.728805+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, assets/banner.svg, assets/holo_stats_3d.svg, assets/szl-card/mesh-receipts.svg, assets/szl-card/org-context.svg, and 147 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-ring-v3/blob/6a45d704dfe4df45257b463ae5430aeaafb5ad7b/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-ring-v3",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "acf638f94401a1f0d4967dc961100200686374da9fe21bfb28565ccc94bfa333",
+        "error": null,
+        "hub_revision": "6a45d704dfe4df45257b463ae5430aeaafb5ad7b",
+        "observed_at": "2026-12-09T06:11:33.728805+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-ring-v3?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
+        "hub_revision": "20ea8f6420e59772c2905d696254672a1e5c3944",
+        "observed_at": "2026-12-09T06:11:33.739460+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md, assets/banner.svg, assets/chart-data.json, assets/eval-chart.png, assets/holo_stats_3d.svg, and 61 more at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/salad-x402-frontier-v1/blob/20ea8f6420e59772c2905d696254672a1e5c3944/README.md",
+        "suggested_route": "Merge the adapter onto its declared base model and serve locally; requires a custom inference handler rather than generic hosted inference."
+      },
+      "id": "SZLHOLDINGS/salad-x402-frontier-v1",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "d66f8cbb47ac6ceb476b8e6ba21d8d1d512d45fdb26daca59c834856ffd784b4",
+        "error": null,
+        "hub_revision": "20ea8f6420e59772c2905d696254672a1e5c3944",
+        "observed_at": "2026-12-09T06:11:33.739460+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-x402-frontier-v1?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "adapter_bundle",
         "hub_revision": "0fa0028a9676f51d1cf3760bf1f48ede7df87ea1",
         "observed_at": "2026-11-25T14:37:04.851860+00:00",
         "qualification_note": "No hosted neural-model qualification is inferred from this LoRA adapter bundle (adapter weights plus training-receipt metadata measured in the public revision).",
@@ -1718,6 +2936,33 @@
         "observed_at": "2026-12-05T05:13:25.615996+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/sentra-r2?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "non_provider_artifact",
+        "hub_revision": "b1c1706de707cb287e06a2368e6727cc0e809871",
+        "observed_at": "2026-12-09T06:11:33.748293+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, PROBE.md, probe_blob.bin at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/storage-probe-public/blob/b1c1706de707cb287e06a2368e6727cc0e809871/README.md",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "id": "SZLHOLDINGS/storage-probe-public",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "d0eefc932bf6303033e76550b36e29057bc395033fb31e336c77c84bcccc41bd",
+        "error": null,
+        "hub_revision": "b1c1706de707cb287e06a2368e6727cc0e809871",
+        "observed_at": "2026-12-09T06:11:33.748293+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/storage-probe-public?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
@@ -2479,6 +3724,33 @@
     {
       "assessment": {
         "artifact_class": "non_provider_artifact",
+        "hub_revision": "6e28890a4ecfa9bd7e071e4dfd00f97e046138a0",
+        "observed_at": "2026-12-09T06:11:33.757379+00:00",
+        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, README.md at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/szl-specdecode/blob/6e28890a4ecfa9bd7e071e4dfd00f97e046138a0/README.md",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "id": "SZLHOLDINGS/szl-specdecode",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "81efa1d749cf861b69d7d3cb34d940e40e5b5e3a61f68e531828c39d63e6e3dd",
+        "error": null,
+        "hub_revision": "6e28890a4ecfa9bd7e071e4dfd00f97e046138a0",
+        "observed_at": "2026-12-09T06:11:33.757379+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-specdecode?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "non_provider_artifact",
         "hub_revision": "e4a8f6bb4159b50e82864f1727d0a419f4d7c614",
         "observed_at": "2026-12-05T05:13:13.096685+00:00",
         "qualification_note": "2026-12-05 public-inventory refresh source review: the repository lists progress, .gitattributes, README.md at its observed revision; a Qwen2.5-7B-Instruct finetune card with no weight or configuration files published yet. Assessed from public metadata only; metadata-only assessment, runtime unverified; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
@@ -2683,34 +3955,6 @@
       "recorded_status": "open",
       "requested_at": null,
       "url": "https://huggingface.co/spaces/huggingface/InferenceSupport/discussions/11072"
-    },
-    {
-      "author": "betterwithage",
-      "body_sha256": null,
-      "discussion_number": 12786,
-      "evidence_kind": "PRIOR_DISCUSSION",
-      "model_id": "SZLHOLDINGS/KHIPU-R2",
-      "model_revision": null,
-      "readback_at": null,
-      "readback_body_sha256": null,
-      "readback_normalization": null,
-      "recorded_status": "open",
-      "requested_at": null,
-      "url": "https://huggingface.co/spaces/huggingface/InferenceSupport/discussions/12786"
-    },
-    {
-      "author": "betterwithage",
-      "body_sha256": null,
-      "discussion_number": 12790,
-      "evidence_kind": "PRIOR_DISCUSSION",
-      "model_id": "SZLHOLDINGS/WILLAY",
-      "model_revision": null,
-      "readback_at": null,
-      "readback_body_sha256": null,
-      "readback_normalization": null,
-      "recorded_status": "open",
-      "requested_at": null,
-      "url": "https://huggingface.co/spaces/huggingface/InferenceSupport/discussions/12790"
     }
   ]
 }
