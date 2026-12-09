@@ -9,6 +9,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - reviewed public inventory refresh: receiptagent governed revision (third) and five new spaces classified
+
+- Cures the reopened "HF Ecosystem manifest drift" INVALID (issue #1282,
+  reopened 2026-12-09T04:19:20Z against protected source a450f4ae): the
+  governed model `SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent` advanced its
+  public revision on the Hub again (observed 2026-12-09T02:19:44Z;
+  `86c8da07ced80a33fba53e7547dd84e63a28b33b` becomes
+  `f5c82c43546c72f3e0c70fa6c89bce87ef448bae`). This source review records
+  the new exact governed revision in the tracked manifest; the rolling
+  refresh lane's GOVERNED_REVISION_PREFLIGHT stop is the designed
+  source-review demand, satisfied here.
+- Five new public static Spaces, first observed 2026-12-08/09
+  (`SZLHOLDINGS/commander-bridge`, `SZLHOLDINGS/estate-ops-dashboard`,
+  `SZLHOLDINGS/estate-release-heatmap`, `SZLHOLDINGS/leanproof-heatmap`,
+  `SZLHOLDINGS/trace-receipts`), are classified `INVENTORY_ONLY` /
+  `governedKeep: false` / disposition `FOLD` with policySource
+  `docs/series-a/hf-space-keep-list.yaml`, mirroring the conservative
+  classification of every unlisted Space. The keep-list is unchanged and no
+  new keepers were added. The public-estate alignment test list is extended
+  to cover the new Spaces.
+- `docs/huggingface-ecosystem-manifest.json` is regenerated and committed
+  (observedAt 2026-12-09): 137 models (46 new public models published by the
+  estate's training lanes since the prior snapshot), 176 datasets (new:
+  `commander-bridge`, `lutar-lean`, `szl-frontier-receipts-holo`,
+  `szl-solvability-margins`), 83 Spaces (new: the five classified above),
+  and 14 kernels. Lockstep consumers are regenerated together: the ecosystem
+  stage matrix, the three public-estate Markdown projections, and the model
+  pretraining snapshot. The model inference support source
+  (`docs/model-inference-support.json`) is extended with bounded anonymous
+  public metadata reads to cover the 46 newly published public models
+  (dated record: `docs/reviews/MODEL_INFERENCE_INVENTORY_GAP_2026-12-09.md`).
+  The
+  collector `--check` is CURRENT against the live Hub, the renderer
+  `--check` gates pass, and the offline admission suites pass against the
+  committed snapshot.
+
 ### Changed - reviewed public inventory refresh: receiptagent governed revision and szl-cosmos classification
 
 - Cures the standing "HF Ecosystem manifest drift" INVALID (issue #1282): the
