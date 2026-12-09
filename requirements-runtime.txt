@@ -17,7 +17,7 @@ fastapi==0.165.1
 uvicorn[standard]==0.55.0
 httpx==0.29.0
 starlette==1.10.0
-huggingface_hub==2.4.0
+huggingface_hub==2.5.0
 hf-xet==1.8.0
 openai==3.51.0
 python-multipart==0.0.34
