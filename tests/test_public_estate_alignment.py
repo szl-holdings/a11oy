@@ -104,6 +104,7 @@ class PublicEstateAlignmentTests(unittest.TestCase):
                 "SZLHOLDINGS/szl-chief-engineer",
                 "SZLHOLDINGS/szl-command-center",
                 "SZLHOLDINGS/szl-constellation",
+                "SZLHOLDINGS/szl-cosmos",
                 "SZLHOLDINGS/szl-cram-demo",
                 "SZLHOLDINGS/szl-cyber-shield",
                 "SZLHOLDINGS/szl-dream-architect",
