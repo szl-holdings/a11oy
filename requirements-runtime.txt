@@ -13,9 +13,9 @@
 # Rationale for each dependency: docs/DOCKERFILE_NOTES.md §2.
 # Hub/Xet source compatibility is covered by tests/test_state_store_hub_sdk.py.
 # Historical Hub 1.31 evidence does not qualify this runtime. openai 3.x is not admitted.
-fastapi==0.165.0
-uvicorn[standard]==0.54.0
-httpx==0.28.1
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
+httpx==0.29.0
 starlette==1.10.0
 huggingface_hub==2.4.0
 hf-xet==1.8.0
@@ -28,5 +28,5 @@ slowapi==0.1.10
 defusedxml==0.7.1
 numpy==2.5.5
 # Native VSP exporter capability; endpoint policy still controls activation.
-opentelemetry-sdk==1.45.2
-opentelemetry-exporter-otlp==1.45.2
+opentelemetry-sdk==1.45.3
+opentelemetry-exporter-otlp==1.45.3
