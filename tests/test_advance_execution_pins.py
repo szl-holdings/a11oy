@@ -249,5 +249,65 @@ class ReadExecutionPinsTests(unittest.TestCase):
         self.assertFalse(Path(self.envfile).exists())
 
 
+
+class DeadlineMeasurementTests(unittest.TestCase):
+    def scenario(self, durations, delay, expected_calls, should_pass,
+                 *, budget=5.0, timeout=30.0, stages=None):
+        now = [0.0]
+        calls = []
+        sleeps = []
+        readings = iter(durations)
+        def sleep(seconds):
+            sleeps.append(seconds)
+            now[0] += seconds
+        def measure_fn(space, origin, request_timeout):
+            calls.append(request_timeout)
+            try:
+                now[0] += next(readings)
+            except StopIteration:
+                # Ensure a faulty implementation cannot loop indefinitely.
+                now[0] += budget
+            stage = stages[len(calls)-1] if stages and len(calls) <= len(stages) else "RUNNING"
+            return sample(stage=stage)
+        with mock.patch.object(advance.time, "monotonic", lambda: now[0]), \
+                mock.patch.object(advance.time, "sleep", sleep):
+            if should_pass:
+                self.assertEqual(advance.bracketed_measure("space", "origin", timeout,
+                    delay, budget, measure_fn), sample())
+            else:
+                with self.assertRaises(advance.PinRefreshFailure):
+                    advance.bracketed_measure("space", "origin", timeout,
+                        delay, budget, measure_fn)
+        self.assertEqual(len(calls), expected_calls)
+        self.assertTrue(all(0 < t <= min(timeout, budget) for t in calls))
+        self.assertTrue(all(0 <= t <= budget for t in sleeps))
+        return calls, sleeps
+
+    def test_stable_within_budget(self):
+        calls, _ = self.scenario([1, 1], 1, 2, True)
+        self.assertEqual(calls, [5.0, 3.0])
+
+    def test_first_read_past_deadline_never_issues_second(self):
+        self.scenario([6], 1, 1, False)
+
+    def test_second_read_past_deadline_rejected(self):
+        self.scenario([1, 5], 1, 2, False)
+
+    def test_exact_deadline_rejected(self):
+        self.scenario([1, 3], 1, 2, False)
+
+    def test_delay_cannot_cross_budget(self):
+        _, sleeps = self.scenario([1], 10, 1, False)
+        self.assertLessEqual(sum(sleeps), 4.0)
+
+    def test_nonrunning_retry_cannot_sleep_beyond_budget(self):
+        _, sleeps = self.scenario([4], 10, 1, False, stages=["BUILDING"])
+        self.assertLessEqual(sum(sleeps), 1.0)
+
+    def test_timeout_never_exceeds_requested_timeout(self):
+        calls, _ = self.scenario([1, 1], 1, 2, True, timeout=2)
+        self.assertEqual(calls, [2, 2])
+
+
 if __name__ == "__main__":
     unittest.main()
