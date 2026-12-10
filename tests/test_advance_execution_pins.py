@@ -37,14 +37,19 @@ reader = load("read_execution_pins")
 SHA = "b" * 40
 OTHER_SHA = "c" * 40
 BOOT = "boot_fixture_0"
+# The Space repository commit is a derived publish: it never equals the
+# GitHub source SHA. Fixtures mirror the live contract (space/runtime carry
+# the derived Space SHA; build_revision carries the attested source SHA).
+HF_SHA = "a" * 40
 
 
-def sample(stage="RUNNING", runtime_sha=None, boot_id=BOOT):
+def sample(stage="RUNNING", space_sha=HF_SHA, runtime_sha=None,
+           build_revision=SHA, boot_id=BOOT):
     return {
-        "space_sha": SHA,
-        "runtime_sha": runtime_sha or SHA,
+        "space_sha": space_sha,
+        "runtime_sha": runtime_sha or space_sha,
         "runtime_stage": stage,
-        "build_revision": SHA,
+        "build_revision": build_revision,
         "boot_id": boot_id,
     }
 
@@ -116,11 +121,11 @@ class AdvanceExecutionPinsTests(unittest.TestCase):
         self.assertIn("PIN_REFRESH_GREEN", stdout)
         receipt = self.receipt_json()
         self.assertEqual(receipt["outcome"], "PIN_REFRESH_GREEN")
-        self.assertEqual(self.github.variables["A11OY_EXECUTION_HF_REVISION"], SHA)
+        self.assertEqual(self.github.variables["A11OY_EXECUTION_HF_REVISION"], HF_SHA)
         self.assertEqual(self.github.variables["A11OY_EXECUTION_BOOT_ID"], BOOT)
         output = Path(self.output).read_text(encoding="utf-8")
         self.assertIn("pins_refreshed=true", output)
-        self.assertIn("hf_revision=" + SHA, output)
+        self.assertIn("hf_revision=" + HF_SHA, output)
         self.assertIn("boot_id=" + BOOT, output)
 
     def test_missing_credential_fails_closed(self):
@@ -153,6 +158,25 @@ class AdvanceExecutionPinsTests(unittest.TestCase):
         self.assertEqual(rc, 3)
         self.assertIn("PIN_ATTESTED_REVISION_MISMATCH", stdout)
         self.assertEqual(self.github.calls, [])
+
+    def test_unproven_source_revision_fails_closed(self):
+        rc, stdout = self.run_main(measured=sample(build_revision=OTHER_SHA))
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_ATTESTED_REVISION_MISMATCH", stdout)
+        self.assertEqual(self.github.calls, [])
+
+    def test_stale_space_head_fails_closed(self):
+        rc, stdout = self.run_main(measured=sample(space_sha=OTHER_SHA, runtime_sha=HF_SHA))
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_ATTESTED_REVISION_MISMATCH", stdout)
+        self.assertEqual(self.github.calls, [])
+
+    def test_derived_space_publish_proves_source_and_advances(self):
+        # The live green path: derived Space SHA, attested source SHA.
+        rc, stdout = self.run_main(measured=sample())
+        self.assertEqual(rc, 0)
+        self.assertIn("PIN_REFRESH_GREEN", stdout)
+        self.assertEqual(self.github.variables["A11OY_EXECUTION_HF_REVISION"], HF_SHA)
 
     def test_missing_boot_id_fails_closed(self):
         rc, stdout = self.run_main(measured=sample(boot_id=None))
