@@ -238,3 +238,11 @@ discussion was submitted for the 10 additions. No row gains admission,
 exclusion, routing, or deployment authority from this extension. The dated
 record is the same `docs/reviews/MODEL_INFERENCE_INVENTORY_GAP_2026-11-15.md`,
 extended in place.
+
+On 2026-12-09 the 46 repositories that were in the reviewed public-inventory
+regeneration and absent from this file were assessed the same way: a public
+revision file list and one anonymous provider-mapping read per repository.
+Each mapping response was HTTP 200 with an empty object, so those rows are
+`NO_PROVIDER_MAPPING` unless stated otherwise in the dated record. No support
+discussion was submitted for them. The dated record is
+`docs/reviews/MODEL_INFERENCE_INVENTORY_GAP_2026-12-09.md`.
