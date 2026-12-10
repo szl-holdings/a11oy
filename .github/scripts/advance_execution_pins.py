@@ -64,31 +64,52 @@ def measure(space, origin, timeout):
 
 
 def bracketed_measure(space, origin, timeout, delay, budget, measure_fn=None):
-    """Two identical reads, retried within a bounded budget; fail closed."""
+    """Accept two stable observations only strictly inside the deadline.
+
+    Clamp each read's timeout and sleep to remaining budget. Network socket
+    timeouts are not total I/O deadlines, so reject any late returned evidence.
+    """
     read = measure_fn or measure
     deadline = time.monotonic() + budget
     last_code = "PIN_BRACKET_UNSTABLE"
-    while time.monotonic() < deadline:
+
+    def remaining():
+        return deadline - time.monotonic()
+
+    def bounded_read():
+        left = remaining()
+        if left <= 0:
+            raise PinRefreshFailure(last_code)
+        result = read(space, origin, min(timeout, left))
+        if remaining() <= 0:
+            raise PinRefreshFailure(last_code)
+        return result
+
+    def bounded_sleep():
+        left = remaining()
+        if left > 0:
+            time.sleep(min(delay, left))
+
+    while remaining() > 0:
         try:
-            first = read(space, origin, timeout)
+            first = bounded_read()
             if first.get("runtime_stage") != "RUNNING":
                 last_code = "PIN_RUNTIME_NOT_RUNNING"
-                time.sleep(delay)
+                bounded_sleep()
                 continue
-            time.sleep(delay)
-            second = read(space, origin, timeout)
+            bounded_sleep()
+            second = bounded_read()
             if second.get("runtime_stage") != "RUNNING":
                 last_code = "PIN_RUNTIME_NOT_RUNNING"
-                time.sleep(delay)
+                bounded_sleep()
                 continue
-            if first == second:
+            if first == second and remaining() > 0:
                 return first
             last_code = "PIN_BRACKET_UNSTABLE"
         except (urllib.error.URLError, TimeoutError, OSError, ValueError):
             last_code = "PIN_BRACKET_UNSTABLE"
-        time.sleep(delay)
+        bounded_sleep()
     raise PinRefreshFailure(last_code)
-
 
 def validate(measured, expected_sha):
     """The live runtime must prove the attested source SHA before any write."""
