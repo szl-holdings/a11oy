@@ -1,0 +1,57 @@
+{
+  "listing": "bluepages.ai",
+  "prepared_utc": "2026-12-10T18:30:00Z",
+  "publisher": {
+    "name": "SZL Holdings",
+    "contact": "stephen@szlholdings.com",
+    "site": "a-11-oy.com",
+    "hf_org": "SZLHOLDINGS",
+    "github_org": "szl-holdings",
+    "provenance": "sha256-verified wave-logs receipts, fail-closed promotion, published eval verdicts"
+  },
+  "capability": {
+    "name": "SZL Inference Gateway",
+    "endpoint_base": "https://inference.a-11-oy.com",
+    "openapi_compatible": true,
+    "paid_paths": [
+      "/v1/chat/completions",
+      "/v1/completions",
+      "/v1/responses"
+    ],
+    "free_discovery": {
+      "path": "/v1/models",
+      "catalog": [
+        "szl-nemotron",
+        "szl-large",
+        "szl-fast",
+        "szl-coder",
+        "szl-auto",
+        "bge-large"
+      ]
+    },
+    "models_owned_by": "szl-router"
+  },
+  "x402_terms": {
+    "protocol_version": 2,
+    "scheme": "exact",
+    "network": "eip155:8453",
+    "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "asset_name": "USDC (Base)",
+    "amount_atomic": "20000",
+    "price_usd": "0.02",
+    "pay_to": "0x7b133ef996852c223379d6d1245430300970291A",
+    "max_timeout_seconds": 3600,
+    "challenge": "HTTP 402 + payment-required header (base64 JSON body), x402Version 2",
+    "guard_mode": "enforce (deployed 2026-12, rollback=shadow)",
+    "verification": "PAYMENT-CONTEXT engagement measured (pay:malformed on forged input); issuer pin pending (see ENFORCEMENT_LIVE doc gap 1)"
+  },
+  "receipts": {
+    "per_request": "receipt-gateway on a-11-oy.com/api/estate/*",
+    "public_registry": "SZLHOLDINGS/wave-logs (mesh receipts, sha256-verified)"
+  },
+  "measured_evidence": {
+    "guard_requests_dec8_to_dec10": 9240,
+    "guard_errors": 0,
+    "evidence_doc": "x402/ENFORCEMENT_LIVE_20261210.md"
+  }
+}
