@@ -877,7 +877,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     ".github/scripts/verify_canonical_a11oy.py": "24dda40c2c5e1e2ed6ea2b2b31e4549c093104204b8cfe29d43fc18fae1a6ad8",
     # LAP119 execution-pin-refresh lane: fresh-read pin helpers.
     ".github/scripts/read_execution_pins.py": "a65fdcea93699c6d6830821f1150440dccf8747381f3a27fe466d7d46a4768d6",
-    ".github/scripts/advance_execution_pins.py": "af236a655f0c4f566db71be843f9091ee8058b5910b8fa2526dab019d112c10d",
+    ".github/scripts/advance_execution_pins.py": "f61d3830104f2142fa65adb34c13472579c19a8ea4f9ec0d801bd8110ab0c069",
 }
 REVIEWED_DEPLOY_GATES = {
     "needs": "[source-admission, preflight]",
