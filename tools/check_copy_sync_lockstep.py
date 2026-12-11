@@ -876,8 +876,11 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # Read-only terminal verifier used by the exact relock job.
     ".github/scripts/verify_canonical_a11oy.py": "24dda40c2c5e1e2ed6ea2b2b31e4549c093104204b8cfe29d43fc18fae1a6ad8",
     # LAP119 execution-pin-refresh lane: fresh-read pin helpers.
+    # 2026-12-10 pin-contract fix: the Space publish is derived (never the
+    # GitHub SHA), so pin advance proves the source via build_revision and
+    # requires space_sha == runtime_sha. Reviewed pin advanced accordingly.
     ".github/scripts/read_execution_pins.py": "a65fdcea93699c6d6830821f1150440dccf8747381f3a27fe466d7d46a4768d6",
-    ".github/scripts/advance_execution_pins.py": "f61d3830104f2142fa65adb34c13472579c19a8ea4f9ec0d801bd8110ab0c069",
+    ".github/scripts/advance_execution_pins.py": "aff7edd83c4a0e21935108ccb3b14e7fd3e8c3a9bbe1bb8ba5b396b609cc33af",
 }
 REVIEWED_DEPLOY_GATES = {
     "needs": "[source-admission, preflight]",
