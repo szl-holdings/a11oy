@@ -112,9 +112,20 @@ def bracketed_measure(space, origin, timeout, delay, budget, measure_fn=None):
     raise PinRefreshFailure(last_code)
 
 def validate(measured, expected_sha):
-    """The live runtime must prove the attested source SHA before any write."""
-    if (measured.get("space_sha") != expected_sha
-            or measured.get("runtime_sha") != expected_sha
+    """Prove the attested source SHA and a consistent derived Space revision.
+
+    The canonical publish writes a derived COPY set to the HF repository
+    (reusable-hf-deploy; tests/test_hf_sync_no_exact_pins.py forbids gating
+    deploy on exact identities), so the Space repository SHA never equals
+    the GitHub source SHA. The runtime must still prove the attested source
+    SHA via its bound build revision, and the Space repository head must be
+    exactly the revision the runtime serves; anything else fails closed.
+    """
+    space_sha = measured.get("space_sha")
+    runtime_sha = measured.get("runtime_sha")
+    if (not isinstance(space_sha, str) or not HEX40.match(space_sha)
+            or not isinstance(runtime_sha, str) or not HEX40.match(runtime_sha)
+            or space_sha != runtime_sha
             or measured.get("build_revision") != expected_sha):
         raise PinRefreshFailure("PIN_ATTESTED_REVISION_MISMATCH")
     boot_id = measured.get("boot_id")

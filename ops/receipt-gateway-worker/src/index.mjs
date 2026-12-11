@@ -4,6 +4,9 @@
 // szl-receipt-gateway - read-only public proxy for estate receipts stored in
 // the Hugging Face dataset SZLHOLDINGS/wave-logs.
 //
+// v3 (LAP120, 2026-12-10): fix layout regex double-.json append; strip
+// Authorization on cross-host redirects (HF CDN presign contract).
+//
 // Provenance (LAP119B, 2026-12-08): the previously deployed worker had NO
 // source-of-truth in the org; its deployed bundle was captured byte-exact
 // from the Cloudflare API (see deployed/2026-12-bundle.mjs + README sha256).
@@ -46,10 +49,10 @@ const err = (status, code) =>
 
 // flat: /api/estate/receipts/YYYY-MM-DD/<name>.json
 const FLAT =
-  /^\/api\/estate\/receipts\/(\d{4}-\d{2}-\d{2})\/([A-Za-z0-9_][A-Za-z0-9_.\-]{0,200})$/;
+  /^\/api\/estate\/receipts\/(\d{4}-\d{2}-\d{2})\/([A-Za-z0-9_][A-Za-z0-9_.\-]{0,200})\.json$/;
 // nested: /api/estate/receipts/YYYY-MM-DD/ouroboros/<lap>/<name>.json
 const NESTED =
-  /^\/api\/estate\/receipts\/(\d{4}-\d{2}-\d{2})\/ouroboros\/([A-Za-z0-9_][A-Za-z0-9_.\-]{0,80})\/([A-Za-z0-9_][A-Za-z0-9_.\-]{0,200})$/;
+  /^\/api\/estate\/receipts\/(\d{4}-\d{2}-\d{2})\/ouroboros\/([A-Za-z0-9_][A-Za-z0-9_.\-]{0,80})\/([A-Za-z0-9_][A-Za-z0-9_.\-]{0,200})\.json$/;
 
 export default {
   async fetch(request, env) {
@@ -111,7 +114,7 @@ export default {
           return err(502, "upstream_redirect_rejected");
         resp = await fetch(target, {
           method: "GET",
-          headers: authHeaders,
+          headers: new URL(target).hostname === "huggingface.co" ? authHeaders : {},
           redirect: "manual",
           signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
         });
