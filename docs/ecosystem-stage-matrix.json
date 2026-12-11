@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-12-09T06:16:54Z",
+  "observedAt": "2026-12-10T04:47:56Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
@@ -27,8 +27,8 @@
     "githubReadinessEntries": 19,
     "huggingFacePublic": {
       "models": 137,
-      "datasets": 176,
-      "spaces": 83,
+      "datasets": 178,
+      "spaces": 84,
       "kernels": 14
     },
     "huggingFaceScope": {
@@ -3366,6 +3366,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/szl-armor-deterministic-null-fixtures",
+      "repoType": "dataset",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/datasets/SZLHOLDINGS/szl-armor-deterministic-null-fixtures"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/szl-artifacts",
       "repoType": "dataset",
       "stage": "inventory",
@@ -3433,6 +3443,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/datasets/SZLHOLDINGS/szl-estate-graph"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/szl-eval-harness-contamination-fixtures",
+      "repoType": "dataset",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/datasets/SZLHOLDINGS/szl-eval-harness-contamination-fixtures"
       ]
     },
     {
@@ -4395,6 +4415,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/spaces/SZLHOLDINGS/szl-cosmos"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/szl-cosmos-holo",
+      "repoType": "space",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/spaces/SZLHOLDINGS/szl-cosmos-holo"
       ]
     },
     {
