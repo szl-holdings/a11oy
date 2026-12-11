@@ -37,14 +37,19 @@ reader = load("read_execution_pins")
 SHA = "b" * 40
 OTHER_SHA = "c" * 40
 BOOT = "boot_fixture_0"
+# The Space repository commit is a derived publish: it never equals the
+# GitHub source SHA. Fixtures mirror the live contract (space/runtime carry
+# the derived Space SHA; build_revision carries the attested source SHA).
+HF_SHA = "a" * 40
 
 
-def sample(stage="RUNNING", runtime_sha=None, boot_id=BOOT):
+def sample(stage="RUNNING", space_sha=HF_SHA, runtime_sha=None,
+           build_revision=SHA, boot_id=BOOT):
     return {
-        "space_sha": SHA,
-        "runtime_sha": runtime_sha or SHA,
+        "space_sha": space_sha,
+        "runtime_sha": runtime_sha or space_sha,
         "runtime_stage": stage,
-        "build_revision": SHA,
+        "build_revision": build_revision,
         "boot_id": boot_id,
     }
 
@@ -116,11 +121,11 @@ class AdvanceExecutionPinsTests(unittest.TestCase):
         self.assertIn("PIN_REFRESH_GREEN", stdout)
         receipt = self.receipt_json()
         self.assertEqual(receipt["outcome"], "PIN_REFRESH_GREEN")
-        self.assertEqual(self.github.variables["A11OY_EXECUTION_HF_REVISION"], SHA)
+        self.assertEqual(self.github.variables["A11OY_EXECUTION_HF_REVISION"], HF_SHA)
         self.assertEqual(self.github.variables["A11OY_EXECUTION_BOOT_ID"], BOOT)
         output = Path(self.output).read_text(encoding="utf-8")
         self.assertIn("pins_refreshed=true", output)
-        self.assertIn("hf_revision=" + SHA, output)
+        self.assertIn("hf_revision=" + HF_SHA, output)
         self.assertIn("boot_id=" + BOOT, output)
 
     def test_missing_credential_fails_closed(self):
@@ -153,6 +158,25 @@ class AdvanceExecutionPinsTests(unittest.TestCase):
         self.assertEqual(rc, 3)
         self.assertIn("PIN_ATTESTED_REVISION_MISMATCH", stdout)
         self.assertEqual(self.github.calls, [])
+
+    def test_unproven_source_revision_fails_closed(self):
+        rc, stdout = self.run_main(measured=sample(build_revision=OTHER_SHA))
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_ATTESTED_REVISION_MISMATCH", stdout)
+        self.assertEqual(self.github.calls, [])
+
+    def test_stale_space_head_fails_closed(self):
+        rc, stdout = self.run_main(measured=sample(space_sha=OTHER_SHA, runtime_sha=HF_SHA))
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_ATTESTED_REVISION_MISMATCH", stdout)
+        self.assertEqual(self.github.calls, [])
+
+    def test_derived_space_publish_proves_source_and_advances(self):
+        # The live green path: derived Space SHA, attested source SHA.
+        rc, stdout = self.run_main(measured=sample())
+        self.assertEqual(rc, 0)
+        self.assertIn("PIN_REFRESH_GREEN", stdout)
+        self.assertEqual(self.github.variables["A11OY_EXECUTION_HF_REVISION"], HF_SHA)
 
     def test_missing_boot_id_fails_closed(self):
         rc, stdout = self.run_main(measured=sample(boot_id=None))
@@ -247,6 +271,66 @@ class ReadExecutionPinsTests(unittest.TestCase):
         self.assertEqual(rc, 3)
         self.assertIn("PIN_VARIABLE_INVALID", stdout)
         self.assertFalse(Path(self.envfile).exists())
+
+
+
+class DeadlineMeasurementTests(unittest.TestCase):
+    def scenario(self, durations, delay, expected_calls, should_pass,
+                 *, budget=5.0, timeout=30.0, stages=None):
+        now = [0.0]
+        calls = []
+        sleeps = []
+        readings = iter(durations)
+        def sleep(seconds):
+            sleeps.append(seconds)
+            now[0] += seconds
+        def measure_fn(space, origin, request_timeout):
+            calls.append(request_timeout)
+            try:
+                now[0] += next(readings)
+            except StopIteration:
+                # Ensure a faulty implementation cannot loop indefinitely.
+                now[0] += budget
+            stage = stages[len(calls)-1] if stages and len(calls) <= len(stages) else "RUNNING"
+            return sample(stage=stage)
+        with mock.patch.object(advance.time, "monotonic", lambda: now[0]), \
+                mock.patch.object(advance.time, "sleep", sleep):
+            if should_pass:
+                self.assertEqual(advance.bracketed_measure("space", "origin", timeout,
+                    delay, budget, measure_fn), sample())
+            else:
+                with self.assertRaises(advance.PinRefreshFailure):
+                    advance.bracketed_measure("space", "origin", timeout,
+                        delay, budget, measure_fn)
+        self.assertEqual(len(calls), expected_calls)
+        self.assertTrue(all(0 < t <= min(timeout, budget) for t in calls))
+        self.assertTrue(all(0 <= t <= budget for t in sleeps))
+        return calls, sleeps
+
+    def test_stable_within_budget(self):
+        calls, _ = self.scenario([1, 1], 1, 2, True)
+        self.assertEqual(calls, [5.0, 3.0])
+
+    def test_first_read_past_deadline_never_issues_second(self):
+        self.scenario([6], 1, 1, False)
+
+    def test_second_read_past_deadline_rejected(self):
+        self.scenario([1, 5], 1, 2, False)
+
+    def test_exact_deadline_rejected(self):
+        self.scenario([1, 3], 1, 2, False)
+
+    def test_delay_cannot_cross_budget(self):
+        _, sleeps = self.scenario([1], 10, 1, False)
+        self.assertLessEqual(sum(sleeps), 4.0)
+
+    def test_nonrunning_retry_cannot_sleep_beyond_budget(self):
+        _, sleeps = self.scenario([4], 10, 1, False, stages=["BUILDING"])
+        self.assertLessEqual(sum(sleeps), 1.0)
+
+    def test_timeout_never_exceeds_requested_timeout(self):
+        calls, _ = self.scenario([1, 1], 1, 2, True, timeout=2)
+        self.assertEqual(calls, [2, 2])
 
 
 if __name__ == "__main__":
