@@ -105,6 +105,8 @@ class HypothesisRevision:
         _nonempty("revision_reason", self.revision_reason)
         if self.version < 1:
             raise ValueError("version must be positive")
+        if not self.supporting_experiments:
+            raise ValueError("supporting_experiments must not be empty")
         if any(not _SHA256.fullmatch(ref) for ref in self.supporting_experiments):
             raise ValueError("supporting_experiments must contain SHA-256 digests")
 
@@ -257,7 +259,7 @@ class ScientificDiscoveryLedger:
     def __init__(self, *, ledger: HashChainLedger | None = None) -> None:
         self.ledger = ledger or HashChainLedger()
         self._experiments: dict[str, ExperimentRecord] = {}
-        self._hypotheses: dict[str, HypothesisRevision] = {}
+        self._hypotheses: dict[str, list[HypothesisRevision]] = {}
         self._assessments: dict[str, CausalAssessment] = {}
 
     @property
@@ -266,7 +268,11 @@ class ScientificDiscoveryLedger:
 
     @property
     def hypotheses(self) -> Mapping[str, HypothesisRevision]:
-        return dict(self._hypotheses)
+        return {
+            f"{hypothesis.hypothesis_id}:v{hypothesis.version}": hypothesis
+            for revisions in self._hypotheses.values()
+            for hypothesis in revisions
+        }
 
     @property
     def assessments(self) -> Mapping[str, CausalAssessment]:
@@ -277,6 +283,11 @@ class ScientificDiscoveryLedger:
             raise ValueError("experiment exceeds the configured round budget")
         if experiment.experiment_id in self._experiments:
             raise ValueError("experiment_id already recorded")
+        if any(
+            existing.round_index == experiment.round_index
+            for existing in self._experiments.values()
+        ):
+            raise ValueError("round_index already recorded")
         self._experiments[experiment.experiment_id] = experiment
         self.ledger.append(
             "discovery.experiment",
@@ -284,12 +295,15 @@ class ScientificDiscoveryLedger:
         )
 
     def record_hypothesis(self, hypothesis: HypothesisRevision) -> None:
-        if hypothesis.hypothesis_id in self._hypotheses:
-            raise ValueError("hypothesis_id already recorded")
+        revisions = self._hypotheses.setdefault(hypothesis.hypothesis_id, [])
+        if any(item.version == hypothesis.version for item in revisions):
+            raise ValueError("hypothesis version already recorded")
+        if revisions and hypothesis.version <= max(item.version for item in revisions):
+            raise ValueError("hypothesis version must increase")
         known = {item.digest for item in self._experiments.values()}
         if any(ref not in known for ref in hypothesis.supporting_experiments):
             raise ValueError("hypothesis references an unknown experiment")
-        self._hypotheses[hypothesis.hypothesis_id] = hypothesis
+        revisions.append(hypothesis)
         self.ledger.append(
             "discovery.hypothesis",
             {"digest": hypothesis.digest, "status": hypothesis.status},
@@ -309,7 +323,11 @@ class ScientificDiscoveryLedger:
         experiment_digests = {item.digest for item in self._experiments.values()}
         if any(item.digest not in experiment_digests for item in evaluation.experiments):
             return DiscoveryState.BLOCKED
-        hypothesis_digests = {item.digest for item in self._hypotheses.values()}
+        hypothesis_digests = {
+            item.digest
+            for revisions in self._hypotheses.values()
+            for item in revisions
+        }
         if any(item.digest not in hypothesis_digests for item in evaluation.hypotheses):
             return DiscoveryState.BLOCKED
         state = DiscoveryState.REVIEW if evaluation.ready_for_review else DiscoveryState.BLOCKED
