@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-12-11T23:12:28Z",
+  "observedAt": "2026-12-12T01:21:31Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
@@ -26,7 +26,7 @@
   "machineGeneratedCounts": {
     "githubReadinessEntries": 19,
     "huggingFacePublic": {
-      "models": 137,
+      "models": 138,
       "datasets": 178,
       "spaces": 84,
       "kernels": 14
@@ -675,7 +675,7 @@
       "runtimeFile": "packages/policy/src/gates/lambdaUniquenessConjecture_gate.ts",
       "testFile": "packages/policy/src/gates/__tests__/policy_gates_extended.test.ts",
       "validationCommand": "npx tsx packages/policy/src/gates/__tests__/policy_gates_extended.test.ts",
-      "caveat": "CONJECTURE \u2014 NOT a theorem. \u039b uniqueness is Conjecture 1 per Doctrine v11. Gate validates scoring consistency; formal uniqueness is unproven. Gate file renamed to lambdaUniquenessConjecture_gate.ts."
+      "caveat": "CONJECTURE — NOT a theorem. Λ uniqueness is Conjecture 1 per Doctrine v11. Gate validates scoring consistency; formal uniqueness is unproven. Gate file renamed to lambdaUniquenessConjecture_gate.ts."
     },
     {
       "id": "RUNTIME-THL2-LAMBDA-MINMAX-BOUNDS",
@@ -2121,6 +2121,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/terra-r2"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/wave-logs",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/wave-logs"
       ]
     },
     {
