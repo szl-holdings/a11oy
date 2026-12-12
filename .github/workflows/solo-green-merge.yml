@@ -66,8 +66,7 @@ jobs:
             -F owner="$owner" \
             -F repo="$repo" \
             -F number="$PR_NUMBER")"
-          graphql_errors="$(jq -s '[.[].errors[]?] | length' <<<"$threads
-$reviews")"
+          graphql_errors="$(printf '%s\n' "$threads" "$reviews" | jq -s '[.[].errors[]?] | length')"
           decision="$(jq -rs '.[0].data.repository.pullRequest.reviewDecision // "NULL"' <<<"$threads")"
           unresolved="$(jq -rs '[.[].data.repository.pullRequest.reviewThreads.nodes[]? | select(.isResolved == false and .isOutdated == false)] | length' <<<"$threads")"
           (( graphql_errors == 0 )) || { echo "GraphQL returned $graphql_errors error(s)"; exit 1; }
