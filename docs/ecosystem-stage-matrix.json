@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-12-11T23:12:28Z",
+  "observedAt": "2026-12-12T00:34:31Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
@@ -28,14 +28,14 @@
     "huggingFacePublic": {
       "models": 137,
       "datasets": 178,
-      "spaces": 84,
+      "spaces": 83,
       "kernels": 14
     },
     "huggingFaceScope": {
       "visibility": "public-only",
       "authenticated": false,
       "privateAssetsIncluded": false,
-      "countMeaning": "Anonymous author-filtered public API membership, supplemented by the reserved SZLHOLDINGS/README Space when publicly observable; each (namespace, repository ID) is counted once. Native kernels use the kernels API separately from model repositories, including legacy kernel mirrors. Cross-namespace IDs may overlap; the sum is not a unique-project or trained-model total. Not the authenticated organization total.",
+      "countMeaning": "Anonymous author-filtered public API membership from the current Hub response; each (namespace, repository ID) is counted once. Native kernels use the kernels API separately from model repository counts.",
       "cardEvidenceBoundary": "Gated repositories are inventoried from public API metadata only. Their cardObservation is ACCESS_RESTRICTED and cardSemanticSha256 is null; metadataSha256 is not a README or weight digest. No access request, authentication, or protected download is attempted. Restricted revisions remain exact-pinned in --check.",
       "revisionFields": "Every item has sha and lastModified snapshot evidence. Ungated cards have a cardSemanticSha256 claim digest at observedAt; gated cards have explicit restricted metadata evidence. --check verifies retained revisions, rejects card and curated-tag drift, and ignores only complete, valid later source-only revision changes and Hugging Face-generated dataset size, modality, format, or library tags."
     },
@@ -675,7 +675,7 @@
       "runtimeFile": "packages/policy/src/gates/lambdaUniquenessConjecture_gate.ts",
       "testFile": "packages/policy/src/gates/__tests__/policy_gates_extended.test.ts",
       "validationCommand": "npx tsx packages/policy/src/gates/__tests__/policy_gates_extended.test.ts",
-      "caveat": "CONJECTURE \u2014 NOT a theorem. \u039b uniqueness is Conjecture 1 per Doctrine v11. Gate validates scoring consistency; formal uniqueness is unproven. Gate file renamed to lambdaUniquenessConjecture_gate.ts."
+      "caveat": "CONJECTURE — NOT a theorem. Λ uniqueness is Conjecture 1 per Doctrine v11. Gate validates scoring consistency; formal uniqueness is unproven. Gate file renamed to lambdaUniquenessConjecture_gate.ts."
     },
     {
       "id": "RUNTIME-THL2-LAMBDA-MINMAX-BOUNDS",
@@ -3923,16 +3923,6 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/datasets/SZLHOLDINGS/yuyay-v3-axis-labels-v1"
-      ]
-    },
-    {
-      "id": "SZLHOLDINGS/README",
-      "repoType": "space",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/spaces/SZLHOLDINGS/README"
       ]
     },
     {
