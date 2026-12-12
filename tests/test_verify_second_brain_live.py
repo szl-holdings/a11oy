@@ -441,7 +441,7 @@ def test_loopback_only_url_rejects_remote_and_embedded_credentials():
     with pytest.raises(verifier.VerificationError, match="must be an origin"):
         verifier.HTTPClient("http://127.0.0.1:8765/path?token=forbidden", 1)
 
-def test_missing_exact_model_tag_fails_closed_before_artifact_write():
+def test_missing_exact_model_tag_fails_closed_before_artifact_write(tmp_path: Path):
     live = FakeLiveA11oy()
     live.second_brain["profile"]["exact_tag_observed"] = False
     live.second_brain["profile"]["served_model"] = None
@@ -450,6 +450,10 @@ def test_missing_exact_model_tag_fails_closed_before_artifact_write():
         verifier.VerificationError,
         match="Second Brain exact tag was not observed",
     ):
-        verifier.verify_live(
+        summary = verifier.verify_live(
             "http://127.0.0.1:8765", client=live, now=lambda: FIXED_NOW
         )
+        verifier.write_content_addressed(summary, tmp_path / "must-not-exist")
+
+    assert not (tmp_path / "must-not-exist").exists()
+    assert not any(tmp_path.iterdir())
