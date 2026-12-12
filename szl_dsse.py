@@ -406,17 +406,25 @@ def verify_envelope(env: dict[str, Any]) -> dict[str, Any]:
                     keyid_for_public_pem(public_pem): public_pem
                     for public_pem in trusted_pems.values()
                 }
+                keyid_routing = "legacy-alias"
             elif keyid in trusted_pems:
                 candidate_pems = {
                     keyid_for_public_pem(trusted_pems[keyid]): trusted_pems[keyid]
                 }
+                keyid_routing = "pinned"
             else:
-                results.append({
-                    "keyid": keyid,
-                    "verified": False,
-                    "reason": "unexpected keyid",
-                })
-                continue
+                # DSSE treats `keyid` as an untrusted hint; signer generations
+                # stamp different keyid formats (64-hex fingerprint, legacy
+                # alias, 16-hex point digest). When the hint routes nowhere,
+                # fall back to a bounded self-consistency check against the
+                # runtime's own active public key ONLY - never the whole
+                # keyring - so an unknown keyid still costs exactly one
+                # verification attempt. The signature check against an
+                # operator-trusted key remains the gate; envelope contents
+                # never add trust.
+                active_pem = active_public_key_pem()
+                candidate_pems = {keyid_for_public_pem(active_pem): active_pem}
+                keyid_routing = "active-key-self-consistency"
             signature_verified = False
             try:
                 sig = base64.b64decode(sig_b64, validate=True)
@@ -430,6 +438,7 @@ def verify_envelope(env: dict[str, Any]) -> dict[str, Any]:
                         "keyid": keyid,
                         "verified": True,
                         "verified_by_keyid": candidate_keyid,
+                        "keyid_routing": keyid_routing,
                     })
                     any_ok = True
                     signature_verified = True
@@ -439,9 +448,11 @@ def verify_envelope(env: dict[str, Any]) -> dict[str, Any]:
                         "keyid": keyid,
                         "verified": False,
                         "reason": "signature mismatch",
+                        "keyid_routing": keyid_routing,
                     })
             except Exception as e:  # malformed sig or trusted-key parse failure
                 print(f"[dsse] signature verify error: {type(e).__name__}", file=sys.stderr)
+                results.append({"keyid": keyid, "verified": False, "reason": "signature verify error", "keyid_routing": keyid_routing})
                 results.append({"keyid": keyid, "verified": False, "reason": "signature verify error"})
         # Optionally decode the payload back for the caller's convenience
         try:
