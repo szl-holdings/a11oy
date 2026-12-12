@@ -6,9 +6,9 @@
     "qualification": false,
     "routing": false
   },
-  "generated_at": "2026-12-09T06:11:33.765927+00:00",
+  "generated_at": "2026-12-12T02:35:06+00:00",
   "inventory_source": {
-    "model_ids_sha256": "1bdbeb1bbf93f3d5bf3dc2e3d45c4772a0288bf03daaa2d5fba0c8f1eedc19c3",
+    "model_ids_sha256": "122bfe4626e733ce4cbd1ca871816be15319f14eb3c8b2eb450503b0bfc9bbc5",
     "path": "docs/huggingface-ecosystem-manifest.json"
   },
   "max_observation_age_seconds": 86400,
@@ -3875,6 +3875,33 @@
         "observed_at": "2026-12-05T05:13:27.040511+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/terra-r2?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "non_provider_artifact",
+        "hub_revision": "2d3593dd5cc856ad948621249f2fcaaf52d101cb",
+        "observed_at": "2026-12-12T02:35:06+00:00",
+        "qualification_note": "2026-12-12 public-inventory refresh source review: the repository contains receipt-log JSON only. Assessed from public metadata; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/wave-logs/blob/2d3593dd5cc856ad948621249f2fcaaf52d101cb/README.md",
+        "suggested_route": "Consume the receipt log as observational evidence only. It is not a provider-servable model bundle."
+      },
+      "id": "SZLHOLDINGS/wave-logs",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "9271294c4a57cc2294267ce09c1d6a6cb4038801c34a47b1b537e7b01d990da8",
+        "error": null,
+        "hub_revision": "2d3593dd5cc856ad948621249f2fcaaf52d101cb",
+        "observed_at": "2026-12-12T02:35:06+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/wave-logs?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",

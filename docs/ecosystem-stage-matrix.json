@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-12-11T23:21:50Z",
+  "observedAt": "2026-12-12T02:35:06Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
@@ -26,7 +26,7 @@
   "machineGeneratedCounts": {
     "githubReadinessEntries": 19,
     "huggingFacePublic": {
-      "models": 137,
+      "models": 138,
       "datasets": 178,
       "spaces": 84,
       "kernels": 14
@@ -2121,6 +2121,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/terra-r2"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/wave-logs",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/wave-logs"
       ]
     },
     {
