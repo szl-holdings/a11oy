@@ -7,7 +7,7 @@
     "visibility": "public-only",
     "authenticated": false,
     "privateAssetsIncluded": false,
-    "countMeaning": "Anonymous author-filtered public API membership from the current Hub response; each (namespace, repository ID) is counted once. Native kernels use the kernels API separately from model repository counts. Cross-namespace IDs may overlap; the sum is not a unique-project or trained-model total. Not the authenticated organization total.",
+    "countMeaning": "Anonymous author-filtered public API membership, supplemented by the reserved SZLHOLDINGS/README Space when publicly observable; each (namespace, repository ID) is counted once. Native kernels use the kernels API separately from model repositories, including legacy kernel mirrors. Cross-namespace IDs may overlap; the sum is not a unique-project or trained-model total. Not the authenticated organization total.",
     "cardEvidenceBoundary": "Gated repositories are inventoried from public API metadata only. Their cardObservation is ACCESS_RESTRICTED and cardSemanticSha256 is null; metadataSha256 is not a README or weight digest. No access request, authentication, or protected download is attempted. Restricted revisions remain exact-pinned in --check.",
     "revisionFields": "Every item has sha and lastModified snapshot evidence. Ungated cards have a cardSemanticSha256 claim digest at observedAt; gated cards have explicit restricted metadata evidence. --check verifies retained revisions, rejects card and curated-tag drift, and ignores only complete, valid later source-only revision changes and Hugging Face-generated dataset size, modality, format, or library tags."
   },
@@ -25,7 +25,7 @@
   "counts": {
     "models": 138,
     "datasets": 178,
-    "spaces": 83,
+    "spaces": 84,
     "kernels": 14
   },
   "guardrails": [
@@ -9826,6 +9826,28 @@
     ],
     "spaces": [
       {
+        "id": "SZLHOLDINGS/README",
+        "repoType": "space",
+        "private": false,
+        "gated": false,
+        "disabled": false,
+        "sdk": "static",
+        "license": "apache-2.0",
+        "sha": "b7329397a49b1ebc0fc3852acbca458156d4ebe0",
+        "lastModified": "2026-11-28T22:44:32.000Z",
+        "cardSemanticSha256": "e598555059ddf396bc522e1c87f8b6c3c90a1ac9fed37f6853ec41ce125095d0",
+        "createdAt": "2026-05-30T08:16:05.000Z",
+        "tags": [
+          "static",
+          "region:us"
+        ],
+        "claimStatus": "inventory",
+        "evidenceUrls": [
+          "https://huggingface.co/spaces/SZLHOLDINGS/README"
+        ],
+        "unsafeFlags": []
+      },
+      {
         "id": "SZLHOLDINGS/a11oy",
         "repoType": "space",
         "private": false,
@@ -12203,4 +12225,3 @@
     }
   ]
 }
-
