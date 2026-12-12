@@ -2,7 +2,9 @@
 
 ## Live account and surfaces
 
-The connected Hugging Face identity is betterwithage. It has administrator access to the SZLHOLDINGS organization. The inspected organization surfaces were:
+The connected Hugging Face identity is betterwithage. It has administrator
+access to the SZLHOLDINGS organization. The inspected organization surfaces
+were:
 
 - Models: SZL-Khipu-1.5B, SZL-Forge-1.5B-ReceiptAgent, szl-nemo,
   a11oy-v19-substrate, SZL-Nemotron-Mini-4B-Estate-v1, khipu-r3, and
