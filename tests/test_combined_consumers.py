@@ -304,7 +304,7 @@ def collection_payloads(c):
         a.ORIGIN + "/api/a11oy/v1/storage/status": {
             "schema": "szl.a11oy-storage-status/v2", "mode": "FENCED", "claim": "CLEAN",
             "mode_reason": None, "role": "WRITER", "writable": True,
-            "unfenced": False, "alert": False, "pending_publish": [], "last_error": None, "epoch": 1,
+            "unfenced": False, "alert": False, "pending_publish": [], "last_error": None, "active_errors": {}, "epoch": 1,
             "lease": {"state": "ACTIVE", "sequence": 4, "heartbeat_age_s": 1},
             "stores": {name: {"kind": kind, "health": "OK", "blocked_code": None, "last_error_code": None,
                 "snapshot_failures": 0, "integrity": "lmdb_read" if kind == "lmdb" else "integrity_check",

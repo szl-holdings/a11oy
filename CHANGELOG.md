@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - public Hugging Face inventory, 2026-12-10
+- Record two public test datasets (`szl-armor-deterministic-null-fixtures` and
+  `szl-eval-harness-contamination-fixtures`) and classify the `szl-cosmos-holo`
+  Space as inventory only under the existing keep policy.
+- Refresh card digests for `cosmos3-nano-vlm-forge-run2` and `training-ledger`
+  and regenerate the stage matrix, public documents and pretraining projection.
+  This snapshot records 137 models, 178 datasets, 84 Spaces including the
+  organization profile, and 14 native kernels. It grants no release authority.
+
 ### Changed - reviewed public inventory refresh: receiptagent governed revision (third) and five new spaces classified
 - The governed model `SZLHOLDINGS/SZL-Khipu-1.5B` also advanced its public
   revision during this refresh window (second-brain navigator profile tensor
