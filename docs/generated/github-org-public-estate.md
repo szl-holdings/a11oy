@@ -26,5 +26,5 @@ Measured Hub inventory is observational and is not the governed keep-list. Inven
 
 All public claims use explicit truth states. External writes are disabled by default, public effectors are empty, production authorization is false, and consequential action requires human approval.
 
-Alignment receipt: `553a1ef2c9a55592d5dde4caa9df1362b6fc2dfa727ef9b77b9875d5550fb3bb`.
+$126b9fdbd3ab0bdfae6690b3da61299358c3fa4075813caa4abb4cea5694adb92`.
 <!-- END SZL PUBLIC ESTATE — GENERATED -->
