@@ -783,6 +783,7 @@ def validate_state_store_status(payload: Mapping[str, Any]) -> dict[str, Any]:
         or payload.get("alert") is not False
         or payload.get("pending_publish") != []
         or payload.get("last_error") is not None
+        or payload.get("active_errors") != {}
         or not positive_integer(payload.get("epoch"))
         or not isinstance(lease, Mapping)
         or lease.get("state") != "ACTIVE"

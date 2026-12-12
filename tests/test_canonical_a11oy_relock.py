@@ -333,7 +333,7 @@ def v2_session(origin: str, source_sha: str):
         "mode": "FENCED", "claim": "CLEAN", "mode_reason": None, "role": "WRITER", "writable": True,
         "unfenced": False, "epoch": 1, "alert": False,
         "lease": {"state": "ACTIVE", "sequence": 52, "heartbeat_age_s": 3.6},
-        "pending_publish": [], "last_error": None,
+        "pending_publish": [], "last_error": None, "active_errors": {},
         "stores": {
             label: {
                 "kind": kind, "health": "OK", "blocked_code": None,
@@ -444,6 +444,8 @@ class CanonicalA11oyRelockTests(unittest.TestCase):
             (("role",), "FENCED"), (("writable",), False), (("unfenced",), True),
             (("epoch",), 0), (("epoch",), True), (("alert",), True),
             (("pending_publish",), ["series_a"]), (("last_error",), {"code": "FAILED"}),
+            (("active_errors",), {"heartbeat": {"code": "HfHubHTTPError"}}),
+            (("active_errors",), None), (("active_errors",), []),
             (("lease", "state"), "RELEASED"), (("lease", "sequence"), 0),
             (("lease", "heartbeat_age_s"), 121), (("lease", "heartbeat_age_s"), float("nan")),
             (("stores", "series_a", "health"), "BLOCKED"),
