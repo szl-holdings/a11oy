@@ -177,9 +177,9 @@ class ProvenanceTaintGuardTests(unittest.TestCase):
         self.assertEqual(result.entries, [])
 
     def test_t14_record_not_dict_via_wrapper(self):
-        self.assertEqual(ptg.verify_decision(None, make_guard()), "NOT_VERIFIED")
-        self.assertEqual(ptg.verify_decision([], make_guard()), "NOT_VERIFIED")
-        self.assertEqual(ptg.verify_decision("x", make_guard()), "NOT_VERIFIED")
+        self.assertEqual(ptg.verify_decision(None, make_guard(), now_ms=1500), "NOT_VERIFIED")
+        self.assertEqual(ptg.verify_decision([], make_guard(), now_ms=1500), "NOT_VERIFIED")
+        self.assertEqual(ptg.verify_decision("x", make_guard(), now_ms=1500), "NOT_VERIFIED")
 
     def test_t15_decided_at_in_future(self):
         result = make_guard().evaluate_decision(make_record(), now_ms=1400)
@@ -197,17 +197,17 @@ class ProvenanceTaintGuardTests(unittest.TestCase):
 
     def test_t17_guard_raises_wrapper_fails_closed(self):
         self.assertEqual(
-            ptg.verify_decision(make_record(), RaisingGuard()), "NOT_VERIFIED"
+            ptg.verify_decision(make_record(), RaisingGuard(), now_ms=1500), "NOT_VERIFIED"
         )
 
     def test_t18_guard_returns_none(self):
         self.assertEqual(
-            ptg.verify_decision(make_record(), NoneGuard()), "NOT_VERIFIED"
+            ptg.verify_decision(make_record(), NoneGuard(), now_ms=1500), "NOT_VERIFIED"
         )
 
     def test_t19_refusal_is_not_a_pass(self):
         self.assertEqual(
-            ptg.verify_decision(make_record(), RefusingGuard()), "NOT_VERIFIED"
+            ptg.verify_decision(make_record(), RefusingGuard(), now_ms=1500), "NOT_VERIFIED"
         )
 
         class GarbageOutcome:
@@ -218,7 +218,7 @@ class ProvenanceTaintGuardTests(unittest.TestCase):
                 return GarbageOutcome()
 
         self.assertEqual(
-            ptg.verify_decision(make_record(), GarbageGuard()), "NOT_VERIFIED"
+            ptg.verify_decision(make_record(), GarbageGuard(), now_ms=1500), "NOT_VERIFIED"
         )
 
     def test_t20_determinism(self):
@@ -292,7 +292,50 @@ class ProvenanceTaintGuardTests(unittest.TestCase):
         result = make_guard().evaluate_decision(record)
         self.assertEqual(len(result.entries), 2)
         self.assertEqual(result.entries[1].verdict, ptg.TaintVerdict.UNKNOWN)
-        self.assertEqual(ptg.verify_decision(make_record(), make_guard()), "VERIFIED")
+        self.assertEqual(ptg.verify_decision(make_record(), make_guard(), now_ms=1500), "VERIFIED")
 
 
 if __name__ == '__main__': unittest.main()
+
+
+class VerifyDecisionWrapperContractTests(unittest.TestCase):
+    """Regression tests for the two codex review findings (LAP196 drain)."""
+
+    def test_w1_now_ms_is_required(self):
+        with self.assertRaises(TypeError):
+            ptg.verify_decision(make_record(), make_guard())
+
+    def test_w2_non_int_now_ms_fails_closed(self):
+        for bad in ("1500", 1500.0, None, True):
+            self.assertEqual(
+                ptg.verify_decision(make_record(), make_guard(), now_ms=bad),
+                "NOT_VERIFIED",
+            )
+
+    def test_w3_future_decision_rejected_via_wrapper(self):
+        self.assertEqual(
+            ptg.verify_decision(make_record(), make_guard(), now_ms=1400),
+            "NOT_VERIFIED",
+        )
+
+    def test_w4_str_subclass_outcome_is_not_a_pass(self):
+        class SneakyStr(str):
+            def __eq__(self, other):
+                return True
+
+            def __ne__(self, other):
+                return False
+
+        class SneakyGuard:
+            def evaluate_decision(self, record, now_ms=None):
+                return ptg.GuardResult(
+                    outcome=SneakyStr("NOT_VERIFIED"),
+                    entries=[],
+                    reasons=[],
+                    guard_completed=True,
+                )
+
+        self.assertEqual(
+            ptg.verify_decision(make_record(), SneakyGuard(), now_ms=1500),
+            "NOT_VERIFIED",
+        )

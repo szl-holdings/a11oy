@@ -237,21 +237,28 @@ class ProvenanceTaintGuard:
             )
 
 
-def verify_decision(record: Any, guard: Any) -> str:
+def verify_decision(record: Any, guard: Any, *, now_ms: int) -> str:
     """Module-level fail-closed wrapper implementing refusal-is-not-a-pass.
 
-    Only a real GuardResult whose outcome attribute is exactly the string
+    Only a real GuardResult whose outcome attribute is exactly a plain
+    str instance equal to 'VERIFIED' produces a pass, and a trusted integer
+    reference time is REQUIRED so the future-decision check can never be
+    silently disabled. Exceptions, None, foreign objects, missing or weird
+    outcome attributes, str subclasses that override equality, refusals,
+    and abstentions all return NOT_VERIFIED.
     'VERIFIED' produces a pass. Exceptions, None, foreign objects, missing
     or weird outcome attributes, refusals, and abstentions all return
     NOT_VERIFIED.
     """
 
     try:
-        result = guard.evaluate_decision(record)
+        if type(now_ms) is not int:
+            return "NOT_VERIFIED"
+        result = guard.evaluate_decision(record, now_ms)
         if not isinstance(result, GuardResult):
             return "NOT_VERIFIED"
         outcome = result.outcome
-        if isinstance(outcome, str) and outcome == "VERIFIED":
+        if type(outcome) is str and outcome == "VERIFIED":
             return "VERIFIED"
         return "NOT_VERIFIED"
     except Exception:
