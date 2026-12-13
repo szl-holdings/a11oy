@@ -1781,6 +1781,7 @@ class StateStore:
             state = self.stores[label]
             spec = state.spec
             if state.health == "BLOCKED":
+                incomplete = True
                 continue
             now = self.clock()
             if not force and now < state.next_attempt_at:
