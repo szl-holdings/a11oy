@@ -121,10 +121,27 @@ def test_historic_240_runtime_remains_on_hold() -> None:
     assert result["sandboxJobCreationAuthorized"] is False
 
 
-def test_current_runtime_cannot_reuse_historical_131_admission() -> None:
-    result = MODULE.evaluate_repository(ROOT)
+def test_synthetic_250_runtime_remains_on_hold() -> None:
+    """Matching pins on the reverted successor runtime confer no authority from the 1.31 evaluation."""
+    result = MODULE.evaluate_runtime_alignment(
+        audit_text="huggingface_hub==2.5.0",
+        docker_text='RUN pip install "huggingface_hub==2.5.0"',
+    )
     assert result["auditPin"] == "2.5.0"
     assert result["runtimePin"] == "2.5.0"
+    assert result["requiredVersion"] == "1.31.0"
+    assert result["aligned"] is False
+    assert result["disposition"] == "HOLD"
+    assert result["productionAuthorized"] is False
+    assert result["automaticPromotionAuthorized"] is False
+    assert result["hubPublicationAuthorized"] is False
+    assert result["sandboxJobCreationAuthorized"] is False
+
+
+def test_current_runtime_cannot_reuse_historical_131_admission() -> None:
+    result = MODULE.evaluate_repository(ROOT)
+    assert result["auditPin"] == "2.4.0"
+    assert result["runtimePin"] == "2.4.0"
     assert result["requiredVersion"] == "1.31.0"
     assert result["aligned"] is False
     assert result["disposition"] == "HOLD"
@@ -276,7 +293,7 @@ def test_historic_openai_audit_380_versus_runtime_243_is_synthetic_hold() -> Non
     assert historic["openai"] == ("3.8.0", "2.43.0")
     runtime = _runtime_equality_pins(MODULE.runtime_install_text(ROOT))
     assert runtime["openai"] == "2.43.0"
-    assert runtime["huggingface_hub"] == "2.5.0"
+    assert runtime["huggingface_hub"] == "2.4.0"
 
 
 def test_audited_report_must_contain_every_runtime_pin(tmp_path: Path) -> None:
