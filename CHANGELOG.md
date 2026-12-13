@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - restore the SPA front door in the runtime image
+- Drop `COPY index.html szl-holo-v2.css szl-holo-v2.js ./static/`. It overwrote
+  `static/index.html` — the shell that `INDEX_HTML` and the `/*` history fallback
+  serve for every deep client route — with the root landing page. The root CSS and
+  JS were byte-identical duplicates of `console/assets/*` and are only referenced
+  as `/assets/szl-holo-v2.*`, so the static-root copies were never requested.
+- Restore `RUNTIME_LAYER_BUDGET` to 118 and remove `SPA_WIRE_COPY_ADDITIONS`. The
+  Space deploy set is derived from Dockerfile COPY sources in the pinned reusable
+  controller, which carries no hand-maintained required-file list.
+- This re-applies #4396, which #4344 silently reverted, and keeps #4344's
+  `solo-green-merge` peer-selection repair.
+
 ### Changed - public Hugging Face inventory, 2026-12-10
 - Record two public test datasets (`szl-armor-deterministic-null-fixtures` and
   `szl-eval-harness-contamination-fixtures`) and classify the `szl-cosmos-holo`

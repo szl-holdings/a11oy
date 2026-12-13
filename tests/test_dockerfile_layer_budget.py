@@ -13,8 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = ROOT / "Dockerfile"
 BUILD_WORKFLOW = ROOT / ".github" / "workflows" / "docker-build.yml"
 # Prior admitted af0026 has 110 COPY + 7 RUN instructions in runtime.
-# The authenticated Space adds one COPY instruction for three canonical static sources.
-RUNTIME_LAYER_BUDGET = 119
+# The readiness verdict validator needs one dedicated COPY: relocating its
+# Python source fails the installed-source provenance guard. The native image
+# build passed with this additional instruction; keep its increase explicit.
+RUNTIME_LAYER_BUDGET = 118
 # Exact base 5ec5b66 has 579 explicit COPY sources with SHA-256
 # aa11d167572da80452e1247815b1a0e08bbd9ba206f4d859b0b26f8d84ffc48e.
 # Steward adds only its four named adapter/reader/projection/lock files, batched
@@ -62,10 +64,6 @@ SIGNING_STATE_COPY_ADDITIONS = {"szl_signing_state.py"}
 # The public AUP page is one static file batched into the console COPY line;
 # historical baselines exclude it, so their counts and digests stay put.
 AUP_COPY_ADDITIONS = {"static/aup.html"}
-# The authenticated HF Space also carries three explicit static sources. They
-# are part of the canonical parity surface and stay excluded from historical
-# allowlist baselines.
-SPA_WIRE_COPY_ADDITIONS = {"index.html", "szl-holo-v2.css", "szl-holo-v2.js"}
 # The master implementation workcell adds one module to the root COPY batch and
 # one DAG artifact to the genome data COPY. All three historical counts and
 # digests stay unchanged.
@@ -168,7 +166,7 @@ STATE_STORE_COPY_ADDITIONS = {"a11oy_state_store.py"}
 PUBLIC_ESTATE_COPY_ADDITIONS = {"static/shared/public-estate-contract.v1.json"}
 # Exact observer/native-adapter/consumer additions; prior source pins stay intact.
 # Consolidating two adjacent root COPY instructions pays for the parser's own
-# exact tools/ path without increasing the 119-layer ceiling.
+# exact tools/ path without increasing the 118-layer ceiling.
 EXECUTION_OBSERVER_COPY_ADDITIONS = {
     "observer_runtime.py", "observer_adapters.py", "native_readbacks.py",
     "szl_execution_readiness.py", "tools/execution_acceptance.py", "tools/__init__.py",
@@ -290,7 +288,6 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
     assert POOL_RECEIPT_INGEST_COPY_ADDITIONS <= copy_sources
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= copy_sources
     assert API_CONTRACT_COPY_ADDITIONS <= copy_sources
-    assert SPA_WIRE_COPY_ADDITIONS <= copy_sources
     copy_sources -= (
         MODEL_SUPPORT_COPY_ADDITIONS
         | X402_ORIGIN_COPY_ADDITIONS
@@ -322,7 +319,6 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
         | POOL_RECEIPT_INGEST_COPY_ADDITIONS
         | RELEASE_MANIFEST_COPY_ADDITIONS
         | AUP_COPY_ADDITIONS
-        | SPA_WIRE_COPY_ADDITIONS
         | API_CONTRACT_COPY_ADDITIONS
     )
     encoded_allowlist = ("\n".join(sorted(copy_sources)) + "\n").encode("utf-8")
@@ -369,7 +365,6 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
     assert POOL_RECEIPT_INGEST_COPY_ADDITIONS <= sources
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= sources
     assert API_CONTRACT_COPY_ADDITIONS <= sources
-    assert SPA_WIRE_COPY_ADDITIONS <= sources
     previous = (
         sources - CIVILIAN_COPY_ADDITIONS - MODEL_SUPPORT_COPY_ADDITIONS
         - X402_ORIGIN_COPY_ADDITIONS
@@ -398,7 +393,6 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
         - POOL_RECEIPT_INGEST_COPY_ADDITIONS
         - RELEASE_MANIFEST_COPY_ADDITIONS
         - AUP_COPY_ADDITIONS
-        - SPA_WIRE_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
     )
     encoded = ("\n".join(sorted(previous)) + "\n").encode("utf-8")
@@ -443,7 +437,6 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
     assert POOL_RECEIPT_INGEST_COPY_ADDITIONS <= sources
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= sources
     assert API_CONTRACT_COPY_ADDITIONS <= sources
-    assert SPA_WIRE_COPY_ADDITIONS <= sources
     previous = (
         sources - HF_DOCS_COPY_ADDITIONS - MODEL_SUPPORT_COPY_ADDITIONS
         - X402_ORIGIN_COPY_ADDITIONS
@@ -472,7 +465,6 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
         - POOL_RECEIPT_INGEST_COPY_ADDITIONS
         - RELEASE_MANIFEST_COPY_ADDITIONS
         - AUP_COPY_ADDITIONS
-        - SPA_WIRE_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
     )
     encoded = ("\n".join(sorted(previous)) + "\n").encode("utf-8")
