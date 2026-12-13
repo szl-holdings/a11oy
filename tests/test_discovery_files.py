@@ -68,7 +68,14 @@ def test_social_preview_is_honest_discoverable_and_exact_size() -> None:
 
     assert 'width="1280" height="640" viewBox="0 0 1280 640"' in svg
     assert "Evidence in. Receipts out." in svg
-    assert "https://a-11-oy.com/social-preview-series-a.png" in landing
+    # The actual PNG is already deployed on both product and HF origins; source
+    # metadata must advertise that exact, canonical asset once per protocol.
+    preview = "https://a-11-oy.com/social-preview-series-a.png"
+    assert landing.count('property="og:image" content="' + preview + '"') == 1
+    assert landing.count('name="twitter:image" content="' + preview + '"') == 1
+    assert 'property="og:image:type" content="image/png"' in landing
+    assert 'property="og:image:alt" content="a11oy — SZL Holdings"' in landing
+    assert landing.count('name="twitter:card" content="summary_large_image"') == 1
     assert 'property="og:image:width" content="1774"' in landing
     assert 'property="og:image:height" content="887"' in landing
     assert '<link rel="icon" type="image/svg+xml" href="/social-preview-v5.svg"' in landing
