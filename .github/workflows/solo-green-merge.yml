@@ -121,24 +121,26 @@ jobs:
                   "check_runs",
                   "check-run",
               )
-              peers = [
+              candidates = [
                   row
                   for row in checks
                   if self_run not in str(row.get("details_url") or "")
                   and row.get("name") != JOB_NAME
               ]
-              settled = {
-                  row.get("name")
-                  for row in peers
-                  if row.get("status") == "completed"
-                  and row.get("conclusion") in allowed
-              }
+              newest = {}
+              for row in candidates:
+                  rank = (
+                      str(row.get("started_at") or ""),
+                      int(row.get("id") or 0),
+                  )
+                  if row["name"] not in newest or rank > newest[row["name"]][0]:
+                      newest[row["name"]] = (rank, row)
+              peers = [row for _rank, row in newest.values()]
               bad = [
                   row
                   for row in peers
                   if row.get("status") == "completed"
                   and row.get("conclusion") not in allowed
-                  and row.get("name") not in settled
               ]
               if bad:
                   compact = [
@@ -154,10 +156,7 @@ jobs:
                   )
 
               pending_checks = [
-                  row
-                  for row in peers
-                  if row.get("status") != "completed"
-                  and row.get("name") not in settled
+                  row for row in peers if row.get("status") != "completed"
               ]
               legacy_statuses = paged(
                   f"repos/{repo}/commits/{sha}/statuses",
