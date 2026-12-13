@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-12-12T02:35:06Z",
+  "observedAt": "2026-12-12T17:30:11Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
@@ -26,9 +26,9 @@
   "machineGeneratedCounts": {
     "githubReadinessEntries": 19,
     "huggingFacePublic": {
-      "models": 138,
+      "models": 139,
       "datasets": 178,
-      "spaces": 84,
+      "spaces": 86,
       "kernels": 14
     },
     "huggingFaceScope": {
@@ -1417,6 +1417,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/killinchu-r2"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/kimi-estate-ops",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/kimi-estate-ops"
       ]
     },
     {
@@ -3986,6 +3996,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/amaru",
+      "repoType": "space",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/spaces/SZLHOLDINGS/amaru"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/anatomy",
       "repoType": "space",
       "stage": "inventory",
@@ -4335,6 +4355,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/spaces/SZLHOLDINGS/puriq-markets"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/rosie",
+      "repoType": "space",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/spaces/SZLHOLDINGS/rosie"
       ]
     },
     {
