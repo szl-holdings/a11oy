@@ -61,9 +61,11 @@ below are MEASURED unless labeled UNKNOWN.
   (diagnostic worker deploy blocked on dash session re-auth at audit time).
 - Guard volume ~6,597 invocations in the 24h before 2026-12-12T02:45Z (~2x the
   Dec 8-10 baseline).
-- Consequence: every token-bearing request, including genuine paid ones, would
-  currently 402 with pay:keys_unavailable. No guard changes were fired while
-  degraded (fail-closed). FIRST genuine paid request has still not occurred;
+- Consequence: paid, non-preflight token-bearing requests — including genuine
+  paid ones — would currently 402 with pay:keys_unavailable. Public paths such
+  as /v1/models and OPTIONS CORS preflights on paid paths are not rejected by
+  the key-fetch failure, so they are out of this consequence's scope. No guard
+  changes were fired while degraded (fail-closed). FIRST genuine paid request has still not occurred;
   issuer observation remains pending (see Gaps).
 
 ## Gaps / owner calls (fail-closed)
@@ -74,9 +76,12 @@ below are MEASURED unless labeled UNKNOWN.
    carry no `iss`, and the pinned-issuer test rejects an otherwise-valid
    token. Pinning any value today would 402 every genuine payment. Signature
    (pinned Cloudflare Ed25519 JWKS), audience, time, scheme and amount checks
-   are enforced with the binding empty. The guard records the claims issuer of
-   every verified token in `szl_guard_events`; pin the OBSERVED value after
-   the first genuine paid request, not an assumed one now.
+   are enforced with the binding empty. The deployed guard does NOT currently
+   record the claims issuer in `szl_guard_events` (decide() discards the
+   verifier result; record() writes class/action/reason/request metadata
+   only), so the issuer cannot be observed from existing telemetry. Add
+   issuer telemetry first; then pin the OBSERVED value after the first genuine
+   paid request, not an assumed one now.
 2. Docs across the estate still describe the x402 surface as BLOCKED/not
    deployed. This file is the measured counterpoint for the inference guard;
    other surfaces keep their own qualifications.
