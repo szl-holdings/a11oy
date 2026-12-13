@@ -708,7 +708,7 @@ class _SentraFixtureApi:
 
     def list_repo_files(self, repo_id, *, repo_type, revision):
         assert repo_id == self.module.SENTRA_SPACE and repo_type == "space"
-        return [*self.module.SENTRA_FILES, ".gitattributes", *self.extra_files]
+        return [*self.module.SENTRA_FILES, ".gitattributes", *self.module.SENTRA_RETAINED_FILES, *self.extra_files]
 
     def auth_check(self, **kwargs):
         assert kwargs == {"repo_id": self.module.SENTRA_SPACE, "repo_type": "space", "write": True}
