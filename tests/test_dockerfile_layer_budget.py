@@ -117,7 +117,8 @@ API_CONTRACT_COPY_ADDITIONS = {"docs/api-contract.md"}
 
 # #4327 adds the three explicit Holo-Constellation static files. Keep the
 # historical source counts/digests and layer ceiling unchanged.
-HOLO_V2_COPY_ADDITIONS = {"index.html", "szl-holo-v2.css", "szl-holo-v2.js"}
+HOLO_V2_COPY_ADDITIONS = {"index.html", "szl-holo-v2.css", "szl-holo-v2.js",
+                          "style.css", "brand-tokens.css", "brand-bridge.css"}
 
 COPY_SOURCE_ALLOWLIST_COUNT = 590
 COPY_SOURCE_ALLOWLIST_SHA256 = (
@@ -543,17 +544,18 @@ def test_flavin_spin_research_is_batched_once_without_new_runtime_layer() -> Non
     assert "szl_quantum_bio.py" in _copy_sources(rows[0])
     assert shlex.split(rows[0])[-1] == "./"
 
-def test_holo_v2_static_overlay_preserves_paths_and_order() -> None:
-    """The new landing page must overlay the old console index, not precede it."""
+def test_holo_v2_is_additive_without_replacing_console() -> None:
+    """Keep the native SPA index while shipping Holo as an explicit page."""
     rows = [(n, row) for n, row in _logical_instructions()
             if row.upper().startswith("COPY ")]
     console = [(n, row) for n, row in rows if "console/" in _copy_sources(row)]
-    holo = [(n, row) for n, row in rows if HOLO_V2_COPY_ADDITIONS & set(_copy_sources(row))]
-    assert len(console) == len(holo) == 1
-    assert console[0][0] < holo[0][0]
-    sources = _copy_sources(holo[0][1])
-    assert set(sources) == HOLO_V2_COPY_ADDITIONS | {"knowledge.json"}
-    assert len(sources) == len(set(sources))
-    assert shlex.split(holo[0][1])[-1] == "./static/"
+    holo_html = [(n, row) for n, row in rows if "index.html" in _copy_sources(row)]
+    assert len(console) == len(holo_html) == 1
+    assert console[0][0] < holo_html[0][0]
+    assert shlex.split(console[0][1])[-1] == "./static/"
+    assert shlex.split(holo_html[0][1])[-1] == "./"
+    static_holo_sources = HOLO_V2_COPY_ADDITIONS - {"index.html"}
+    assert static_holo_sources <= set(_copy_sources(console[0][1]))
+    assert "index.html" not in _copy_sources(console[0][1])
     for source in HOLO_V2_COPY_ADDITIONS:
         assert sum(source in _copy_sources(row) for _, row in rows) == 1
