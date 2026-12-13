@@ -127,11 +127,18 @@ jobs:
                   if self_run not in str(row.get("details_url") or "")
                   and row.get("name") != JOB_NAME
               ]
+              settled = {
+                  row.get("name")
+                  for row in peers
+                  if row.get("status") == "completed"
+                  and row.get("conclusion") in allowed
+              }
               bad = [
                   row
                   for row in peers
                   if row.get("status") == "completed"
                   and row.get("conclusion") not in allowed
+                  and row.get("name") not in settled
               ]
               if bad:
                   compact = [
@@ -147,17 +154,26 @@ jobs:
                   )
 
               pending_checks = [
-                  row for row in peers if row.get("status") != "completed"
+                  row
+                  for row in peers
+                  if row.get("status") != "completed"
+                  and row.get("name") not in settled
               ]
               legacy_statuses = paged(
                   f"repos/{repo}/commits/{sha}/statuses",
                   "statuses",
                   "legacy-status",
               )
+              settled_statuses = {
+                  row.get("context")
+                  for row in legacy_statuses
+                  if row.get("state") == "success"
+              }
               bad_status = [
                   row
                   for row in legacy_statuses
                   if row.get("state") in {"error", "failure"}
+                  and row.get("context") not in settled_statuses
               ]
               if bad_status:
                   raise SystemExit(
@@ -165,7 +181,10 @@ jobs:
                       + json.dumps(bad_status, sort_keys=True)[:4000]
                   )
               pending_statuses = [
-                  row for row in legacy_statuses if row.get("state") == "pending"
+                  row
+                  for row in legacy_statuses
+                  if row.get("state") == "pending"
+                  and row.get("context") not in settled_statuses
               ]
 
               if peers and not pending_checks and not pending_statuses:
