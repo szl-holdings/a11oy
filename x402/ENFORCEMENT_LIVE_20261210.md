@@ -1,6 +1,3 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- (c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173 -->
-
 # x402 enforcement: LIVE and MEASURED (2026-12-10)
 
 Status snapshot replacing stale "not deployed / not payment-qualified" language
@@ -45,16 +42,53 @@ below are MEASURED unless labeled UNKNOWN.
   in current token scopes; query target: `szl_guard_events` and
   `x402_revenue`).
 
+## 2026-12-12 CTO update (measured, same seat)
+
+- `GET /v1/models` -> 502 (x4, ~02:4xZ) — origin-side, healed by ~23:2xZ (200).
+- Parse-valid forged `PAYMENT-CONTEXT` (header/payload valid, garbage
+  signature) -> `x-szl-guard: pay:keys_unavailable` (x4, ~02:4xZ; still true
+  ~23:2xZ). In the deployed code this maps to a `PAYMENT_KEYS_*` fetch
+  failure inside the Worker runtime: the guard hand-fetches
+  https://payments.cloudflare.com/certs (redirect:"error", cache:"no-store",
+  5s timeout, strict status/content-type/url/size checks).
+- The JWKS endpoint is healthy from two external vantage points (200,
+  application/json, single Ed25519 key kid "key-1", no redirects). Guard code
+  unchanged (v2, deployed 2026-11-19, 100%); tracker unchanged (v10, 2026-11-15).
+- Bounded conclusion: the failure is in the Worker-runtime fetch, not the
+  endpoint, not the code. Whether this is a Dec 10->12 regression or a latent
+  defect never exercised before (the 2026-12-10 forged probe failed at parse,
+  never reaching key fetch) is UNKNOWN pending an in-worker measurement
+  (diagnostic worker deploy blocked on dash session re-auth at audit time).
+- Guard volume ~6,597 invocations in the 24h before 2026-12-12T02:45Z (~2x the
+  Dec 8-10 baseline).
+- Consequence: paid, non-preflight token-bearing requests — including genuine
+  paid ones — would currently 402 with pay:keys_unavailable. Public paths such
+  as /v1/models and OPTIONS CORS preflights on paid paths are not rejected by
+  the key-fetch failure, so they are out of this consequence's scope. No guard
+  changes were fired while degraded (fail-closed). FIRST genuine paid request has still not occurred;
+  issuer observation remains pending (see Gaps).
+
 ## Gaps / owner calls (fail-closed)
 
-1. `PAYMENT_CONTEXT_ISSUER` is empty: pin the managed-gateway issuer (Cloudflare
-   payments JWKS, per `szl-trust/ops/evidence-snapshot-worker/src/payment-context.mjs`)
-   before treating PAYMENT-CONTEXT verification as qualified.
+1. `PAYMENT_CONTEXT_ISSUER` — CORRECTED DOCTRINE (measured 2026-12-12): DO NOT
+   PIN. Cloudflare's Monetization Gateway corpus documents PAYMENT-CONTEXT
+   claims as iat/nbf/exp/aud/scheme/amount with no `iss`; szl-trust fixtures
+   carry no `iss`, and the pinned-issuer test rejects an otherwise-valid
+   token. Pinning any value today would 402 every genuine payment. Signature
+   (pinned Cloudflare Ed25519 JWKS), audience, time, scheme and amount checks
+   are enforced with the binding empty. The deployed guard does NOT currently
+   record the claims issuer in `szl_guard_events` (decide() discards the
+   verifier result; record() writes class/action/reason/request metadata
+   only), so the issuer cannot be observed from existing telemetry. Add
+   issuer telemetry first; then pin the OBSERVED value after the first genuine
+   paid request, not an assumed one now.
 2. Docs across the estate still describe the x402 surface as BLOCKED/not
    deployed. This file is the measured counterpoint for the inference guard;
    other surfaces keep their own qualifications.
-3. Listing spend (e.g. BluePages $5 USDC on Base) and any email outreach remain
-   owner-gated actions.
+3. BluePages listing — OWNER DECISION 2026-12-12: no paid placement. The $5
+   USDC listing fee is not authorized ("we are the product, not a paying
+   customer"). `x402/bluepages-listing-payload.json` stays merged for a
+   free-listing path if BluePages offers one; the paid submit is cancelled.
 
 ## Companion artifacts
 
