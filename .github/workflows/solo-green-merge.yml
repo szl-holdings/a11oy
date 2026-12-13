@@ -86,6 +86,7 @@ jobs:
           repo = os.environ["GITHUB_REPOSITORY"]
           sha = os.environ["HEAD_SHA"]
           self_run = f"/actions/runs/{os.environ['SELF_RUN_ID']}"
+          JOB_NAME = "green-merge"
           allowed = {"success", "neutral", "skipped"}
 
           def api(path):
@@ -124,6 +125,7 @@ jobs:
                   row
                   for row in checks
                   if self_run not in str(row.get("details_url") or "")
+                  and row.get("name") != JOB_NAME
               ]
               bad = [
                   row
