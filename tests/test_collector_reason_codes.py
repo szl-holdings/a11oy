@@ -108,6 +108,16 @@ class CollectorReasonCodes(unittest.TestCase):
         self.assertEqual(str(caught.exception), "OBSERVATION_EXPORT_UNAVAILABLE")
         self.assertEqual(self.c._safe_reason(caught.exception, ("fixture-auth", "fixture-tenant")), "OBSERVATION_EXPORT_UNAVAILABLE")
 
+    def test_operator_required_conflict_is_named_and_fails_closed(self):
+        export_url = self.c.ORIGIN + self.c.EXPORT_PREFIX + "a" * 64
+        def handler(request):
+            return self.c.httpx.Response(409, json={"status": "BLOCKED", "error": "OPERATOR_REQUIRED"})
+        with self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler)) as client:
+            with self.assertRaises(self.c.CollectionBlocked) as caught:
+                self.c.fetch_json(client, export_url, authorization="fixture-auth", tenant="fixture-tenant")
+        self.assertEqual(str(caught.exception), "OPERATOR_REQUIRED")
+        self.assertEqual(self.c._safe_reason(caught.exception, ("fixture-auth", "fixture-tenant")), "OPERATOR_REQUIRED")
+
     def test_other_export_conflicts_remain_generic(self):
         export_url = self.c.ORIGIN + self.c.EXPORT_PREFIX + "a" * 64
         def handler(request):
