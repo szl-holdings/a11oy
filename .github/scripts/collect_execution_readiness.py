@@ -31,13 +31,13 @@ HF_INFO = "https://huggingface.co/api/spaces/SZLHOLDINGS/a11oy"
 EXPORT_PREFIX = "/api/a11oy/v1/series-a/execution-observations/exports/"
 MAX_BYTES = 2 * 1024 * 1024
 
-# A deploy restarts the served surface. For a bounded window the runtime reports
-# a non-RUNNING stage or the fixed read routes answer with a redirect or a boot
-# page, so admitted evidence cannot exist yet. Waiting here leaves the single-shot
-# fail-closed reads below untouched: once the window elapses the last typed code
-# is raised, so a runtime that never returns still blocks collection.
-SERVING_ROUTES = ("/api/build-info", "/api/a11oy/v1/series-a/status",
-                  "/api/a11oy/v1/storage/status")
+# A canonical deploy replaces the served surface, so a first collection attempt
+# can meet a redirect, a boot page or a non-RUNNING stage for a bounded window.
+# Only those not-yet-served codes are retried, and only until the window closes:
+# identity, authority, signature, storage and bracket refusals still fail closed
+# on the first attempt, so waiting can never turn a refusal into a pass.
+SERVING_RETRY_CODES = frozenset({"READ_RESPONSE_UNAVAILABLE", "READ_JSON_REQUIRED",
+                                 "RUNTIME_STAGE_NOT_RUNNING"})
 SERVING_WAIT_SECONDS = 300.0
 SERVING_POLL_SECONDS = 5.0
 
@@ -153,42 +153,6 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
     raise CollectionBlocked("READ_TRANSPORT_OR_BODY_UNAVAILABLE")
 
 
-
-def _serving(client):
-    """Return the typed blocking code while nothing is served, else None."""
-    try:
-        hf = fetch_json(client, HF_INFO)
-    except CollectionBlocked as exc:
-        return exc
-    runtime = hf.get("runtime")
-    if type(runtime) is not dict:
-        return CollectionBlocked("HF_IDENTITY_MISMATCH")
-    if runtime.get("stage") != "RUNNING":
-        return CollectionBlocked("RUNTIME_STAGE_NOT_RUNNING")
-    for route in SERVING_ROUTES:
-        try:
-            fetch_json(client, ORIGIN + route)
-        except CollectionBlocked as exc:
-            return exc
-    return None
-
-
-def wait_until_serving(client):
-    """Wait, bounded, for a post-deploy restart to serve the fixed routes.
-
-    The pin, identity and bracket checks still run afterwards against the
-    exact admitted context, so waiting cannot substitute for them. When the
-    window elapses the last typed code is raised and collection fails closed.
-    """
-    deadline = time.monotonic() + SERVING_WAIT_SECONDS
-    while True:
-        blocked = _serving(client)
-        if blocked is None:
-            return
-        if time.monotonic() + SERVING_POLL_SECONDS > deadline:
-            raise blocked
-        time.sleep(SERVING_POLL_SECONDS)
-
 def bracket(client, context):
     hf = fetch_json(client, HF_INFO)
     runtime = hf.get("runtime")
@@ -293,12 +257,30 @@ def bracket_drift_reason(before, after):
 
 
 def collect(client, context, *, operator_token, tenant, now=None):
+    """Collect readiness evidence, waiting out a bounded deploy restart.
+
+    The retry is scoped to codes that mean the runtime is not serving yet.
+    Every verified refusal still raises on the first attempt, and the healthy
+    path issues exactly the requests it issued before there was a wait.
+    """
+    deadline = time.monotonic() + SERVING_WAIT_SECONDS
+    while True:
+        try:
+            return _collect_once(client, context, operator_token=operator_token,
+                                 tenant=tenant, now=now)
+        except CollectionBlocked as exc:
+            if (str(exc) not in SERVING_RETRY_CODES
+                    or time.monotonic() + SERVING_POLL_SECONDS > deadline):
+                raise
+        time.sleep(SERVING_POLL_SECONDS)
+
+
+def _collect_once(client, context, *, operator_token, tenant, now=None):
     gate._context(context, context.source_revision)
     require(type(operator_token) is str and bool(operator_token) and type(tenant) is str and bool(tenant)
             and not any(character in operator_token + tenant for character in "\r\n"),
             "EXISTING_EXPORT_CREDENTIALS_REQUIRED")
     gate.canonical_matrix()  # exact deployed source owns passive coverage scope
-    wait_until_serving(client)
     before = bracket(client, context)
     export = fetch_json(client, ORIGIN + EXPORT_PREFIX + context.run_nonce,
                         authorization=operator_token, tenant=tenant)
