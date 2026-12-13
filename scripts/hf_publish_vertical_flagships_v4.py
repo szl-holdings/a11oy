@@ -56,6 +56,13 @@ VERTICAL_SERVICES_REPOSITORY = "szl-holdings/vertical-services"
 GITHUB_API = "https://api.github.com"
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 SENTRA_FILES = ("app.py", "Dockerfile", "requirements.txt", "config.json", "index.html", "panels.html", "README.md")
+# Runtime assets that the public Space ships next to the generated payload. app.py
+# imports szl_dsse to sign receipts (and returns an honest 503 when it is absent);
+# szl_logging and szl_content_address are that module deps and a public Space needs
+# its LICENSE. They are not generator output, so the admitted contract has to name
+# them or the exact-set check below can never pass against the live Space.
+SENTRA_RUNTIME_FILES = ("LICENSE", "szl_content_address.py", "szl_dsse.py", "szl_logging.py")
+SENTRA_ADMITTED_FILES = (*SENTRA_FILES, *SENTRA_RUNTIME_FILES)
 SENTRA_MAX_FILE_BYTES = 512 * 1024
 SENTRA_DOCTRINE_CHECKS = ("Banned-token scan (Doctrine v7 §1)", "overclaim / Governed surfaces are honest (Theorem U citation rule)")
 # GitHub protects a PR with BOTH kinds of checks, but only main-phase checks
@@ -646,13 +653,13 @@ def _sentra_target(api: Any, *, running: bool = True) -> dict[str, Any]:
             or (running and str(getattr(runtime, "stage", "")) != "RUNNING")):
         raise SentraPublicationError("Existing public Docker cpu-basic Sentra authority is unavailable")
     inventory = api.list_repo_files(SENTRA_SPACE, repo_type="space", revision=result["sha"])
-    if set(inventory) != set(SENTRA_FILES) | {".gitattributes"}:
+    if set(inventory) != set(SENTRA_ADMITTED_FILES) | {".gitattributes"}:
         raise SentraPublicationError("Sentra file inventory differs from the admitted contract")
     return result
 
 
 def _sentra_file_bytes(revision: str, path: str) -> bytes:
-    if SHA40.fullmatch(revision) is None or path not in (*SENTRA_FILES, ".gitattributes"):
+    if SHA40.fullmatch(revision) is None or path not in (*SENTRA_ADMITTED_FILES, ".gitattributes"):
         raise SentraPublicationError("Sentra readback path is outside the immutable contract")
     request = urllib.request.Request(
         f"https://huggingface.co/spaces/{SENTRA_SPACE}/resolve/{revision}/{path}",
