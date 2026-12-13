@@ -30,6 +30,7 @@ ORIGIN = "https://szlholdings-a11oy.hf.space"
 HF_INFO = "https://huggingface.co/api/spaces/SZLHOLDINGS/a11oy"
 EXPORT_PREFIX = "/api/a11oy/v1/series-a/execution-observations/exports/"
 MAX_BYTES = 2 * 1024 * 1024
+NAMED_EXPORT_CONFLICTS = frozenset({"OBSERVATION_EXPORT_UNAVAILABLE", "OPERATOR_REQUIRED"})
 
 # A canonical deploy replaces the served surface, so a first collection attempt
 # can meet a redirect, a boot page or a non-RUNNING stage for a bounded window.
@@ -116,8 +117,8 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
                                 except Exception:
                                     conflict = None
                                 if (type(conflict) is dict
-                                        and conflict.get("error") == "OBSERVATION_EXPORT_UNAVAILABLE"):
-                                    raise CollectionBlocked("OBSERVATION_EXPORT_UNAVAILABLE")
+                                        and conflict.get("error") in NAMED_EXPORT_CONFLICTS):
+                                    raise CollectionBlocked(conflict["error"])
                 require(response.status_code == 200, "READ_RESPONSE_UNAVAILABLE")
                 require(response.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/json",
                         "READ_JSON_REQUIRED")
