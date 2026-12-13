@@ -86,6 +86,7 @@ jobs:
           repo = os.environ["GITHUB_REPOSITORY"]
           sha = os.environ["HEAD_SHA"]
           self_run = f"/actions/runs/{os.environ['SELF_RUN_ID']}"
+          JOB_NAME = "green-merge"
           allowed = {"success", "neutral", "skipped"}
 
           def api(path):
@@ -120,11 +121,21 @@ jobs:
                   "check_runs",
                   "check-run",
               )
-              peers = [
+              candidates = [
                   row
                   for row in checks
                   if self_run not in str(row.get("details_url") or "")
+                  and row.get("name") != JOB_NAME
               ]
+              newest = {}
+              for row in candidates:
+                  rank = (
+                      str(row.get("started_at") or ""),
+                      int(row.get("id") or 0),
+                  )
+                  if row["name"] not in newest or rank > newest[row["name"]][0]:
+                      newest[row["name"]] = (rank, row)
+              peers = [row for _rank, row in newest.values()]
               bad = [
                   row
                   for row in peers
@@ -152,10 +163,16 @@ jobs:
                   "statuses",
                   "legacy-status",
               )
+              settled_statuses = {
+                  row.get("context")
+                  for row in legacy_statuses
+                  if row.get("state") == "success"
+              }
               bad_status = [
                   row
                   for row in legacy_statuses
                   if row.get("state") in {"error", "failure"}
+                  and row.get("context") not in settled_statuses
               ]
               if bad_status:
                   raise SystemExit(
@@ -163,7 +180,10 @@ jobs:
                       + json.dumps(bad_status, sort_keys=True)[:4000]
                   )
               pending_statuses = [
-                  row for row in legacy_statuses if row.get("state") == "pending"
+                  row
+                  for row in legacy_statuses
+                  if row.get("state") == "pending"
+                  and row.get("context") not in settled_statuses
               ]
 
               if peers and not pending_checks and not pending_statuses:
