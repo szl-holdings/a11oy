@@ -175,10 +175,10 @@ def list_recent_prs(repo, token, n):
 
 
 _PR_QUERY = """
-query($owner:String!,$name:String!,$pr:Int!){
+query($owner:String!,$name:String!,$pr:Int!,$after:String){
   repository(owner:$owner,name:$name){
     pullRequest(number:$pr){
-      commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{
+      commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{
         __typename
         ... on CheckRun{name isRequired(pullRequestNumber:$pr)}
         ... on StatusContext{context isRequired(pullRequestNumber:$pr)}
@@ -191,12 +191,57 @@ query($owner:String!,$name:String!,$pr:Int!){
 
 def fetch_pr_contexts(repo, token, pr_number):
     owner, name = repo.split("/", 1)
-    payload = {"query": _PR_QUERY, "variables": {"owner": owner, "name": name, "pr": pr_number}}
-    _code, data = _request(GRAPHQL, token, method="POST", data=payload)
-    if isinstance(data, dict) and data.get("errors"):
-        # isRequired can 404 on weird PR refs; keep the rollup we can read.
-        pass
-    return data
+    # The rollup connection is paginated; a single page can silently omit
+    # required checks on large repositories. Never issue a verdict from an
+    # incomplete or changing head. Cap requests per PR to bound API cost.
+    after = None
+    seen_cursors = set()
+    combined = None
+    head_oid = None
+    for _ in range(10):
+        payload = {"query": _PR_QUERY, "variables": {
+            "owner": owner, "name": name, "pr": pr_number, "after": after,
+        }}
+        _code, data = _request(GRAPHQL, token, method="POST", data=payload)
+        if not isinstance(data, dict) or data.get("errors"):
+            raise RuntimeError("Incomplete GraphQL context response for PR #%d" % pr_number)
+        try:
+            commits = data["data"]["repository"]["pullRequest"]["commits"]["nodes"]
+            commit = commits[0]["commit"]
+            oid = commit["oid"]
+            rollup = commit["statusCheckRollup"]
+        except (KeyError, TypeError, IndexError) as exc:
+            raise RuntimeError("Missing PR head during context scan for PR #%d" % pr_number) from exc
+        if not oid or (head_oid is not None and oid != head_oid):
+            raise RuntimeError("PR head changed during context scan for PR #%d" % pr_number)
+        head_oid = oid
+        if rollup is None and combined is None:
+            return data
+        try:
+            contexts = rollup["contexts"]
+            nodes = contexts["nodes"]
+            page = contexts["pageInfo"]
+            more = page["hasNextPage"]
+            cursor = page["endCursor"]
+        except (KeyError, TypeError) as exc:
+            raise RuntimeError("Incomplete rollup page for PR #%d" % pr_number) from exc
+        if not isinstance(nodes, list) or not isinstance(more, bool) or any(
+            not isinstance(node, dict) or not (node.get("name") or node.get("context"))
+            or not isinstance(node.get("isRequired"), bool) for node in nodes
+        ):
+            raise RuntimeError("Invalid rollup page for PR #%d" % pr_number)
+        if combined is None:
+            combined = data
+        else:
+            combined["data"]["repository"]["pullRequest"]["commits"]["nodes"][0]["commit"][
+                "statusCheckRollup"]["contexts"]["nodes"].extend(nodes)
+        if not more:
+            return combined
+        if not isinstance(cursor, str) or not cursor or cursor in seen_cursors:
+            raise RuntimeError("Invalid pagination cursor for PR #%d" % pr_number)
+        seen_cursors.add(cursor)
+        after = cursor
+    raise RuntimeError("Rollup pagination limit exceeded for PR #%d" % pr_number)
 
 
 # --------------------------------------------------------------------------- #
