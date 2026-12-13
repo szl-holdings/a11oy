@@ -553,9 +553,15 @@ def test_holo_v2_is_additive_without_replacing_console() -> None:
     assert len(console) == len(holo_html) == 1
     assert console[0][0] < holo_html[0][0]
     assert shlex.split(console[0][1])[-1] == "./static/"
+    assert set(_copy_sources(console[0][1])) == {"console/", "static/aup.html"}
     assert shlex.split(holo_html[0][1])[-1] == "./"
     static_holo_sources = HOLO_V2_COPY_ADDITIONS - {"index.html"}
-    assert static_holo_sources <= set(_copy_sources(console[0][1]))
+    static_batches = [(n, row) for n, row in rows
+                      if static_holo_sources & set(_copy_sources(row))]
+    assert len(static_batches) == 1
+    assert static_holo_sources <= set(_copy_sources(static_batches[0][1]))
+    assert "knowledge.json" in _copy_sources(static_batches[0][1])
+    assert shlex.split(static_batches[0][1])[-1] == "./static/"
     assert "index.html" not in _copy_sources(console[0][1])
     for source in HOLO_V2_COPY_ADDITIONS:
         assert sum(source in _copy_sources(row) for _, row in rows) == 1

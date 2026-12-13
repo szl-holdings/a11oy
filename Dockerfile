@@ -125,7 +125,7 @@ COPY vsp_otel/__init__.py vsp_otel/middleware.py vsp_otel/trace_ir.py ./vsp_otel
 
 # Copy the pre-built SPA (Brand Orchestration Layer) to the static root.
 # index.html + assets/* are served directly at / and /assets/*; unknown GET -> index.html.
-COPY console/ static/aup.html style.css brand-tokens.css brand-bridge.css szl-holo-v2.css szl-holo-v2.js knowledge.json ./static/
+COPY console/ static/aup.html ./static/
 # Discovery files are maintained at repository root; copy them into the static
 # tree so they resolve before the SPA fallback: security.txt, and the x402 price
 # manifest generated from szl-gov pricing/catalog.yaml (one layer: budget 118).
@@ -232,7 +232,7 @@ COPY static/vendor3d/three.module.min.js static/vendor3d/OrbitControls.js static
 # ADDITIVE (holographic front-door landing, Dev1): the governed-inference-field
 # … (full rationale: docs/DOCKERFILE_NOTES.md §14)
 COPY szl3d_holographic.py szl_mesh_orchestrator.py cathedral_genius.html a11oy_landing.html index.html ./
-COPY static/a11oy_cathedral.js static/a11oy_operator_organ.js static/cathedral_app.js static/a11oy_landing.js static/energy_3d.js ./static/
+COPY static/a11oy_cathedral.js static/a11oy_operator_organ.js static/cathedral_app.js static/a11oy_landing.js static/energy_3d.js style.css brand-tokens.css brand-bridge.css szl-holo-v2.css szl-holo-v2.js knowledge.json ./static/
 # ADDITIVE: batch-2 sovereign security data module (imported by serve.py; try/except-guarded).
 # … (full rationale: docs/DOCKERFILE_NOTES.md §15)
 COPY corpus/ ./corpus/
