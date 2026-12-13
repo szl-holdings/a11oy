@@ -1256,6 +1256,9 @@ def test_probe_failure_reasons_are_bounded_codes():
 
 
 def test_probe_outcome_is_reported_under_the_public_name_only(monkeypatch):
+    # Loopback ports can be reused by earlier tests. This test owns a fresh
+    # probe history; keep the production cache and all assertions unchanged.
+    monkeypatch.setattr(OP, "_PROBE_OUTCOMES", {})
     monkeypatch.delenv("A11OY_GPU_TOKEN", raising=False)
     answer = 401
 
