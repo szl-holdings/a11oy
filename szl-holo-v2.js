@@ -193,7 +193,6 @@
   }
 
   function resolveTheme() {
-    return {"id":"a11oy","label":"A11oy","motif":"editorial-orbit","palette":["#061315","#10272b","#f1feff","#9bb9bb","#50e3d4","#b4ed70"],"source":"space-specific"};
     const id = surfaceCandidate();
     const curated = CURATED[id];
     if (curated) return { id, ...curated, source: "curated" };
