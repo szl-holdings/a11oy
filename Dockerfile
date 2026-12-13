@@ -133,7 +133,9 @@ COPY .well-known/security.txt .well-known/x402-pricing.json ./static/.well-known
 
 # Build cache-bust 2026-06-08T23:30Z (Wave23 instillation): knowledge.json was
 # … (full rationale: docs/DOCKERFILE_NOTES.md §4)
-COPY knowledge.json ./static/knowledge.json
+# Holo-Constellation v2 overlays the previously copied console index.
+# Batch its three explicit files with knowledge.json at the same static paths.
+COPY index.html szl-holo-v2.css szl-holo-v2.js knowledge.json ./static/
 
 # Ayllu — a11oy-native agent community. a11oy_ayllu.py is imported (guarded) by
 # … (full rationale: docs/DOCKERFILE_NOTES.md §5)
