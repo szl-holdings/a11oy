@@ -173,6 +173,44 @@ class CollectorReasonCodes(unittest.TestCase):
         self.assertEqual(self.c.bracket_drift_reason(before, None),
                          "SOURCE_RUNTIME_OR_STORAGE_CHANGED")
 
+    def test_serving_wait_returns_once_the_fixed_routes_answer(self):
+        calls = {"n": 0}
+
+        def handler(request):
+            calls["n"] += 1
+            if calls["n"] <= 3:
+                return self.c.httpx.Response(503, text="<html>restarting</html>")
+            return self.c.httpx.Response(200, json={"runtime": {"stage": "RUNNING"}})
+
+        with self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler)) as client:
+            with mock.patch.object(self.c, "SERVING_POLL_SECONDS", 0):
+                self.c.wait_until_serving(client)
+        self.assertGreaterEqual(calls["n"], 5)
+
+    def test_serving_wait_fails_closed_when_the_runtime_never_returns(self):
+        def handler(request):
+            return self.c.httpx.Response(503, text="<html>restarting</html>")
+
+        with self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler)) as client:
+            with mock.patch.object(self.c, "SERVING_WAIT_SECONDS", 0):
+                with self.assertRaises(self.c.CollectionBlocked) as caught:
+                    self.c.wait_until_serving(client)
+        self.assertEqual(str(caught.exception), "READ_RESPONSE_UNAVAILABLE")
+
+    def test_serving_wait_names_a_non_running_stage_without_reading_routes(self):
+        calls = {"n": 0}
+
+        def handler(request):
+            calls["n"] += 1
+            return self.c.httpx.Response(200, json={"runtime": {"stage": "APP_STARTING"}})
+
+        with self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler)) as client:
+            with mock.patch.object(self.c, "SERVING_WAIT_SECONDS", 0):
+                with self.assertRaises(self.c.CollectionBlocked) as caught:
+                    self.c.wait_until_serving(client)
+        self.assertEqual(str(caught.exception), "RUNTIME_STAGE_NOT_RUNNING")
+        self.assertEqual(calls["n"], 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
