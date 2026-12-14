@@ -49,7 +49,7 @@
         },
         "public_inherited": {
           "description": "Published before this policy existed and listed in ops/hf_published_baseline.json. Frozen, not blessed: the baseline may only shrink, and every removal is one repository going private on purpose.",
-          "source": "ops/hf_published_baseline.json"
+          "source": "ops/hf_published_baseline.txt"
         }
       }
     },
