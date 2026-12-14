@@ -40,7 +40,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = ROOT / "ops" / "org_alignment_policy.json"
-BASELINE = ROOT / "ops" / "hf_published_baseline.json"
+BASELINE = ROOT / "ops" / "hf_published_baseline.txt"
 
 
 def load_policy(path: Path) -> dict:
@@ -72,38 +72,45 @@ def load_baseline(path: Path) -> dict[str, dict]:
     if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
         print(f"BASELINE_UNREADABLE: {exc}", file=sys.stderr)
         raise SystemExit(2)
-    entries = data.get("repos", [])
-    return {f"{entry['surface']}|{entry['name']}": entry for entry in entries}
+    entries: dict[str, dict] = {}
+    for number, line in enumerate(text.splitlines(), start=1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        surface, _, name = line.partition("|")
+        if not name or not surface.startswith("hf:"):
+            print(f"BASELINE_REFUSE: line {number} is not surface|name: {line}", file=sys.stderr)
+            raise SystemExit(2)
+        entries[f"{surface}|{name}"] = {"surface": surface, "name": name}
+    return entries
 
 
 def write_baseline(rows: list[dict], path: Path) -> int:
     published = sorted(
-        ({"surface": row["surface"], "name": row["name"]} for row in rows if not row["private"]),
-        key=lambda entry: (entry["surface"], entry["name"]),
+        ((row["surface"], row["name"]) for row in rows if not row["private"]),
     )
-    payload = {
-        "schema": "szl.published-baseline/v1",
-        "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
-        "why": (
-            "The published surface as it stood when the per-surface policy was written. These repositories were "
-            "public before any rule existed, and unpublishing them is irreversible in practice: Hub mirrors, "
-            "forks, model cards and CI jobs already point at them. Listing them freezes the set so a new public "
-            "repository is an act the audit can catch, while the narrowing work happens repo by repo with a "
-            "written reason each time."
-        ),
-        "narrowing": (
-            "Shrink this file deliberately. Every removal is one repository going private on purpose. Anything "
-            "that does not appear in ops/org_alignment_policy.json and does not appear here is drift."
-        ),
-        "count": len(published),
-        "repos": published,
-    }
+    stamp = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    lines = [
+        "# szl.published-baseline/v1",
+        f"# written {stamp} from {len(rows)} repositories, {len(published)} of them public",
+        "#",
+        "# The published surface as it stood when the per-surface policy was written. These",
+        "# repositories were public before any rule existed, and unpublishing them is",
+        "# irreversible in practice: Hub mirrors, forks, model cards and CI already point at",
+        "# them. Listing them freezes the set so a new public repository is an act the audit",
+        "# can catch, while narrowing happens one repository at a time with a written reason.",
+        "#",
+        "# This file may only shrink. Anything public that is neither allowlisted in",
+        "# ops/org_alignment_policy.json nor listed here is drift.",
+        "",
+    ]
+    lines += [f"{surface}|{name}" for surface, name in published]
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return len(published)
 
 
