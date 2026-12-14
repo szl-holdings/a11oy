@@ -1,0 +1,19 @@
+{
+  "_authority": "The eval host (/home/ubuntu/r62/v2eval) is the source of truth. This is NOT vendored from szl-holdings/platform; do not add it to vendor.manifest.json, whose doctrine is monorepo-as-truth.",
+  "_upstream_copies": "Byte-identical copies also live in szl-holdings/szl-eval-harness (contract/pinned/scoring.py, harness/gate_replay/scoring.py) and szl-holdings/gate-replay (scoring.py). Decide whether this repo should depend on one of those rather than carry its own copy.",
+  "_note_vs_vendor_manifest": "Host pin, deliberately separate from vendor.manifest.json. One file per authority; do not merge the two.",
+  "files": {
+    "v2eval/scoring.py": "67397de8d711e32493aed76af45cfbe9bad8cabb3cd37073b0e09855910802f4"
+  },
+  "bank": {
+    "path_on_host": "/home/ubuntu/r62/v2eval/probes.jsonl",
+    "sha256": "b943666d2fd96e1d5c5edae53d08599045392b951b4ad644b5e2d441b164b767",
+    "rows": 214,
+    "heldout": 208,
+    "train_seen": 6,
+    "vendored": false,
+    "why_not_vendored": "Sealed heldout set; committing it to a public repo publishes the heldout items and destroys benchmark independence."
+  },
+  "gate_lines": [63, 64, 77],
+  "gate_constant_status": "v2eval/eval_gate_v5_2v.py is not vendored, so the heldout_abstention 0.9318 constant is UNGUARDED. The behavioural test does not cover the constant."
+}

@@ -1,0 +1,86 @@
+name: v2 bank + harness sync check
+on:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * *'
+concurrency:
+  group: v2-bank-sync-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+
+jobs:
+  harness-static:
+    name: harness pin + behavioural gate test (no host, no secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify vendored harness matches the pinned manifest
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import hashlib, json, sys
+          m = json.load(open('v2eval/harness.pin.json'))
+          bad = []
+          for path, want in m['files'].items():
+              try:
+                  got = hashlib.sha256(open(path,'rb').read()).hexdigest()
+              except FileNotFoundError:
+                  bad.append(f'{path}: MISSING'); continue
+              if got != want:
+                  bad.append(f'{path}: {got} != {want}')
+              else:
+                  print(f'{path}: pinned sha OK')
+          if bad:
+              print('::error::vendored harness drifted'); [print(b) for b in bad]; sys.exit(1)
+          PY
+      - name: Assert gate predicates still present
+        run: |
+          set -eu
+          L=$(sed -n '63p;64p;77p' v2eval/scoring.py | grep -c 'split.*heldout' || true)
+          echo "heldout predicate lines found: $L"
+          [ "$L" -eq 3 ] || { echo "::error::expected 3 heldout predicates (63,64,77), found $L"; exit 1; }
+      - name: Gate constant check (skips if the gate file is not vendored)
+        run: |
+          if [ -f v2eval/eval_gate_v5_2v.py ]; then
+            grep -q "heldout_abstention': 0.9318" v2eval/eval_gate_v5_2v.py || { echo "::error::heldout gate constant drifted"; exit 1; }
+            echo "gate constant intact"
+          else
+            echo "::notice::v2eval/eval_gate_v5_2v.py not vendored - gate constant 0.9318 is UNGUARDED"
+          fi
+      - name: Behavioural exclusion test
+        run: python3 v2eval/test_gate_exclusion.py
+
+  bank-host-sync:
+    name: bank sha + row count against the eval host
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: eval-host
+    steps:
+      - name: Load read-only deploy key
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.EVAL_HOST_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "${{ secrets.EVAL_HOST_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+      - name: Verify bank sha, scorer sha and row count
+        env:
+          HOST: ${{ vars.EVAL_HOST_ALIAS }}
+          EXPECT_BANK: b943666d2fd96e1d5c5edae53d08599045392b951b4ad644b5e2d441b164b767
+          EXPECT_SCORE: 67397de8d711e32493aed76af45cfbe9bad8cabb3cd37073b0e09855910802f4
+        run: |
+          set -eu
+          ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" '
+            sha256sum /home/ubuntu/r62/v2eval/probes.jsonl /home/ubuntu/r62/v2eval/scoring.py
+            wc -l < /home/ubuntu/r62/v2eval/probes.jsonl
+          ' | tee /tmp/sync.txt
+          B=$(grep probes.jsonl /tmp/sync.txt | awk '{print $1}')
+          S=$(grep scoring.py /tmp/sync.txt | awk '{print $1}')
+          R=$(tail -n1 /tmp/sync.txt | tr -d ' ')
+          [ "$B" = "$EXPECT_BANK" ]  || { echo "::error::bank sha drifted"; exit 1; }
+          [ "$S" = "$EXPECT_SCORE" ] || { echo "::error::scorer sha drifted"; exit 1; }
+          [ "$R" = "214" ]           || { echo "::error::row count drifted: $R"; exit 1; }
+          echo "bank, scorer and row count all in sync"
