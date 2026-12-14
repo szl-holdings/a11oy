@@ -95,120 +95,168 @@ jobs:
         run: |
           python - <<'PY'
           import json
-          import os
           import subprocess
           import time
+          import os
+          from urllib.parse import urlsplit
 
           repo = os.environ["GITHUB_REPOSITORY"]
           sha = os.environ["HEAD_SHA"]
-          self_run = f"/actions/runs/{os.environ['SELF_RUN_ID']}"
+          self_run_id = os.environ["SELF_RUN_ID"]
           JOB_NAME = "green-merge"
-          allowed = {"success", "neutral", "skipped"}
+
+          PER_PAGE = 100
+          MAX_PAGES = 20
+          MAX_POLLS = 180
+          POLL_SECONDS = 10
+
+          def hold(message):
+              raise SystemExit("HOLD: " + message)
 
           def api(path):
-              return json.loads(subprocess.check_output(["gh", "api", path], text=True))
+              try:
+                  raw = subprocess.check_output(
+                      ["gh", "api", path], text=True, stderr=subprocess.PIPE
+                  )
+                  return json.loads(raw)
+              except (subprocess.CalledProcessError, json.JSONDecodeError) as exc:
+                  hold(f"GitHub API/JSON failure: {type(exc).__name__}")
 
-          def paged(path, key, label):
+          def paged(path, key, label, list_response=False):
               rows = []
               total = None
-              for page in range(1, 21):
-                  payload = api(f"{path}?per_page=100&page={page}")
+              saw_dict = False
+              for page in range(1, MAX_PAGES + 1):
+                  separator = "&" if "?" in path else "?"
+                  payload = api(f"{path}{separator}per_page={PER_PAGE}&page={page}")
                   if isinstance(payload, list):
+                      if not list_response or saw_dict:
+                          hold(f"{label} response shape changed or was unexpected")
                       batch = payload
                   elif isinstance(payload, dict):
-                      batch = payload.get(key, [])
-                      total = payload.get("total_count", total)
+                      if list_response:
+                          hold(f"{label} expected a JSON array")
+                      saw_dict = True
+                      batch = payload.get(key)
+                      candidate_total = payload.get("total_count")
+                      if not isinstance(candidate_total, int) or isinstance(candidate_total, bool) or candidate_total < 0:
+                          hold(f"{label} missing/invalid total_count")
+                      if total is not None and candidate_total != total:
+                          hold(f"{label} total_count changed during pagination")
+                      total = candidate_total
+                      if label == "check-run" and total >= 1000:
+                          hold("check-runs inventory at API suite cap; unable to prove completeness")
                   else:
-                      raise SystemExit(f"{label} response was not a JSON object or array")
+                      hold(f"{label} response was not a JSON object or array")
                   if not isinstance(batch, list):
-                      raise SystemExit(f"{label} response did not contain a list")
+                      hold(f"{label} response did not contain a list")
                   rows.extend(batch)
-                  if total is None or len(rows) >= total or len(batch) < 100:
+                  if len(rows) > (total if total is not None else MAX_PAGES * PER_PAGE):
+                      hold(f"{label} inventory exceeded its declared bound")
+                  if len(batch) < PER_PAGE:
                       break
-              if total is not None and len(rows) < total:
-                  raise SystemExit(
-                      f"{label} inventory truncated: received {len(rows)} of {total}"
-                  )
+                  if total is not None and len(rows) == total:
+                      break
+              else:
+                  hold(f"{label} inventory exceeded {MAX_PAGES} full pages")
+              if total is not None and len(rows) != total:
+                  hold(f"{label} inventory inconsistent: received {len(rows)} of {total}")
+              if list_response and len(rows) == MAX_PAGES * PER_PAGE:
+                  hold(f"{label} inventory reached the bounded list cap")
               return rows
 
-          for _ in range(180):
+          def self_identity(row):
+              # Only exclude this exact GitHub Actions job in this workflow run.
+              # A check from another app sharing the name remains admissible evidence.
+              app = row.get("app")
+              if (row.get("name") != JOB_NAME
+                      or not isinstance(app, dict)
+                      or app.get("slug") != "github-actions"):
+                  return False
+              details = row.get("details_url")
+              if not isinstance(details, str):
+                  return False
+              parsed = urlsplit(details)
+              if parsed.hostname != "github.com":
+                  return False
+              prefix = f"/{repo}/actions/runs/{self_run_id}"
+              path = parsed.path.rstrip("/")
+              return path == prefix or path.startswith(prefix + "/")
+
+          for _ in range(MAX_POLLS):
               checks = paged(
-                  f"repos/{repo}/commits/{sha}/check-runs",
+                  f"repos/{repo}/commits/{sha}/check-runs?filter=all",
                   "check_runs",
                   "check-run",
               )
-              candidates = [
-                  row
-                  for row in checks
-                  if self_run not in str(row.get("details_url") or "")
-                  and row.get("name") != JOB_NAME
-              ]
               newest = {}
-              for row in candidates:
-                  rank = (
-                      str(row.get("started_at") or ""),
-                      int(row.get("id") or 0),
-                  )
-                  if row["name"] not in newest or rank > newest[row["name"]][0]:
-                      newest[row["name"]] = (rank, row)
+              for row in checks:
+                  if not isinstance(row, dict):
+                      hold("check-run row was not an object")
+                  if self_identity(row):
+                      continue
+                  name = row.get("name")
+                  app = row.get("app")
+                  app_id = app.get("id") if isinstance(app, dict) else None
+                  if not isinstance(name, str) or not name or not isinstance(app_id, int) or isinstance(app_id, bool):
+                      hold("peer check-run missing name or app.id")
+                  identity = (name, app_id)
+                  rank = (str(row.get("started_at") or ""), int(row.get("id") or 0))
+                  if identity not in newest or rank > newest[identity][0]:
+                      newest[identity] = (rank, row)
+
               peers = [row for _rank, row in newest.values()]
-              bad = [
-                  row
-                  for row in peers
-                  if row.get("status") == "completed"
-                  and row.get("conclusion") not in allowed
-              ]
+              if not peers:
+                  hold("no peer check-runs; refusing to infer success")
+
+              bad = []
+              pending_checks = []
+              for row in peers:
+                  if row.get("status") != "completed":
+                      pending_checks.append(row)
+                  elif row.get("conclusion") != "success":
+                      bad.append(row)
               if bad:
                   compact = [
                       {
                           "name": row.get("name"),
+                          "app_id": row.get("app", {}).get("id"),
                           "conclusion": row.get("conclusion"),
                           "url": row.get("html_url"),
                       }
                       for row in bad
                   ]
-                  raise SystemExit(
-                      "peer check failure: " + json.dumps(compact, sort_keys=True)
-                  )
+                  hold("peer check failure: " + json.dumps(compact, sort_keys=True))
 
-              pending_checks = [
-                  row for row in peers if row.get("status") != "completed"
-              ]
               legacy_statuses = paged(
                   f"repos/{repo}/commits/{sha}/statuses",
                   "statuses",
                   "legacy-status",
+                  list_response=True,
               )
-              settled_statuses = {
-                  row.get("context")
-                  for row in legacy_statuses
-                  if row.get("state") == "success"
-              }
+              latest_status = {}
+              for row in legacy_statuses:
+                  if not isinstance(row, dict) or not isinstance(row.get("context"), str) or not row.get("context"):
+                      hold("legacy status missing context")
+                  latest_status.setdefault(row["context"], row)
+
               bad_status = [
-                  row
-                  for row in legacy_statuses
+                  row for row in latest_status.values()
                   if row.get("state") in {"error", "failure"}
-                  and row.get("context") not in settled_statuses
               ]
               if bad_status:
-                  raise SystemExit(
-                      "legacy status failure: "
-                      + json.dumps(bad_status, sort_keys=True)[:4000]
-                  )
+                  hold("legacy status failure: " + json.dumps(bad_status, sort_keys=True)[:4000])
               pending_statuses = [
-                  row
-                  for row in legacy_statuses
-                  if row.get("state") == "pending"
-                  and row.get("context") not in settled_statuses
+                  row for row in latest_status.values()
+                  if row.get("state") != "success"
               ]
 
-              if peers and not pending_checks and not pending_statuses:
-                  print(f"All {len(peers)} peer checks completed green.")
+              if not pending_checks and not pending_statuses:
+                  print(f"All {len(peers)} peer check-runs and latest legacy statuses are green.")
                   break
-
-              time.sleep(10)
+              time.sleep(POLL_SECONDS)
           else:
-              raise SystemExit("timed out waiting for a stable green check set")
+              hold("timed out waiting for a stable green check set")
           PY
 
       - name: Squash merge exact green head
