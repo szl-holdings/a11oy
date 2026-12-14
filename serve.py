@@ -14894,6 +14894,22 @@ async def favicon_no_content() -> Response:
 
 
 
+@app.api_route("/holo-v2", methods=["GET", "HEAD"], include_in_schema=False)
+async def holo_v2_source_bound_instrument(request: Request) -> Response:
+    """Serve the additive Holo v2 instrument without overwriting the native SPA.
+
+    Its document lives at /app/index.html; Docker retains console/index.html at
+    /app/static/index.html, so /console and client-side fallback keep working.
+    An unavailable instrument is a 404, never a disguised SPA success.
+    """
+    page = Path(__file__).resolve().parent / "index.html"
+    if not page.is_file():
+        return JSONResponse({"error": "HOLO_V2_UNAVAILABLE"}, status_code=404,
+                            headers={"Cache-Control": "no-store"})
+    return Response(content=b"" if request.method == "HEAD" else page.read_bytes(),
+                    media_type="text/html", headers={"Cache-Control": "no-store, no-transform"})
+
+
 @app.api_route("/", methods=["GET", "HEAD"])
 async def spa_root():
     """FRONT DOOR: cathedral-style sovereign 3D hero (a11oy brain-sun, live Trust
