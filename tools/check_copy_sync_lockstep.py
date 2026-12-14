@@ -832,7 +832,7 @@ REVIEWED_READINESS_VERDICT_JOB_SHA256 = "87482e3028be2e44063d1c9f2ba89a5fe39fbe6
 # failure bypass cannot inherit that authority unnoticed.
 REVIEWED_RELOCK_JOB_SHA256 = "7ecd3eb7e956dc1d87af222b81841f600c0f058a69c8db1caf2584903d65c94b"
 # The separate collection job is authenticated only for the fixed GET export.
-REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "5a59ad0f37af34b3a68af4f00f59df53d85f6d1fd8520399919d9544f7f1571e"
+REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "b30f2d7be20fa2d80f2f19239d5ac1eda6bc037a9c42aec5483c58080853a62e"
 # The GET-only handoff freezes independent expected context and authority pins.
 # Its manual verification branch excludes every provider configuration/deploy job.
 REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "5d26ccde7ca818ecb9420d669728a1ccd89f257c51f129e2ab809fdfbba3f1b0"
