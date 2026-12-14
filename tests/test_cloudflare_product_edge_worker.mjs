@@ -342,3 +342,39 @@ test("HEAD reaches the fixed origin but never emits an upstream body", async () 
   assert.equal(response.status, 200);
   assert.equal(await response.text(), "");
 });
+
+test("the conventional x402 pricing URL resolves to the served manifest", async () => {
+  assert.equal(
+    resolveOriginPath("/api/x402/pricing"),
+    "/.well-known/x402-pricing.json",
+  );
+  assert.equal(
+    resolveOriginPath("/api/x402/pricing/"),
+    "/.well-known/x402-pricing.json",
+  );
+  assert.equal(
+    resolveOriginPath("/api/x402/pricing", "POST"),
+    "/api/x402/pricing",
+  );
+
+  let forwarded;
+  const response = await handleRequest(
+    new Request("https://a-11-oy.com/api/x402/pricing"),
+    async (request) => {
+      forwarded = request;
+      return new Response("{}", {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  );
+  assert.equal(
+    forwarded.url,
+    "https://szlholdings-a11oy.hf.space/.well-known/x402-pricing.json",
+  );
+  assert.equal(response.status, 200);
+  assert.equal(
+    response.headers.get("x-szl-edge-alias"),
+    "/api/x402/pricing->/.well-known/x402-pricing.json",
+  );
+});
