@@ -184,6 +184,24 @@ def hub_token() -> str | None:
         return None
 
 
+
+def parse_hub_listing(response, kind: str, *, authenticated: bool) -> list[dict]:
+    """Reject unknown visibility, non-array results and incomplete inventory pages."""
+    if response.status_code != 200:
+        raise ValueError(f"{kind} listing returned {response.status_code}")
+    if response.headers.get("Link"):
+        raise ValueError(f"{kind} listing has unprocessed pagination")
+    payload = response.json()
+    if not isinstance(payload, list):
+        raise ValueError(f"{kind} listing must be an array")
+    for repo in payload:
+        if not isinstance(repo, dict) or not isinstance(repo.get("id"), str):
+            raise ValueError(f"{kind} entry lacks a repository identity")
+        if authenticated and type(repo.get("private")) is not bool:
+            raise ValueError(f"{kind} entry lacks explicit boolean visibility")
+    return payload
+
+
 def snapshot_from_hub(author: str = "SZLHOLDINGS") -> list[dict]:
     """Read visibility from the Hub API, one request per surface.
 
@@ -196,20 +214,18 @@ def snapshot_from_hub(author: str = "SZLHOLDINGS") -> list[dict]:
     from huggingface_hub.utils import get_session
 
     token = hub_token()
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    if not token:
+        raise ValueError("authenticated Hub inventory requires a read credential")
+    headers = {"Authorization": f"Bearer {token}"}
     session = get_session()
     rows = []
     for kind, repo_type in (("models", "model"), ("datasets", "dataset"), ("spaces", "space")):
         response = session.get(
             f"https://huggingface.co/api/{kind}?author={author}&limit=1000", headers=headers
         )
-        if response.status_code != 200:
-            raise ValueError(f"{kind} listing returned {response.status_code}")
-        for repo in response.json():
-            if "private" not in repo:
-                raise ValueError(f"{kind} entry without an explicit private field")
+        for repo in parse_hub_listing(response, kind, authenticated=True):
             rows.append(
-                {"surface": f"hf:{repo_type}", "name": repo["id"], "private": bool(repo["private"])}
+                {"surface": f"hf:{repo_type}", "name": repo["id"], "private": repo["private"]}
             )
     return rows
 
@@ -239,10 +255,8 @@ def cross_check_anonymous(rows: list[dict], author: str = "SZLHOLDINGS") -> dict
     report: dict[str, dict] = {}
     for kind, repo_type in (("models", "model"), ("datasets", "dataset"), ("spaces", "space")):
         response = session.get(f"https://huggingface.co/api/{kind}?author={author}&limit=1000")
-        if response.status_code != 200:
-            raise ValueError(f"anonymous {kind} listing returned {response.status_code}")
         surface = f"hf:{repo_type}"
-        visible = {repo["id"] for repo in response.json()}
+        visible = {repo["id"] for repo in parse_hub_listing(response, kind, authenticated=False)}
         claimed = authenticated.get(surface, set())
         leaked = visible - claimed
         if leaked:

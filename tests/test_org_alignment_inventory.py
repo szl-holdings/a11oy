@@ -23,6 +23,36 @@ class InventoryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 M["validate_rows"]([hf("fixture", bad)])
 
+
+    def test_raw_hub_listing_requires_boolean(self):
+        class Response:
+            status_code = 200
+            headers = {}
+            def __init__(self, rows):
+                self.rows = rows
+            def json(self):
+                return self.rows
+        parse = M["parse_hub_listing"]
+        good = [{"id": "SZLHOLDINGS/fixture", "private": False}]
+        self.assertEqual(parse(Response(good), "models", authenticated=True), good)
+        for value in ("false", 0, None, "true"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                parse(Response([{"id": "SZLHOLDINGS/fixture", "private": value}]),
+                      "models", authenticated=True)
+        with self.assertRaises(ValueError):
+            parse(Response([{"id": "SZLHOLDINGS/fixture"}]), "models", authenticated=True)
+        with self.assertRaises(ValueError):
+            parse(Response({"error": "fixture"}), "models", authenticated=False)
+        page = Response(good)
+        page.headers = {"Link": '<https://example.invalid/page2>; rel="next"'}
+        with self.assertRaises(ValueError):
+            parse(page, "models", authenticated=True)
+
+    def test_public_evidence_policy_records_license_requirement(self):
+        tier = POLICY["surfaces"]["hf"]["tiers"]["public_evidence"]
+        self.assertIn("license", tier["requirements"])
+        self.assertIn("receipt", tier["requirements"])
+
     def test_duplicates_and_foreign_owner_refused(self):
         with self.assertRaises(ValueError):
             M["validate_rows"]([hf("fixture"), hf("FIXTURE")])

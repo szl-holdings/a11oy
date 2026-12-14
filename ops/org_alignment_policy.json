@@ -25,8 +25,9 @@
           ]
         },
         "public_evidence": {
-          "description": "Published evidence. The estate sells verifiable work, so the receipts that prove a run happened are a product surface, not a leak. These repositories carry no weights and no customer data, and a card or a Space cites them. Named one by one rather than matched by a -runs/-receipts pattern because the rest of that class stays private.",
+          "description": "Published evidence. The estate sells verifiable work, so the receipts that prove a run happened are a product surface, not a leak. These repositories carry no weights and no customer data, and a card or a Space cites them. Named one by one rather than matched by a -runs/-receipts pattern because the rest of that class stays private. These are admission requirements, not claims that the visibility auditor verifies license rights or receipt validity.",
           "requirements": [
+            "license",
             "receipt"
           ],
           "match": [
@@ -226,6 +227,10 @@
       {
         "at": "2026-12-14",
         "event": "owner decision to republish the release surface; 27 of 28 allowlisted artifacts returned to public after a card and license precheck, 2 held back for want of a license"
+      },
+      {
+        "at": "2026-12-14",
+        "event": "Fresh public readback: 2 models, 28 datasets, 37 Spaces; GGUF audit explicitly BLOCKED, proof-surface lacks license metadata. Neither is silently admitted; evidence tier records license plus receipt. Raw listings reject ambiguous booleans and unprocessed pagination."
       }
     ]
   },
@@ -247,20 +252,36 @@
       "gate": "red on exactly these two; the other 26 of the 28 are public again"
     },
     {
-      "id": "unclaimed-publications",
-      "surface": "hf",
+      "id": "gguf-publication-evidence-hold",
+      "surface": "hf:model",
       "repos": [
-        "SZLHOLDINGS/SZL-Khipu-1.5B-GGUF",
+        "SZLHOLDINGS/SZL-Khipu-1.5B-GGUF"
+      ],
+      "state": "observed public, 2026-12-14",
+      "policy_says": "private pending explicit reviewed release admission; do not change visibility from this policy",
+      "observed_revision": "91c9063330707f0f3a094810388bc37a6d6d73da",
+      "why_undecided": "Apache-2.0 metadata and LICENSE, README and PROMOTION_READINESS_AUDIT.json are present. The immutable audit reports production_ready=false, BLOCKED, and unresolved ownership/relicensing authority, consent/privacy, provenance, training and evaluation evidence. A blocked candidate audit is not a qualified run receipt. The base model link is not anonymously accessible. Product dependency makes an uncoordinated visibility change inappropriate.",
+      "either": [
+        "independently qualify release evidence and admit the exact model identity only, not a GGUF-wide pattern",
+        "retain explicit HOLD and reconcile public access with the product owner and publisher"
+      ],
+      "gate": "unclaimed public until admission evidence and decision are recorded"
+    },
+    {
+      "id": "proof-surface-license-hold",
+      "surface": "hf:dataset",
+      "repos": [
         "SZLHOLDINGS/proof-surface"
       ],
-      "state": "public",
-      "policy_says": "private, neither is on the public allowlist nor in the frozen baseline",
-      "why_undecided": "Both became public during the sweep that took everything else private, which is the opposite direction from the sweep itself. A GGUF export and a dataset called proof-surface both look like deliberate publications, and SZL-Khipu-1.5B-GGUF is the kind of local-inference artifact the estate ships on purpose, but nothing records the decision.",
+      "state": "observed public, 2026-12-14",
+      "observed_revision": "a97ed3fd24dd17ebcbb6405c578e5a777fce1a43",
+      "policy_says": "private pending reviewed evidence admission",
+      "why_undecided": "The public card has no license metadata. The owner must establish licensing authority, choose the license and verify the evidence before admission.",
       "either": [
-        "intended: add both to the public allowlist with a card and receipt each",
-        "accidental: set both private, matching the sweep"
+        "record authorized license and evidence review, then admit the exact dataset",
+        "retain HOLD and coordinate an authorized visibility decision"
       ],
-      "gate": "red on exactly these two until one is chosen"
+      "gate": "unclaimed public; do not silently broaden the allowlist"
     }
   ]
 }
