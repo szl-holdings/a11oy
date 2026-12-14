@@ -694,6 +694,8 @@ def publish_sentra_existing() -> int:
         receipt.update(provider_parent_sha=target["sha"], admitted_target=target, token_source_name=token_source)
         api.auth_check(repo_id=SENTRA_SPACE, repo_type="space", write=True)
         attributes = _sentra_file_bytes(target["sha"], ".gitattributes")
+        retained = {path: _sentra_file_bytes(target["sha"], path) for path in SENTRA_RETAINED_FILES}
+        receipt["retained_file_sha256"] = {path: hashlib.sha256(body).hexdigest() for path, body in retained.items()}
         if _sentra_source_admission() != revision or _sentra_target(api) != target:
             raise SentraPublicationError("Sentra admission changed before its commit")
         from huggingface_hub import CommitOperationAdd
@@ -710,6 +712,8 @@ def publish_sentra_existing() -> int:
             raise SentraPublicationError("Sentra immutable file readback differs")
         if _sentra_file_bytes(published, ".gitattributes") != attributes:
             raise SentraPublicationError("Sentra retained attributes changed")
+        if any(_sentra_file_bytes(published, path) != body for path, body in retained.items()):
+            raise SentraPublicationError("Sentra retained file readback differs")
         after = _sentra_target(api, running=False)
         if after != {**target, "sha": published}:
             raise SentraPublicationError("Sentra target changed during immutable readback")
