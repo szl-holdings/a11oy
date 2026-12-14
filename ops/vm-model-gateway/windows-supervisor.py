@@ -13,7 +13,7 @@ SOURCE = HOME / "source"
 EXPECTED = {
  "ops/vm-model-gateway/gateway.py": "d0eda48d20813ad8a91f99168b4a9bccadf10cb34dddf77d93b64fe829af34e9",
  "ops/vm-model-gateway/runtime_config.py": "370902b7c22fdb66f2bfed68b1991ccad82d173b1ebc553d53d020ee6bd389f3",
- "szl_dsse.py": "dbe0188605d77610dee97f5b6efc069166a2a15fe46cf4f89881d4f5fa209d2f",
+ "szl_dsse.py": "fc3c3eed77980353a859db3f7ab0f03ef41c49efd40b205cd3fd0743af25359a
  "szl_content_address.py": "211b69d47fbbddf496fcfdedb0311e6fe6b67b67428100dd27ce7ce1f7247b10",
 }
 # The release identity is the exact, measured four-file manifest digest,
