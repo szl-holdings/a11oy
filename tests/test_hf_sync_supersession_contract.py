@@ -45,7 +45,7 @@ EXPECTED_DEPENDENCIES = {
     "terminal-source-authorization": ["relock", "post-deployment-parity", "publish-vertical-flagships"],
 }
 EXPECTED_CONDITIONS = {
-    "source-admission": None,
+    "source-admission": "${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}",
     "preflight": "${{ !inputs.verify_current_deployment && needs.source-admission.result == 'success' && needs.source-admission.outputs.publish == 'true' }}",
     "deploy": "${{ needs.source-admission.outputs.publish == 'true' && needs.preflight.result == 'success' && needs.preflight.outputs.publish == 'true' }}",
     "runtime-config": None,
@@ -288,7 +288,7 @@ def explicit_condition_allows(job: dict, context: dict) -> bool:
 
 
 def simulate(jobs: dict, *, event="push", attempt=1, vertical=False, verify=False,
-             outputs=None, failures=(), cancelled=()) -> dict:
+             lane_conclusion="success", outputs=None, failures=(), cancelled=()) -> dict:
     """Model the job graph, including GitHub's implicit success() rule.
 
     ``outputs`` supplies job outputs (missing outputs read as empty strings);
@@ -300,6 +300,7 @@ def simulate(jobs: dict, *, event="push", attempt=1, vertical=False, verify=Fals
     for name, values in (outputs or {}).items():
         produced.setdefault(name, {}).update(values)
     context = {"github.event_name": event, "github.run_attempt": attempt,
+               "github.event.workflow_run.conclusion": lane_conclusion,
                "inputs.publish_vertical_flagships": vertical,
                "inputs.verify_current_deployment": verify}
     results, pending = {}, set(jobs)
@@ -350,6 +351,19 @@ class HFSyncLivelockFreeGraphTests(unittest.TestCase):
                     for name in ("source-admission", *DEPLOY_PATH):
                         self.assertEqual(results[name], "success", name)
                     self.assertEqual(results["publish-vertical-flagships"], "skipped")
+
+    def test_solo_lane_completion_publishes_only_on_a_successful_merge(self) -> None:
+        results = simulate(self.jobs, event="workflow_run", lane_conclusion="success")
+        for name in ("source-admission", *DEPLOY_PATH):
+            self.assertEqual(results[name], "success", name)
+        self.assertEqual(results["publish-vertical-flagships"], "skipped")
+        for conclusion in ("failure", "cancelled", "skipped", "action_required"):
+            with self.subTest(conclusion=conclusion):
+                results = simulate(self.jobs, event="workflow_run", lane_conclusion=conclusion)
+                self.assertEqual(results["source-admission"], "skipped")
+                for name in DEPLOY_PATH:
+                    self.assertEqual(results[name], "skipped", name)
+
 
     def test_verification_dispatch_reaches_fresh_evidence_without_provider_jobs(self) -> None:
         results = simulate(self.jobs, event="workflow_dispatch", verify=True)

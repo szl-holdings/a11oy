@@ -408,7 +408,7 @@ def assert_execution_evidence_contract(jobs, source):
                  "EXECUTION_EVIDENCE_DIR": "${{ runner.temp }}/execution-evidence"},
          "run": 'mkdir -p -- "$EXECUTION_EVIDENCE_DIR"\n'
                 'cp -- "$VERDICT_PATH" "$EXECUTION_EVIDENCE_DIR/readiness-verdict.json"'},
-        {"name": "Upload immutable full probe evidence", "uses": UPLOAD,
+        {"name": "Upload immutable full probe evidence", "if": "always()", "uses": UPLOAD,
          "with": {"name": "canonical-a11oy-readiness-${{ github.run_id }}-${{ github.run_attempt }}",
                   "path": "${{ runner.temp }}/execution-evidence/readiness-verdict.json\n${{ runner.temp }}/execution-evidence/execution-observations.json",
                   "if-no-files-found": "error", "retention-days": "90"}},
@@ -438,8 +438,9 @@ def assert_deploy_path_contract(source):
     dispatch_inputs = dispatch.get("inputs", {}) if isinstance(dispatch, dict) else {}
     if (
         not isinstance(events, dict)
-        or set(events) != {"push", "workflow_dispatch"}
+        or set(events) != {"push", "workflow_dispatch", "workflow_run"}
         or events.get("push") != {"branches": ["main"]}
+        or events.get("workflow_run") != {"workflows": ["Solo Green Merge"], "types": ["completed"]}
         or set(dispatch_inputs) != {
             "publish_vertical_flagships", "vertical_plan_json", "open_deploy_window", "verify_current_deployment"
         }
