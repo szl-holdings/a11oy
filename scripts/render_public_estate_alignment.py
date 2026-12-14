@@ -179,6 +179,16 @@ def validate(contract: dict[str, Any], manifest: dict[str, Any]) -> dict[str, An
     }:
         raise ContractError("public authority boundary drifted")
 
+    scope = manifest.get("inventoryScope")
+    if (
+        not isinstance(scope, dict)
+        or scope.get("visibility") != "public-only"
+        or scope.get("authenticated") is not False
+        or scope.get("privateAssetsIncluded") is not False
+    ):
+        raise ContractError(
+            "Hub manifest must be an anonymous public-only observation"
+        )
     topology = topology_spaces(contract)
     inventory_only = inventory_only_spaces(contract)
     governed_keep = governed_keep_spaces()
@@ -197,13 +207,15 @@ def validate(contract: dict[str, Any], manifest: dict[str, Any]) -> dict[str, An
             f"overlap={governed_overlap}"
         )
     declared = sorted(topology + inventory_only, key=str.casefold)
-    if declared != observed:
-        missing = sorted(set(declared) - set(observed), key=str.casefold)
-        undeclared = sorted(set(observed) - set(declared), key=str.casefold)
+    undeclared = sorted(set(observed) - set(declared), key=str.casefold)
+    if undeclared:
         raise ContractError(
-            f"Hub inventory classification mismatch; missing={missing}, "
+            "Hub public inventory contains undeclared Spaces; "
             f"undeclared={undeclared}"
         )
+    unobserved_declared = sorted(
+        set(declared) - set(observed), key=str.casefold
+    )
 
     counts = manifest.get("counts")
     if not isinstance(counts, dict):
@@ -226,6 +238,8 @@ def validate(contract: dict[str, Any], manifest: dict[str, Any]) -> dict[str, An
         "internalEngines": len(engines),
         "huggingFaceTopologyBindings": topology,
         "huggingFaceInventoryOnly": inventory_only,
+        "huggingFaceUnobservedDeclared": unobserved_declared,
+        "huggingFaceInventoryScope": scope,
         "huggingFaceOrgCard": 'SZLHOLDINGS/README' if 'SZLHOLDINGS/README' in inventory_only else None,
         "governedKeepSet": governed_keep,
         "governedKeepPolicySource": KEEP_POLICY.relative_to(ROOT).as_posix(),
@@ -257,11 +271,19 @@ def _inventory_policy_line(evidence: dict[str, Any]) -> str:
     )
     org_card = (f" Reserved organization card (not a governed keeper): `{evidence['huggingFaceOrgCard']}`."
                 if evidence['huggingFaceOrgCard'] else '')
+    unobserved = ", ".join(
+        f"`{space}`" for space in evidence["huggingFaceUnobservedDeclared"]
+    )
+    private_note = (
+        " Declared Spaces absent from the anonymous public view "
+        f"(private or otherwise not publicly observable): {unobserved}."
+        if unobserved else ""
+    )
     return (
         "Measured Hub inventory is observational and is not the governed keep-list. "
         f"Inventory-only / FOLD (not governed keepers): {inventory_only}. "
         "Canonical keep policy: "
-        f"`{evidence['governedKeepPolicySource']}`." + org_card
+        f"`{evidence['governedKeepPolicySource']}`." + org_card + private_note
     )
 
 
