@@ -1,0 +1,10 @@
+{
+  "files": {
+    "szl_dsse.py": "fc3c3eed77980353a859db3f7ab0f03ef41c49efd40b205cd3fd0743af25359a",
+    "tests/test_replication_shared_payload.py": "0308f960d88b67a8fb14c7833c03573d04d2dcc23883e298bcf6346a75fcd0b4"
+  },
+  "payload_id": "dsse-strict-keyid-20261214-v1",
+  "predecessor_payload_id": "router-echo-namespace-bound-20261202-v1",
+  "rationale": "Strict DSSE keyid policy: unknown keyids are refused without a verification attempt; canonical fingerprints of operator-trusted keys are admitted as named aliases. Re-pins szl_dsse.py and this ledger test; every earlier payload stays immutable.",
+  "schema": "szl-shared-source-payload/v1"
+}
