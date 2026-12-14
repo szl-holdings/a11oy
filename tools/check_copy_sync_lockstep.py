@@ -734,6 +734,16 @@ def workflow_has_unfiltered_main_push(workflow_text):
     )
 
 
+REVIEWED_WORKFLOW_RUN_TRIGGER = (
+    "workflow_run:",
+    'workflows: ["Solo Green Merge"]',
+    "types: [completed]",
+)
+# A solo green lane merge is made with GITHUB_TOKEN, so GitHub suppresses the
+# push event and this workflow never runs for it: the release manifest lags main
+# and the parity gate then blocks every pull request. The lane completion is the
+# only admitted non-push activation, and it must be this exact trigger. The
+# source-admission condition admits only a successful lane run.
 REVIEWED_WORKFLOW_DISPATCH_SHA256 = (
     "25e89c0ccce352f583a2c2e00a3cde6bd3672e2fd4d6492d4e07c733a3d34000"
 )
@@ -779,8 +789,25 @@ def workflow_has_reviewed_event_scope(workflow_text):
     if len(keys) != len(set(keys)) or set(keys) not in (
         {"push"},
         {"push", "workflow_dispatch"},
+        {"push", "workflow_run", "workflow_dispatch"},
     ):
         return False
+    run_entries = [item for item in events if item[2][0] == "workflow_run"]
+    if run_entries:
+        run_index, _run_indent, (_run_key, run_value) = run_entries[0]
+        if run_value:
+            return False
+        block = []
+        for raw in lines[run_index:]:
+            if block and raw.strip() and not raw.lstrip().startswith("#"):
+                indent = len(raw) - len(raw.lstrip())
+                if indent <= event_indent:
+                    break
+            block.append(raw)
+        reviewed = tuple(line.strip() for line in block
+                         if line.strip() and not line.lstrip().startswith("#"))
+        if reviewed != REVIEWED_WORKFLOW_RUN_TRIGGER:
+            return False
     dispatch = [item for item in events if item[2][0] == "workflow_dispatch"]
     if not dispatch:
         return True
@@ -806,7 +833,7 @@ SOURCE_DERIVED_CONTROLLER_REVISIONS = frozenset({
 })
 
 
-REVIEWED_SOURCE_ADMISSION_JOB_SHA256 = "8e63792c9770acdc6bb1c6e9fa9ed651bc2fd1718d63d2519ef956fdea5ac56e"
+REVIEWED_SOURCE_ADMISSION_JOB_SHA256 = "27d4596fd9f6917961ecd504caca548840eca53c319f0fcd76b40a05eed2d1e3"
 REVIEWED_SOURCE_ADMISSION_HELPER_SHA256 = "9184aea135b776023f73f7615cc77a44c1aee8395e042853ded04deb7d170189"
 # The deploy path is source-admission -> preflight -> deploy -> runtime-config.
 # Preflight admits current main before any provider effect, reads the runtime

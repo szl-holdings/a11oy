@@ -26,6 +26,9 @@ name: Sync and Relock Canonical Hugging Face Space
 on:
   push:
     branches: [main]
+  workflow_run:
+    workflows: ["Solo Green Merge"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       verify_current_deployment:
@@ -65,6 +68,7 @@ env:
 jobs:
   source-admission:
     name: Admit the queued source before provider mutation
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
