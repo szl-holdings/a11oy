@@ -517,6 +517,15 @@ def test_workflow_separates_pr_contract_from_trusted_live_authority() -> None:
     assert "actions/cache" not in pr_contract
 
     assert "if: ${{ github.event_name != 'pull_request' }}" in trusted_contract
+    assert trusted_contract.startswith(
+        "    name: HF frontend live canary trusted contract\n"
+    ), (
+        "this job must not report the required 'trusted-contract' context: it "
+        "skips on pull requests, and a skipped duplicate shadowed the required "
+        "context from wave4-trusted-contract-pr-v1.yml, which blocked merges of "
+        "pull requests whose checks were otherwise green"
+    )
+    assert "\n    name: trusted-contract\n" not in trusted_contract
     assert "source_sha: ${{ steps.verify-source.outputs.source_sha }}" in trusted_contract
     assert "Resolve current protected main before checkout" in trusted_contract
     assert "ref: refs/heads/main" in trusted_contract
