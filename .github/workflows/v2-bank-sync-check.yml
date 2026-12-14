@@ -54,10 +54,14 @@ jobs:
 
   bank-host-sync:
     name: bank sha + row count against the eval host
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    # Fail closed: skipped unless EVAL_HOST_ALIAS is configured. Also gated off pull_request.
+    if: (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && vars.EVAL_HOST_ALIAS != ''
     runs-on: ubuntu-latest
     timeout-minutes: 8
-    environment: eval-host
+    # environment: eval-host  # TODO(owner): create this environment, then re-enable.
+    # A job referencing a non-existent environment makes the WHOLE workflow a
+    # startup_failure (observed 2026-12-14, run 49187749080, 0 jobs). Until the
+    # environment exists and requires approval, the guard above keeps this job skipped.
     steps:
       - name: Load read-only deploy key
         run: |
