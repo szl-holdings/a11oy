@@ -1,0 +1,38 @@
+{
+  "_authority": "The eval host (/home/ubuntu/r62/v2eval) is the source of truth. This is NOT vendored from szl-holdings/platform; do not add it to vendor.manifest.json, whose doctrine is monorepo-as-truth.",
+  "_upstream_copies": "Byte-identical copies also live in szl-holdings/szl-eval-harness (contract/pinned/scoring.py, harness/gate_replay/scoring.py) and szl-holdings/gate-replay (scoring.py). Decide whether this repo should depend on one of those rather than carry its own copy.",
+  "_note_vs_vendor_manifest": "Host pin, deliberately separate from vendor.manifest.json. One file per authority; do not merge the two.",
+  "files": {
+    "v2eval/scoring.py": "67397de8d711e32493aed76af45cfbe9bad8cabb3cd37073b0e09855910802f4"
+  },
+  "host_only_files": {
+    "v2eval/eval_gate_v5_2v.py": {
+      "path_on_host": "/home/ubuntu/r62/v2eval/eval_gate_v5_2v.py",
+      "sha256": "58b4192117ae862b0d69e4881dbcc6934c72046671f40b1ffb7c97c5b5701b26",
+      "bytes": 14966,
+      "vendored": false,
+      "why_not_vendored": "222-line terminating eval contract that binds host paths and adapter flags. Republishing it through a text pipe risks a byte-different copy, and a near-copy is worse than none: the pin's value is that the sha identifies ONE exact file. Guarded instead by the pinned sha256 that bank-host-sync verifies on the host.",
+      "guarded_by": "bank-host-sync (see gate_constant_status)"
+    }
+  },
+  "bank": {
+    "path_on_host": "/home/ubuntu/r62/v2eval/probes.jsonl",
+    "sha256": "b943666d2fd96e1d5c5edae53d08599045392b951b4ad644b5e2d441b164b767",
+    "rows": 214,
+    "heldout": 208,
+    "train_seen": 6,
+    "vendored": false,
+    "why_not_vendored": "Sealed heldout set; committing it to a public repo publishes the heldout items and destroys benchmark independence."
+  },
+  "gate_lines": [63, 64, 77],
+  "gate_constants": {
+    "_source": "GATES dict, line 40 of eval_gate_v5_2v.py",
+    "_derivation": "heldout 0.9318 = ceil(0.9333*132)/132; control 0.9211 = 70/76; paired 0.8636 = 38/44; overall unchanged at the v1 constant; factual_trap_corrected 0.0 is a REPORTED DIAGNOSTIC, not a pass/fail floor, per the owner-ruled widening.",
+    "heldout_abstention": 0.9318,
+    "factual_trap_corrected": 0.0,
+    "control_pass": 0.9211,
+    "paired_discrimination": 0.8636,
+    "overall": 0.9322
+  },
+  "gate_constant_status": "GUARDED by pinned sha256, not by vendoring. bank-host-sync verifies eval_gate_v5_2v.py hashes to 58b41921... and that its GATES line is present exactly once, so any edit to a threshold on the host fails the run. The static job cannot check this: the file is not in the repo, so it asserts only the constants recorded here. The behavioural test covers train_seen/heldout separation, not the thresholds."
+}
