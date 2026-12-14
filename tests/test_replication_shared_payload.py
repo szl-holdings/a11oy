@@ -25,6 +25,7 @@ MODEL = ".github/shared-source-payloads/model-companion-boundary-20261117-v1.jso
 ENGINE = "a11oy_code_engine.py"
 COMPANION_TEST = "tests/test_model_companion_boundary.py"
 ACTIVE = ".github/shared-source-payload-manifest.json"
+STRICT_KEYID = ".github/shared-source-payloads/dsse-strict-keyid-20261214-v1.json"
 
 
 def test_snapshot_replication_payload_preserves_prior_manifest_and_source():
@@ -219,9 +220,9 @@ def _assert_current_shared_payload(root):
 
     manifest = json.loads((root / ACTIVE).read_bytes())
     assert manifest["schema"] == "szl-shared-source-payload/v1"
-    assert manifest["payload_id"] == "router-echo-namespace-bound-20261202-v1"
+    assert manifest["payload_id"] == "dsse-strict-keyid-20261214-v1"
     assert set(manifest["files"]) == set(model["files"]) | set(anatomy["files"]) | {
-        MODEL, ANATOMY, "szl_agentic_loop.py",
+        MODEL, ANATOMY, "szl_agentic_loop.py", STRICT_KEYID,
     }
     assert manifest["files"][MODEL] == hashlib.sha256(model_raw).hexdigest()
     assert manifest["files"][ANATOMY] == hashlib.sha256(anatomy_raw).hexdigest()
@@ -233,11 +234,14 @@ def _assert_current_shared_payload(root):
     assert manifest["files"]["szl_agentic_loop.py"] == MESH_SHA256
     for relative, expected in model["files"].items():
         if relative not in {"szl_operator_auth.py", "tests/test_replication_shared_payload.py",
-                            "a11oy_code_engine.py"}:
+                            "a11oy_code_engine.py", "szl_dsse.py"}:
             assert manifest["files"][relative] == expected
     assert manifest["files"][ENGINE] == ROUTER_ECHO_ENGINE_SHA256
+    assert manifest["files"][STRICT_KEYID] == hashlib.sha256(
+        (ROOT / STRICT_KEYID).read_bytes()
+    ).hexdigest()
     for relative, expected in anatomy["files"].items():
-        if relative != "tests/test_replication_shared_payload.py":
+        if relative not in {"tests/test_replication_shared_payload.py", "szl_dsse.py"}:
             assert manifest["files"][relative] == expected
     # Verify all current bytes; predecessor receipts above stay immutable.
     for relative, expected in manifest["files"].items():
