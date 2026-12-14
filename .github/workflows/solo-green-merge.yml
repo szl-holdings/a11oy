@@ -17,6 +17,11 @@ concurrency:
 
 jobs:
   green-merge:
+    # The lane is the merge mechanism for same-repository solo/ pull requests.
+    # Other heads keep their configured review requirements, so a skipped lane
+    # is the honest outcome there; failing closed on them reported a red check
+    # against every unrelated pull request.
+    if: ${{ github.event_name != 'pull_request' || startsWith(github.event.pull_request.head.ref, 'solo/') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
