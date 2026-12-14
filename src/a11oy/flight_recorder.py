@@ -28,7 +28,33 @@ Then a sequence of frames:
 
 from __future__ import annotations
 
-import fcntl
+try:  # POSIX: advisory whole-file lock (unchanged behavior on Linux/macOS)
+    import fcntl as _fcntl
+
+    def _lock_exclusive(fh) -> None:
+        _fcntl.flock(fh.fileno(), _fcntl.LOCK_EX)
+
+    def _lock_release(fh) -> None:
+        _fcntl.flock(fh.fileno(), _fcntl.LOCK_UN)
+
+    LOCKING_BACKEND = "fcntl"
+except ImportError:  # Windows: byte-range lock via msvcrt; fail closed if neither exists
+    try:
+        import msvcrt as _msvcrt
+
+        def _lock_exclusive(fh) -> None:
+            fh.seek(0)
+            _msvcrt.locking(fh.fileno(), _msvcrt.LK_LOCK, 1)
+
+        def _lock_release(fh) -> None:
+            fh.seek(0)
+            _msvcrt.locking(fh.fileno(), _msvcrt.LK_UNLCK, 1)
+
+        LOCKING_BACKEND = "msvcrt"
+    except ImportError as exc:  # exotic platform: never fake a lock
+        raise ImportError(
+            "no file-locking backend (fcntl/msvcrt) available; failing closed per CANON Law 7"
+        ) from exc
 import hashlib
 import json
 import os
@@ -108,7 +134,7 @@ class SegmentedFlightRecorder:
             raise RecorderError("record must be a JSON object")
         first_open = not self.path.exists()
         with open(self.path, "a+b") as fh:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            _lock_exclusive(fh)
             try:
                 last_seq, last_frame = self._scan_locked(fh, write_header=first_open)
                 seq = last_seq + 1
@@ -131,7 +157,7 @@ class SegmentedFlightRecorder:
                 fh.flush()
                 os.fsync(fh.fileno())  # durable before ACK — Law 7
             finally:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                _lock_release(fh)
         return AppendAck(
             seq=seq,
             idempotency_key=idempotency_key,
@@ -145,7 +171,7 @@ class SegmentedFlightRecorder:
         if not seqs:
             raise RecorderError("mark_synced requires at least one seq")
         with open(self.path, "a+b") as fh:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            _lock_exclusive(fh)
             try:
                 last_seq, last_frame = self._scan_locked(fh, write_header=False)
                 seq = last_seq + 1
@@ -166,7 +192,7 @@ class SegmentedFlightRecorder:
                 fh.flush()
                 os.fsync(fh.fileno())
             finally:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                _lock_release(fh)
         return AppendAck(
             seq=seq,
             idempotency_key=f"sync-marker-{seq}",
