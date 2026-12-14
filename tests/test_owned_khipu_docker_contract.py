@@ -104,10 +104,16 @@ def test_private_model_download_uses_ephemeral_build_secret() -> None:
 def test_private_build_download_is_bound_and_401_fails_closed(tmp_path, capsys) -> None:
     import hashlib
     import os
+    import sys
     import time
+    import types
     from types import SimpleNamespace
     from unittest.mock import patch
-    import huggingface_hub
+    # The fixture executes only the extracted import/download contract. Keep it
+    # network-free and independent of the runtime wheel by supplying the one
+    # symbol the Docker snippet imports.
+    huggingface_hub = types.ModuleType("huggingface_hub")
+    huggingface_hub.hf_hub_download = None
     import pytest
 
     source = DOCKERFILE.read_text(encoding="utf-8").split("python3 <<'GGUFPY'\n", 1)[1].split("\nGGUFPY", 1)[0]
@@ -127,7 +133,7 @@ def test_private_build_download_is_bound_and_401_fails_closed(tmp_path, capsys) 
 
     for has_secret, denied in ((True, False), (False, False), (True, True)):
         dummy = "synthetic-test-value"
-        with patch.dict(os.environ, expected, clear=True), patch.object(Path, "is_file", return_value=has_secret), patch.object(Path, "read_text", return_value=dummy), patch.object(os, "makedirs"), patch.object(time, "sleep"), patch.object(huggingface_hub, "hf_hub_download", side_effect=Denied(dummy) if denied else None, return_value=str(blob)) as fetch:
+        with patch.dict(sys.modules, {"huggingface_hub": huggingface_hub}), patch.dict(os.environ, expected, clear=True), patch.object(Path, "is_file", return_value=has_secret), patch.object(Path, "read_text", return_value=dummy), patch.object(os, "makedirs"), patch.object(time, "sleep"), patch.object(huggingface_hub, "hf_hub_download", side_effect=Denied(dummy) if denied else None, return_value=str(blob)) as fetch:
             with pytest.raises(SystemExit) as result:
                 exec(compile(source, "<gguf-build-fixture>", "exec"), {})
             assert result.value.code == (1 if denied else 0)
