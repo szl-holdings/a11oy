@@ -280,6 +280,24 @@ def hold_for_review(report: dict) -> None:
             raise PreparationError('an open rolling-branch pull request is approved; merge or close it first')
 
 
+def require_no_public_row_loss(old: dict, observed: dict) -> None:
+    """Refuse a routine refresh that would drop a tracked public row.
+
+    The collector observes anonymously by contract, so it cannot distinguish a
+    repository that became private from one that was deleted. A row that leaves
+    the anonymous observation is therefore an explicit inventory review event,
+    never a routine removal, and the refusal reports counts only so private
+    repository names stay out of the published stop annotation.
+    """
+    for kind in ('models','datasets','spaces','kernels'):
+        tracked={row['id'] for row in old.get('inventory',{}).get(kind) or ()
+                 if type(row) is dict and type(row.get('id')) is str}
+        absent=sorted(tracked-{row['id'] for row in observed['inventory'][kind]})
+        require(not absent,
+                f'{len(absent)} tracked {kind} left the anonymous public observation; '
+                'explicit inventory review required')
+
+
 def validate_public_estate_candidate(observed: dict, report: dict) -> None:
     """Require source classifications before changing any generated file.
 
@@ -359,9 +377,7 @@ def prepare(source: str, run_id: int, artifact_id: int, archive_digest: str, rep
     import audit_huggingface_ecosystem as collector
     collector.validate_generated_revision_evidence(observed, observed_at=collector.validate_observed_at(observed['observedAt']))
     old=strict((ROOT/CANONICAL).read_bytes())
-    for kind in ('models','datasets','spaces','kernels'):
-        require(not old.get('inventory',{}).get(kind) or observed['inventory'][kind],
-                'empty replacement requires explicit inventory review')
+    require_no_public_row_loss(old,observed)
     # Before the semantic shortcut, so no comparison can mask a governed move.
     # These three preflights only read source. Collect every review blocker before
     # stopping so operators need not discover them through successive repair runs.
