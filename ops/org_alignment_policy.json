@@ -240,6 +240,10 @@
       {
         "at": "2026-12-14",
         "event": "Fresh public readback: 2 models, 28 datasets, 37 Spaces; GGUF audit explicitly BLOCKED, proof-surface lacks license metadata. Neither is silently admitted; evidence tier records license plus receipt. Raw listings reject ambiguous booleans and unprocessed pagination."
+      },
+      {
+        "at": "2026-12-14",
+        "event": "organisation re-published wholesale after the release-surface decision: 244 models, 175 datasets, 80 Spaces public, against 38 in the baseline; 431 repositories now read as exposed"
       }
     ]
   },
@@ -260,6 +264,18 @@
       ],
       "gate": "red on exactly these two; the other 27 of the 29 allowlisted artifacts are public",
       "precedent": "proof-surface, declared 2026-12-14 and allowlisted the same day"
+    },
+    {
+      "id": "hub-default-reversed",
+      "surface": "hf",
+      "state": "Within one day the Hub organisation went from 489 public repositories to 73, then 38, then back to 244 models / 175 datasets / 80 Spaces, confirmed by the anonymous view each time. Three unattended sweeps in opposite directions. Against this policy's private default that reads as 431 exposed repositories (241 models, 148 datasets, 42 spaces).",
+      "policy_says": "private unless allowlisted, which was true of the estate at 12:00 and is not true now",
+      "why_undecided": "The visible surface is being driven manually rather than by the policy, so the detector reports every flip as drift and nothing distinguishes a deliberate release from a sweep. Absorbing 431 entries into the baseline would silence the only signal there is, and re-privatising 431 would guess at intent a third time. The gap is not the policy, it is that nothing prevents a sweep: this tool detects after the fact and cannot interlock.",
+      "either": [
+        "the Hub is public by default: invert the policy so the allowlist names what must stay private, and rebuild the baseline accordingly",
+        "the sweeps are accidents: re-privatise to the 73-item baseline and add an interlock that refuses a bulk visibility change without a recorded decision"
+      ],
+      "gate": "red on exactly these 431 until one is chosen; no visibility was changed to make it green"
     }
   ],
   "resolved_decisions": [
