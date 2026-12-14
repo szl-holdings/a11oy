@@ -115,14 +115,19 @@ POOL_RECEIPT_INGEST_COPY_ADDITIONS = {"szl_pool_receipt_ingest.py"}
 # historical source sets and digests immutable rather than adjusting their pins.
 API_CONTRACT_COPY_ADDITIONS = {"docs/api-contract.md"}
 
-# #4327 adds the three explicit Holo-Constellation static files. Keep the
+# #4327 adds the six explicit Holo-Constellation sources. Keep the
 # historical source counts/digests and layer ceiling unchanged.
 HOLO_V2_COPY_ADDITIONS = {"index.html", "szl-holo-v2.css", "szl-holo-v2.js",
                           "style.css", "brand-tokens.css", "brand-bridge.css"}
 
-COPY_SOURCE_ALLOWLIST_COUNT = 590
+# The entropy abstention trigger is batched into the existing
+# runtime-identity COPY beside szl_semantic_entropy.py; historical
+# source counts and digests stay frozen by excluding this addition.
+ENTROPY_ABSTENTION_COPY_ADDITIONS = {"szl_entropy_abstention_trigger.py"}
+
+COPY_SOURCE_ALLOWLIST_COUNT = 591
 COPY_SOURCE_ALLOWLIST_SHA256 = (
-    "54b8b4fa3fe735a9165b3ebc91ec6d3e4fd42cfe1f5092ce8114942ca69ef69c"
+    "f959e483616dc5d8498efefb0088e39747b97794d4b59aa2b029bd84ea2771b7"
 )
 PRE_CIVILIAN_ALLOWLIST_COUNT = 588
 PRE_CIVILIAN_ALLOWLIST_SHA256 = (
@@ -373,6 +378,7 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= sources
     assert API_CONTRACT_COPY_ADDITIONS <= sources
     assert HOLO_V2_COPY_ADDITIONS <= sources
+    assert ENTROPY_ABSTENTION_COPY_ADDITIONS <= sources
     previous = (
         sources - CIVILIAN_COPY_ADDITIONS - MODEL_SUPPORT_COPY_ADDITIONS
         - X402_ORIGIN_COPY_ADDITIONS
@@ -403,6 +409,7 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
         - AUP_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
         - HOLO_V2_COPY_ADDITIONS
+        - ENTROPY_ABSTENTION_COPY_ADDITIONS
     )
     encoded = ("\n".join(sorted(previous)) + "\n").encode("utf-8")
     assert len(previous) == PRE_CIVILIAN_ALLOWLIST_COUNT
@@ -447,6 +454,7 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= sources
     assert API_CONTRACT_COPY_ADDITIONS <= sources
     assert HOLO_V2_COPY_ADDITIONS <= sources
+    assert ENTROPY_ABSTENTION_COPY_ADDITIONS <= sources
     previous = (
         sources - HF_DOCS_COPY_ADDITIONS - MODEL_SUPPORT_COPY_ADDITIONS
         - X402_ORIGIN_COPY_ADDITIONS
@@ -477,6 +485,7 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
         - AUP_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
         - HOLO_V2_COPY_ADDITIONS
+        - ENTROPY_ABSTENTION_COPY_ADDITIONS
     )
     encoded = ("\n".join(sorted(previous)) + "\n").encode("utf-8")
     assert len(previous) == PRE_HF_DOCS_ALLOWLIST_COUNT
