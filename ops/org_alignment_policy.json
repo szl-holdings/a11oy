@@ -213,22 +213,16 @@
   },
   "pending_decisions": [
     {
-      "id": "frontier-candidates-public",
-      "surface": "hf:model",
-      "repos": [
-        "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r35cei",
-        "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r37opc",
-        "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r38rs",
-        "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r39dpo"
-      ],
-      "state": "public",
-      "policy_says": "private, because the candidates pattern ^salad-chaski-frontier-9b-op1-r says unpublished candidates stay private",
-      "why_undecided": "The peer generations are split: op1-r20-shrink25, r30f and r49 are private while 4b-op1, 4b-narrow1 and 9b-narrow1 are public. So either the estate publishes some candidates on purpose and the pattern is wrong, or these four went public by accident and the state is wrong. Both readings are consistent with what is on the Hub today, and the difference decides whether published model weights get unpublished.",
+      "id": "release-surface-unpublished",
+      "surface": "hf",
+      "state": "On 2026-12-14 the Hub organisation went from 489 public repositories to 73: all 353 models and all 206 datasets are private, only Spaces remain visible. The anonymous view confirms it, 0 models and 0 datasets are reachable without a token.",
+      "policy_says": "The public allowlist names the release surface: the a11oy and rosie front doors, the champion adapters, the frontier mix corpora, szl-lake and a11oy-verifiable-corpus, plus 21 evidence datasets whose receipts back the verifiability claim. All 28 are now private, so the audit reports them as hidden_but_claimed.",
+      "why_undecided": "Two readings fit and they lead opposite places. If going private was the intent, the product now has no public model card, no public corpus and no public receipt to show a customer, and the allowlist should be emptied with that stated. If it overshot, the release surface should be restored and the flip was an accident of an unattended sweep. Nothing on the Hub records which. The four frontier candidate adapters that were the previous open question are moot: they are private now and the flips predate this record.",
       "either": [
-        "publish on purpose: add the four to a public_candidate tier with a card and a receipt each",
-        "unpublished: flip them private, after checking no public card or partner pull points at them"
+        "intended: empty the Hub public allowlist, say so in ops/org_alignment_policy.json, and rebuild any public front door as a Space that serves the artifacts",
+        "overshot: restore public visibility for the 28 allowlisted release artifacts, one at a time, checking each card and Space link"
       ],
-      "gate": "red on exactly these four until one is chosen"
+      "gate": "red on exactly these 28 until one is chosen; no visibility was changed to make it green"
     }
   ]
 }
