@@ -21,13 +21,18 @@
             "^frontier-mix-v[0-9]+-rebalanced$",
             "^szl-frontier-sft-mix-v[0-9]+$",
             "^szl-lake$",
-            "^a11oy-verifiable-corpus$"
-          ]
+            "^a11oy-verifiable-corpus$",
+            "^SZL-Khipu-1.5B-GGUF$"
+          ],
+          "declarations": {
+            "SZL-Khipu-1.5B-GGUF": "The estate's flagship public artifact: 15,445 downloads, Apache-2.0 license tag and LICENSE file, 42 files of F16/Q4_K_M/Q5_K_M/Q8_0 quants, card, eval chart and promotion-readiness audit. Listed by exact name rather than by a -GGUF pattern, because 11 other GGUF exports exist and none of them is public: the pattern would have blessed all of them the moment anyone flipped one."
+          }
         },
         "public_evidence": {
           "description": "Published evidence. The estate sells verifiable work, so the receipts that prove a run happened are a product surface, not a leak. These repositories carry no weights and no customer data, and a card or a Space cites them. Named one by one rather than matched by a -runs/-receipts pattern because the rest of that class stays private. These are admission requirements, not claims that the visibility auditor verifies license rights or receipt validity.",
           "requirements": [
             "license",
+            "card",
             "receipt"
           ],
           "match": [
@@ -51,8 +56,12 @@
             "^distill-runs$",
             "^stack400-runs$",
             "^szl-eval-harness-contamination-fixtures$",
-            "^trace-receipts$"
-          ]
+            "^trace-receipts$",
+            "^proof-surface$"
+          ],
+          "declarations": {
+            "proof-surface": "The auditable subset of the ouroboros programme: pre-registrations, harnesses, forks, raw run logs and verdict files, each lap directory self-contained so a third party can re-check a claim without trusting us. Apache-2.0 declared 2026-12-14 so it can sit beside the other published evidence. Its card states that the full wave-logs dataset stays private because a scan found a PEM key header and five bearer tokens in it, and that everything published here was scanned individually first. Open defect: the card claims 189 files and 66 exist, all four laps present."
+          }
         },
         "archive": {
           "description": "Evidence and superseded generations. Kept indefinitely, private, never deleted.",
@@ -244,12 +253,13 @@
       ],
       "state": "private",
       "policy_says": "public, both are allowlisted as part of the release and evidence surface",
-      "why_undecided": "Both were held back from the 2026-12-14 republication because neither carries a license: rosie is a model with a card but no license tag, trace-receipts is a Space with a card but no license metadata. The public tier requires a license, and naming one is a legal declaration about the estate's own weights, not a mechanical edit. Publishing them without it would have broken the rule that puts them in the allowlist in the first place.",
+      "why_undecided": "Both are allowlisted for public but neither carries a license: rosie is a model with a card but no license tag, trace-receipts is a Space with a card but no license metadata. proof-surface was held on the same grounds and released once Apache-2.0 was declared, which is the pattern these two follow. Naming a license for the estate's own weights is a legal declaration, not a mechanical edit.",
       "either": [
         "declare a license for rosie (the weights are the estate's own) and re-run the republication",
         "declare a license for the trace-receipts Space, which is the smaller of the two and is a Space rather than weights"
       ],
-      "gate": "red on exactly these two; the other 26 of the 28 are public again"
+      "gate": "red on exactly these two; the other 27 of the 29 allowlisted artifacts are public",
+      "precedent": "proof-surface, declared 2026-12-14 and allowlisted the same day"
     },
     {
       "id": "gguf-publication-evidence-hold",
