@@ -342,6 +342,10 @@ def child_main(argv):
     report = {"static_dir": str(serve.STATIC_DIR), "front_door": probe("/"), "assets": {}}
     html = base64.b64decode(report["front_door"]["body"]).decode("utf-8", "replace")
     report["subresources"] = subresource_paths(html)
+    report["holo_v2"] = probe("/holo-v2")
+    holo_html = base64.b64decode(report["holo_v2"]["body"]).decode("utf-8", "replace")
+    report["holo_v2_subresources"] = subresource_paths(holo_html)
+    report["holo_v2_assets"] = {path: probe(path) for path in report["holo_v2_subresources"]}
     for path in report["subresources"]:
         report["assets"][path] = probe(path)
     removed = argv[0]

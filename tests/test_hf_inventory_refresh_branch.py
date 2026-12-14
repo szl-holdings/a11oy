@@ -133,6 +133,43 @@ class ArtifactTests(unittest.TestCase):
         self.assertNotIn('docs/series-a/hf-space-keep-list.yaml',M.ALLOWED)
 
 
+class PublicRowLossTests(unittest.TestCase):
+    """An anonymous observation cannot prove a tracked row was deleted."""
+
+    def setUp(self):
+        self.manifest=json.loads((ROOT/M.CANONICAL).read_bytes())
+
+    def test_current_tracked_manifest_loses_nothing(self):
+        M.require_no_public_row_loss(self.manifest,copy.deepcopy(self.manifest))
+
+    def test_any_namespace_losing_a_tracked_row_stops_before_any_write(self):
+        for plural,count in (('models',len(self.manifest['inventory']['models'])),
+                             ('datasets',1),('spaces',1),
+                             ('kernels',len(self.manifest['inventory']['kernels']))):
+            with self.subTest(plural=plural):
+                candidate=copy.deepcopy(self.manifest)
+                keep=len(candidate['inventory'][plural])-count
+                candidate['inventory'][plural]=candidate['inventory'][plural][:keep]
+                with self.assertRaisesRegex(M.PreparationError,
+                                            f'{count} tracked {plural} left the anonymous public observation'):
+                    M.require_no_public_row_loss(self.manifest,candidate)
+
+    def test_the_refusal_discloses_counts_not_private_repository_names(self):
+        candidate=copy.deepcopy(self.manifest)
+        candidate['inventory']['datasets']=candidate['inventory']['datasets'][:1]
+        with self.assertRaises(M.PreparationError) as raised:
+            M.require_no_public_row_loss(self.manifest,candidate)
+        self.assertNotIn('SZLHOLDINGS/',str(raised.exception))
+        self.assertIn('explicit inventory review required',str(raised.exception))
+
+    def test_a_purely_additive_observation_is_not_stopped_here(self):
+        candidate=copy.deepcopy(self.manifest)
+        for plural in candidate['inventory']:
+            row={**candidate['inventory'][plural][0],'id':'SZLHOLDINGS/newly-public-row'}
+            candidate['inventory'][plural]=candidate['inventory'][plural]+[row]
+        M.require_no_public_row_loss(self.manifest,candidate)
+
+
 class PublicEstatePreflightTests(unittest.TestCase):
     def setUp(self):
         from scripts import render_public_estate_alignment as alignment

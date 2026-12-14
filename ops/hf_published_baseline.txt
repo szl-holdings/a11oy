@@ -1,0 +1,50 @@
+# szl.published-baseline/v1
+# narrowed 2026-12-14 to the 38 Spaces still visible to anonymous visitors.
+#
+# History: 493 entries at first, the published surface when the rule was written. The
+# organisation was then swept to private (all 353 models, all 206 datasets, then Spaces),
+# which took this file to 73 and then to 38. On the owner decision to republish the
+# release surface, 27 allowlisted artifacts went public again; they are named in the
+# policy allowlist and are deliberately NOT listed here, because an allowlisted
+# publication is an act with a reason, not an inheritance.
+#
+# This file only records what was already published and may only shrink.
+# Anything public that is neither allowlisted nor listed here is drift.
+hf:space|SZLHOLDINGS/a11oy
+hf:space|SZLHOLDINGS/a11oy-factory
+hf:space|SZLHOLDINGS/amaru
+hf:space|SZLHOLDINGS/anatomy
+hf:space|SZLHOLDINGS/ayllu
+hf:space|SZLHOLDINGS/counsel
+hf:space|SZLHOLDINGS/counsel-assurance
+hf:space|SZLHOLDINGS/finance
+hf:space|SZLHOLDINGS/frontier-console
+hf:space|SZLHOLDINGS/frontier-showcase
+hf:space|SZLHOLDINGS/gdw-frontier
+hf:space|SZLHOLDINGS/khipu-hologram
+hf:space|SZLHOLDINGS/khipu-playground
+hf:space|SZLHOLDINGS/khipu-proof-loom
+hf:space|SZLHOLDINGS/khipu-yachay
+hf:space|SZLHOLDINGS/killinchu
+hf:space|SZLHOLDINGS/living-anatomy
+hf:space|SZLHOLDINGS/lyte
+hf:space|SZLHOLDINGS/nexus
+hf:space|SZLHOLDINGS/prove-it
+hf:space|SZLHOLDINGS/puriq-markets
+hf:space|SZLHOLDINGS/rosie
+hf:space|SZLHOLDINGS/sentra
+hf:space|SZLHOLDINGS/szl-atelier
+hf:space|SZLHOLDINGS/szl-brand-campaign
+hf:space|SZLHOLDINGS/szl-cram-demo
+hf:space|SZLHOLDINGS/szl-frontier
+hf:space|SZLHOLDINGS/szl-frontier-deck
+hf:space|SZLHOLDINGS/szl-khipu
+hf:space|SZLHOLDINGS/szl-marketing
+hf:space|SZLHOLDINGS/szl-marketing-1-1
+hf:space|SZLHOLDINGS/szl-muhu-frontier
+hf:space|SZLHOLDINGS/szl-provenance-pitch
+hf:space|SZLHOLDINGS/terra
+hf:space|SZLHOLDINGS/terra-assurance
+hf:space|SZLHOLDINGS/the-grid
+hf:space|SZLHOLDINGS/vertical-services
+hf:space|SZLHOLDINGS/yarqa

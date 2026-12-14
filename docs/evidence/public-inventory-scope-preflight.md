@@ -60,3 +60,15 @@ projection generators, creating Git objects, or moving a review ref. The
 no-semantic-change shortcut remains available only after governed revisions
 validate. Collecting the other diagnostics does not approve changed pins,
 classify an undeclared Space, infer missing model support, or authorize a runtime.
+
+## No tracked public row may leave the anonymous observation
+
+The collector observes anonymously by contract, so an absent row is ambiguous:
+a repository that became private and one that was deleted return the same
+anonymous answer. `require_no_public_row_loss` therefore refuses any candidate
+that drops a tracked row in any of the four namespaces, before the governed
+revision preflight runs. The stop names the namespace and the count only, never
+a repository ID, so a private name cannot be published through the drift
+annotation or issue body. Additions are not stopped here; a removal needs an
+explicit inventory review, the same review the models namespace already required
+and the public Space contract already required for a departed Space.

@@ -42,6 +42,11 @@ def test_image_installs_console_at_static_and_ships_no_console_tree():
     layout = L.installed_layout(ROOT)
     assert layout[HOMEPAGE_CSS] == "console/assets/a11oy-homepage.css"
     assert layout["static/index.html"] == "console/index.html"
+    assert layout["index.html"] == "index.html"
+    for asset in ("style.css", "brand-tokens.css", "brand-bridge.css",
+                  "szl-holo-v2.css", "szl-holo-v2.js"):
+        assert layout["static/" + asset] == asset
+    assert layout["static/og-card.png"] == "console/og-card.png"
     assert layout["a11oy_landing.html"] == "a11oy_landing.html"
     assert layout["serve.py"] == "serve.py"
     # The defect: a handler resolving <module dir>/console/... finds nothing.
@@ -154,6 +159,27 @@ def _body(probe):
 def test_projected_image_resolves_its_own_static_root(image_report):
     image_root, _, report = image_report
     assert Path(report["static_dir"]).resolve() == (image_root / "static").resolve()
+
+
+def test_holo_v2_installed_instrument_keeps_native_console_and_assets(image_report):
+    _, layout, report = image_report
+    assert layout["static/index.html"] == "console/index.html"
+    holo = report["holo_v2"]
+    assert holo["status"] == 200
+    assert b'data-szl-holo-space-v2="a11oy"' in _body(holo)
+    assert b'href="/console"' in _body(holo)
+    # This is a static public instrument; middleware must not mutate its source.
+    assert b"a11oy-operator-widget.js" not in _body(holo)
+    expected = {"/style.css", "/brand-tokens.css", "/brand-bridge.css",
+                "/szl-holo-v2.css", "/szl-holo-v2.js", "/og-card.png"}
+    assert expected <= set(report["holo_v2_subresources"])
+    failures = {}
+    for path, response in report["holo_v2_assets"].items():
+        reason = L.asset_verdict(path, response["status"], response["content_type"],
+                                 _body(response), layout, ROOT)
+        if reason:
+            failures[path] = reason
+    assert failures == {}
 
 
 def test_front_door_is_the_installed_landing(image_report):
