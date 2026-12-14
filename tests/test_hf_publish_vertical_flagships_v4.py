@@ -695,6 +695,8 @@ class _SentraFixtureApi:
         self.head = _TX_PARENT
         self.override = {}
         self.extra_files = []
+        self.retained_files = {"LICENSE": b"fixture-license", "szl_content_address.py": b"fixture-address",
+                               "szl_dsse.py": b"fixture-dsse", "szl_logging.py": b"fixture-logging"}
         self.commits = []
         self.forbidden_calls = []
         self.commit_error = None
@@ -708,7 +710,7 @@ class _SentraFixtureApi:
 
     def list_repo_files(self, repo_id, *, repo_type, revision):
         assert repo_id == self.module.SENTRA_SPACE and repo_type == "space"
-        return [*self.module.SENTRA_FILES, ".gitattributes", *self.module.SENTRA_RETAINED_FILES, *self.extra_files]
+        return [*self.module.SENTRA_FILES, ".gitattributes", *self.retained_files, *self.extra_files]
 
     def auth_check(self, **kwargs):
         assert kwargs == {"repo_id": self.module.SENTRA_SPACE, "repo_type": "space", "write": True}
@@ -744,7 +746,14 @@ def sentra_transaction(sentra_wrapper, monkeypatch, tmp_path):
     monkeypatch.setattr(sentra_wrapper, "load_module", lambda name, path: renderer)
     monkeypatch.setattr(renderer._BASE, "token_from_env", lambda: ("fixture-writer-credential", "SIMULATED"))
     monkeypatch.setattr(renderer._BASE, "HfApi", lambda **kwargs: api)
-    monkeypatch.setattr(sentra_wrapper, "_sentra_file_bytes", lambda revision, path: b"retained-attributes" if path == ".gitattributes" else api.files[path])
+    def immutable_file_bytes(revision, path):
+        if path == ".gitattributes":
+            return b"retained-attributes"
+        if path in api.retained_files:
+            return api.retained_files[path]
+        return api.files[path]
+
+    monkeypatch.setattr(sentra_wrapper, "_sentra_file_bytes", immutable_file_bytes)
     monkeypatch.setattr(renderer, "observe_flagship", lambda row: row.update(build_info={"hf_revision": api.head}))
     monkeypatch.setattr(renderer, "observation_passes", lambda *a, **k: True)
     return sentra_wrapper, renderer, api
@@ -767,6 +776,9 @@ def test_single_cas_fixed_files_readback_and_no_other_mutators(sentra_transactio
     result = _transaction_receipt(module)
     assert result["provider_write_confirmed"] is True and result["provider_commit_sha"] == _TX_COMMIT
     assert result["immutable_readback_complete"] is True and result["source_still_current"] is True
+    assert result["retained_file_sha256"] == {
+        path: hashlib.sha256(body).hexdigest() for path, body in api.retained_files.items()
+    }
     assert result["independent_validation"] == "UNKNOWN" and result["receipt_signature_state"] == "UNAVAILABLE"
     assert "fixture-writer-credential" not in capsys.readouterr().out
 
@@ -790,6 +802,35 @@ def test_unqualified_target_has_zero_writes(sentra_transaction, monkeypatch, def
     assert module.publish_sentra_existing() == 1
     assert api.commits == [] and api.forbidden_calls == []
     assert _transaction_receipt(module)["provider_write_attempted"] is False
+
+
+@pytest.mark.parametrize("path", ["LICENSE", "szl_content_address.py", "szl_dsse.py", "szl_logging.py"])
+def test_missing_retained_asset_blocks_before_write(sentra_transaction, path):
+    module, _, api = sentra_transaction
+    del api.retained_files[path]
+    assert module.publish_sentra_existing() == 1
+    assert api.commits == [] and api.forbidden_calls == []
+    assert _transaction_receipt(module)["provider_write_attempted"] is False
+
+
+@pytest.mark.parametrize("path", ["LICENSE", "szl_content_address.py", "szl_dsse.py", "szl_logging.py"])
+def test_changed_retained_asset_blocks_after_confirmed_write(sentra_transaction, monkeypatch, path):
+    module, _, api = sentra_transaction
+    original = module._sentra_file_bytes
+
+    def changed_readback(revision, candidate):
+        if revision == _TX_COMMIT and candidate == path:
+            return b"unexpected-retained-change"
+        return original(revision, candidate)
+
+    monkeypatch.setattr(module, "_sentra_file_bytes", changed_readback)
+    assert module.publish_sentra_existing() == 1
+    receipt = _transaction_receipt(module)
+    assert len(api.commits) == 1 and api.forbidden_calls == []
+    assert receipt["provider_write_confirmed"] is True
+    assert receipt["complete"] is False
+    assert receipt["error"] == "Sentra retained file readback differs"
+    assert receipt.get("immutable_readback_complete") is not True
 
 
 @pytest.mark.parametrize("phase", ["before", "after"])
