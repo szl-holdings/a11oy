@@ -214,31 +214,44 @@ def snapshot_from_hub(author: str = "SZLHOLDINGS") -> list[dict]:
     return rows
 
 
-def cross_check_anonymous(rows: list[dict], author: str = "SZLHOLDINGS") -> dict[str, int]:
+def cross_check_anonymous(rows: list[dict], author: str = "SZLHOLDINGS") -> dict[str, dict]:
     """Compare what the org says with what an unauthenticated visitor actually sees.
 
-    The authenticated listing states intent; the anonymous listing states the truth the
-    world gets. A check that reads only one of them cannot tell those apart, so both are
-    read and any disagreement stops the audit instead of producing a number to argue about.
+    The authenticated listing states intent; the anonymous listing states what the world
+    gets. Two things can make them differ, and they are not the same thing:
+
+      a repository that is private to the org but visible anonymously is a leak, and the
+      audit stops rather than reporting anything;
+
+      a repository that is public to the org but absent anonymously simply moved between
+      the two reads, which happens whenever a sweep is in progress, and is reported as
+      movement rather than treated as a contradiction.
+
+    Sets are compared rather than counts, because counts cannot tell those two apart.
     """
     from huggingface_hub.utils import get_session
 
     session = get_session()
-    seen: dict[str, int] = {}
+    authenticated: dict[str, set[str]] = {}
+    for row in rows:
+        if not row["private"]:
+            authenticated.setdefault(row["surface"], set()).add(row["name"])
+    report: dict[str, dict] = {}
     for kind, repo_type in (("models", "model"), ("datasets", "dataset"), ("spaces", "space")):
         response = session.get(f"https://huggingface.co/api/{kind}?author={author}&limit=1000")
         if response.status_code != 200:
             raise ValueError(f"anonymous {kind} listing returned {response.status_code}")
-        visible = len(response.json())
         surface = f"hf:{repo_type}"
-        claimed = sum(1 for row in rows if row["surface"] == surface and not row["private"])
-        if visible != claimed:
+        visible = {repo["id"] for repo in response.json()}
+        claimed = authenticated.get(surface, set())
+        leaked = visible - claimed
+        if leaked:
             raise ValueError(
-                f"{surface}: authenticated view claims {claimed} public, "
-                f"anonymous view shows {visible}"
+                f"{surface}: private to the organisation but visible anonymously: "
+                + ", ".join(sorted(leaked)[:5])
             )
-        seen[surface] = visible
-    return seen
+        report[surface] = {"visible": len(visible), "moved_private": len(claimed - visible)}
+    return report
 
 
 def snapshot_from_github(org: str) -> list[dict]:
@@ -365,8 +378,10 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if args.hf:
                 hub_rows = validate_rows(snapshot_from_hub(), HF_SURFACES)
-                for surface, visible in cross_check_anonymous(hub_rows).items():
-                    print(f"anonymous view       {surface:<12} {visible} visible")
+                for surface, seen in cross_check_anonymous(hub_rows).items():
+                    moved = seen["moved_private"]
+                    note = f" ({moved} went private during the read)" if moved else ""
+                    print(f"anonymous view       {surface:<12} {seen['visible']} visible{note}")
                 rows += hub_rows
             if args.github:
                 rows += validate_rows(snapshot_from_github(args.org), {"github"})
