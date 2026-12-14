@@ -403,9 +403,11 @@ def assert_execution_evidence_contract(jobs, source):
                 '--boot-id "$EXPECTED_EXECUTION_BOOT_ID" --run-nonce "$EXPECTED_EXECUTION_RUN_NONCE" '
                 '--out-dir "$EXECUTION_EVIDENCE_DIR"'},
         {"name": "Stage unchanged passive evidence beside the execution export",
+         "if": "always()",
          "env": {"VERDICT_PATH": "${{ runner.temp }}/passive-evidence/readiness-verdict.json",
                  "EXECUTION_EVIDENCE_DIR": "${{ runner.temp }}/execution-evidence"},
-         "run": 'cp -- "$VERDICT_PATH" "$EXECUTION_EVIDENCE_DIR/readiness-verdict.json"'},
+         "run": 'mkdir -p -- "$EXECUTION_EVIDENCE_DIR"\n'
+                'cp -- "$VERDICT_PATH" "$EXECUTION_EVIDENCE_DIR/readiness-verdict.json"'},
         {"name": "Upload immutable full probe evidence", "uses": UPLOAD,
          "with": {"name": "canonical-a11oy-readiness-${{ github.run_id }}-${{ github.run_attempt }}",
                   "path": "${{ runner.temp }}/execution-evidence/readiness-verdict.json\n${{ runner.temp }}/execution-evidence/execution-observations.json",

@@ -970,10 +970,13 @@ jobs:
           --out-dir "$EXECUTION_EVIDENCE_DIR"
 
       - name: Stage unchanged passive evidence beside the execution export
+        if: always()
         env:
           VERDICT_PATH: ${{ runner.temp }}/passive-evidence/readiness-verdict.json
           EXECUTION_EVIDENCE_DIR: ${{ runner.temp }}/execution-evidence
-        run: cp -- "$VERDICT_PATH" "$EXECUTION_EVIDENCE_DIR/readiness-verdict.json"
+        run: |
+          mkdir -p -- "$EXECUTION_EVIDENCE_DIR"
+          cp -- "$VERDICT_PATH" "$EXECUTION_EVIDENCE_DIR/readiness-verdict.json"
 
       - name: Upload immutable full probe evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
