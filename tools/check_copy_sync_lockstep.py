@@ -734,6 +734,16 @@ def workflow_has_unfiltered_main_push(workflow_text):
     )
 
 
+REVIEWED_WORKFLOW_RUN_TRIGGER = (
+    "workflow_run:",
+    'workflows: ["Solo Green Merge"]',
+    "types: [completed]",
+)
+# A solo green lane merge is made with GITHUB_TOKEN, so GitHub suppresses the
+# push event and this workflow never runs for it: the release manifest lags main
+# and the parity gate then blocks every pull request. The lane completion is the
+# only admitted non-push activation, and it must be this exact trigger. The
+# source-admission condition admits only a successful lane run.
 REVIEWED_WORKFLOW_DISPATCH_SHA256 = (
     "25e89c0ccce352f583a2c2e00a3cde6bd3672e2fd4d6492d4e07c733a3d34000"
 )
@@ -779,8 +789,25 @@ def workflow_has_reviewed_event_scope(workflow_text):
     if len(keys) != len(set(keys)) or set(keys) not in (
         {"push"},
         {"push", "workflow_dispatch"},
+        {"push", "workflow_run", "workflow_dispatch"},
     ):
         return False
+    run_entries = [item for item in events if item[2][0] == "workflow_run"]
+    if run_entries:
+        run_index, _run_indent, (_run_key, run_value) = run_entries[0]
+        if run_value:
+            return False
+        block = []
+        for raw in lines[run_index:]:
+            if block and raw.strip() and not raw.lstrip().startswith("#"):
+                indent = len(raw) - len(raw.lstrip())
+                if indent <= event_indent:
+                    break
+            block.append(raw)
+        reviewed = tuple(line.strip() for line in block
+                         if line.strip() and not line.lstrip().startswith("#"))
+        if reviewed != REVIEWED_WORKFLOW_RUN_TRIGGER:
+            return False
     dispatch = [item for item in events if item[2][0] == "workflow_dispatch"]
     if not dispatch:
         return True
@@ -806,7 +833,7 @@ SOURCE_DERIVED_CONTROLLER_REVISIONS = frozenset({
 })
 
 
-REVIEWED_SOURCE_ADMISSION_JOB_SHA256 = "8e63792c9770acdc6bb1c6e9fa9ed651bc2fd1718d63d2519ef956fdea5ac56e"
+REVIEWED_SOURCE_ADMISSION_JOB_SHA256 = "27d4596fd9f6917961ecd504caca548840eca53c319f0fcd76b40a05eed2d1e3"
 REVIEWED_SOURCE_ADMISSION_HELPER_SHA256 = "9184aea135b776023f73f7615cc77a44c1aee8395e042853ded04deb7d170189"
 # The deploy path is source-admission -> preflight -> deploy -> runtime-config.
 # Preflight admits current main before any provider effect, reads the runtime
@@ -832,7 +859,7 @@ REVIEWED_READINESS_VERDICT_JOB_SHA256 = "87482e3028be2e44063d1c9f2ba89a5fe39fbe6
 # failure bypass cannot inherit that authority unnoticed.
 REVIEWED_RELOCK_JOB_SHA256 = "7ecd3eb7e956dc1d87af222b81841f600c0f058a69c8db1caf2584903d65c94b"
 # The separate collection job is authenticated only for the fixed GET export.
-REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "5a59ad0f37af34b3a68af4f00f59df53d85f6d1fd8520399919d9544f7f1571e"
+REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "b30f2d7be20fa2d80f2f19239d5ac1eda6bc037a9c42aec5483c58080853a62e"
 # The GET-only handoff freezes independent expected context and authority pins.
 # Its manual verification branch excludes every provider configuration/deploy job.
 REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "5d26ccde7ca818ecb9420d669728a1ccd89f257c51f129e2ab809fdfbba3f1b0"

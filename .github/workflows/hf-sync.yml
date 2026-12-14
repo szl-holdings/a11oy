@@ -26,6 +26,9 @@ name: Sync and Relock Canonical Hugging Face Space
 on:
   push:
     branches: [main]
+  workflow_run:
+    workflows: ["Solo Green Merge"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       verify_current_deployment:
@@ -65,6 +68,7 @@ env:
 jobs:
   source-admission:
     name: Admit the queued source before provider mutation
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -979,6 +983,7 @@ jobs:
           cp -- "$VERDICT_PATH" "$EXECUTION_EVIDENCE_DIR/readiness-verdict.json"
 
       - name: Upload immutable full probe evidence
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: canonical-a11oy-readiness-${{ github.run_id }}-${{ github.run_attempt }}
