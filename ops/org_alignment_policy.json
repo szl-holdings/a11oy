@@ -1,0 +1,287 @@
+{
+  "schema": "szl.org-alignment-policy/v2",
+  "doctrine": "Control before action. Evidence after.",
+  "why": "Visibility has been decided per repo, and the two surfaces have opposite defaults in practice. On the Hub, model and dataset visibility is ad hoc: op1-r19 is public while op1-r20-shrink25 is private, storage-probe-public is private, and a Space named README exists. On GitHub the opposite holds: 231 of 262 repos are public by design (Apache-2.0, SLSA-L1, public docs and brand). One tier list cannot express both, so each surface carries its own default and its own explicit exceptions.",
+  "surfaces": {
+    "hf": {
+      "default_tier": "private",
+      "why": "A new model, dataset or Space is private unless someone argues it into the public allowlist. This is the property that makes the policy enforceable: publication becomes an act, not an accident. The repositories that were already public when the rule was written are not re-litigated here, because unpublishing them is irreversible once mirrors, forks, cards and CI point at them. They live in the baseline file, which can only shrink; anything public that is neither allowlisted nor in the baseline is drift.",
+      "tiers": {
+        "public": {
+          "description": "Released surfaces only: the product front door, champion adapters, and the corpora behind published cards. Requires license, card, and a run receipt.",
+          "requirements": [
+            "license",
+            "card",
+            "receipt"
+          ],
+          "match": [
+            "^a11oy$",
+            "^rosie$",
+            "^salad-frontier-9b-champion-",
+            "^frontier-mix-v[0-9]+-rebalanced$",
+            "^szl-frontier-sft-mix-v[0-9]+$",
+            "^szl-lake$",
+            "^a11oy-verifiable-corpus$"
+          ]
+        },
+        "public_evidence": {
+          "description": "Published evidence. The estate sells verifiable work, so the receipts that prove a run happened are a product surface, not a leak. These repositories carry no weights and no customer data, and a card or a Space cites them. Named one by one rather than matched by a -runs/-receipts pattern because the rest of that class stays private. These are admission requirements, not claims that the visibility auditor verifies license rights or receipt validity.",
+          "requirements": [
+            "license",
+            "receipt"
+          ],
+          "match": [
+            "^uds-spans-receipts$",
+            "^uds-governance-receipts$",
+            "^szl-artifacts$",
+            "^readiness-runs$",
+            "^energy-attested-runs$",
+            "^alloy-sovereign-eval-runs$",
+            "^szl-training-receipts$",
+            "^szl-frontier-evaluation-receipts$",
+            "^model-eval-receipts$",
+            "^frontier-54-runs$",
+            "^khipu-scholar-runs$",
+            "^khipu-structure-eval-v1$",
+            "^khipu-scholar-eval-v1$",
+            "^frontier-55-runs$",
+            "^w29-runs$",
+            "^frontier-54-v2-receipts$",
+            "^khipu-heritage-eval-v1$",
+            "^distill-runs$",
+            "^stack400-runs$",
+            "^szl-eval-harness-contamination-fixtures$",
+            "^trace-receipts$"
+          ]
+        },
+        "archive": {
+          "description": "Evidence and superseded generations. Kept indefinitely, private, never deleted.",
+          "match": [
+            "-runs$",
+            "-receipts$",
+            "-artifacts$",
+            "^legacy-archive$"
+          ]
+        },
+        "private": {
+          "description": "Default tier. Candidates, evaluations, probes, canaries, holdouts, corpora, everything unreleased.",
+          "match": [
+            "-eval$",
+            "-eval-",
+            "-probe",
+            "-canary",
+            "holdout",
+            "^salad-chaski-frontier-9b-op1-r",
+            "^test-results$",
+            "^szl-scratch-",
+            "^w2[0-9]z-"
+          ]
+        },
+        "public_inherited": {
+          "description": "Published before this policy existed and listed in ops/hf_published_baseline.json. Frozen, not blessed: the baseline may only shrink, and every removal is one repository going private on purpose.",
+          "source": "ops/hf_published_baseline.txt"
+        }
+      }
+    },
+    "github": {
+      "default_tier": "public",
+      "why": "The org publishes source, docs and brand assets deliberately. A GitHub repo is private only when it is named here, which inverts the Hub rule on purpose rather than pretending one policy fits both.",
+      "tiers": {
+        "private": {
+          "description": "Declared internal: infrastructure, billing, red-team, warehouse, attestation and other holdings that are not part of the open-source surface.",
+          "match": [
+            "^szl-warehouse$",
+            "^szl-billing$",
+            "^szl-redteam$",
+            "^szl-attestation$",
+            "^szl-capability-ledger$",
+            "^szl-live-eval$",
+            "^szl-eval-harness$",
+            "^szl-hatun-conformance$",
+            "^szl-acoustic-research$",
+            "^szl-tinkuy$",
+            "^szl-showcase$",
+            "^szl-paskay$",
+            "^pitch-collateral$",
+            "^david-leads$",
+            "^szl-gpu-bridge$",
+            "^szl-estate-os$",
+            "^szl-runbook-catalog$",
+            "^szl-hf-frontier$",
+            "^szl-safe-stack$",
+            "^szl-openshell-receipts$",
+            "^szl-command-center$",
+            "^szl-ops-runbook$",
+            "^agents-studio$",
+            "^release-gate-fixture$",
+            "^alloyscape-sandbox-forge$",
+            "^conformance-corpus$",
+            "^alloyscape-estate-backup$",
+            "^pentagi$",
+            "^szlholdings-si$",
+            "^szl-pref-arena-private$",
+            "^szl-constellation-staging$"
+          ],
+          "declarations": {
+            "pitch-collateral": "Series-A deck, one-pager and design-partner outreach; IP-sensitive by construction.",
+            "david-leads": "Lead-intelligence product with a public Space front door; the repo keeps sourcing and scoring logic closed.",
+            "szl-gpu-bridge": "DSSE-signed job specs and owner-metal bridge credentials path; spec surface is security-sensitive.",
+            "szl-estate-os": "Control plane for GitHub, Hugging Face and domain estate; holds inventory and access topology.",
+            "szl-runbook-catalog": "Registry of receipted task specs; kept closed until the specs are published as a set.",
+            "szl-hf-frontier": "CTO work orders for critical findings, including unreleased lanes.",
+            "szl-safe-stack": "Evidence APIs and audit-ledger internals deployed in production.",
+            "szl-openshell-receipts": "Reach-delta witness for sandboxed agent runtimes; the witness loses value if the method is public.",
+            "szl-command-center": "Business observability; reads commercial metrics.",
+            "szl-ops-runbook": "Owner recovery commands, including PowerShell 5.1 paths and hostnames.",
+            "agents-studio": "Local agent session harness with cloud-control observation boundaries.",
+            "release-gate-fixture": "Offline fixture where release_authorized stays false; explicitly not a production authorization service.",
+            "alloyscape-sandbox-forge": "Builder-seat sandbox archive.",
+            "conformance-corpus": "Private fixtures and expected receipts; publishing them would let a submission target the checks instead of the contract.",
+            "alloyscape-estate-backup": "Backup controller and encrypted-snapshot catalog.",
+            "pentagi": "Third-party autonomous pentest system mirror; kept private rather than redistributed without review.",
+            "szlholdings-si": "Backend behind the szlholdings.si flagship API; deployed from here, so source stays closed.",
+            "szl-pref-arena-private": "Backing repo for a deliberately private eval arena Space.",
+            "szl-constellation-staging": "Backing repo for a staging Space."
+          }
+        },
+        "archive": {
+          "description": "Superseded repositories, kept for history and not developed further.",
+          "match": [
+            "-archive$",
+            "-legacy$"
+          ]
+        },
+        "public": {
+          "description": "Default tier: the open-source estate.",
+          "match": [
+            "."
+          ]
+        }
+      }
+    }
+  },
+  "known_defects": [
+    {
+      "id": "space-named-readme",
+      "surface": "hf:space",
+      "repo": "SZLHOLDINGS/README",
+      "problem": "A Space named README is a mis-issued create, not a resource.",
+      "action": "delete after confirming no card or CI references it"
+    },
+    {
+      "id": "probe-name-contradicts-state",
+      "surface": "hf:model",
+      "repos": [
+        "SZLHOLDINGS/storage-probe-public",
+        "SZLHOLDINGS/storage-probe-private"
+      ],
+      "problem": "storage-probe-public is private; the name asserts the opposite of the state.",
+      "action": "rename or delete both probes; they carry no evidence value"
+    },
+    {
+      "id": "receipt-sprawl",
+      "surface": "hf:dataset",
+      "count_at_audit": 30,
+      "problem": "The same class of evidence lives in seven or more repositories with no single index.",
+      "action": "leave bytes in place; add one estate-receipts-index that points at each source"
+    },
+    {
+      "id": "kimi-estate-ops-public",
+      "surface": "hf:model",
+      "repo": "SZLHOLDINGS/kimi-estate-ops",
+      "problem": "An internal ops model used by the lane restore path is published, while peers like the Khipu GGUFs are also public. Either the ops tooling is a release or it is not; today it is neither.",
+      "action": "decide tier explicitly and record it in this file"
+    },
+    {
+      "id": "dataset-named-after-org",
+      "surface": "hf:dataset",
+      "repo": "SZLHOLDINGS/SZLHOLDINGS",
+      "problem": "A dataset whose name is the organisation name, almost certainly a mis-issued create like the Space named README.",
+      "action": "confirm nothing writes to it, then delete"
+    }
+  ],
+  "audit": {
+    "fail_ci_on": [
+      "exposed_but_unclaimed",
+      "hidden_but_claimed"
+    ],
+    "definitions": {
+      "exposed_but_unclaimed": "tier says private or archive, actual visibility is public",
+      "hidden_but_claimed": "tier says public, actual visibility is private",
+      "public_inherited": "tier applied only when no allowlist, private or archive pattern matched and the repository appears in the frozen published baseline",
+      "baseline_narrowed": "a baseline repository that is now private: the intended direction of travel, reported as progress not drift"
+    },
+    "history": [
+      {
+        "at": "2026-12-14",
+        "event": "policy written; 483 apparent leaks reported from a listing that did not carry the private flag"
+      },
+      {
+        "at": "2026-12-14",
+        "event": "reader moved to the raw authenticated API with an anonymous cross-check; the 483 became 0 exposed"
+      },
+      {
+        "at": "2026-12-14",
+        "event": "organisation swept to private: 489 public repositories down to 73, then 38; baseline narrowed 493 to 73 to 38"
+      },
+      {
+        "at": "2026-12-14",
+        "event": "owner decision to republish the release surface; 27 of 28 allowlisted artifacts returned to public after a card and license precheck, 2 held back for want of a license"
+      },
+      {
+        "at": "2026-12-14",
+        "event": "Fresh public readback: 2 models, 28 datasets, 37 Spaces; GGUF audit explicitly BLOCKED, proof-surface lacks license metadata. Neither is silently admitted; evidence tier records license plus receipt. Raw listings reject ambiguous booleans and unprocessed pagination."
+      }
+    ]
+  },
+  "pending_decisions": [
+    {
+      "id": "licence-blocks-republication",
+      "surface": "hf",
+      "repos": [
+        "SZLHOLDINGS/rosie",
+        "SZLHOLDINGS/trace-receipts"
+      ],
+      "state": "private",
+      "policy_says": "public, both are allowlisted as part of the release and evidence surface",
+      "why_undecided": "Both were held back from the 2026-12-14 republication because neither carries a license: rosie is a model with a card but no license tag, trace-receipts is a Space with a card but no license metadata. The public tier requires a license, and naming one is a legal declaration about the estate's own weights, not a mechanical edit. Publishing them without it would have broken the rule that puts them in the allowlist in the first place.",
+      "either": [
+        "declare a license for rosie (the weights are the estate's own) and re-run the republication",
+        "declare a license for the trace-receipts Space, which is the smaller of the two and is a Space rather than weights"
+      ],
+      "gate": "red on exactly these two; the other 26 of the 28 are public again"
+    },
+    {
+      "id": "gguf-publication-evidence-hold",
+      "surface": "hf:model",
+      "repos": [
+        "SZLHOLDINGS/SZL-Khipu-1.5B-GGUF"
+      ],
+      "state": "observed public, 2026-12-14",
+      "policy_says": "private pending explicit reviewed release admission; do not change visibility from this policy",
+      "observed_revision": "91c9063330707f0f3a094810388bc37a6d6d73da",
+      "why_undecided": "Apache-2.0 metadata and LICENSE, README and PROMOTION_READINESS_AUDIT.json are present. The immutable audit reports production_ready=false, BLOCKED, and unresolved ownership/relicensing authority, consent/privacy, provenance, training and evaluation evidence. A blocked candidate audit is not a qualified run receipt. The base model link is not anonymously accessible. Product dependency makes an uncoordinated visibility change inappropriate.",
+      "either": [
+        "independently qualify release evidence and admit the exact model identity only, not a GGUF-wide pattern",
+        "retain explicit HOLD and reconcile public access with the product owner and publisher"
+      ],
+      "gate": "unclaimed public until admission evidence and decision are recorded"
+    },
+    {
+      "id": "proof-surface-license-hold",
+      "surface": "hf:dataset",
+      "repos": [
+        "SZLHOLDINGS/proof-surface"
+      ],
+      "state": "observed public, 2026-12-14",
+      "observed_revision": "a97ed3fd24dd17ebcbb6405c578e5a777fce1a43",
+      "policy_says": "private pending reviewed evidence admission",
+      "why_undecided": "The public card has no license metadata. The owner must establish licensing authority, choose the license and verify the evidence before admission.",
+      "either": [
+        "record authorized license and evidence review, then admit the exact dataset",
+        "retain HOLD and coordinate an authorized visibility decision"
+      ],
+      "gate": "unclaimed public; do not silently broaden the allowlist"
+    }
+  ]
+}
