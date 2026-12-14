@@ -69,6 +69,10 @@ regexes = [
   # independently proves the digest against both source files. No file/path
   # exclusion or generic 64-hex exemption is added.
   '''^\s*"szl_operator_auth\.py"\s*:\s*"[0-9a-f]{64}",?\s*$''',
+  # Strict-keyid successor payload row: public source digest, not a credential.
+  # Exact payload path and a complete 64-hex JSON row only; the paired
+  # manifest validator independently proves the digest against the file.
+  '''^\s*"\.github/shared-source-payloads/dsse-strict-keyid-20261214-v1\.json"\s*:\s*"[0-9a-f]{64}",?\s*$''',
 ]
 
 # Stopwords — exempt specific DOCUMENTED non-secret literals by their value,
