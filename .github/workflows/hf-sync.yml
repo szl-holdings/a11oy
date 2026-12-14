@@ -948,7 +948,7 @@ jobs:
       - name: Download this exact run and attempt's passive evidence
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: canonical-a11oy-passive-${{ github.run_id }}-current
+          name: canonical-a11oy-passive-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/passive-evidence
 
       - name: Install exact execution evidence verification clients
@@ -979,8 +979,21 @@ jobs:
           VERDICT_PATH: ${{ runner.temp }}/passive-evidence/readiness-verdict.json
           EXECUTION_EVIDENCE_DIR: ${{ runner.temp }}/execution-evidence
         run: |
+          set -euo pipefail
+          test -s -- "$VERDICT_PATH"
           mkdir -p -- "$EXECUTION_EVIDENCE_DIR"
           cp -- "$VERDICT_PATH" "$EXECUTION_EVIDENCE_DIR/readiness-verdict.json"
+          test -s -- "$EXECUTION_EVIDENCE_DIR/readiness-verdict.json"
+
+      - name: Require nonempty staged evidence immediately before collection
+        if: always()
+        shell: bash
+        env:
+          EXECUTION_EVIDENCE_DIR: ${{ runner.temp }}/execution-evidence
+        run: |
+          set -euo pipefail
+          test -s -- "$EXECUTION_EVIDENCE_DIR/readiness-verdict.json"
+          test -s -- "$EXECUTION_EVIDENCE_DIR/execution-observations.json"
 
       - name: Upload immutable full probe evidence
         if: always()
@@ -1069,7 +1082,7 @@ jobs:
       - name: Download this exact run and attempt's raw evidence
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: canonical-a11oy-readiness-${{ github.run_id }}-current
+          name: canonical-a11oy-readiness-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/execution-evidence
 
       - name: Materialize independently configured public authority pins
