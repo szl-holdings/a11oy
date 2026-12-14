@@ -108,6 +108,16 @@ class CollectorReasonCodes(unittest.TestCase):
         self.assertEqual(str(caught.exception), "OBSERVATION_EXPORT_UNAVAILABLE")
         self.assertEqual(self.c._safe_reason(caught.exception, ("fixture-auth", "fixture-tenant")), "OBSERVATION_EXPORT_UNAVAILABLE")
 
+    def test_operator_required_conflict_is_named_and_fails_closed(self):
+        export_url = self.c.ORIGIN + self.c.EXPORT_PREFIX + "a" * 64
+        def handler(request):
+            return self.c.httpx.Response(409, json={"status": "BLOCKED", "error": "OPERATOR_REQUIRED"})
+        with self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler)) as client:
+            with self.assertRaises(self.c.CollectionBlocked) as caught:
+                self.c.fetch_json(client, export_url, authorization="fixture-auth", tenant="fixture-tenant")
+        self.assertEqual(str(caught.exception), "OPERATOR_REQUIRED")
+        self.assertEqual(self.c._safe_reason(caught.exception, ("fixture-auth", "fixture-tenant")), "OPERATOR_REQUIRED")
+
     def test_other_export_conflicts_remain_generic(self):
         export_url = self.c.ORIGIN + self.c.EXPORT_PREFIX + "a" * 64
         def handler(request):
@@ -172,6 +182,61 @@ class CollectorReasonCodes(unittest.TestCase):
                          "SOURCE_RUNTIME_OR_STORAGE_CHANGED")
         self.assertEqual(self.c.bracket_drift_reason(before, None),
                          "SOURCE_RUNTIME_OR_STORAGE_CHANGED")
+
+    def test_only_not_yet_served_codes_are_waited_on(self):
+        self.assertEqual(set(self.c.SERVING_RETRY_CODES),
+                         {"READ_RESPONSE_UNAVAILABLE", "READ_JSON_REQUIRED",
+                          "RUNTIME_STAGE_NOT_RUNNING"})
+        for code in ("EXISTING_EXPORT_CREDENTIALS_REQUIRED", "EXPORT_ACCESS_DENIED",
+                     "OBSERVATION_EXPORT_UNAVAILABLE", "READ_TRANSPORT_OR_BODY_UNAVAILABLE",
+                     "FENCED_STORAGE_UNAVAILABLE", "PROCESS_IDENTITY_MISMATCH",
+                     "SOURCE_RUNTIME_OR_STORAGE_CHANGED"):
+            self.assertNotIn(code, self.c.SERVING_RETRY_CODES)
+
+    def test_serving_wait_window_is_bounded(self):
+        self.assertGreater(self.c.SERVING_WAIT_SECONDS, 0)
+        self.assertLessEqual(self.c.SERVING_WAIT_SECONDS, 600)
+        self.assertGreater(self.c.SERVING_POLL_SECONDS, 0)
+        self.assertLess(self.c.SERVING_POLL_SECONDS, self.c.SERVING_WAIT_SECONDS)
+
+    def test_collect_waits_on_a_not_yet_served_code_and_reraises_a_refusal(self):
+        calls = {"n": 0}
+
+        def flaky(client, context, *, operator_token, tenant, now=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise self.c.CollectionBlocked("RUNTIME_STAGE_NOT_RUNNING")
+            return "evidence", "report"
+
+        with mock.patch.object(self.c, "_collect_once", flaky):
+            with mock.patch.object(self.c, "SERVING_POLL_SECONDS", 0):
+                self.assertEqual(self.c.collect(None, None, operator_token="t", tenant="n"),
+                                 ("evidence", "report"))
+        self.assertEqual(calls["n"], 2)
+
+    def test_collect_does_not_wait_on_a_verified_refusal(self):
+        calls = {"n": 0}
+
+        def refusing(client, context, *, operator_token, tenant, now=None):
+            calls["n"] += 1
+            raise self.c.CollectionBlocked("FENCED_STORAGE_UNAVAILABLE")
+
+        with mock.patch.object(self.c, "_collect_once", refusing):
+            with mock.patch.object(self.c, "SERVING_POLL_SECONDS", 0):
+                with self.assertRaises(self.c.CollectionBlocked) as caught:
+                    self.c.collect(None, None, operator_token="t", tenant="n")
+        self.assertEqual(str(caught.exception), "FENCED_STORAGE_UNAVAILABLE")
+        self.assertEqual(calls["n"], 1)
+
+    def test_collect_gives_up_after_the_bounded_window(self):
+        def never(client, context, *, operator_token, tenant, now=None):
+            raise self.c.CollectionBlocked("READ_RESPONSE_UNAVAILABLE")
+
+        with mock.patch.object(self.c, "_collect_once", never):
+            with mock.patch.object(self.c, "SERVING_WAIT_SECONDS", 0):
+                with self.assertRaises(self.c.CollectionBlocked) as caught:
+                    self.c.collect(None, None, operator_token="t", tenant="n")
+        self.assertEqual(str(caught.exception), "READ_RESPONSE_UNAVAILABLE")
 
 
 if __name__ == "__main__":

@@ -832,7 +832,7 @@ REVIEWED_READINESS_VERDICT_JOB_SHA256 = "87482e3028be2e44063d1c9f2ba89a5fe39fbe6
 # failure bypass cannot inherit that authority unnoticed.
 REVIEWED_RELOCK_JOB_SHA256 = "7ecd3eb7e956dc1d87af222b81841f600c0f058a69c8db1caf2584903d65c94b"
 # The separate collection job is authenticated only for the fixed GET export.
-REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "239455a278adc2cd0909442a75b92911d9e0b428f11dd3b1bd12f743003043a3"
+REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "5a59ad0f37af34b3a68af4f00f59df53d85f6d1fd8520399919d9544f7f1571e"
 # The GET-only handoff freezes independent expected context and authority pins.
 # Its manual verification branch excludes every provider configuration/deploy job.
 REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "5d26ccde7ca818ecb9420d669728a1ccd89f257c51f129e2ab809fdfbba3f1b0"
@@ -841,7 +841,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     ".github/scripts/admit_execution_handoff.py": "13deb6753d9d5125428ab356f6ae2fce1210b5b63063d21c9d4bcc04b9d1f7ee",
     # The first source-admission gate imports this pure plan parser by a fixed path.
     # Its complete bytes are part of the reviewed deployment helper closure.
-    "scripts/estate_repair_dispatch.py": "94bbbf48839e9d394264986255d87590e33a2b75aba3fd7d8d9a17b62e68982e",    ".github/scripts/collect_execution_readiness.py": "106d869de97bf4c1238701bb00d8ee76c6af05f0a483d5f31061f3ac9f463f60",
+    "scripts/estate_repair_dispatch.py": "94bbbf48839e9d394264986255d87590e33a2b75aba3fd7d8d9a17b62e68982e",    ".github/scripts/collect_execution_readiness.py": "bb0bf4e0a5ffac20baa9c7ada07c5b0c39ee0682cfcda221696c74ba95cdb386",
     ".github/scripts/materialize_execution_authority_pins.py": "70c0aa8857127ce4cec78e512b8f1ccc36affb78ab5ee334f6b8c6f003f448df",
     "szl_execution_readiness.py": "9b4b4102037ee1f941bf4a6e01ad05e163c9159722ab394a6833a58fb51e49cd",
     "observer_adapters.py": "84b80c124c8e6e70c0292934f150873ea93340a8995795e48cab477628e90b66",

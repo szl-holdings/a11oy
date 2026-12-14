@@ -30,7 +30,17 @@ ORIGIN = "https://szlholdings-a11oy.hf.space"
 HF_INFO = "https://huggingface.co/api/spaces/SZLHOLDINGS/a11oy"
 EXPORT_PREFIX = "/api/a11oy/v1/series-a/execution-observations/exports/"
 MAX_BYTES = 2 * 1024 * 1024
+NAMED_EXPORT_CONFLICTS = frozenset({"OBSERVATION_EXPORT_UNAVAILABLE", "OPERATOR_REQUIRED"})
 
+# A canonical deploy replaces the served surface, so a first collection attempt
+# can meet a redirect, a boot page or a non-RUNNING stage for a bounded window.
+# Only those not-yet-served codes are retried, and only until the window closes:
+# identity, authority, signature, storage and bracket refusals still fail closed
+# on the first attempt, so waiting can never turn a refusal into a pass.
+SERVING_RETRY_CODES = frozenset({"READ_RESPONSE_UNAVAILABLE", "READ_JSON_REQUIRED",
+                                 "RUNTIME_STAGE_NOT_RUNNING"})
+SERVING_WAIT_SECONDS = 300.0
+SERVING_POLL_SECONDS = 5.0
 
 class CollectionBlocked(ValueError):
     pass
@@ -107,8 +117,8 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
                                 except Exception:
                                     conflict = None
                                 if (type(conflict) is dict
-                                        and conflict.get("error") == "OBSERVATION_EXPORT_UNAVAILABLE"):
-                                    raise CollectionBlocked("OBSERVATION_EXPORT_UNAVAILABLE")
+                                        and conflict.get("error") in NAMED_EXPORT_CONFLICTS):
+                                    raise CollectionBlocked(conflict["error"])
                 require(response.status_code == 200, "READ_RESPONSE_UNAVAILABLE")
                 require(response.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/json",
                         "READ_JSON_REQUIRED")
@@ -248,6 +258,25 @@ def bracket_drift_reason(before, after):
 
 
 def collect(client, context, *, operator_token, tenant, now=None):
+    """Collect readiness evidence, waiting out a bounded deploy restart.
+
+    The retry is scoped to codes that mean the runtime is not serving yet.
+    Every verified refusal still raises on the first attempt, and the healthy
+    path issues exactly the requests it issued before there was a wait.
+    """
+    deadline = time.monotonic() + SERVING_WAIT_SECONDS
+    while True:
+        try:
+            return _collect_once(client, context, operator_token=operator_token,
+                                 tenant=tenant, now=now)
+        except CollectionBlocked as exc:
+            if (str(exc) not in SERVING_RETRY_CODES
+                    or time.monotonic() + SERVING_POLL_SECONDS > deadline):
+                raise
+        time.sleep(SERVING_POLL_SECONDS)
+
+
+def _collect_once(client, context, *, operator_token, tenant, now=None):
     gate._context(context, context.source_revision)
     require(type(operator_token) is str and bool(operator_token) and type(tenant) is str and bool(tenant)
             and not any(character in operator_token + tenant for character in "\r\n"),
