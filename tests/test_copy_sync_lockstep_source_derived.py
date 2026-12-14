@@ -284,6 +284,21 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
                 )
                 self.assertFalse(self.strict_contract(changed))
 
+        reviewed_run = (
+            '  workflow_run:\n    workflows: ["Solo Green Merge"]\n    types: [completed]\n'
+        )
+        self.assertIn(reviewed_run, self.reviewed_workflow)
+        for reshaped in (
+            '  workflow_run:\n    workflows: ["Some Other Workflow"]\n    types: [completed]\n',
+            '  workflow_run:\n    workflows: ["Solo Green Merge"]\n    types: [requested]\n',
+            '  workflow_run:\n    workflows: ["Solo Green Merge", "Other"]\n    types: [completed]\n',
+        ):
+            with self.subTest(reshaped=reshaped):
+                self.assertNotEqual(reshaped, reviewed_run)
+                changed = self.reviewed_workflow.replace(reviewed_run, reshaped, 1)
+                self.assertNotEqual(changed, self.reviewed_workflow)
+                self.assertFalse(self.strict_contract(changed))
+
         changed_default = self.reviewed_workflow.replace(
             "      open_deploy_window:\n"
             "        description: Operator-attested maintenance window. Until durable storage lands, a deploy onto a running or crashed Space proceeds only when true (a PAUSED Space is itself the window).\n"
