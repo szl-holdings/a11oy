@@ -18,7 +18,7 @@ Exit codes:
   2  the audit could not run
 
 The published surface that already existed when the rule was written is frozen in
-ops/hf_published_baseline.json rather than re-litigated, because unpublishing a repository
+ops/hf_published_baseline.txt rather than re-litigated, because unpublishing a repository
 is irreversible once mirrors, cards and CI point at it. The baseline can only shrink: a
 baseline entry that is now private is reported as narrowing, and anything public that is
 neither allowlisted nor in the baseline is drift.
@@ -35,6 +35,7 @@ import argparse
 import json
 import re
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -68,9 +69,40 @@ def compile_surface(policy: dict, surface: str) -> tuple[list[tuple[str, list[re
     return compiled, default
 
 
+HF_SURFACES = {"hf:model", "hf:dataset", "hf:space"}
+
+
+def identity(surface, name):
+    if surface not in HF_SURFACES | {"github"} or not isinstance(name, str):
+        raise ValueError("invalid inventory surface or name")
+    bare = name
+    if surface in HF_SURFACES:
+        owner, sep, bare = name.partition("/")
+        if not sep or owner.casefold() != "szlholdings":
+            raise ValueError("foreign or unqualified Hub repository")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,96}", bare) or bare in {".", ".."}:
+        raise ValueError("invalid repository name")
+    return f"{surface}|{name.casefold()}"
+
+
+def validate_rows(rows, required=None):
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("inventory must be a nonempty list")
+    seen, surfaces = set(), set()
+    for row in rows:
+        if not isinstance(row, dict) or type(row.get("private")) is not bool:
+            raise ValueError("inventory requires an explicit boolean visibility")
+        key = identity(row.get("surface"), row.get("name"))
+        if key in seen:
+            raise ValueError("duplicate inventory identity")
+        seen.add(key)
+        surfaces.add(row["surface"])
+    if required is not None and surfaces != required:
+        raise ValueError("inventory lacks a requested surface")
+    return rows
+
+
 def load_baseline(path: Path) -> dict[str, dict]:
-    if not path.exists():
-        return {}
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -81,37 +113,55 @@ def load_baseline(path: Path) -> dict[str, dict]:
         line = line.strip()
         if not line or line.startswith("#"):
             continue
-        surface, _, name = line.partition("|")
-        if not name or not surface.startswith("hf:"):
-            print(f"BASELINE_REFUSE: line {number} is not surface|name: {line}", file=sys.stderr)
-            raise SystemExit(2)
-        entries[f"{surface}|{name}"] = {"surface": surface, "name": name}
+        surface, sep, name = line.partition("|")
+        if not sep or surface not in HF_SURFACES:
+            raise ValueError(f"invalid baseline entry on line {number}")
+        key = identity(surface, name)
+        if key in entries:
+            raise ValueError(f"duplicate baseline entry on line {number}")
+        entries[key] = {"surface": surface, "name": name}
     return entries
 
 
+def require_subset(previous, current):
+    if set(current) - set(previous):
+        raise ValueError("baseline expansion is not permitted")
+
+
 def write_baseline(rows: list[dict], path: Path) -> int:
-    published = sorted(
-        ((row["surface"], row["name"]) for row in rows if not row["private"]),
-    )
-    stamp = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    lines = [
-        "# szl.published-baseline/v1",
-        f"# written {stamp} from {len(rows)} repositories, {len(published)} of them public",
-        "#",
-        "# The published surface as it stood when the per-surface policy was written. These",
-        "# repositories were public before any rule existed, and unpublishing them is",
-        "# irreversible in practice: Hub mirrors, forks, model cards and CI already point at",
-        "# them. Listing them freezes the set so a new public repository is an act the audit",
-        "# can catch, while narrowing happens one repository at a time with a written reason.",
-        "#",
-        "# This file may only shrink. Anything public that is neither allowlisted in",
-        "# ops/org_alignment_policy.json nor listed here is drift.",
-        "",
-    ]
-    lines += [f"{surface}|{name}" for surface, name in published]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return len(published)
+    """Narrow an existing baseline only from explicit observed private rows.
+
+    Never initialize or expand it, and never treat absence from a listing as
+    evidence of retirement. A missing or malformed baseline is an audit error.
+    """
+    validate_rows(rows, HF_SURFACES)
+    existing = load_baseline(path)
+    observed_private = {identity(r["surface"], r["name"]) for r in rows if r["private"]}
+    kept = {k: v for k, v in existing.items() if k not in observed_private}
+    require_subset(existing, kept)
+    original = path.read_text(encoding="utf-8")
+    lines = []
+    for line in original.splitlines():
+        value = line.strip()
+        if not value or value.startswith("#"):
+            lines.append(line)
+            continue
+        surface, _, name = value.partition("|")
+        if identity(surface, name) in kept:
+            lines.append(line)
+    if len(kept) == len(existing):
+        return len(kept)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
+                                     dir=path.parent, delete=False) as handle:
+        temp_path = Path(handle.name)
+        handle.write("\n".join(lines) + "\n")
+    try:
+        if path.read_text(encoding="utf-8") != original:
+            raise ValueError("baseline changed during audit")
+        temp_path.replace(path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+    return len(kept)
 
 
 def classify(name: str, compiled: list[tuple[str, list[re.Pattern]]], default: str) -> tuple[str, bool]:
@@ -137,7 +187,7 @@ def snapshot_from_hub() -> list[dict]:
                 {
                     "surface": f"hf:{repo_type}",
                     "name": repo.id,
-                    "private": bool(getattr(repo, "private", False)),
+                    "private": getattr(repo, "private", None),
                 }
             )
     return rows
@@ -164,12 +214,13 @@ def snapshot_from_github(org: str) -> list[dict]:
         chunk, index = decoder.raw_decode(blob, index)
         for repo in chunk:
             rows.append(
-                {"surface": "github", "name": repo["name"], "private": bool(repo["private"])}
+                {"surface": "github", "name": repo["name"], "private": repo.get("private")}
             )
     return rows
 
 
 def audit(rows: list[dict], policy: dict, baseline: dict[str, dict] | None = None) -> dict:
+    validate_rows(rows)
     baseline = baseline or {}
     compiled: dict[str, tuple[list[tuple[str, list[re.Pattern]]], str]] = {}
     tier_counts: dict[str, int] = {}
@@ -186,7 +237,7 @@ def audit(rows: list[dict], policy: dict, baseline: dict[str, dict] | None = Non
             compiled[surface] = compile_surface(policy, surface)
         rules, default = compiled[surface]
         tier, matched = classify(row["name"], rules, default)
-        key = f"{row['surface']}|{row['name']}"
+        key = identity(row["surface"], row["name"])
         if not matched and key in baseline:
             tier = "public_inherited"
             if row["private"]:
@@ -245,10 +296,13 @@ def main(argv: list[str] | None = None) -> int:
         const=str(BASELINE),
         default=None,
         metavar="PATH",
-        help="record the currently published repositories as the frozen baseline instead of auditing",
+        help="narrow the existing baseline from explicitly observed private HF repositories",
     )
     args = parser.parse_args(argv)
 
+    if args.snapshot and (args.live or args.hf or args.github):
+        print("REFUSE: choose snapshot or live inventory", file=sys.stderr)
+        return 2
     policy = load_policy(args.policy)
 
     rows: list[dict] = []
@@ -260,10 +314,14 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         rows = data.get("repos", data) if isinstance(data, dict) else data
     elif args.live:
-        if args.hf:
-            rows += snapshot_from_hub()
-        if args.github:
-            rows += snapshot_from_github(args.org)
+        try:
+            if args.hf:
+                rows += validate_rows(snapshot_from_hub(), HF_SURFACES)
+            if args.github:
+                rows += validate_rows(snapshot_from_github(args.org), {"github"})
+        except Exception as exc:
+            print(f"INVENTORY_UNAVAILABLE: {type(exc).__name__}", file=sys.stderr)
+            return 2
     else:
         print("REFUSE: pass --snapshot or --live with --hf/--github", file=sys.stderr)
         return 2
@@ -272,13 +330,20 @@ def main(argv: list[str] | None = None) -> int:
         print("REFUSE: no repos to audit", file=sys.stderr)
         return 2
 
-    if args.write_baseline:
-        target = Path(args.write_baseline)
-        count = write_baseline(rows, target)
-        print(f"baseline written     {count} published repositories -> {target}")
-        return 0
-
-    report = audit(rows, policy, load_baseline(args.baseline))
+    try:
+        validate_rows(rows)
+        if args.write_baseline:
+            if not args.live or not args.hf or args.github or args.snapshot:
+                raise ValueError("baseline narrowing requires a live HF-only inventory")
+            target = Path(args.write_baseline)
+            if target.resolve() != args.baseline.resolve():
+                raise ValueError("baseline target must be the existing audited baseline")
+            count = write_baseline(rows, target)
+            print(f"baseline retained    {count} published repositories")
+        report = audit(rows, policy, load_baseline(args.baseline))
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        print(f"AUDIT_REFUSE: {type(exc).__name__}", file=sys.stderr)
+        return 2
     if args.json:
         args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
