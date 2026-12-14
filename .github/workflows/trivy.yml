@@ -1,6 +1,7 @@
 name: Trivy + Grype container vulnerability scan
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
