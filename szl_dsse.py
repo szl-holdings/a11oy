@@ -418,10 +418,16 @@ def verify_envelope(env: dict[str, Any]) -> dict[str, Any]:
                 # unknown identity and fails closed without spending a
                 # verification attempt on it, so an attacker-chosen keyid
                 # can never convert the envelope contents into trust.
-                alias_pems = {
-                    keyid_for_public_pem(trusted_pem): trusted_pem
-                    for trusted_pem in trusted_pems.values()
-                }
+                try:
+                    alias_pems = {
+                        keyid_for_public_pem(trusted_pem): trusted_pem
+                        for trusted_pem in trusted_pems.values()
+                    }
+                except Exception:
+                    # Malformed trusted material must not turn a refusal into a
+                    # crash: treat it as carrying no aliases and fail closed
+                    # below, exactly as an unrecognised keyid would.
+                    alias_pems = {}
                 if keyid in alias_pems:
                     candidate_pems = {keyid: alias_pems[keyid]}
                 else:
