@@ -172,25 +172,73 @@ def classify(name: str, compiled: list[tuple[str, list[re.Pattern]]], default: s
     return default, False
 
 
-def snapshot_from_hub() -> list[dict]:
-    from huggingface_hub import HfApi
+def hub_token() -> str | None:
+    import os
 
-    api = HfApi()
+    token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+    if token:
+        return token.strip()
+    try:
+        return (Path.home() / ".cache" / "huggingface" / "token").read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def snapshot_from_hub(author: str = "SZLHOLDINGS") -> list[dict]:
+    """Read visibility from the Hub API, one request per surface.
+
+    The listing helpers cannot answer this question. ModelInfo from list_models does not
+    reliably carry the private flag, so an estate whose repositories are all private comes
+    back looking public; the first version of this tool believed that and reported 483
+    leaks on an estate that was already closed. The raw /api/<kind>?author= endpoints
+    always carry the field, and an entry without it is refused rather than guessed.
+    """
+    from huggingface_hub.utils import get_session
+
+    token = hub_token()
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    session = get_session()
     rows = []
-    for repo_type, lister in (
-        ("model", lambda: api.list_models(author="SZLHOLDINGS", limit=None)),
-        ("dataset", lambda: api.list_datasets(author="SZLHOLDINGS", limit=None)),
-        ("space", lambda: api.list_spaces(author="SZLHOLDINGS", limit=None)),
-    ):
-        for repo in lister():
+    for kind, repo_type in (("models", "model"), ("datasets", "dataset"), ("spaces", "space")):
+        response = session.get(
+            f"https://huggingface.co/api/{kind}?author={author}&limit=1000", headers=headers
+        )
+        if response.status_code != 200:
+            raise ValueError(f"{kind} listing returned {response.status_code}")
+        for repo in response.json():
+            if "private" not in repo:
+                raise ValueError(f"{kind} entry without an explicit private field")
             rows.append(
-                {
-                    "surface": f"hf:{repo_type}",
-                    "name": repo.id,
-                    "private": getattr(repo, "private", None),
-                }
+                {"surface": f"hf:{repo_type}", "name": repo["id"], "private": bool(repo["private"])}
             )
     return rows
+
+
+def cross_check_anonymous(rows: list[dict], author: str = "SZLHOLDINGS") -> dict[str, int]:
+    """Compare what the org says with what an unauthenticated visitor actually sees.
+
+    The authenticated listing states intent; the anonymous listing states the truth the
+    world gets. A check that reads only one of them cannot tell those apart, so both are
+    read and any disagreement stops the audit instead of producing a number to argue about.
+    """
+    from huggingface_hub.utils import get_session
+
+    session = get_session()
+    seen: dict[str, int] = {}
+    for kind, repo_type in (("models", "model"), ("datasets", "dataset"), ("spaces", "space")):
+        response = session.get(f"https://huggingface.co/api/{kind}?author={author}&limit=1000")
+        if response.status_code != 200:
+            raise ValueError(f"anonymous {kind} listing returned {response.status_code}")
+        visible = len(response.json())
+        surface = f"hf:{repo_type}"
+        claimed = sum(1 for row in rows if row["surface"] == surface and not row["private"])
+        if visible != claimed:
+            raise ValueError(
+                f"{surface}: authenticated view claims {claimed} public, "
+                f"anonymous view shows {visible}"
+            )
+        seen[surface] = visible
+    return seen
 
 
 def snapshot_from_github(org: str) -> list[dict]:
@@ -316,7 +364,10 @@ def main(argv: list[str] | None = None) -> int:
     elif args.live:
         try:
             if args.hf:
-                rows += validate_rows(snapshot_from_hub(), HF_SURFACES)
+                hub_rows = validate_rows(snapshot_from_hub(), HF_SURFACES)
+                for surface, visible in cross_check_anonymous(hub_rows).items():
+                    print(f"anonymous view       {surface:<12} {visible} visible")
+                rows += hub_rows
             if args.github:
                 rows += validate_rows(snapshot_from_github(args.org), {"github"})
         except Exception as exc:
