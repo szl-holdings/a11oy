@@ -13,6 +13,7 @@
 name: Secret Scanning (Gitleaks)
 
 on:
+  workflow_dispatch:
   push:
     branches:
     - main
