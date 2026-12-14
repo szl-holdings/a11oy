@@ -1,0 +1,36 @@
+name: Org alignment inventory
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tools/audit_org_alignment.py'
+      - 'ops/org_alignment_policy.json'
+      - 'ops/hf_published_baseline.txt'
+      - 'tests/test_org_alignment_inventory.py'
+      - '.github/workflows/org-alignment-inventory.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/audit_org_alignment.py'
+      - 'ops/org_alignment_policy.json'
+      - 'ops/hf_published_baseline.txt'
+      - 'tests/test_org_alignment_inventory.py'
+      - '.github/workflows/org-alignment-inventory.yml'
+permissions:
+  contents: read
+jobs:
+  inventory-regression:
+    name: Visibility inventory and shrink-only baseline (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: python -B tests/test_org_alignment_inventory.py -v
+        env:
+          ALIGNMENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
