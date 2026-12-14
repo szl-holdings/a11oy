@@ -615,9 +615,20 @@ def verify_derived_runtime_marker(*, github_repo, github_ref, hf_repo, hf_ref, t
         contract["verify_attestation"](binding, marker, token)
     except ParityError:
         raise
-    except Exception:
-        # Provider and subprocess errors may contain credentials or URLs.
-        raise ParityError("runtime marker publisher attestation was not verified") from None
+    except Exception as exc:
+        # Provider and subprocess errors may contain credentials or URLs, so the
+        # message is never the exception text. The contract loaded from the
+        # immutable tree raises EvidenceBlocked with a fixed upper-case reason
+        # code; that code names a decision and carries no URL and no credential,
+        # so it is safe to keep, and keeping it is the difference between a
+        # diagnosable failure and an opaque one.
+        kind = contract.get("EvidenceBlocked")
+        code = str(exc) if isinstance(kind, type) and isinstance(exc, kind) else ""
+        if re.fullmatch(r"[A-Z][A-Z0-9_]{2,63}", code) is None:
+            code = type(exc).__name__
+        raise ParityError(
+            "runtime marker publisher attestation was not verified: " + code
+        ) from None
     return {"path": RUNTIME_MARKER, "sha256": hashlib.sha256(raw).hexdigest(),
             "source_placeholder_sha256": hashlib.sha256(placeholder).hexdigest(),
             "binding_sha256": hashlib.sha256(binding).hexdigest(),

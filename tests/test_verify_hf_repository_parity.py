@@ -1099,6 +1099,32 @@ class AuthenticatedDerivedMarkerTests(unittest.TestCase):
         self.assertEqual([item["path"] for item in observed["leading_dot_copies"]],
                          [".well-known/security.txt"])
 
+    def test_attestation_failure_names_the_contract_reason_code(self):
+        self.raw = self.canonical({**self.marker, "nonce": "f" * 64})
+        with self.assertRaisesRegex(MODULE.ParityError, "RUNTIME_ATTESTATION_REJECTED"):
+            self.verify()
+        self.invocation = self.invocation.replace("attempts/2", "attempts/1")
+        self.raw = self.canonical(self.marker)
+        with self.assertRaisesRegex(
+                MODULE.ParityError, "RUNTIME_ATTESTATION_INVOCATION_MISMATCH"):
+            self.verify()
+
+    def test_foreign_failure_never_echoes_provider_text(self):
+        leak = "https://user:ghp_secret@example.invalid/x"
+
+        def explode(*_args, **_kwargs):
+            raise ValueError(leak)
+
+        with mock.patch.dict(MODULE.os.environ, {"GITHUB_TOKEN": "fixture-job-read-token"}), \
+                mock.patch.object(MODULE.subprocess, "Popen", side_effect=explode):
+            with self.assertRaises(MODULE.ParityError) as caught:
+                MODULE.verify_derived_runtime_marker(github_repo=GITHUB_REPO,
+                    github_ref=self.source, hf_repo=HF_REPO, hf_ref=self.hf,
+                    tree=self.tree, opener=self.opener)
+        message = str(caught.exception)
+        self.assertIn("ValueError", message)
+        self.assertNotIn("ghp_secret", message)
+        self.assertNotIn("example.invalid", message)
 
 class DerivedReleaseManifestTests(unittest.TestCase):
     """#3770: the publisher-generated manifest is re-derived, never trusted."""
