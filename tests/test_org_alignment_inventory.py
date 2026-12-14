@@ -68,11 +68,16 @@ class InventoryTests(unittest.TestCase):
         if not re.fullmatch(r"[0-9a-f]{40}", base):
             self.fail("invalid base commit")
         rel = "ops/hf_published_baseline.txt"
-        entry = subprocess.check_output(["git", "-C", str(ROOT), "ls-tree", base, "--", rel])
+        base_root = Path(os.environ.get("ALIGNMENT_BASE_REPO", str(ROOT)))
+        actual = subprocess.check_output(
+            ["git", "-C", str(base_root), "rev-parse", "HEAD"], text=True
+        ).strip()
+        self.assertEqual(actual, base, "checked-out base must match the event's exact SHA")
+        entry = subprocess.check_output(["git", "-C", str(base_root), "ls-tree", base, "--", rel])
         if not entry:
             # The initial baseline requires normal PR review; subsequent PRs may only shrink.
             return
-        original = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{base}:{rel}"])
+        original = subprocess.check_output(["git", "-C", str(base_root), "show", f"{base}:{rel}"])
         with tempfile.TemporaryDirectory() as tmp:
             previous = Path(tmp) / "baseline.txt"
             previous.write_bytes(original)
