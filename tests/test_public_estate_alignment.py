@@ -517,6 +517,23 @@ class PublicEstateAlignmentTests(unittest.TestCase):
         self.assertEqual(decoded, self.contract)
         self.assertTrue(source.endswith("\n"))
 
+    def test_public_only_scope_is_required(self) -> None:
+        manifest = copy.deepcopy(self.manifest)
+        manifest["inventoryScope"]["authenticated"] = True
+        with self.assertRaisesRegex(
+            alignment.ContractError, "anonymous public-only"
+        ):
+            alignment.validate(self.contract, manifest)
+
+    def test_declared_but_unobserved_space_is_retained_in_evidence(self) -> None:
+        manifest = copy.deepcopy(self.manifest)
+        removed = manifest["inventory"]["spaces"].pop()
+        manifest["counts"]["spaces"] -= 1
+        evidence = alignment.validate(self.contract, manifest)
+        self.assertIn(
+            removed["id"], evidence["huggingFaceUnobservedDeclared"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
