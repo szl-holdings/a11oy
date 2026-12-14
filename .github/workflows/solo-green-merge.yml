@@ -43,19 +43,29 @@ jobs:
           if [[ -z "$PR_NUMBER" ]]; then
             PR_NUMBER="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --head "$GITHUB_REF_NAME" --json number --jq '.[0].number')"
           fi
-          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "no open pull request found for $GITHUB_REF_NAME"; exit 1; }
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "no open pull request for $GITHUB_REF_NAME; solo lane inactive (non-blocking)"
+            echo "ELIGIBLE=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
           payload="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
-          jq -e --arg repo "$GITHUB_REPOSITORY" --arg owner "stephenlutar2-hash" '
+          if ! jq -e --arg repo "$GITHUB_REPOSITORY" --arg owner "stephenlutar2-hash" '
             .state == "open" and
             .draft == false and
             .head.repo.full_name == $repo and
             .user.login == $owner and
             (.head.ref | startswith("solo/"))
-          ' <<<"$payload" >/dev/null
+          ' <<<"$payload" >/dev/null; then
+            echo "pull request is not an owner-authored solo/ candidate; solo lane inactive (non-blocking)"
+            echo "ELIGIBLE=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "ELIGIBLE=true" >> "$GITHUB_ENV"
           echo "PR_NUMBER=$PR_NUMBER" >> "$GITHUB_ENV"
           echo "HEAD_SHA=$(jq -r '.head.sha' <<<"$payload")" >> "$GITHUB_ENV"
 
       - name: Require complete review inventory and resolved threads
+        if: env.ELIGIBLE == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -80,6 +90,7 @@ jobs:
           echo "Complete paginated review inventory is resolved. No human approval is required in the owner-authored solo lane."
 
       - name: Wait for every peer check to finish green
+        if: env.ELIGIBLE == 'true'
         shell: bash
         run: |
           python - <<'PY'
@@ -201,5 +212,6 @@ jobs:
           PY
 
       - name: Squash merge exact green head
+        if: env.ELIGIBLE == 'true'
         run: |
           gh pr merge "$PR_NUMBER"             --repo "$GITHUB_REPOSITORY"             --squash --match-head-commit "$HEAD_SHA"
