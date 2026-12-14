@@ -5,11 +5,15 @@
   "surfaces": {
     "hf": {
       "default_tier": "private",
-      "why": "A new model, dataset or Space is private unless someone argues it into the public allowlist. This is the property that makes the policy enforceable: publication becomes an act, not an accident.",
+      "why": "A new model, dataset or Space is private unless someone argues it into the public allowlist. This is the property that makes the policy enforceable: publication becomes an act, not an accident. The repositories that were already public when the rule was written are not re-litigated here, because unpublishing them is irreversible once mirrors, forks, cards and CI point at them. They live in the baseline file, which can only shrink; anything public that is neither allowlisted nor in the baseline is drift.",
       "tiers": {
         "public": {
           "description": "Released surfaces only: the product front door, champion adapters, and the corpora behind published cards. Requires license, card, and a run receipt.",
-          "requirements": ["license", "card", "receipt"],
+          "requirements": [
+            "license",
+            "card",
+            "receipt"
+          ],
           "match": [
             "^a11oy$",
             "^rosie$",
@@ -22,11 +26,30 @@
         },
         "archive": {
           "description": "Evidence and superseded generations. Kept indefinitely, private, never deleted.",
-          "match": ["-runs$", "-receipts$", "-artifacts$", "^legacy-archive$"]
+          "match": [
+            "-runs$",
+            "-receipts$",
+            "-artifacts$",
+            "^legacy-archive$"
+          ]
         },
         "private": {
           "description": "Default tier. Candidates, evaluations, probes, canaries, holdouts, corpora, everything unreleased.",
-          "match": ["-eval$", "-eval-", "-probe", "-canary", "holdout", "^salad-chaski-frontier-9b-op1-r", "^test-results$", "^szl-scratch-", "^w2[0-9]z-"]
+          "match": [
+            "-eval$",
+            "-eval-",
+            "-probe",
+            "-canary",
+            "holdout",
+            "^salad-chaski-frontier-9b-op1-r",
+            "^test-results$",
+            "^szl-scratch-",
+            "^w2[0-9]z-"
+          ]
+        },
+        "public_inherited": {
+          "description": "Published before this policy existed and listed in ops/hf_published_baseline.json. Frozen, not blessed: the baseline may only shrink, and every removal is one repository going private on purpose.",
+          "source": "ops/hf_published_baseline.json"
         }
       }
     },
@@ -37,16 +60,37 @@
         "private": {
           "description": "Declared internal: infrastructure, billing, red-team, warehouse, attestation and other holdings that are not part of the open-source surface.",
           "match": [
-            "^szl-warehouse$", "^szl-billing$", "^szl-redteam$", "^szl-attestation$",
-            "^szl-capability-ledger$", "^szl-live-eval$", "^szl-eval-harness$",
-            "^szl-hatun-conformance$", "^szl-acoustic-research$", "^szl-tinkuy$",
-            "^szl-showcase$", "^szl-paskay$",
-            "^pitch-collateral$", "^david-leads$", "^szl-gpu-bridge$", "^szl-estate-os$",
-            "^szl-runbook-catalog$", "^szl-hf-frontier$", "^szl-safe-stack$",
-            "^szl-openshell-receipts$", "^szl-command-center$", "^szl-ops-runbook$",
-            "^agents-studio$", "^release-gate-fixture$", "^alloyscape-sandbox-forge$",
-            "^conformance-corpus$", "^alloyscape-estate-backup$", "^pentagi$",
-            "^szlholdings-si$", "^szl-pref-arena-private$", "^szl-constellation-staging$"
+            "^szl-warehouse$",
+            "^szl-billing$",
+            "^szl-redteam$",
+            "^szl-attestation$",
+            "^szl-capability-ledger$",
+            "^szl-live-eval$",
+            "^szl-eval-harness$",
+            "^szl-hatun-conformance$",
+            "^szl-acoustic-research$",
+            "^szl-tinkuy$",
+            "^szl-showcase$",
+            "^szl-paskay$",
+            "^pitch-collateral$",
+            "^david-leads$",
+            "^szl-gpu-bridge$",
+            "^szl-estate-os$",
+            "^szl-runbook-catalog$",
+            "^szl-hf-frontier$",
+            "^szl-safe-stack$",
+            "^szl-openshell-receipts$",
+            "^szl-command-center$",
+            "^szl-ops-runbook$",
+            "^agents-studio$",
+            "^release-gate-fixture$",
+            "^alloyscape-sandbox-forge$",
+            "^conformance-corpus$",
+            "^alloyscape-estate-backup$",
+            "^pentagi$",
+            "^szlholdings-si$",
+            "^szl-pref-arena-private$",
+            "^szl-constellation-staging$"
           ],
           "declarations": {
             "pitch-collateral": "Series-A deck, one-pager and design-partner outreach; IP-sensitive by construction.",
@@ -72,11 +116,16 @@
         },
         "archive": {
           "description": "Superseded repositories, kept for history and not developed further.",
-          "match": ["-archive$", "-legacy$"]
+          "match": [
+            "-archive$",
+            "-legacy$"
+          ]
         },
         "public": {
           "description": "Default tier: the open-source estate.",
-          "match": ["."]
+          "match": [
+            "."
+          ]
         }
       }
     }
@@ -92,7 +141,10 @@
     {
       "id": "probe-name-contradicts-state",
       "surface": "hf:model",
-      "repos": ["SZLHOLDINGS/storage-probe-public", "SZLHOLDINGS/storage-probe-private"],
+      "repos": [
+        "SZLHOLDINGS/storage-probe-public",
+        "SZLHOLDINGS/storage-probe-private"
+      ],
       "problem": "storage-probe-public is private; the name asserts the opposite of the state.",
       "action": "rename or delete both probes; they carry no evidence value"
     },
@@ -112,10 +164,15 @@
     }
   ],
   "audit": {
-    "fail_ci_on": ["exposed_but_unclaimed", "hidden_but_claimed"],
+    "fail_ci_on": [
+      "exposed_but_unclaimed",
+      "hidden_but_claimed"
+    ],
     "definitions": {
       "exposed_but_unclaimed": "tier says private or archive, actual visibility is public",
-      "hidden_but_claimed": "tier says public, actual visibility is private"
+      "hidden_but_claimed": "tier says public, actual visibility is private",
+      "public_inherited": "tier applied only when no allowlist, private or archive pattern matched and the repository appears in the frozen published baseline",
+      "baseline_narrowed": "a baseline repository that is now private: the intended direction of travel, reported as progress not drift"
     }
   }
 }
