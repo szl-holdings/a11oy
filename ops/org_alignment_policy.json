@@ -24,6 +24,35 @@
             "^a11oy-verifiable-corpus$"
           ]
         },
+        "public_evidence": {
+          "description": "Published evidence. The estate sells verifiable work, so the receipts that prove a run happened are a product surface, not a leak. These repositories carry no weights and no customer data, and a card or a Space cites them. Named one by one rather than matched by a -runs/-receipts pattern because the rest of that class stays private.",
+          "requirements": [
+            "receipt"
+          ],
+          "match": [
+            "^uds-spans-receipts$",
+            "^uds-governance-receipts$",
+            "^szl-artifacts$",
+            "^readiness-runs$",
+            "^energy-attested-runs$",
+            "^alloy-sovereign-eval-runs$",
+            "^szl-training-receipts$",
+            "^szl-frontier-evaluation-receipts$",
+            "^model-eval-receipts$",
+            "^frontier-54-runs$",
+            "^khipu-scholar-runs$",
+            "^khipu-structure-eval-v1$",
+            "^khipu-scholar-eval-v1$",
+            "^frontier-55-runs$",
+            "^w29-runs$",
+            "^frontier-54-v2-receipts$",
+            "^khipu-heritage-eval-v1$",
+            "^distill-runs$",
+            "^stack400-runs$",
+            "^szl-eval-harness-contamination-fixtures$",
+            "^trace-receipts$"
+          ]
+        },
         "archive": {
           "description": "Evidence and superseded generations. Kept indefinitely, private, never deleted.",
           "match": [
@@ -161,6 +190,13 @@
       "repo": "SZLHOLDINGS/kimi-estate-ops",
       "problem": "An internal ops model used by the lane restore path is published, while peers like the Khipu GGUFs are also public. Either the ops tooling is a release or it is not; today it is neither.",
       "action": "decide tier explicitly and record it in this file"
+    },
+    {
+      "id": "dataset-named-after-org",
+      "surface": "hf:dataset",
+      "repo": "SZLHOLDINGS/SZLHOLDINGS",
+      "problem": "A dataset whose name is the organisation name, almost certainly a mis-issued create like the Space named README.",
+      "action": "confirm nothing writes to it, then delete"
     }
   ],
   "audit": {
@@ -174,5 +210,25 @@
       "public_inherited": "tier applied only when no allowlist, private or archive pattern matched and the repository appears in the frozen published baseline",
       "baseline_narrowed": "a baseline repository that is now private: the intended direction of travel, reported as progress not drift"
     }
-  }
+  },
+  "pending_decisions": [
+    {
+      "id": "frontier-candidates-public",
+      "surface": "hf:model",
+      "repos": [
+        "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r35cei",
+        "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r37opc",
+        "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r38rs",
+        "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r39dpo"
+      ],
+      "state": "public",
+      "policy_says": "private, because the candidates pattern ^salad-chaski-frontier-9b-op1-r says unpublished candidates stay private",
+      "why_undecided": "The peer generations are split: op1-r20-shrink25, r30f and r49 are private while 4b-op1, 4b-narrow1 and 9b-narrow1 are public. So either the estate publishes some candidates on purpose and the pattern is wrong, or these four went public by accident and the state is wrong. Both readings are consistent with what is on the Hub today, and the difference decides whether published model weights get unpublished.",
+      "either": [
+        "publish on purpose: add the four to a public_candidate tier with a card and a receipt each",
+        "unpublished: flip them private, after checking no public card or partner pull points at them"
+      ],
+      "gate": "red on exactly these four until one is chosen"
+    }
+  ]
 }
