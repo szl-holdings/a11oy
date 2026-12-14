@@ -133,7 +133,8 @@ COPY .well-known/security.txt .well-known/x402-pricing.json ./static/.well-known
 
 # Build cache-bust 2026-06-08T23:30Z (Wave23 instillation): knowledge.json was
 # … (full rationale: docs/DOCKERFILE_NOTES.md §4)
-COPY knowledge.json ./static/knowledge.json
+# Holo-Constellation v2 is a separately routed instrument. Keep the native
+# console/index.html installed as static/index.html for client-side routes.
 
 # Ayllu — a11oy-native agent community. a11oy_ayllu.py is imported (guarded) by
 # … (full rationale: docs/DOCKERFILE_NOTES.md §5)
@@ -230,8 +231,8 @@ COPY static/vendor3d/three.module.min.js static/vendor3d/OrbitControls.js static
 # … (full rationale: docs/DOCKERFILE_NOTES.md §13)
 # ADDITIVE (holographic front-door landing, Dev1): the governed-inference-field
 # … (full rationale: docs/DOCKERFILE_NOTES.md §14)
-COPY szl3d_holographic.py szl_mesh_orchestrator.py cathedral_genius.html a11oy_landing.html ./
-COPY static/a11oy_cathedral.js static/a11oy_operator_organ.js static/cathedral_app.js static/a11oy_landing.js static/energy_3d.js ./static/
+COPY szl3d_holographic.py szl_mesh_orchestrator.py cathedral_genius.html a11oy_landing.html index.html ./
+COPY static/a11oy_cathedral.js static/a11oy_operator_organ.js static/cathedral_app.js static/a11oy_landing.js static/energy_3d.js style.css brand-tokens.css brand-bridge.css szl-holo-v2.css szl-holo-v2.js knowledge.json ./static/
 # ADDITIVE: batch-2 sovereign security data module (imported by serve.py; try/except-guarded).
 # … (full rationale: docs/DOCKERFILE_NOTES.md §15)
 COPY corpus/ ./corpus/
