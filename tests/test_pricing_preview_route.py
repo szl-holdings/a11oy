@@ -1,62 +1,85 @@
-from __future__ import annotations
+# SPDX-License-Identifier: Apache-2.0
+import ast
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
 
-import json
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
 
-import pytest
-
-from routers import pricing_preview as pricing
-
-fastapi = pytest.importorskip("fastapi")
-testclient = pytest.importorskip("fastapi.testclient")
-
-
-def _client():
-    app = fastapi.FastAPI()
-
-    # stand-in for the /api/a11oy/{path:path} Node proxy catch-all that returns the 404 seen live
-    @app.api_route("/api/a11oy/{path:path}", methods=["GET", "HEAD", "POST"])
-    async def proxy(path: str):  # noqa: ANN202
-        return fastapi.responses.JSONResponse({"error": "not found", "path": "/" + path}, status_code=404)
-
-    result = pricing.register(app)
-    assert result["ok"] is True
-    return testclient.TestClient(app)
+from routers.pricing_preview import CARD, ROOT, ROUTE, create_pricing_router
 
 
-def test_route_beats_proxy_catch_all_and_is_labelled_draft():
-    r = _client().get("/api/a11oy/v1/pricing")
-    assert r.status_code == 200
-    body = r.json()
-    assert body["status"] == "DRAFT_PREVIEW"
-    assert body["purchasable"] is False
-    assert body["billing_state"] == "TEST_MODE_NOT_DEPLOYED"
-    assert body["source"]["is_source_of_truth"] is False
-    assert body["draft_card"]["status"] == "draft"
-    assert r.headers["x-szl-price-card-state"] == "DRAFT_PREVIEW"
+class PricingOriginTests(unittest.TestCase):
+    @staticmethod
+    def client(card_path=None):
+        app = FastAPI()
+        app.include_router(create_pricing_router(card_path))
+
+        @app.api_route("/api/a11oy/{path:path}", methods=["GET", "HEAD", "POST"])
+        def proxy(path: str):
+            return JSONResponse({"proxy_path": path}, status_code=404)
+
+        return TestClient(app, follow_redirects=False)
+
+    def test_get_exact_canonical_bytes_for_both_paths(self):
+        with self.client() as client:
+            for path in (ROUTE, ROUTE + "/"):
+                with self.subTest(path=path):
+                    result = client.get(path)
+                    self.assertEqual(result.status_code, 200)
+                    self.assertEqual(result.content, (ROOT / CARD).read_bytes())
+                    self.assertEqual(result.headers["content-type"], "application/json")
+                    self.assertEqual(result.headers["cache-control"], "no-store")
+
+    def test_head_has_get_length_and_no_body(self):
+        with self.client() as client:
+            for path in (ROUTE, ROUTE + "/"):
+                with self.subTest(path=path):
+                    response = client.head(path)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.content, b"")
+                    self.assertEqual(int(response.headers["content-length"]), len(client.get(path).content))
+
+    def test_post_and_unrelated_routes_still_reach_proxy(self):
+        with self.client() as client:
+            for method, path, proxy_path in (
+                ("POST", ROUTE, "v1/pricing"),
+                ("POST", ROUTE + "/", "v1/pricing/"),
+                ("GET", "/api/a11oy/v1/unrelated", "v1/unrelated"),
+            ):
+                with self.subTest(path=path):
+                    response = client.request(method, path)
+                    self.assertEqual(response.status_code, 404)
+                    self.assertEqual(response.json(), {"proxy_path": proxy_path})
+
+    def test_missing_artifact_fails_closed(self):
+        with TemporaryDirectory() as directory, self.client(Path(directory) / "absent.json") as client:
+            response = client.get(ROUTE)
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json(), {"state": "UNAVAILABLE"})
+            self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_entrypoint_registers_before_proxy_and_docker_copies_asset(self):
+        tree = ast.parse((ROOT / "serve.py").read_text(encoding="utf-8"))
+        registration = [
+            index for index, node in enumerate(tree.body)
+            if isinstance(node, ast.Expr)
+            and ast.unparse(node.value) == "app.include_router(_create_pricing_router())"
+        ]
+        proxy = [
+            index for index, node in enumerate(tree.body)
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "api_proxy"
+        ]
+        self.assertEqual(len(registration), 1)
+        self.assertEqual(len(proxy), 1)
+        self.assertLess(registration[0], proxy[0])
+        self.assertTrue(any(
+            line.startswith("COPY ") and CARD.as_posix() in line and line.endswith("./static/.well-known/")
+            for line in (ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines()
+        ))
 
 
-def test_other_proxy_paths_unchanged():
-    r = _client().get("/api/a11oy/v1/does-not-exist")
-    assert r.status_code == 404
-
-
-def test_read_only_methods_only():
-    c = _client()
-    assert c.head("/api/a11oy/v1/pricing").status_code == 200
-    # POST falls through to the proxy stand-in, never to the price route
-    assert c.post("/api/a11oy/v1/pricing").status_code == 404
-
-
-def test_card_matches_draft_numbers_and_hash_is_stable():
-    body = pricing.build_payload()
-    models = {m["id"]: m for m in body["draft_card"]["models"]}
-    assert models["lite"]["input_uncached_usd_per_1m"] == "0.30"
-    assert models["lite"]["output_usd_per_1m"] == "3.00"
-    assert [p["usd"] for p in body["draft_card"]["credit_packs"]] == ["10.00", "50.00", "200.00"]
-    assert body["draft_card_sha256"] == pricing.build_payload()["draft_card_sha256"]
-
-
-def test_no_payment_or_secret_surface_in_payload():
-    text = json.dumps(pricing.build_payload()).lower()
-    for forbidden in ("stripe", "secret", "bearer", "api_key", "checkout_url", "price_"):
-        assert forbidden not in text
+if __name__ == "__main__":
+    unittest.main()
