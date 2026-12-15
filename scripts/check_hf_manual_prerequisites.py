@@ -36,7 +36,7 @@ SCHEMAS = {
 AUTHORITY_SCHEMA = "szl.hf-installed-authority/v1"
 # Independent copy of the pinned runtime key fingerprint (DER SHA-256) that
 # scripts/verify_installed_authority.py checks against the committed pin.
-PINNED_SIGNING_KEY_DER_SHA256 = "8e2d106c6995e11dbf7cbedfa9e5800bb50c82a635756e40dcd330364f6ea8ba"
+PINNED_SIGNING_KEY_DER_SHA256 = "473dc52e171c4fdeeed4d0679fce912b314b0c0ba57d37f5d8f66aa477f4e25b"
 
 
 def unique_object(pairs):
@@ -146,7 +146,7 @@ LIVE_PROOF_SCHEMAS = {
 }
 LIVE_PROOF_ADMISSION_SCHEMA = "szl.hf-live-proof-admission/v1"
 CANONICAL_ORIGIN = "https://szlholdings-a11oy.hf.space"
-PINNED_RUNTIME_KEY_PATH = "ayllu/keys/council-runtime-2026-07-21.pub"
+PINNED_RUNTIME_KEY_PATH = "ayllu/keys/council-runtime-2026-12-14.pub"
 SERIES_A_PROOF_FLAGS = (
     "source_stable", "activation_runtime_transition_observed", "runtime_boot_identity_changed",
     "public_signing_identity_stable", "database_instance_stable", "database_creation_identity_stable",
