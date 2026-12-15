@@ -703,7 +703,9 @@ def verify_ledger_window(
                 structure_ok = False
                 _ledger_fail(failures, idx, "receipt_matches_payload", "receipt not canonicalisable")
             if position == 0:
-                if len(parents) > 1 or (idx == 0 and parents):
+                # Index 0 is genesis (no parent); any later window start must be
+                # anchored to exactly one parent digest.
+                if type(idx) is not int or idx < 0 or len(parents) != (0 if idx == 0 else 1):
                     structure_ok = False
                     _ledger_fail(failures, idx, "parent_link", "window start has an invalid parent list")
             else:
