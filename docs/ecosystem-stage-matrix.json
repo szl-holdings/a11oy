@@ -2137,9 +2137,11 @@
       "id": "SZLHOLDINGS/wave-logs",
       "repoType": "model",
       "stage": "inventory",
-      "private": true,
+      "private": false,
       "unsafeFlags": [],
-      "evidenceUrls": []
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/wave-logs"
+      ]
     },
     {
       "id": "SZLHOLDINGS/willay-r1",
