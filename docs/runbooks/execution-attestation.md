@@ -49,6 +49,15 @@ read-back path, and asking for one is not a supported operation.
 Run in an agreed window. The Space must be `RUNNING`; a run started during a
 rebuild fails on the read, not on policy.
 
+0. **Check the operator credential is current.** Compare timestamps only.
+   `GET https://huggingface.co/api/spaces/SZLHOLDINGS/a11oy/secrets` lists each
+   secret's name and `updatedAt`, never its value. If `A11OY_CODE_ADMIN_KEY`'s
+   `updatedAt` is newer than the last-modified time of your local copy, stop:
+   the local copy is stale and the challenge will return 401. Refresh it through
+   the owner's credential process first. Never print, diff or transmit the value
+   to do this check. (2026-12-14: a B1 run failed here because the Space secret
+   rotated 2026-12-12 while the local copy dated from 2026-12-01.)
+
 1. **Pin the source.** Note `main`'s SHA; it must not move until step 6 finishes.
    A publish whose `main` moves mid-run ends `SUPERSEDED_BY_NEWER_MAIN` and
    writes nothing — by design.
@@ -107,6 +116,7 @@ rebuild fails on the read, not on policy.
 | code | meaning | action |
 |---|---|---|
 | `OPERATOR_REQUIRED` | no admitted execution for this nonce | run this procedure |
+| `CHALLENGE_FAILED` (HTTP 401) | the operator credential was rejected; usually a local copy older than the Space secret | stop; do not retry with the same credential; refresh it per step 0, then restart from step 1 |
 | `SUPERSEDED_BY_NEWER_MAIN` | `main` advanced mid-run | re-run after the head settles; nothing was written |
 | `PUBLICATION_BLOCKED_DEPLOY_WINDOW_CLOSED` | running Space, no window | pause the Space or dispatch with `open_deploy_window=true` |
 | `PUBLICATION_HELD_AUTOMATIC_RELEASE_FREEZE` | `vars.A11OY_AUTOMATIC_RELEASE_FREEZE` set | clear it after verification |
