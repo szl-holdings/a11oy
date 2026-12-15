@@ -1,75 +1,161 @@
-# smoke-monitor.yml — Synthetic monitoring for SZL Holdings flagship HF Spaces
+# smoke-monitor.yml — Synthetic monitoring for the a11oy public journey and flagship HF Spaces
 # Doctrine v11 LOCKED 749/14/163 | SLSA L1 honest
 # Signed-off-by: Yachay <yachay@szlholdings.ai>
 # Co-Authored-By: Perplexity Computer Agent <agent@perplexity.ai>
 #
-# Low-noise monitor: six public checks across the A11oy command surface,
-# Killinchu cyber-resilience runtime, and creator-profile Living Anatomy Space.
-# Transient rebuild responses are retried; only a sustained majority outage
-# fails the run. This is reachability monitoring, not readiness attestation.
+# Every 15 minutes: the six flagship hf.space probes (legacy, tolerant: only >= 3
+# of 6 down is a hard failure) PLUS the product journey on a-11-oy.com:
+#   /            -> HTTP 200
+#   /verify      -> HTTP 200
+#   /api/a11oy/healthz  -> HTTP 200 and operational_readiness.ready == true
+#   /api/a11oy/v1/ledger -> newest Khipu receipt younger than SMOKE_LEDGER_MAX_AGE_HOURS (24)
+# Transport problems are retried (3 attempts); content verdicts are not.
+#
+# Alerting (no new secrets):
+#   * ONE GitHub issue labelled smoke-alert (title is fixed => deduped). Opened on
+#     failure, commented on when the failing set changes or every 6 h, closed on
+#     recovery. Uses the workflow GITHUB_TOKEN (issues: write). No assignees,
+#     no reviewers, no mentions.
+#   * Optional: the already-referenced SLACK_WEBHOOK_URL repository secret (the
+#     shared alert relay used by a11oy-api-health.yml). Soft-skips when unset.
+# This is reachability + freshness monitoring, not readiness attestation.
+#
+# Tunables (repository variables, all optional):
+#   SMOKE_LEDGER_MAX_AGE_HOURS  (default 24)
+#   SMOKE_CHALLENGE_POLICY      fail (default) | warn — Cloudflare bot challenge seen by the monitor
 
 name: Synthetic Smoke Monitor
 
 on:
   schedule:
-    - cron: '0 */6 * * *'
+    - cron: '*/15 * * * *'
   workflow_dispatch:
     inputs:
       reason:
         description: 'Manual trigger reason'
         required: false
         default: 'manual check'
+      dry_run:
+        description: 'Report only: do not open/comment/close the smoke-alert issue'
+        type: boolean
+        required: false
+        default: false
+  pull_request:
+    paths:
+      - '.github/workflows/smoke-monitor.yml'
+      - 'scripts/smoke_monitor.py'
+      - 'scripts/smoke_alert.py'
+      - 'scripts/test_smoke_monitor.py'
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'monitor' }}
+  cancel-in-progress: false
 
 jobs:
-  smoke:
-    name: Flagship smoke test
+  self-test:
+    name: Monitor self-test
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 6
-
+    timeout-minutes: 5
     steps:
-      - name: Smoke test live flagship HF Spaces (tolerant)
-        id: smoke
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run offline self-test (evaluators, retry, alert dedupe, no-mention guard)
+        run: python3 scripts/test_smoke_monitor.py
+
+  smoke:
+    name: Journey + flagship smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    env:
+      # Pull-request and manual dry runs report only: never exit red, never touch issues.
+      REPORT_ONLY: ${{ (github.event_name == 'pull_request' || inputs.dry_run == true) && 'true' || 'false' }}
+      SMOKE_LEDGER_MAX_AGE_HOURS: ${{ vars.SMOKE_LEDGER_MAX_AGE_HOURS }}
+      SMOKE_CHALLENGE_POLICY: ${{ vars.SMOKE_CHALLENGE_POLICY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Probe the journey and flagship Spaces (retries, timeouts)
+        id: probe
         shell: bash
         run: |
           set +e
-          PASS=0; FAIL=0; FAILURES=""
+          args=(--report "${RUNNER_TEMP}/smoke-report.json")
+          if [ "${REPORT_ONLY}" = "true" ]; then args+=(--report-only); fi
+          python3 scripts/smoke_monitor.py "${args[@]}"
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
 
-          check() {
-            local name="$1"; local url="$2"; local code=""
-            for attempt in 1 2 3 4 5; do
-              code=$(curl -o /dev/null -s -w '%{http_code}' --max-time 20 "$url")
-              if [ "$code" = "200" ]; then
-                echo "  PASS: $name => 200 (attempt $attempt)"; PASS=$((PASS+1)); return
-              fi
-              sleep 15
-            done
-            echo "  FAIL: $name => $code (sustained over 5 attempts)"
-            FAIL=$((FAIL+1)); FAILURES="$FAILURES\n- $name: HTTP $code (sustained)"
-          }
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: smoke-report
+          path: ${{ runner.temp }}/smoke-report.json
+          if-no-files-found: warn
+          retention-days: 14
 
-          check "a11oy /"                 "https://szlholdings-a11oy.hf.space/"
-          check "a11oy readyz"            "https://szlholdings-a11oy.hf.space/api/a11oy/readyz"
-          check "a11oy console"           "https://szlholdings-a11oy.hf.space/console"
-          check "killinchu /"             "https://szlholdings-killinchu.hf.space/"
-          check "killinchu /elite"        "https://szlholdings-killinchu.hf.space/elite"
-          check "creator anatomy health"  "https://szlholdings-anatomy.hf.space/healthz"
+      - name: Open, update or close the smoke-alert issue
+        id: alert
+        if: always() && env.REPORT_ONLY != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ ! -s "${RUNNER_TEMP}/smoke-report.json" ]; then
+            echo "::error::No smoke report was produced; the failed run is the signal."
+            exit 0
+          fi
+          python3 scripts/smoke_alert.py --report "${RUNNER_TEMP}/smoke-report.json" \
+            --repo "${GITHUB_REPOSITORY}" --run-url "${RUN_URL}"
 
-          echo "PASS=$PASS FAIL=$FAIL"
-          echo "pass=$PASS" >> "$GITHUB_OUTPUT"
-          echo "fail=$FAIL" >> "$GITHUB_OUTPUT"
+      - name: Notify the shared alert webhook (optional, soft-skip)
+        if: always() && steps.alert.outputs.notify == 'true'
+        shell: bash
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          ACTION: ${{ steps.alert.outputs.action }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          source scripts/managed_alert_env.sh &&
+          set -euo pipefail
+          if [ -z "${SLACK_WEBHOOK_URL:-}" ]; then
+            echo "::notice::SLACK_WEBHOOK_URL not configured; the smoke-alert issue is the alert channel."
+            exit 0
+          fi
+          overall="$(python3 -c "import json,os;d=json.load(open(os.environ['RUNNER_TEMP']+'/smoke-report.json'));print(d['overall'])")"
+          fails="$(python3 -c "import json,os;d=json.load(open(os.environ['RUNNER_TEMP']+'/smoke-report.json'));print(chr(10).join('- %s: %s' % (f['name'], f['message']) for f in d['failures']))" | tr -d '@')"
+          text=":rotating_light: *a11oy smoke monitor ${overall}* (issue action: ${ACTION})
+          ${fails}
+          *Run:* ${RUN_URL}"
+          payload=$(jq -n --arg text "$text" '{text: $text}')
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+                   --max-time 20 --data "${payload}" "${SLACK_WEBHOOK_URL}")
+          echo "Webhook responded HTTP ${code}."
+          if [ "${code}" -lt 200 ] || [ "${code}" -ge 300 ]; then
+            echo "::warning::Alert webhook POST failed (HTTP ${code}); the issue remains the alert."
+          fi
 
-          if [ "$FAIL" -ge 3 ]; then
-            echo "::error::Sustained outage on $FAIL/6 public probes:$FAILURES"
+      - name: Fail the run on a hard failure
+        if: always()
+        shell: bash
+        env:
+          PROBE_EXIT: ${{ steps.probe.outputs.exit_code }}
+        run: |
+          if [ "${PROBE_EXIT:-2}" != "0" ] && [ "${REPORT_ONLY}" != "true" ]; then
+            echo "::error::Smoke monitor failed - see the run summary and the smoke-alert issue."
             exit 1
           fi
-          if [ "$FAIL" -gt 0 ]; then
-            echo "::warning::$FAIL transient/probe miss (not a hard outage):$FAILURES"
-          fi
-          echo "Smoke OK ($PASS/6 reachable; $FAIL soft)."
+          echo "Smoke OK (or report-only run)."
