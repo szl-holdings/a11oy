@@ -103,13 +103,22 @@ def _gh(args: list[str], stdin: str | None = None) -> str:
 
 
 def find_open_issue(repo: str) -> dict | None:
-    rows = json.loads(_gh(["issue", "list", "--repo", repo, "--label", LABEL, "--state", "open",
-                           "--limit", "100", "--json", "number,title"]))
-    for row in rows:
-        if row["title"] == TITLE:
-            return json.loads(_gh(["issue", "view", str(row["number"]), "--repo", repo,
-                                   "--json", "number,body,comments"]))
-    return None
+    """Exact-title match among ALL open issues, labelled or not (one alert issue).
+
+    If the match lacks the smoke-alert label (label creation failed earlier, or a
+    person opened it by hand), the label is added so later runs stay consistent.
+    """
+    rows = json.loads(_gh(["issue", "list", "--repo", repo, "--state", "open", "--limit", "100",
+                           "--search", 'in:title "%s"' % TITLE, "--json", "number,title,labels"]))
+    matches = sorted((r for r in rows if r.get("title") == TITLE), key=lambda r: r["number"])
+    if not matches:
+        return None
+    row = matches[0]
+    if LABEL not in {(lab or {}).get("name") for lab in row.get("labels") or []}:
+        ensure_label(repo)
+        _gh(["issue", "edit", str(row["number"]), "--repo", repo, "--add-label", LABEL])
+    return json.loads(_gh(["issue", "view", str(row["number"]), "--repo", repo,
+                           "--json", "number,body,comments"]))
 
 
 def ensure_label(repo: str) -> None:
