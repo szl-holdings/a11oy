@@ -140,3 +140,14 @@ def test_private_build_download_is_bound_and_401_fails_closed(tmp_path, capsys) 
             fetch.assert_called_once_with(repo_id=expected["A11OY_ALLOY_GGUF_REPO"], filename=blob.name, revision=expected["A11OY_ALLOY_GGUF_REV"], local_dir="/app/models", token=dummy if has_secret else False)
         captured = capsys.readouterr()
         assert dummy not in captured.out + captured.err
+
+
+def test_build_workflows_supply_the_model_read_secret() -> None:
+    # The Dockerfile mount is inert unless the build workflows pass the secret.
+    # Pinning both halves together keeps the private-model download from
+    # silently regressing to an unauthenticated 401 on every strict build.
+    secret_line = "A11OY_MODEL_READ_TOKEN=${{ secrets.A11OY_MODEL_READ_TOKEN }}"
+    for name in ("docker-build.yml", "ghcr-build-push.yml"):
+        workflow = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        assert "secrets: |" in workflow, name
+        assert secret_line in workflow, name
