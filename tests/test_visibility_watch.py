@@ -170,13 +170,28 @@ class FetchPublicTest(unittest.TestCase):
 
     def test_follows_pagination_to_the_last_page(self):
         pages = [
-            FakeResponse([{"id": "O/a", "private": False}, {"id": "O/b", "private": True}], "https://hub/next"),
+            FakeResponse([{"id": "O/a", "private": False}, {"id": "O/b", "private": True}], "https://huggingface.co/api/models?cursor=next"),
             FakeResponse([{"id": "O/c", "private": False}]),
         ]
         names, session = self.fetch(pages)
         self.assertEqual(names, ["O/a", "O/c"])
         self.assertEqual(len(session.calls), 2)
-        self.assertEqual(session.calls[1]["url"], "https://hub/next")
+        self.assertEqual(session.calls[1]["url"], "https://huggingface.co/api/models?cursor=next")
+
+    def test_rejects_untrusted_pagination_before_second_request(self):
+        for url in ("https://example.invalid/api/models", "http://huggingface.co/api/models",
+                    "https://huggingface.co/api/spaces", "https://huggingface.co:444/api/models",
+                    "https://huggingface.co@example.invalid/api/models",
+                    "https://huggingface.co/api/models#fragment"):
+            with self.subTest(url=url):
+                session = FakeSession([FakeResponse([], url)])
+                fake_utils = mock.MagicMock()
+                fake_utils.get_session.return_value = session
+                modules = {"huggingface_hub": mock.MagicMock(), "huggingface_hub.utils": fake_utils}
+                with mock.patch.dict("sys.modules", modules), mock.patch.dict(os.environ, {"HF_TOKEN": "x"}):
+                    with self.assertRaises(ValueError):
+                        watch.fetch_public("SZLHOLDINGS", "models")
+                self.assertEqual(len(session.calls), 1)
 
     def test_every_request_is_bounded_by_a_timeout(self):
         _, session = self.fetch([FakeResponse([])])
@@ -191,7 +206,7 @@ class FetchPublicTest(unittest.TestCase):
             self.fetch([FakeResponse({"error": "x"})])
 
     def test_endless_pagination_is_refused_not_truncated(self):
-        pages = [FakeResponse([{"id": f"O/{i}", "private": False}], "https://hub/next")
+        pages = [FakeResponse([{"id": f"O/{i}", "private": False}], "https://huggingface.co/api/models?cursor=next")
                  for i in range(watch.MAX_PAGES)]
         with self.assertRaises(RuntimeError):
             self.fetch(pages)
