@@ -1814,13 +1814,13 @@
       ]
     },
     {
-      "id": "SZLHOLDINGS/storage-probe-public",
+      "id": "SZLHOLDINGS/storage-quota-probe-retired",
       "repoType": "model",
       "stage": "inventory",
       "private": false,
       "unsafeFlags": [],
       "evidenceUrls": [
-        "https://huggingface.co/SZLHOLDINGS/storage-probe-public"
+        "https://huggingface.co/SZLHOLDINGS/storage-quota-probe-retired"
       ]
     },
     {

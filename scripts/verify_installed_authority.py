@@ -12,7 +12,7 @@ What it measures (all public, no secret value is read, printed or stored):
   half derived from the private key its signer loaded (``a11oy_signing_key``:
   ``SZL_COSIGN_PRIVATE_PEM`` first, then configured persistent sources).
 * The served key's DER SHA-256 must equal BOTH independent pins: the committed
-  key ``ayllu/keys/council-runtime-2026-07-21.pub`` and the hardcoded
+  key ``ayllu/keys/council-runtime-2026-12-14.pub`` and the hardcoded
   fingerprint below. If the two pins disagree the result fails closed.
 * The served key must NOT equal the static embedded fallback
   ``szl_dsse.COSIGN_PUBLIC_PEM`` (read from source, never imported); serving
@@ -44,9 +44,9 @@ from typing import Any, Callable, Iterable, Mapping
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = "szl.hf-installed-authority/v1"
 CANONICAL_ORIGIN = "https://szlholdings-a11oy.hf.space"
-PINNED_SIGNING_PUBLIC_KEY_PATH = "ayllu/keys/council-runtime-2026-07-21.pub"
+PINNED_SIGNING_PUBLIC_KEY_PATH = "ayllu/keys/council-runtime-2026-12-14.pub"
 # Second, independent pin: DER SHA-256 of the pinned SubjectPublicKeyInfo.
-PINNED_SIGNING_KEY_DER_SHA256 = "8e2d106c6995e11dbf7cbedfa9e5800bb50c82a635756e40dcd330364f6ea8ba"
+PINNED_SIGNING_KEY_DER_SHA256 = "473dc52e171c4fdeeed4d0679fce912b314b0c0ba57d37f5d8f66aa477f4e25b"
 STATIC_FALLBACK_SOURCE = "szl_dsse.py"
 STATIC_FALLBACK_NAME = "COSIGN_PUBLIC_PEM"
 PUBLIC_KEY_ROUTE = "/cosign.pub"

@@ -55,7 +55,8 @@ def test_security_txt_is_canonical_and_copied_into_runtime_static_tree() -> None
     assert "Policy: https://github.com/szl-holdings/a11oy/blob/main/SECURITY.md" in security
     # Batched with the x402 price manifest so the runtime layer budget is unchanged.
     assert (
-        "COPY .well-known/security.txt .well-known/x402-pricing.json ./static/.well-known/"
+        "COPY .well-known/security.txt .well-known/x402-pricing.json "
+        ".well-known/szl-price-card.json ./static/.well-known/"
         in dockerfile
     )
 
