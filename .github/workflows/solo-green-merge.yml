@@ -104,6 +104,10 @@ jobs:
           sha = os.environ["HEAD_SHA"]
           self_run_id = os.environ["SELF_RUN_ID"]
           JOB_NAME = "green-merge"
+          # A completed peer that was skipped or neutral did not fail. Every other
+          # non-success conclusion (failure, cancelled, timed_out, action_required,
+          # startup_failure, stale, null) stays blocking.
+          NON_BLOCKING = ("skipped", "neutral")
 
           PER_PAGE = 100
           MAX_PAGES = 20
@@ -166,8 +170,10 @@ jobs:
               return rows
 
           def self_identity(row):
-              # Only exclude this exact GitHub Actions job in this workflow run.
-              # A check from another app sharing the name remains admissible evidence.
+              # Exclude this lane's own GitHub Actions green-merge job, from this
+              # run or any earlier run of the lane on the same head (a prior run's
+              # HOLD must not poison a rerun). A check from another app sharing
+              # the name remains admissible evidence.
               app = row.get("app")
               if (row.get("name") != JOB_NAME
                       or not isinstance(app, dict)
@@ -179,9 +185,9 @@ jobs:
               parsed = urlsplit(details)
               if parsed.hostname != "github.com":
                   return False
-              prefix = f"/{repo}/actions/runs/{self_run_id}"
-              path = parsed.path.rstrip("/")
-              return path == prefix or path.startswith(prefix + "/")
+              prefix = f"/{repo}/actions/runs/"
+              path = parsed.path
+              return path.startswith(prefix)
 
           for _ in range(MAX_POLLS):
               checks = paged(
@@ -211,10 +217,15 @@ jobs:
 
               bad = []
               pending_checks = []
+              succeeded = 0
               for row in peers:
                   if row.get("status") != "completed":
                       pending_checks.append(row)
-                  elif row.get("conclusion") != "success":
+                  elif row.get("conclusion") == "success":
+                      succeeded += 1
+                  elif row.get("conclusion") in NON_BLOCKING:
+                      continue
+                  else:
                       bad.append(row)
               if bad:
                   compact = [
@@ -252,6 +263,8 @@ jobs:
               ]
 
               if not pending_checks and not pending_statuses:
+                  if succeeded == 0:
+                      hold("no successful peer check-run; skipped or neutral alone is not proof")
                   print(f"All {len(peers)} peer check-runs and latest legacy statuses are green.")
                   break
               time.sleep(POLL_SECONDS)
