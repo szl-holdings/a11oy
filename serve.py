@@ -11562,7 +11562,7 @@ def _ledger_chain_report(raw_nodes: list) -> dict:
     """Honest chain verification for the window the ledger route returns."""
     try:
         import szl_dsse as _dsse
-        import szl_ledger_chain as _chain
+        import szl_public_verify as _chain
         return _chain.verify_ledger_window(
             raw_nodes,
             verify_envelope=_dsse.verify_envelope,

@@ -17,7 +17,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import szl_dsse  # noqa: E402
-import szl_ledger_chain  # noqa: E402
+import szl_public_verify as szl_ledger_chain  # noqa: E402
 
 ec = pytest.importorskip("cryptography.hazmat.primitives.asymmetric.ec")
 from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402

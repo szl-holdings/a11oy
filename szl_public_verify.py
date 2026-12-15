@@ -621,6 +621,132 @@ def _selftest() -> dict:
     return out
 
 
+
+# ---------------------------------------------------------------------------
+# Honest chain verification for the public ledger window (GET /api/a11oy/v1/ledger)
+#
+# chain_verified is always a real boolean. It is True only when the window is
+# non-empty, every node digest recomputes from its signed payload and parent
+# link, indexes and parents are consecutive, and every signature verifies under
+# an EXPLICIT key id in the deployment's trusted keyring (szl_dsse.verify_envelope
+# -> keyids_trusted). An unknown key id is a failure: no fallback, no trial
+# verification against other keys (rejected in killinchu #685 and a11oy #4353).
+# The result covers the returned window only; it never certifies older history.
+# ---------------------------------------------------------------------------
+
+
+import re as _re
+from typing import Callable
+
+LEDGER_CHAIN_SCOPE = "RETURNED_WINDOW_ONLY"
+_LEDGER_MAX_FAILURES = 8
+_LEDGER_HEX64 = _re.compile(r"[0-9a-f]{64}")
+
+
+def _ledger_fail(failures: list[dict[str, Any]], index: Any, check: str, reason: str) -> None:
+    if len(failures) < _LEDGER_MAX_FAILURES:
+        failures.append({"index": index if isinstance(index, int) else None,
+                         "check": check, "reason": reason})
+
+
+def verify_ledger_window(
+    nodes: list[dict[str, Any]],
+    *,
+    verify_envelope: Callable[[dict[str, Any]], dict[str, Any]],
+    canonical_json: Callable[[Any], bytes],
+    payload_type: str,
+) -> dict[str, Any]:
+    """Verify a window of retained Khipu nodes. Never raises."""
+    failures: list[dict[str, Any]] = []
+    structure_ok = True
+    signatures_ok = True
+    checked = 0
+    signed_count = 0
+    if not nodes:
+        return {
+            "structure_verified": False,
+            "chain_verified": False,
+            "chain_verification": "NO_RECEIPTS_TO_VERIFY",
+            "chain_scope": LEDGER_CHAIN_SCOPE,
+            "nodes_checked": 0,
+            "signatures_verified": 0,
+            "failures": [],
+        }
+    prev_digest: str | None = None
+    prev_index: int | None = None
+    verified_sigs = 0
+    for position, node in enumerate(nodes):
+        checked += 1
+        idx = node.get("index") if isinstance(node, dict) else None
+        try:
+            env = node["dsse"]
+            body = base64.b64decode(env["payload"], validate=True)
+            parents = node.get("parents")
+            if not isinstance(parents, list) or any(
+                    not isinstance(p, str) or not _LEDGER_HEX64.fullmatch(p) for p in parents):
+                raise ValueError("parents")
+            if hashlib.sha256(body + b"".join(p.encode() for p in parents)).hexdigest() != node.get("digest"):
+                structure_ok = False
+                _ledger_fail(failures, idx, "digest", "digest does not recompute from payload and parents")
+            if env.get("payloadType") != payload_type:
+                structure_ok = False
+                _ledger_fail(failures, idx, "payload_type", "unexpected payloadType")
+            try:
+                if canonical_json(node.get("receipt")) != body:
+                    structure_ok = False
+                    _ledger_fail(failures, idx, "receipt_matches_payload", "receipt is not the canonical form of the signed payload")
+            except (TypeError, ValueError):
+                structure_ok = False
+                _ledger_fail(failures, idx, "receipt_matches_payload", "receipt not canonicalisable")
+            if position == 0:
+                if len(parents) > 1 or (idx == 0 and parents):
+                    structure_ok = False
+                    _ledger_fail(failures, idx, "parent_link", "window start has an invalid parent list")
+            else:
+                if idx != (prev_index + 1 if prev_index is not None else None):
+                    structure_ok = False
+                    _ledger_fail(failures, idx, "index", "index is not consecutive")
+                if parents != [prev_digest]:
+                    structure_ok = False
+                    _ledger_fail(failures, idx, "parent_link", "parent does not point at the previous returned node")
+            sigs = env.get("signatures") or []
+            if not sigs or node.get("signed") is not True or env.get("signed") is not True:
+                signatures_ok = False
+                _ledger_fail(failures, idx, "signature", "node is unsigned")
+            else:
+                signed_count += 1
+                verdict = verify_envelope(env)
+                trusted = set(verdict.get("keyids_trusted") or [])
+                results = verdict.get("signatures") or []
+                ok = (verdict.get("verified") is True and bool(results) and all(
+                    r.get("verified") is True and r.get("keyid") in trusted for r in results))
+                if ok:
+                    verified_sigs += 1
+                else:
+                    signatures_ok = False
+                    reason = next((r.get("reason") for r in results if r.get("verified") is not True), None) \
+                        or verdict.get("reason") or "signature not verified under a trusted key id"
+                    _ledger_fail(failures, idx, "signature", str(reason)[:120])
+            prev_digest = node.get("digest")
+            prev_index = idx if isinstance(idx, int) else None
+        except (KeyError, TypeError, ValueError, binascii.Error, AttributeError):
+            structure_ok = False
+            signatures_ok = False
+            _ledger_fail(failures, idx, "node_shape", "node is missing its signed envelope or is malformed")
+            prev_digest = None
+            prev_index = None
+    chain_ok = structure_ok and signatures_ok and checked > 0
+    return {
+        "structure_verified": bool(structure_ok),
+        "chain_verified": bool(chain_ok),
+        "chain_verification": "WINDOW_VERIFIED" if chain_ok else "WINDOW_NOT_VERIFIED",
+        "chain_scope": LEDGER_CHAIN_SCOPE,
+        "nodes_checked": checked,
+        "signatures_verified": verified_sigs,
+        "failures": failures,
+    }
+
+
 if __name__ == "__main__":
     import sys as _sys
     print("=" * 70)
