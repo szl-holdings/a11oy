@@ -680,6 +680,10 @@ def verify_ledger_window(
         idx = node.get("index") if isinstance(node, dict) else None
         try:
             env = node["dsse"]
+            if type(idx) is not int or idx < 0:
+                # bool is an int subclass; reject it and every non-integer or negative index
+                structure_ok = False
+                _ledger_fail(failures, idx, "index", "index is not a non-negative integer")
             body = base64.b64decode(env["payload"], validate=True)
             parents = node.get("parents")
             if not isinstance(parents, list) or any(
@@ -720,15 +724,23 @@ def verify_ledger_window(
                 results = verdict.get("signatures") or []
                 ok = (verdict.get("verified") is True and bool(results) and all(
                     r.get("verified") is True and r.get("keyid") in trusted for r in results))
-                if ok:
+                # A node that carries a keyid must carry the keyid of the signed
+                # envelope; a mismatch is attribution to a key that did not sign it.
+                envelope_keyids = {s.get("keyid") for s in sigs if isinstance(s, dict)}
+                keyid_matches = ("keyid" not in node) or (
+                    isinstance(node["keyid"], str) and node["keyid"] in envelope_keyids)
+                if ok and keyid_matches:
                     verified_sigs += 1
+                elif ok:
+                    signatures_ok = False
+                    _ledger_fail(failures, idx, "keyid", "node keyid does not match the signed envelope keyid")
                 else:
                     signatures_ok = False
                     reason = next((r.get("reason") for r in results if r.get("verified") is not True), None) \
                         or verdict.get("reason") or "signature not verified under a trusted key id"
                     _ledger_fail(failures, idx, "signature", str(reason)[:120])
             prev_digest = node.get("digest")
-            prev_index = idx if isinstance(idx, int) else None
+            prev_index = idx if (type(idx) is int and idx >= 0) else None
         except (KeyError, TypeError, ValueError, binascii.Error, AttributeError):
             structure_ok = False
             signatures_ok = False

@@ -69,9 +69,11 @@ booleans (never `null`), plus `chain_verification`, `chain_scope`, `chain_failur
 
 1. the window is not empty;
 2. every node digest recomputes from its own signed payload and parent link;
-3. indexes are consecutive and each parent is the previous returned node;
+3. every index is a non-negative integer (booleans and other types are rejected), indexes are
+   consecutive, and each parent is the previous returned node;
 4. every node is signed and every signature verifies under an explicit key id in the
-   deployment's trusted keyring.
+   deployment's trusted keyring;
+5. a node that exposes a "keyid" carries the same keyid as the signature in its signed envelope.
 
 It covers the returned window only (`chain_scope: RETURNED_WINDOW_ONLY`). It does not certify
 older history. An empty window is `false` (`NO_RECEIPTS_TO_VERIFY`), not a vacuous pass.
