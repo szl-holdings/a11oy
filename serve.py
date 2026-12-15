@@ -11558,7 +11558,30 @@ except Exception as _r3d_e:  # pragma: no cover — guarded; never take down the
           file=sys.stderr)
 
 
-def _public_khipu_nodes(limit: int = 32) -> "tuple[list[dict], str | None]":
+def _ledger_chain_report(raw_nodes: list) -> dict:
+    """Honest chain verification for the window the ledger route returns."""
+    try:
+        import szl_dsse as _dsse
+        import szl_public_verify as _chain
+        return _chain.verify_ledger_window(
+            raw_nodes,
+            verify_envelope=_dsse.verify_envelope,
+            canonical_json=_dsse.canonical_json,
+            payload_type=_dsse.KHIPU_PAYLOAD_TYPE,
+        )
+    except Exception as exc:  # verifier unavailable is a failure to verify, never a pass
+        return {
+            "structure_verified": False,
+            "chain_verified": False,
+            "chain_verification": "VERIFIER_UNAVAILABLE:" + type(exc).__name__,
+            "chain_scope": "RETURNED_WINDOW_ONLY",
+            "nodes_checked": 0,
+            "signatures_verified": 0,
+            "failures": [],
+        }
+
+
+def _public_khipu_nodes(limit: int = 32, raw_out: "list | None" = None) -> "tuple[list[dict], str | None]":
     """Read-only view of the operator Khipu DAG. GET never mints.
 
     Returns (nodes, read_error). read_error is None for a clean read (including
@@ -11572,6 +11595,8 @@ def _public_khipu_nodes(limit: int = 32) -> "tuple[list[dict], str | None]":
         nodes = list(dag.recent(max(1, min(int(limit), 64))))
     except Exception as exc:
         return [], "khipu_dag_read_failed:" + type(exc).__name__
+    if raw_out is not None:
+        raw_out.extend(nodes)  # full nodes (with DSSE) for server-side verification only
     out = []
     for node in nodes:
         receipt = node.get("receipt") if isinstance(node, dict) else None
@@ -11600,7 +11625,8 @@ async def a11oy_ledger_v2() -> JSONResponse:
     observed_at = _gov_now_iso()
     if observed_at.endswith("+00:00"):
         observed_at = observed_at[:-6] + "Z"
-    receipts, read_error = _public_khipu_nodes()
+    raw_nodes: list = []
+    receipts, read_error = _public_khipu_nodes(raw_out=raw_nodes)
     if read_error is not None:
         return JSONResponse({
             "count": None,
@@ -11608,15 +11634,20 @@ async def a11oy_ledger_v2() -> JSONResponse:
             "data_kind": "live",
             "operational": False,
             "reason": read_error,
-            "structure_verified": None,
-            "chain_verified": None,
-            "chain_verification": "NOT_EVALUATED_BY_THIS_ROUTE",
+            "structure_verified": False,
+            "chain_verified": False,
+            "chain_verification": "NOT_EVALUATED_LEDGER_UNREADABLE",
+            "chain_scope": "RETURNED_WINDOW_ONLY",
+            "chain_nodes_checked": 0,
+            "chain_signatures_verified": 0,
+            "chain_failures": [],
             "receipt_minted": False,
             "observed_at": observed_at,
             "book": "public_operator_khipu",
             "receipts": [],
         }, status_code=503)
     signed_any = any(item.get("signed") for item in receipts)
+    chain = _ledger_chain_report(raw_nodes)
     return JSONResponse({
         "count": len(receipts),
         "count_scope": "recent nodes returned by this route (at most 32), not the DAG total",
@@ -11624,9 +11655,13 @@ async def a11oy_ledger_v2() -> JSONResponse:
         "data_kind": "live",
         "operational": True,
         "hash_algorithm": "sha256-hex",
-        "structure_verified": None,
-        "chain_verified": None,
-        "chain_verification": "NOT_EVALUATED_BY_THIS_ROUTE",
+        "structure_verified": chain["structure_verified"],
+        "chain_verified": chain["chain_verified"],
+        "chain_verification": chain["chain_verification"],
+        "chain_scope": chain["chain_scope"],
+        "chain_nodes_checked": chain["nodes_checked"],
+        "chain_signatures_verified": chain["signatures_verified"],
+        "chain_failures": chain["failures"],
         "signed": signed_any,
         "signature_state": "SIGNED" if signed_any else "UNSIGNED",
         "receipt_minted": False,
@@ -11635,8 +11670,12 @@ async def a11oy_ledger_v2() -> JSONResponse:
         "honesty": ("Live operational ledger read from the in-process Khipu DAG. "
                     "GET never mints, so receipt_minted is always false on this "
                     "route. count is the number of recent receipts this route "
-                    "returned (at most 32), not the DAG total. Structure and chain "
-                    "integrity are not evaluated here. This is not the deterministic SAMPLE chain "
+                    "returned (at most 32), not the DAG total. chain_verified is a real "
+                    "boolean computed over the returned window only: digests recompute from "
+                    "each signed payload, parent links are consecutive, and every signature "
+                    "verifies under an explicit key id in the deployment's trusted keyring "
+                    "(unknown key ids fail; there is no fallback). It does not certify "
+                    "history this route did not return. This is not the deterministic SAMPLE chain "
                     "(see GET /api/a11oy/v2/command-log)."),
         "receipts": receipts,
     })
