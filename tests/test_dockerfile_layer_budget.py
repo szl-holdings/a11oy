@@ -79,7 +79,10 @@ RAG_SYNTHESIS_CONTROLLER_COPY_ADDITIONS = {"a11oy_rag_synthesis_controller.py"}
 # The generated x402 price manifest is batched into the existing security.txt COPY
 # (same destination directory), so the layer budget is unchanged. Historical
 # allowlist counts and digests exclude it.
-X402_MANIFEST_COPY_ADDITIONS = {".well-known/x402-pricing.json"}
+X402_MANIFEST_COPY_ADDITIONS = {
+    ".well-known/x402-pricing.json",
+    ".well-known/szl-price-card.json",
+}
 
 # One opt-in health-read registrar, batched into the existing origin-admission
 # COPY. Every historical source count/digest and layer ceiling stays unchanged.
