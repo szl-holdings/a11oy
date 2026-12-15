@@ -93,7 +93,7 @@ def test_bounds_are_the_reviewed_constants():
     assert bounds.MAX_ATTEMPTS == 8
     assert bounds.RETRY_WINDOW_SECONDS == 600
     assert set(bounds.TRANSIENT_HTTP_STATUSES) == {429, 502, 503, 504}
-    assert bounds.PINNED_RUNTIME_KEY_PATH == "ayllu/keys/council-runtime-2026-07-21.pub"
+    assert bounds.PINNED_RUNTIME_KEY_PATH == "ayllu/keys/council-runtime-2026-12-14.pub"
 
 
 def test_provider_error_is_typed_and_cannot_be_absorbed_by_polling():

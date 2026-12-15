@@ -45,10 +45,12 @@ which it uses to parse the public key.
 2. It parses the served key as a P-256 SubjectPublicKeyInfo and takes the
    SHA-256 of its DER encoding.
 3. It compares that fingerprint with two independent pins. Both must agree:
-   - the repository file `ayllu/keys/council-runtime-2026-07-21.pub`, which
-     was recovered from two live council signatures (see `ayllu/keys/README.md`)
+   - the repository file `ayllu/keys/council-runtime-2026-12-14.pub`, the key
+     the live Space serves after the owner-approved rotation of 2026-12-14
+     (see the rotation log in `ayllu/keys/README.md`; the 2026-07-21 key is
+     retired as runtime authority)
    - the hardcoded fingerprint
-     `8e2d106c6995e11dbf7cbedfa9e5800bb50c82a635756e40dcd330364f6ea8ba`
+     `473dc52e171c4fdeeed4d0679fce912b314b0c0ba57d37f5d8f66aa477f4e25b`
    If the pin file and the hardcoded fingerprint disagree, or the pin file is
    missing, malformed or equal to the static fallback key, the check fails
    closed as `SIGNING_KEY_MISMATCH` / `PINNED_KEY_INCONSISTENT`.
@@ -110,7 +112,8 @@ installed signing material has the same public key as the pinned council
 runtime key. Serving the pinned key requires the installed private key to
 derive it, unless the runtime is hostile (see below). A live run on
 2026-09-30 measured `VERIFIED_PINNED_RUNTIME_KEY`, served-key DER SHA-256
-`8e2d106c…6f4ea8ba`.
+`8e2d106c…6f4ea8ba` (the 2026-07-21 key, since retired; the pin is now
+`473dc52e…f4e25b` after the 2026-12-14 rotation).
 
 ## What this does not prove
 
@@ -189,7 +192,7 @@ Bounds (shared, `scripts/hf_live_proof_bounds.py`, covered by offline tests):
   must be in namespace `a11oy`. After drain convergence, one proof-tagged
   (`gdw-proof-...`) recovery audit record is written. It must be
   `SIGNED_KHIPU_DSSE` in namespace `a11oy`, and its signature must verify
-  against `ayllu/keys/council-runtime-2026-07-21.pub`, the only trusted key.
+  against `ayllu/keys/council-runtime-2026-12-14.pub`, the only trusted key.
   Otherwise the proof fails with `RECEIPT_UNSIGNED` or
   `RECEIPT_SIGNATURE_INVALID`.
 

@@ -1531,7 +1531,7 @@ class PureAggregateWorkflowBoundaryTests(unittest.TestCase):
             self.assertIs(namespace["inspect_report"](report, fixture["schema"], True)["report_valid"], False)
 
 
-PINNED_FINGERPRINT = "8e2d106c6995e11dbf7cbedfa9e5800bb50c82a635756e40dcd330364f6ea8ba"
+PINNED_FINGERPRINT = "473dc52e171c4fdeeed4d0679fce912b314b0c0ba57d37f5d8f66aa477f4e25b"
 
 
 def verified_report(schema):

@@ -135,3 +135,8 @@ is pinned at `ayllu/keys/council-runtime-2026-07-21.pub` with that provenance;
 owner reconciliation of the secret vs the published key is pending. PASS
 against this pin means "signed by the a11oy runtime key and unaltered" — no
 more, no less.
+
+Rotation (2026-12-14, owner-approved): the runtime signing authority is now
+`ayllu/keys/council-runtime-2026-12-14.pub` (DER `473dc52e…f4e25b`). The
+2026-07-21 key stays pinned for the historical decisions above; see
+`ayllu/keys/README.md`.
