@@ -119,8 +119,82 @@ class MainTest(unittest.TestCase):
 
     def test_every_run_writes_a_receipt(self):
         self.run_with(snapshot(models=["a"]))
-        self.run_with(snapshot(models=["b", "c", "d"]), threshold=1)
         self.assertEqual(len(list(self.receipts.glob("watch_*.json"))), 1)
+        self.run_with(snapshot(models=["a"]))
+        self.assertEqual(len(list(self.receipts.glob("watch_*.json"))), 2)
+        self.run_with(snapshot(models=["b", "c", "d"]), threshold=1)
+        results = sorted(json.loads(p.read_text())["result"] for p in self.receipts.glob("watch_*.json"))
+        self.assertEqual(len(results), 3)
+        self.assertEqual(results, ["BASELINE_RECORDED", "SWEEP_DETECTED", "UNCHANGED"])
+
+    def test_state_recorded_for_another_organisation_is_refused(self):
+        self.run_with(snapshot(models=["a"]))
+        argv = ["--org", "OTHERORG", "--state", str(self.state), "--decision", str(self.decision),
+                "--receipts", str(self.receipts)]
+        with mock.patch.object(watch, "fetch_public", return_value=[]):
+            self.assertEqual(watch.main(argv), 2)
+        self.assertEqual(json.loads(self.state.read_text())["org"], "SZLHOLDINGS")
+
+
+
+class FakeResponse:
+    def __init__(self, rows, next_url=None):
+        self._rows = rows
+        self.links = {"next": {"url": next_url}} if next_url else {}
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self._rows
+
+
+class FakeSession:
+    def __init__(self, pages):
+        self.pages = pages
+        self.calls = []
+
+    def get(self, url, headers=None, timeout=None):
+        self.calls.append({"url": url, "timeout": timeout})
+        return self.pages[len(self.calls) - 1]
+
+
+class FetchPublicTest(unittest.TestCase):
+    def fetch(self, pages):
+        session = FakeSession(pages)
+        fake_utils = mock.MagicMock()
+        fake_utils.get_session.return_value = session
+        modules = {"huggingface_hub": mock.MagicMock(), "huggingface_hub.utils": fake_utils}
+        with mock.patch.dict("sys.modules", modules), mock.patch.dict(os.environ, {"HF_TOKEN": "x"}):
+            return watch.fetch_public("SZLHOLDINGS", "models"), session
+
+    def test_follows_pagination_to_the_last_page(self):
+        pages = [
+            FakeResponse([{"id": "O/a", "private": False}, {"id": "O/b", "private": True}], "https://hub/next"),
+            FakeResponse([{"id": "O/c", "private": False}]),
+        ]
+        names, session = self.fetch(pages)
+        self.assertEqual(names, ["O/a", "O/c"])
+        self.assertEqual(len(session.calls), 2)
+        self.assertEqual(session.calls[1]["url"], "https://hub/next")
+
+    def test_every_request_is_bounded_by_a_timeout(self):
+        _, session = self.fetch([FakeResponse([])])
+        self.assertTrue(all(call["timeout"] == watch.REQUEST_TIMEOUT_SECONDS for call in session.calls))
+
+    def test_row_without_an_explicit_private_flag_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.fetch([FakeResponse([{"id": "O/a"}])])
+
+    def test_non_array_listing_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.fetch([FakeResponse({"error": "x"})])
+
+    def test_endless_pagination_is_refused_not_truncated(self):
+        pages = [FakeResponse([{"id": f"O/{i}", "private": False}], "https://hub/next")
+                 for i in range(watch.MAX_PAGES)]
+        with self.assertRaises(RuntimeError):
+            self.fetch(pages)
 
 
 if __name__ == "__main__":
