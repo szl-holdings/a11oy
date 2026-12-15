@@ -128,8 +128,9 @@ COPY vsp_otel/__init__.py vsp_otel/middleware.py vsp_otel/trace_ir.py ./vsp_otel
 COPY console/ static/aup.html ./static/
 # Discovery files are maintained at repository root; copy them into the static
 # tree so they resolve before the SPA fallback: security.txt, and the x402 price
-# manifest generated from szl-gov pricing/catalog.yaml (one layer: budget 118).
-COPY .well-known/security.txt .well-known/x402-pricing.json ./static/.well-known/
+# manifest generated from szl-gov pricing/catalog.yaml, and the public price card
+# copied from szl-billing config/price-card.draft.json (one layer: budget 118).
+COPY .well-known/security.txt .well-known/x402-pricing.json .well-known/szl-price-card.json ./static/.well-known/
 
 # Build cache-bust 2026-06-08T23:30Z (Wave23 instillation): knowledge.json was
 # … (full rationale: docs/DOCKERFILE_NOTES.md §4)
