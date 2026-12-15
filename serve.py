@@ -18328,6 +18328,17 @@ except Exception as _ws_e2:  # additive: never break the Space
 # ============================================================================
 
 
+# Read-only DRAFT price-card preview at /api/a11oy/v1/pricing (routers/pricing_preview.py).
+# Fixes the proxy 404 {"error":"not found","path":"/v1/pricing"}; GET/HEAD only,
+# labelled DRAFT_PREVIEW, no payment code. Front-moved ahead of the proxy catch-all.
+try:
+    from routers import pricing_preview as _szl_pricing_preview
+
+    print(f"[a11oy] draft pricing preview registered: {_szl_pricing_preview.register(app)}", file=sys.stderr)
+except Exception as _szl_pricing_error:  # additive: never take down the SPA
+    print(f"[a11oy] draft pricing preview NOT registered (non-fatal): {_szl_pricing_error!r}", file=sys.stderr)
+
+
 # Bounded deployment-source attestation. Registered last and front-moved by the
 # module so the exact well-known JSON route wins over the SPA history fallback.
 # A pinned GitHub reference is evidence of a source observation only; it does
