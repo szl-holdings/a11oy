@@ -11651,6 +11651,7 @@ async def a11oy_ledger_v2() -> JSONResponse:
     return JSONResponse({
         "count": len(receipts),
         "count_scope": "recent nodes returned by this route (at most 32), not the DAG total",
+        "order": "ascending by index: receipts[0] is the oldest returned, receipts[-1] the newest",
         "state": "live",
         "data_kind": "live",
         "operational": True,
