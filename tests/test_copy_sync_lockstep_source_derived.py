@@ -57,7 +57,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             "scripts/configure_hf_series_a_runtime.py",
             "scripts/configure_hf_gdw_runtime.py",
             "scripts/verify_installed_authority.py",
-            "ayllu/keys/council-runtime-2026-07-21.pub",
+            "ayllu/keys/council-runtime-2026-12-14.pub",
             "szl_dsse.py",
             "a11oy_signing_key.py",
             ".github/scripts/verify_platform_candidate_preview.py",
