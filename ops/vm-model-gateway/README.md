@@ -185,7 +185,7 @@ supervisor's signed lifecycle receipts and never establish readiness.
    bytes or select a target through an environment variable. Other launcher
    names, a missing sibling, or a symlink refuse startup. Before every attempt
    the bootstrap requires supervisor SHA-256
-   `3070abfa1f71fbf7196c0fefe4dd9252b2d765c3087398e34e77d60bb4fb2f87`.
+   `334e8b66f7312a5dd78e74f0f2d791422f722e788c87700a9101fa1f9889b55d`.
    Record both installed filenames and hashes in the installation receipt.
 3. Place the reviewed host-specific OpenSSH configuration at `ssh-config`. It must
    define `szl-massed-qualification`, require host-key checking, identify only the

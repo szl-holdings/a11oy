@@ -86,3 +86,68 @@ def test_cortex_registers_after_brain_and_before_spa_catchall() -> None:
     catchall = text.index('@app.get("/{full_path:path}")')
     assert brain < cortex < catchall
     assert "_a11oy_governed_cortex.register(app, ns=\"a11oy\")" in text
+
+
+
+def test_private_model_download_uses_ephemeral_build_secret() -> None:
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    assert "RUN --mount=type=secret,id=A11OY_MODEL_READ_TOKEN,required=false,mode=0400" in text
+    assert 'Path("/run/secrets/A11OY_MODEL_READ_TOKEN")' in text
+    assert "token=read_token or False" in text
+    assert "ARG A11OY_MODEL_READ_TOKEN" not in text
+    assert "ENV A11OY_MODEL_READ_TOKEN" not in text
+    assert "if status in (401, 403):" in text
+    assert "last = \"%s: %s\" % (type(e).__name__, str(e)[:200])" not in text
+
+
+
+def test_private_build_download_is_bound_and_401_fails_closed(tmp_path, capsys) -> None:
+    import hashlib
+    import os
+    import sys
+    import time
+    import types
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    # The fixture executes only the extracted import/download contract. Keep it
+    # network-free and independent of the runtime wheel by supplying the one
+    # symbol the Docker snippet imports.
+    huggingface_hub = types.ModuleType("huggingface_hub")
+    huggingface_hub.hf_hub_download = None
+    import pytest
+
+    source = DOCKERFILE.read_text(encoding="utf-8").split("python3 <<'GGUFPY'\n", 1)[1].split("\nGGUFPY", 1)[0]
+    blob = tmp_path / "synthetic.gguf"
+    blob.write_bytes(b"synthetic test fixture")
+    expected = {
+        "A11OY_REQUIRE_LOCAL_LLM": "1",
+        "A11OY_ALLOY_GGUF_REPO": "test-owner/test-model",
+        "A11OY_ALLOY_GGUF_FILE": blob.name,
+        "A11OY_ALLOY_GGUF_REV": "a" * 40,
+        "A11OY_ALLOY_GGUF_SHA256": hashlib.sha256(blob.read_bytes()).hexdigest(),
+        "A11OY_ALLOY_GGUF_SIZE": str(blob.stat().st_size),
+    }
+
+    class Denied(Exception):
+        response = SimpleNamespace(status_code=401)
+
+    for has_secret, denied in ((True, False), (False, False), (True, True)):
+        dummy = "synthetic-test-value"
+        with patch.dict(sys.modules, {"huggingface_hub": huggingface_hub}), patch.dict(os.environ, expected, clear=True), patch.object(Path, "is_file", return_value=has_secret), patch.object(Path, "read_text", return_value=dummy), patch.object(os, "makedirs"), patch.object(time, "sleep"), patch.object(huggingface_hub, "hf_hub_download", side_effect=Denied(dummy) if denied else None, return_value=str(blob)) as fetch:
+            with pytest.raises(SystemExit) as result:
+                exec(compile(source, "<gguf-build-fixture>", "exec"), {})
+            assert result.value.code == (1 if denied else 0)
+            fetch.assert_called_once_with(repo_id=expected["A11OY_ALLOY_GGUF_REPO"], filename=blob.name, revision=expected["A11OY_ALLOY_GGUF_REV"], local_dir="/app/models", token=dummy if has_secret else False)
+        captured = capsys.readouterr()
+        assert dummy not in captured.out + captured.err
+
+
+def test_build_workflows_supply_the_model_read_secret() -> None:
+    # The Dockerfile mount is inert unless the build workflows pass the secret.
+    # Pinning both halves together keeps the private-model download from
+    # silently regressing to an unauthenticated 401 on every strict build.
+    secret_line = "A11OY_MODEL_READ_TOKEN=${{ secrets.A11OY_MODEL_READ_TOKEN }}"
+    for name in ("docker-build.yml", "ghcr-build-push.yml"):
+        workflow = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        assert "secrets: |" in workflow, name
+        assert secret_line in workflow, name
