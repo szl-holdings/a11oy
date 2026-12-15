@@ -4078,7 +4078,7 @@
       {
         "id": "SZLHOLDINGS/wave-logs",
         "repoType": "model",
-        "private": false,
+        "private": true,
         "gated": false,
         "disabled": false,
         "sdk": null,
@@ -4091,9 +4091,7 @@
           "region:us"
         ],
         "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/wave-logs"
-        ],
+        "evidenceUrls": [],
         "unsafeFlags": []
       },
       {
