@@ -79,7 +79,10 @@ RAG_SYNTHESIS_CONTROLLER_COPY_ADDITIONS = {"a11oy_rag_synthesis_controller.py"}
 # The generated x402 price manifest is batched into the existing security.txt COPY
 # (same destination directory), so the layer budget is unchanged. Historical
 # allowlist counts and digests exclude it.
-X402_MANIFEST_COPY_ADDITIONS = {".well-known/x402-pricing.json"}
+X402_MANIFEST_COPY_ADDITIONS = {
+    ".well-known/x402-pricing.json",
+    ".well-known/szl-price-card.json",
+}
 
 # One opt-in health-read registrar, batched into the existing origin-admission
 # COPY. Every historical source count/digest and layer ceiling stays unchanged.
@@ -114,6 +117,11 @@ POOL_RECEIPT_INGEST_COPY_ADDITIONS = {"szl_pool_receipt_ingest.py"}
 # Its explicitly COPYed source is one new, named admission. Keep all older
 # historical source sets and digests immutable rather than adjusting their pins.
 API_CONTRACT_COPY_ADDITIONS = {"docs/api-contract.md"}
+
+# #4327 adds the six explicit Holo-Constellation sources. Keep the
+# historical source counts/digests and layer ceiling unchanged.
+HOLO_V2_COPY_ADDITIONS = {"index.html", "szl-holo-v2.css", "szl-holo-v2.js",
+                          "style.css", "brand-tokens.css", "brand-bridge.css"}
 
 # The entropy abstention trigger is batched into the existing
 # runtime-identity COPY beside szl_semantic_entropy.py; historical
@@ -293,6 +301,7 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
     assert POOL_RECEIPT_INGEST_COPY_ADDITIONS <= copy_sources
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= copy_sources
     assert API_CONTRACT_COPY_ADDITIONS <= copy_sources
+    assert HOLO_V2_COPY_ADDITIONS <= copy_sources
     copy_sources -= (
         MODEL_SUPPORT_COPY_ADDITIONS
         | X402_ORIGIN_COPY_ADDITIONS
@@ -325,6 +334,7 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
         | RELEASE_MANIFEST_COPY_ADDITIONS
         | AUP_COPY_ADDITIONS
         | API_CONTRACT_COPY_ADDITIONS
+        | HOLO_V2_COPY_ADDITIONS
     )
     encoded_allowlist = ("\n".join(sorted(copy_sources)) + "\n").encode("utf-8")
     assert len(copy_sources) == COPY_SOURCE_ALLOWLIST_COUNT
@@ -370,6 +380,7 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
     assert POOL_RECEIPT_INGEST_COPY_ADDITIONS <= sources
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= sources
     assert API_CONTRACT_COPY_ADDITIONS <= sources
+    assert HOLO_V2_COPY_ADDITIONS <= sources
     assert ENTROPY_ABSTENTION_COPY_ADDITIONS <= sources
     previous = (
         sources - CIVILIAN_COPY_ADDITIONS - MODEL_SUPPORT_COPY_ADDITIONS
@@ -400,6 +411,7 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
         - RELEASE_MANIFEST_COPY_ADDITIONS
         - AUP_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
+        - HOLO_V2_COPY_ADDITIONS
         - ENTROPY_ABSTENTION_COPY_ADDITIONS
     )
     encoded = ("\n".join(sorted(previous)) + "\n").encode("utf-8")
@@ -444,6 +456,7 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
     assert POOL_RECEIPT_INGEST_COPY_ADDITIONS <= sources
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= sources
     assert API_CONTRACT_COPY_ADDITIONS <= sources
+    assert HOLO_V2_COPY_ADDITIONS <= sources
     assert ENTROPY_ABSTENTION_COPY_ADDITIONS <= sources
     previous = (
         sources - HF_DOCS_COPY_ADDITIONS - MODEL_SUPPORT_COPY_ADDITIONS
@@ -474,6 +487,7 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
         - RELEASE_MANIFEST_COPY_ADDITIONS
         - AUP_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
+        - HOLO_V2_COPY_ADDITIONS
         - ENTROPY_ABSTENTION_COPY_ADDITIONS
     )
     encoded = ("\n".join(sorted(previous)) + "\n").encode("utf-8")
@@ -541,3 +555,25 @@ def test_flavin_spin_research_is_batched_once_without_new_runtime_layer() -> Non
     assert len(rows) == 1
     assert "szl_quantum_bio.py" in _copy_sources(rows[0])
     assert shlex.split(rows[0])[-1] == "./"
+
+def test_holo_v2_is_additive_without_replacing_console() -> None:
+    """Keep the native SPA index while shipping Holo as an explicit page."""
+    rows = [(n, row) for n, row in _logical_instructions()
+            if row.upper().startswith("COPY ")]
+    console = [(n, row) for n, row in rows if "console/" in _copy_sources(row)]
+    holo_html = [(n, row) for n, row in rows if "index.html" in _copy_sources(row)]
+    assert len(console) == len(holo_html) == 1
+    assert console[0][0] < holo_html[0][0]
+    assert shlex.split(console[0][1])[-1] == "./static/"
+    assert set(_copy_sources(console[0][1])) == {"console/", "static/aup.html"}
+    assert shlex.split(holo_html[0][1])[-1] == "./"
+    static_holo_sources = HOLO_V2_COPY_ADDITIONS - {"index.html"}
+    static_batches = [(n, row) for n, row in rows
+                      if static_holo_sources & set(_copy_sources(row))]
+    assert len(static_batches) == 1
+    assert static_holo_sources <= set(_copy_sources(static_batches[0][1]))
+    assert "knowledge.json" in _copy_sources(static_batches[0][1])
+    assert shlex.split(static_batches[0][1])[-1] == "./static/"
+    assert "index.html" not in _copy_sources(console[0][1])
+    for source in HOLO_V2_COPY_ADDITIONS:
+        assert sum(source in _copy_sources(row) for _, row in rows) == 1

@@ -128,12 +128,14 @@ COPY vsp_otel/__init__.py vsp_otel/middleware.py vsp_otel/trace_ir.py ./vsp_otel
 COPY console/ static/aup.html ./static/
 # Discovery files are maintained at repository root; copy them into the static
 # tree so they resolve before the SPA fallback: security.txt, and the x402 price
-# manifest generated from szl-gov pricing/catalog.yaml (one layer: budget 118).
-COPY .well-known/security.txt .well-known/x402-pricing.json ./static/.well-known/
+# manifest generated from szl-gov pricing/catalog.yaml, and the public price card
+# copied from szl-billing config/price-card.draft.json (one layer: budget 118).
+COPY .well-known/security.txt .well-known/x402-pricing.json .well-known/szl-price-card.json ./static/.well-known/
 
 # Build cache-bust 2026-06-08T23:30Z (Wave23 instillation): knowledge.json was
 # … (full rationale: docs/DOCKERFILE_NOTES.md §4)
-COPY knowledge.json ./static/knowledge.json
+# Holo-Constellation v2 is a separately routed instrument. Keep the native
+# console/index.html installed as static/index.html for client-side routes.
 
 # Ayllu — a11oy-native agent community. a11oy_ayllu.py is imported (guarded) by
 # … (full rationale: docs/DOCKERFILE_NOTES.md §5)
@@ -230,8 +232,8 @@ COPY static/vendor3d/three.module.min.js static/vendor3d/OrbitControls.js static
 # … (full rationale: docs/DOCKERFILE_NOTES.md §13)
 # ADDITIVE (holographic front-door landing, Dev1): the governed-inference-field
 # … (full rationale: docs/DOCKERFILE_NOTES.md §14)
-COPY szl3d_holographic.py szl_mesh_orchestrator.py cathedral_genius.html a11oy_landing.html ./
-COPY static/a11oy_cathedral.js static/a11oy_operator_organ.js static/cathedral_app.js static/a11oy_landing.js static/energy_3d.js ./static/
+COPY szl3d_holographic.py szl_mesh_orchestrator.py cathedral_genius.html a11oy_landing.html index.html ./
+COPY static/a11oy_cathedral.js static/a11oy_operator_organ.js static/cathedral_app.js static/a11oy_landing.js static/energy_3d.js style.css brand-tokens.css brand-bridge.css szl-holo-v2.css szl-holo-v2.js knowledge.json ./static/
 # ADDITIVE: batch-2 sovereign security data module (imported by serve.py; try/except-guarded).
 # … (full rationale: docs/DOCKERFILE_NOTES.md §15)
 COPY corpus/ ./corpus/
@@ -410,8 +412,9 @@ ARG A11OY_ALLOY_GGUF_SHA256=13c1a1993063e1dff92f7413ccf48eaca6d48efc8801ae9af359
 ARG A11OY_ALLOY_GGUF_SIZE=986047904
 ARG A11OY_REQUIRE_LOCAL_LLM=1
 ENV A11OY_REQUIRE_LOCAL_LLM=${A11OY_REQUIRE_LOCAL_LLM}
-RUN python3 <<'GGUFPY'
+RUN --mount=type=secret,id=A11OY_MODEL_READ_TOKEN,required=false,mode=0400 python3 <<'GGUFPY'
 import hashlib, os, sys, time
+from pathlib import Path
 from huggingface_hub import hf_hub_download
 
 # RESILIENCE: on a constrained builder (A11OY_REQUIRE_LOCAL_LLM!=1, e.g. HF cpu-basic)
@@ -425,6 +428,9 @@ rev       = os.environ["A11OY_ALLOY_GGUF_REV"]
 want_sha  = os.environ["A11OY_ALLOY_GGUF_SHA256"].lower()
 want_size = int(os.environ["A11OY_ALLOY_GGUF_SIZE"])
 dest      = "/app/models"
+# BuildKit secret, never a build ARG, ENV, or image-layer file.
+secret_path = Path("/run/secrets/A11OY_MODEL_READ_TOKEN")
+read_token = secret_path.read_text(encoding="utf-8").strip() if secret_path.is_file() else ""
 os.makedirs(dest, exist_ok=True)
 
 def verify(p):
@@ -445,7 +451,8 @@ def verify(p):
 last = None
 for attempt in range(1, 7):
     try:
-        p = hf_hub_download(repo_id=repo, filename=fname, revision=rev, local_dir=dest)
+        p = hf_hub_download(repo_id=repo, filename=fname, revision=rev, local_dir=dest,
+                            token=read_token or False)
         last = verify(p)
         if last is None:
             print("[a11oy] GGUF verified present: %s (%d bytes, sha256 ok, rev %s)"
@@ -457,8 +464,12 @@ for attempt in range(1, 7):
         except OSError:
             pass
     except Exception as e:
-        last = "%s: %s" % (type(e).__name__, str(e)[:200])
+        status = getattr(getattr(e, "response", None), "status_code", None)
+        last = "%s (HTTP %s)" % (type(e).__name__, status if isinstance(status, int) else "unknown")
         print("[a11oy] attempt %d: download failed: %s" % (attempt, last), flush=True)
+        if status in (401, 403):
+            print("[a11oy] Authorization required: configure a narrowly scoped model-read build secret.", flush=True)
+            break
     time.sleep(min(60, 5 * attempt))
 
 # RESILIENCE (a11oy-build-resilience): fail-loud on the strict published-image path
