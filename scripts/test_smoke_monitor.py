@@ -56,6 +56,19 @@ class Evaluate(unittest.TestCase):
         self.assertEqual(mon.evaluate_ledger(body, NOW, 24)[0], "FAIL")
         self.assertEqual(mon.evaluate_ledger(body, NOW, 48)[0], "PASS")
 
+    def test_ledger_future_dated_fails_closed(self):
+        far = {"receipts": [{"ts_utc": (NOW + timedelta(minutes=11)).isoformat()}]}
+        status, msg, _ = mon.evaluate_ledger(far, NOW, 24)
+        self.assertEqual(status, "FAIL")
+        self.assertIn("clock skew or bad timestamp", msg)
+        mixed = {"receipts": [{"ts_utc": (NOW - timedelta(hours=1)).isoformat()},
+                              {"ts_utc": "2027-06-01T00:00:00+00:00"}]}
+        self.assertEqual(mon.evaluate_ledger(mixed, NOW, 24)[0], "FAIL")
+
+    def test_ledger_small_future_skew_tolerated(self):
+        near = {"receipts": [{"ts_utc": (NOW + timedelta(minutes=9)).isoformat()}]}
+        self.assertEqual(mon.evaluate_ledger(near, NOW, 24)[0], "PASS")
+
     def test_ledger_empty_or_unparseable_fails(self):
         self.assertEqual(mon.evaluate_ledger({"receipts": []}, NOW, 24)[0], "FAIL")
         self.assertEqual(mon.evaluate_ledger({"receipts": [{"ts_utc": "nope"}]}, NOW, 24)[0], "FAIL")
@@ -187,6 +200,47 @@ class AlertPlan(unittest.TestCase):
         body = alert.render_body(self.FAIL, "https://github.com/x/y/actions/runs/1", NOW, "h")
         self.assertNotIn("@", body)
         self.assertIn("smoke-monitor sig=aaaaaaaaaaaa", body)
+
+    def _with_gh(self, responses):
+        calls = []
+
+        def fake(args, stdin=None):
+            calls.append(args)
+            return responses.get(args[1], "")
+        orig = alert._gh
+        alert._gh = fake
+        return calls, orig
+
+    def test_find_matches_exact_title_without_label_and_adds_label(self):
+        rows = [{"number": 9, "title": alert.TITLE + " (old)", "labels": []},
+                {"number": 5, "title": alert.TITLE, "labels": [{"name": "incident"}]}]
+        calls, orig = self._with_gh({"list": json.dumps(rows), "view": json.dumps({"number": 5, "body": "", "comments": []})})
+        try:
+            issue = alert.find_open_issue("o/r")
+        finally:
+            alert._gh = orig
+        self.assertEqual(issue["number"], 5)
+        listing = calls[0]
+        self.assertNotIn("--label", listing)
+        self.assertIn("--search", listing)
+        self.assertIn(["issue", "edit", "5", "--repo", "o/r", "--add-label", alert.LABEL], calls)
+
+    def test_find_labelled_issue_is_not_relabelled(self):
+        rows = [{"number": 5, "title": alert.TITLE, "labels": [{"name": alert.LABEL}]}]
+        calls, orig = self._with_gh({"list": json.dumps(rows), "view": json.dumps({"number": 5, "body": "", "comments": []})})
+        try:
+            alert.find_open_issue("o/r")
+        finally:
+            alert._gh = orig
+        self.assertFalse(any(c[1] == "edit" for c in calls))
+
+    def test_find_returns_none_without_exact_title(self):
+        rows = [{"number": 9, "title": "[SMOKE ALERT] something else", "labels": [{"name": alert.LABEL}]}]
+        calls, orig = self._with_gh({"list": json.dumps(rows)})
+        try:
+            self.assertIsNone(alert.find_open_issue("o/r"))
+        finally:
+            alert._gh = orig
 
     def test_apply_never_passes_assignee_or_reviewer(self):
         calls = []

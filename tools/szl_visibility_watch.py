@@ -36,6 +36,7 @@ import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 SCHEMA_STATE = "szl.visibility-state/v1"
 SCHEMA_DECISION = "szl.visibility-decision/v1"
@@ -80,7 +81,14 @@ def fetch_public(org: str, surface: str) -> list[str]:
         next_link = response.links.get("next") if hasattr(response, "links") else None
         if not next_link or not next_link.get("url"):
             return sorted(public)
-        url = next_link["url"]
+        candidate = next_link["url"]
+        if not isinstance(candidate, str) or any(ord(c) <= 32 or c == "\\" for c in candidate):
+            raise ValueError(f"{surface}: invalid Hub pagination URL")
+        parts = urlsplit(candidate)
+        if (parts.scheme != "https" or parts.netloc.lower() not in ("huggingface.co", "huggingface.co:443")
+                or parts.path != f"/api/{surface}" or parts.fragment):
+            raise ValueError(f"{surface}: refusing pagination outside the Hub listing endpoint")
+        url = candidate
     raise RuntimeError(f"{surface}: the listing runs past {MAX_PAGES} pages; refusing a partial reading")
 
 
