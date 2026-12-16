@@ -31,8 +31,9 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
+FUTURE_SKEW_TOLERANCE_MINUTES = 10
 UA = "szl-smoke-monitor/2 (+https://github.com/szl-holdings/a11oy)"
 MAX_BYTES = 1_000_000
 PRODUCT = "https://a-11-oy.com"
@@ -182,6 +183,13 @@ def evaluate_ledger(body: dict, now: datetime, max_age_hours: float) -> tuple[st
     newest = max(stamps)
     age_h = (now - newest).total_seconds() / 3600.0
     detail = {"newest_receipt_utc": newest.isoformat(), "age_hours": round(age_h, 1), "max_age_hours": max_age_hours}
+    if newest - now > timedelta(minutes=FUTURE_SKEW_TOLERANCE_MINUTES):
+        return (
+            "FAIL",
+            "newest Khipu receipt is dated %.1f min in the future (%s UTC) - clock skew or bad timestamp; "
+            "freshness cannot be trusted" % ((newest - now).total_seconds() / 60.0, newest.strftime("%Y-%m-%d %H:%M")),
+            detail,
+        )
     if age_h > max_age_hours:
         return (
             "FAIL",
