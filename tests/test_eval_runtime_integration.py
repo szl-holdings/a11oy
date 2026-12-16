@@ -228,9 +228,12 @@ def test_operator_routes_fail_closed_and_rerun_keeps_health_responsive(
                 assert live_ledger["operational"] is True
                 assert live_ledger["count"] == 0
                 assert live_ledger["receipts"] == []
-                assert live_ledger["structure_verified"] is None
-                assert live_ledger["chain_verified"] is None
-                assert live_ledger["chain_verification"] == "NOT_EVALUATED_BY_THIS_ROUTE"
+                # chain_verified is an explicit boolean. An empty window has nothing
+                # to verify, so it is False (never null, never a vacuous pass).
+                assert live_ledger["structure_verified"] is False
+                assert live_ledger["chain_verified"] is False
+                assert live_ledger["chain_verification"] == "NO_RECEIPTS_TO_VERIFY"
+                assert live_ledger["chain_scope"] == "RETURNED_WINDOW_ONLY"
                 assert export_one == export_two
                 assert export_one["state"] == "SAMPLE"
                 assert export_one["data_kind"] == "sample"
