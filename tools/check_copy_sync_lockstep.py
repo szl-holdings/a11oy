@@ -862,7 +862,7 @@ REVIEWED_RELOCK_JOB_SHA256 = "7ecd3eb7e956dc1d87af222b81841f600c0f058a69c8db1caf
 REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "b30f2d7be20fa2d80f2f19239d5ac1eda6bc037a9c42aec5483c58080853a62e"
 # The GET-only handoff freezes independent expected context and authority pins.
 # Its manual verification branch excludes every provider configuration/deploy job.
-REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "5d26ccde7ca818ecb9420d669728a1ccd89f257c51f129e2ab809fdfbba3f1b0"
+REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "f0b9fbd528b17b4decbf38935c9defdd4846244e0868453aebf915465c4068b2"
 REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # Reviewed GET-only handoff, collection, public authority materialization and crypto closure.
     ".github/scripts/admit_execution_handoff.py": "13deb6753d9d5125428ab356f6ae2fce1210b5b63063d21c9d4bcc04b9d1f7ee",
