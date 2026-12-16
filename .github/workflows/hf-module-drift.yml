@@ -24,6 +24,10 @@ on:
     branches: [main]
   schedule:
     - cron: '37 6 * * 1'
+    # Daily read-only parity witness. Weekly-only detection let the canonical Space
+    # drift unnoticed from 2026-12-13 to 2026-12-16 (DEC66). This guard never
+    # overwrites anything; it only reports.
+    - cron: '37 6 * * *'
   workflow_dispatch:
   workflow_call:
 
