@@ -16224,6 +16224,9 @@ async def api_health() -> JSONResponse:
         "scope": "PROCESS_LIVENESS",
         "capability_readiness_asserted": False,
         "operational_readiness_endpoint": "/api/a11oy/healthz",
+        # Phase A: real signer observation first; never a readiness verdict here.
+        "signing_state": read_state(app),
+        "signer_readiness": "SEE_OPERATIONAL_READINESS_ENDPOINT",
         "service": "a11oy",
         "doctrine": "v11",
         "counts": "749/14/163",
@@ -16242,8 +16245,17 @@ async def api_health() -> JSONResponse:
             "legacy_status_deprecated": True,
             "legacy_status_semantics": "LIVENESS_SENTINEL_NOT_A_SIGNER_OBSERVATION",
             "replacement": "signing_state",
+            "observation": "NONE_THIS_ROUTE_DOES_NOT_OBSERVE_THE_SIGNER",
+            "reviewer_note": ("ABSENT here is a fixed liveness sentinel, not evidence that signing is off. "
+                              "Signer metadata: signing_state. Readiness: /api/a11oy/healthz operational_readiness "
+                              "(Governance / restraint tile)."),
+            "read_instead": [
+                "signing_state.configuration_state",
+                "signing_state.signing_ready",
+                "signing_state.non_repudiation",
+                "/api/a11oy/healthz#operational_readiness.frontier.blocked_tiles[Governance / restraint]",
+            ],
         },
-        "signing_state": read_state(app),
     }, headers={"Cache-Control": "no-store"})
 
 
