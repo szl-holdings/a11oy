@@ -51,7 +51,7 @@ EXPECTED_CONDITIONS = {
     "runtime-config": None,
     "execution-pin-refresh": "${{ !inputs.verify_current_deployment && needs.source-admission.outputs.publish == 'true' && needs.deploy.result == 'success' && needs.runtime-config.result == 'success' }}",
     "publish-vertical-flagships": "${{ needs.source-admission.outputs.publish == 'true' && needs.deploy.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.publish_vertical_flagships }}",
-    "execution-handoff": "${{ always() && needs.source-admission.result == 'success' && needs.source-admission.outputs.publish == 'true' && ((github.event_name == 'workflow_dispatch' && inputs.verify_current_deployment && needs.runtime-config.result == 'skipped' && needs.execution-pin-refresh.result == 'skipped') || (!inputs.verify_current_deployment && needs.runtime-config.result == 'success' && needs.execution-pin-refresh.result == 'success')) }}",
+    "execution-handoff": "${{ always() && needs.source-admission.result == 'success' && needs.source-admission.outputs.publish == 'true' && ((github.event_name == 'workflow_dispatch' && inputs.verify_current_deployment && needs.runtime-config.result == 'skipped' && needs.execution-pin-refresh.result == 'skipped') || (!inputs.verify_current_deployment && needs.runtime-config.result == 'success' && needs.execution-pin-refresh.result == 'success' && needs.execution-pin-refresh.outputs.advanced == 'true')) }}",
     "readiness-verdict": "${{ always() && needs.execution-handoff.result == 'success' }}",
     "execution-readiness": "${{ always() && needs.readiness-verdict.result == 'success' && needs.execution-handoff.result == 'success' }}",
     "relock": "${{ always() && needs.execution-handoff.result == 'success' && needs.execution-readiness.result == 'success' }}",
@@ -63,6 +63,7 @@ EXPECTED_CONDITIONS = {
 OUTPUT_KEYS = {
     "source-admission": ("publish",),
     "preflight": ("publish", "restart_required", "converged"),
+    "execution-pin-refresh": ("advanced",),
     "relock": ("current_main",),
 }
 
@@ -296,6 +297,7 @@ def simulate(jobs: dict, *, event="push", attempt=1, vertical=False, verify=Fals
     """
     produced = {"source-admission": {"publish": "true"},
                 "preflight": {"publish": "true", "restart_required": "false", "converged": "true"},
+                "execution-pin-refresh": {"advanced": "true"},
                 "relock": {"current_main": "true"}}
     for name, values in (outputs or {}).items():
         produced.setdefault(name, {}).update(values)
@@ -364,6 +366,32 @@ class HFSyncLivelockFreeGraphTests(unittest.TestCase):
                 for name in DEPLOY_PATH:
                     self.assertEqual(results[name], "skipped", name)
 
+
+    def test_superseded_pin_refresh_ends_neutral_and_stops_the_handoff(self) -> None:
+        # A newer main superseded the source at pin refresh: the pin job
+        # succeeds without writing pins (advanced=false) and no later job runs
+        # on a source whose pins never advanced. Nothing is red.
+        for event in ("push", "workflow_dispatch"):
+            with self.subTest(event=event):
+                results = simulate(self.jobs, event=event,
+                                   outputs={"execution-pin-refresh": {"advanced": "false"}})
+                self.assertEqual(results["execution-pin-refresh"], "success")
+                for name in ("execution-handoff", "readiness-verdict", "execution-readiness",
+                             "relock", "post-deployment-parity",
+                             "terminal-source-authorization"):
+                    self.assertEqual(results[name], "skipped", name)
+                self.assertNotIn("failure", results.values())
+
+    def test_pin_refresh_superseded_case_is_a_notice_and_never_advances_pins(self) -> None:
+        job = job_block(self.source, "Refresh execution pins from the attested deployed runtime")
+        owner = step_block(job, "Re-admit protected main before pin refresh")
+        self.assertIn("SUPERSEDED_BY_NEWER_MAIN", (ROOT / "scripts" / "hf_exact_main_ownership.py").read_text())
+        self.assertIn("grep -Fqx 'publish=true'", owner)
+        self.assertIn("if ! grep -Fqx 'publish=true'", owner)
+        self.assertIn("::notice::", owner)
+        pins = step_block(job, "Advance execution pins to the attested deployed runtime")
+        self.assertIn("steps.owner.outputs.publish == 'true'", pins)
+        self.assertIn("advanced: ${{ steps.pins.outcome == 'success' }}", self.source)
 
     def test_verification_dispatch_reaches_fresh_evidence_without_provider_jobs(self) -> None:
         results = simulate(self.jobs, event="workflow_dispatch", verify=True)
