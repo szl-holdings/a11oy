@@ -402,6 +402,8 @@ jobs:
           python-version: "3.12"
       - name: Install exact core test dependencies
         run: pip install --require-hashes -r .github/requirements/ci-core.txt
+      - name: Select the pinned HF 1.31 control SDK for GDW contracts
+        run: pip install --force-reinstall --no-deps --require-hashes -r .github/requirements/ci-gdw-hf131.txt
       - name: Prove GDW state, policy, drain, journal, and promotion contracts
         run: >-
           pytest
