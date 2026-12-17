@@ -508,6 +508,9 @@ jobs:
         run: python -m pytest -q tests/test_frontier_evidence_explorer.py
       - name: Verify witness refusal and fixture contracts
         run: python -m pytest -q tests/test_python_command_centre_witness.py
+      - name: Remove runner-generated test artifacts before the source witness
+        run: git clean -fdx -- . ':!\.git'
+
       - name: Verify source-bound local presentation, not operational readiness
         run: >-
           python scripts/witness_python_command_centre.py
