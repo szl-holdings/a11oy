@@ -508,11 +508,6 @@ jobs:
         run: python -m pytest -q tests/test_frontier_evidence_explorer.py
       - name: Verify witness refusal and fixture contracts
         run: python -m pytest -q tests/test_python_command_centre_witness.py
-      - name: Report source state before the presentation witness
-        run: |
-          git status --short --untracked-files=all
-          git diff --name-only
-
       - name: Verify source-bound local presentation, not operational readiness
         run: >-
           python scripts/witness_python_command_centre.py
