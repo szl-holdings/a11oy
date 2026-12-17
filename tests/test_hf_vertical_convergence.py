@@ -720,7 +720,7 @@ def test_lyte_is_explicitly_unplanned_while_persistence_is_not_durable(conv, mon
     result = conv.report([fresh], head=HEAD, threshold_hours=6, now=NOW)
     assert result["alerting"] == ["lyte"] and result["targets"][0]["drift_age_hours"] < 1
     title, body = conv.render_issue(result, run_url=None)
-    assert "lyte needs an operator publish" in title and "UNPLANNED" in body
+    assert "lyte needs durable storage" in title and "UNPLANNED" in body
 
 
 def test_lyte_is_evaluated_against_the_current_lyte_services_main(conv, monkeypatch):

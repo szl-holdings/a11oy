@@ -462,6 +462,46 @@ def controller_preflight(source: Path, controller: Path, manifest: Path, *, revi
             "file_count": len(derived["files"]), "remote_writes": 0}
 
 
+class PersistenceUnavailable(RuntimeError):
+    """A Space restart cannot safely preserve acknowledged ingests."""
+
+
+def read_persistence_build() -> Any:
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    request = urllib.request.Request(
+        f"{ORIGIN}/api/build-info?szl_preserve={time.time_ns()}",
+        headers={"Cache-Control": "no-cache", "User-Agent": USER_AGENT},
+    )
+    with opener.open(request, timeout=15) as response:
+        if response.status != 200 or response.geturl() != request.full_url:
+            raise PersistenceUnavailable()
+        return strict_json(response.read(65_537), limit=65_536)
+
+
+def require_durable_persistence() -> dict[str, str]:
+    # The first Hub commit can trigger a rebuild. A Git parent is not a data backup.
+    try:
+        build = read_persistence_build()
+        persistence = build["persistence"]
+        pair = (persistence["backend"], persistence["durability"])
+        if (build["schema"] == "szl.lyte-build/v2"
+                and build["service"] == "lyte-signal-lattice"
+                and build["source_repository"] == SOURCE_REPOSITORY
+                and persistence["state"] == "READY"
+                and persistence["truth_label"] == "MEASURED"
+                and persistence["schema"]["ready"] is True
+                and persistence["tenant_workspace_scoped"] is True
+                and pair in (("postgresql", "DEPLOYMENT_MANAGED"), ("sqlite", "DURABLE_VOLUME"))):
+            return {"backend": pair[0], "durability": pair[1]}
+    except Exception as exc:
+        raise PersistenceUnavailable() from exc
+    raise PersistenceUnavailable()
+
+
 def snapshot_previous(api: HfApi) -> dict[str, Any]:
     """Read the existing target parent; creation and capacity changes are absent."""
     api.auth_check(repo_id=HF_REPOSITORY, repo_type="space", write=True)
@@ -763,7 +803,11 @@ def main() -> int:
                 require_current_publisher(publisher)
                 return {"source_revision": revision, "publisher_revision": publisher,
                         "current_default_tips_matched": True}
-            phase("recheck-source", recheck)
+            def prepublish():
+                persistence = require_durable_persistence()
+                receipt["persistence_preflight"] = persistence
+                return {**recheck(), "persistence": persistence}
+            phase("recheck-source", prepublish)
             try:
                 receipt["state"] = "PUBLISH"
                 phase("publish-files", lambda: deploy_with_controller(
@@ -810,7 +854,7 @@ def main() -> int:
         while causes[-1].__cause__ is not None:
             causes.append(causes[-1].__cause__)
         cause = next((item for item in causes if isinstance(item, (
-            SourceSuperseded, OutcomeUncertain, PublicationReplayHeld))), causes[-1])
+            SourceSuperseded, OutcomeUncertain, PublicationReplayHeld, PersistenceUnavailable))), causes[-1])
         receipt["state"] = ("SUPERSEDED" if isinstance(cause, SourceSuperseded) else
                             "REPLAY_HELD" if isinstance(cause, PublicationReplayHeld) else
                             "OUTCOME_UNCERTAIN" if isinstance(cause, OutcomeUncertain) else "FAILED")
