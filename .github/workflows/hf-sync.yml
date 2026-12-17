@@ -27,12 +27,7 @@ on:
   push:
     branches: [main]
   workflow_run:
-    # DEC66 (2026-12-16): Solo Green Merge is the merge mechanism for solo/ PRs only
-    # (on: pull_request + push to solo/**), so it concludes skipped/failure on every
-    # dependabot or otherwise non-solo merge. Gating canonical publication on it left
-    # the Space stale for three days. Dependabot auto-merge concludes success on the
-    # PR it merges, so it is added as a second, independently gated source.
-    workflows: ["Solo Green Merge", "Dependabot auto-merge"]
+    workflows: ["Solo Green Merge"]
     types: [completed]
   workflow_dispatch:
     inputs:
