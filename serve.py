@@ -14609,6 +14609,12 @@ async def a11oy_genome() -> JSONResponse:
     })
 
 
+# The canonical read-only price card must resolve before the broad Node proxy.
+from routers.pricing_preview import create_pricing_router as _create_pricing_router  # noqa: E402
+
+app.include_router(_create_pricing_router())
+
+
 @app.api_route("/api/a11oy/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"])
 async def api_proxy(request: Request, path: str) -> Response:
     if path in ("v4/agent/ask", "v4/agent/voters"):
