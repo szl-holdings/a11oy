@@ -3915,7 +3915,7 @@
         "artifact_class": "non_provider_artifact",
         "hub_revision": "15776f19318fa7d2f0ad02faed10b3f1f1a0101a",
         "observed_at": "2026-12-12T23:35:41.799735+00:00",
-        "qualification_note": "2026-12-12 public-inventory refresh source review: the repository lists .gitattributes and mesh/ (JSON receipt storage under mesh/<date>/ouroboros/<lane>/) at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; receipt storage artifact as published.",
+        "qualification_note": "2026-12-12 public-inventory refresh source review: the repository lists .gitattributes and mesh/ (JSON receipt storage under mesh/<date>/ouroboros/<lane>/) at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; receipt storage artifact as published. Repository made private on 2026-12-14 (owner decision); the source_url links below are no longer publicly resolvable.",
         "request_disposition": "No support discussion for this repository is recorded in this catalog.",
         "source_url": "https://huggingface.co/SZLHOLDINGS/wave-logs/blob/15776f19318fa7d2f0ad02faed10b3f1f1a0101a/README.md",
         "suggested_route": "Consume the receipts per their own lane documentation; it is not a provider-servable model bundle."
