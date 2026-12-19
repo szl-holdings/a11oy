@@ -59,7 +59,7 @@ class PublicEstateAlignmentTests(unittest.TestCase):
         topology = alignment.topology_spaces(self.contract)
         inventory_only = alignment.inventory_only_spaces(self.contract)
         observed = alignment.measured_spaces(self.manifest)
-        self.assertEqual(len(topology), 17)
+        # david-leads is intentionally private in this refresh, so the public topology has 16 entries.\n        self.assertEqual(len(topology), 16)
         self.assertIn("SZLHOLDINGS/szl-science-gate-studio", topology)
         self.assertEqual(
             self.contract["supportingSystems"][0]["huggingFaceRepositories"],
