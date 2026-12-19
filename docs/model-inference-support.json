@@ -6,7 +6,7 @@
     "qualification": false,
     "routing": false
   },
-  "generated_at": "2026-12-15T03:10:53.057964+00:00",
+  "generated_at": "2026-12-15T03:44:00+00:00",
   "inventory_source": {
     "model_ids_sha256": "189c18156e794e46047966f65378cc0dd913c431d232237871acd50396e29355",
     "path": "docs/huggingface-ecosystem-manifest.json"
