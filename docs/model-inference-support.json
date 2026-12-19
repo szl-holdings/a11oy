@@ -8,7 +8,7 @@
   },
   "generated_at": "2026-12-15T03:44:00+00:00",
   "inventory_source": {
-    "model_ids_sha256": "b03e391a505e11fa1e547c66eb9d690ef7e06780da8ba28d3c94a7ef3c1175b1",
+    "model_ids_sha256": "82b87511a13e015170b52f5f6891d00c62204c663b7cedec524dfb0b28f271ab",
     "path": "docs/huggingface-ecosystem-manifest.json"
   },
   "max_observation_age_seconds": 86400,
