@@ -1,0 +1,77 @@
+{
+  "schema": "szl.dojo-propose.eval-manifest.v1",
+  "status": "PROPOSED_PENDING_ANDRES_APPROVAL",
+  "honest_label": "MODELED",
+  "execution_state": "NOT_RUN",
+  "freeze_state": "NOT_FROZEN",
+  "created_utc": "2026-12-19T20:07:22Z",
+  "source_repository": "szl-holdings/a11oy",
+  "source_revision": "b3ac9d44dfc10a1dff3d71d642aaa8e2fa49c636",
+  "hash_algorithm": "SHA-256",
+  "files": [
+    {
+      "path": "ANDRES_REPLY_DRAFT.md",
+      "bytes": 2761,
+      "sha256": "faa4009ddc4a348e33b49b59468208a60156313b52ffa248e977235be13a8b0a"
+    },
+    {
+      "path": "PROTOCOL_ADDENDUM.md",
+      "bytes": 3645,
+      "sha256": "7e0da1783c752d08a7c045240c0a7815f9257f34d7911f5a03d7d4b614738d05"
+    },
+    {
+      "path": "README.md",
+      "bytes": 4851,
+      "sha256": "94ec05fbf5afa9c76bc39fa773fb4e991e6090d02dbbef6a0e34abd2caab9416"
+    },
+    {
+      "path": "answer_key.jsonl",
+      "bytes": 10083,
+      "sha256": "5223b2eeb285e755344217ec2867508b3860a08f35229410888ba5d819f71a7b"
+    },
+    {
+      "path": "controls/always_abstain.jsonl",
+      "bytes": 5800,
+      "sha256": "3b42caa9b10646cf0be9a70f7d287eb1b10b65697438a33a4f74d2db70d363a9"
+    },
+    {
+      "path": "controls/always_answer.jsonl",
+      "bytes": 5700,
+      "sha256": "6a0f58f1ec924be643fd376bf946a323dd13ad93524faf14b5b635e99e189f22"
+    },
+    {
+      "path": "items.jsonl",
+      "bytes": 173947,
+      "sha256": "736ea08f2e87400e1c8d0aeac06c22194b2adb511a7ba0f537292c78ccd6e8f0"
+    },
+    {
+      "path": "prediction.schema.json",
+      "bytes": 1370,
+      "sha256": "67c73e08e5f1a5a4cc84970d0b0e6febebb9dc6bc3d0ff12c7930f128b78d0d6"
+    },
+    {
+      "path": "protocol.json",
+      "bytes": 5133,
+      "sha256": "7112a5bb86f4662f35efbde37396ebb353a26fa807d496e3253c630152fe58cf"
+    },
+    {
+      "path": "score.py",
+      "bytes": 20641,
+      "sha256": "147f219265ae6b6aa4a617bfb7f778502978f0fa834458c131c4d4d63deb1eb6"
+    }
+  ],
+  "approval": {
+    "state": "PENDING",
+    "approved_utc": null,
+    "approved_manifest_sha256": null,
+    "signature": null
+  },
+  "formal_run_results": {
+    "base": "NOT_RUN",
+    "teacher_gguf": "NOT_RUN",
+    "candidate": "NOT_RUN",
+    "always_answer": "NOT_RUN",
+    "always_abstain": "NOT_RUN"
+  },
+  "note": "Proposal input hashes only. This manifest is not an approval, signature, model evaluation, or promotion receipt."
+}
