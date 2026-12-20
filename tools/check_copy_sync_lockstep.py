@@ -862,7 +862,7 @@ REVIEWED_RELOCK_JOB_SHA256 = "7ecd3eb7e956dc1d87af222b81841f600c0f058a69c8db1caf
 REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "b30f2d7be20fa2d80f2f19239d5ac1eda6bc037a9c42aec5483c58080853a62e"
 # The GET-only handoff freezes independent expected context and authority pins.
 # Its manual verification branch excludes every provider configuration/deploy job.
-REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "5d26ccde7ca818ecb9420d669728a1ccd89f257c51f129e2ab809fdfbba3f1b0"
+REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "f0b9fbd528b17b4decbf38935c9defdd4846244e0868453aebf915465c4068b2"
 REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # Reviewed GET-only handoff, collection, public authority materialization and crypto closure.
     ".github/scripts/admit_execution_handoff.py": "13deb6753d9d5125428ab356f6ae2fce1210b5b63063d21c9d4bcc04b9d1f7ee",
@@ -886,8 +886,8 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     "scripts/configure_hf_gdw_runtime.py": "b0eedfdda3cbb9d2e2b728aa84abc116f0e6f8923c7132a337407245d902a5ad",
     # Installed-authority verifier imported by both configure helpers, with
     # its pinned verification key and static fallback source.
-    "scripts/verify_installed_authority.py": "2d9465f393dbaa08754b02d6295abade1134a7dbc843cdab48a6ad70867fb68e",
-    "ayllu/keys/council-runtime-2026-07-21.pub": "f8ee566d8f1e8ee8a9bb7eba37c24c18ae73605542fc29f7d3e5366ef75562fe",
+    "scripts/verify_installed_authority.py": "4e845165d3f3193a69d3e2e76a63e555f82b80f5e6eaf4f1b27634ccb59c1fda",
+    "ayllu/keys/council-runtime-2026-12-14.pub": "2c594604ba56a06046c507572652b207f83ab35cfaf9ef998661a4544f41e3e0",
     "szl_dsse.py": "fc3c3eed77980353a859db3f7ab0f03ef41c49efd40b205cd3fd0743af25359a",
     # The runtime signer whose served public key the verifier checks.
     "a11oy_signing_key.py": "3315e58f39e0727590ecd6545f4f125d40b2ff0eea9f5fced15539da5d764d5c",

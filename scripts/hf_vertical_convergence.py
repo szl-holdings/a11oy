@@ -105,6 +105,7 @@ SHARED_RENDER_INPUTS = (
     "scripts/hf_finance_signed_workspace.py",
     "scripts/hf_finance_workspace.py",
     "scripts/hf_flagship_runtime_contract.py",
+    "scripts/hf_sentra_khipu_runtime.py",
     "scripts/hf_sentra_upstream.py",
     "verticals/puriq-markets/runtime/components/finance_v2/source.json",
     "verticals/puriq-markets/runtime/components/puriq_verity/source.json",
@@ -603,16 +604,15 @@ def assess_lyte(*, resolve: Callable[[], tuple[str, dict[str, Any]]] | None = No
     if not isinstance(durability, str) or durability not in DURABLE_PERSISTENCE:
         # The Lyte release restarts the Space. With process- or file-scoped
         # persistence that restart drops every acknowledged ingest, so an
-        # automatic republish is withheld; an operator dispatch (scope lyte)
-        # stays the explicit path that accepts that loss.
+        # automatic republish is withheld. Manual writes also check live storage.
         row.update(state="UNPLANNED", automatic_writer="EXCLUDED",
                    unplanned_reason="NON_DURABLE_PERSISTENCE",
-                   operator_action="dispatch hf-publish-vertical-flagships.yml with scope lyte",
+                   operator_action="preserve and verify data, then verify durable storage before retrying scope lyte",
                    reason=(
             f"Lyte serves {served}; qualified lyte-services main is {expected}, but the runtime "
             f"reports persistence durability {durability!r}: the release restarts the Space and "
             "would drop its stored data, so the automatic writer excludes Lyte until persistence "
-            "is durable (dispatch scope lyte to accept the restart)"))
+            "is durable. Preserve and verify the data before migration."))
         return row
     row.update(state="DRIFT", publish=True,
                reason=f"Lyte serves {served}; qualified lyte-services main is {expected}")
@@ -833,7 +833,7 @@ def render_issue(result: dict[str, Any], *, run_url: str | None) -> tuple[str, s
     states = {row["target"]: row["state"] for row in result["targets"]}
     needs_operator = [t for t in alerting if states.get(t) in IMMEDIATE_ALERT_STATES]
     persistent = [t for t in alerting if t not in needs_operator]
-    parts = ([f"{', '.join(needs_operator)} needs an operator publish"] if needs_operator else []) + (
+    parts = ([f"{', '.join(needs_operator)} needs durable storage"] if needs_operator else []) + (
         [f"{', '.join(persistent)} beyond {result['threshold_hours']:g} h"] if persistent else [])
     title = ("Vertical Space drift: " + "; ".join(parts)
              if alerting else "Vertical Space drift: below alert threshold")
@@ -859,7 +859,7 @@ def render_issue(result: dict[str, Any], *, run_url: str | None) -> tuple[str, s
               "marked BLOCKED or RUNTIME_UNAVAILABLE is not repaired by an automatic "
               "publish; its reason names the precondition or the observed runtime state. "
               "A target marked UNPLANNED is excluded from the automatic writer and alerts "
-              "at once; its reason names why and the operator dispatch that publishes it."]
+              "at once; follow its preservation instructions before any retry."]
     return title, "\n".join(lines) + "\n"
 
 

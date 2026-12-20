@@ -98,4 +98,37 @@ def test_no_per_call_price_outside_the_generated_region() -> None:
 
 def test_runtime_image_serves_the_manifest_beside_security_txt() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    assert "COPY .well-known/security.txt .well-known/x402-pricing.json ./static/.well-known/" in dockerfile
+    assert (
+        "COPY .well-known/security.txt .well-known/x402-pricing.json "
+        ".well-known/szl-price-card.json ./static/.well-known/"
+    ) in dockerfile
+
+
+PRICE_CARD = ROOT / ".well-known" / "szl-price-card.json"
+
+
+def test_public_price_card_serves_exactly_the_approved_szl_billing_prices() -> None:
+    card = json.loads(PRICE_CARD.read_text(encoding="utf-8"))
+    assert card["schema"] == "szl.price-card-public/v1"
+    assert card["currency"] == "usd" and card["unit"] == "per 1M tokens"
+    # Lite: $0.30 per 1M input tokens, $3.00 per 1M output tokens. Nothing else is offered.
+    assert card["models"] == [
+        {"id": "lite", "input_usd_per_1m": "0.30", "output_usd_per_1m": "3.00"}
+    ]
+    # Credit packs: exactly $10, $50 and $200.
+    assert card["credit_packs"] == [
+        {"id": "pack_10", "usd": "10.00"},
+        {"id": "pack_50", "usd": "50.00"},
+        {"id": "pack_200", "usd": "200.00"},
+    ]
+    assert [Decimal(p["usd"]) for p in card["credit_packs"]] == [10, 50, 200]
+
+
+def test_public_price_card_carries_its_szl_billing_source() -> None:
+    source = json.loads(PRICE_CARD.read_text(encoding="utf-8"))["source"]
+    assert source["repository"] == "szl-holdings/szl-billing"
+    assert source["path"] == "config/price-card.draft.json"
+    assert re.fullmatch(r"[0-9a-f]{40}", source["commit"])
+    assert re.fullmatch(r"[0-9a-f]{64}", source["file_sha256"])
+    # The source card is still a draft in szl-billing; the served card must say so.
+    assert source["source_status"] == "draft"
