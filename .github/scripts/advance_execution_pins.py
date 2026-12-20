@@ -42,15 +42,18 @@ class PinRefreshFailure(Exception):
         self.rollback = rollback
 
 
-def fetch_json(url, timeout):
-    request = urllib.request.Request(url, headers={"User-Agent": "szl-estate-pin-refresh"})
+def fetch_json(url, timeout, token=None):
+    headers = {"User-Agent": "szl-estate-pin-refresh"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    request = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
-def measure(space, origin, timeout):
+def measure(space, origin, timeout, hf_token=None):
     """One governed GET pass over the live runtime identity."""
-    info = fetch_json("https://huggingface.co/api/spaces/" + space, timeout)
+    info = fetch_json("https://huggingface.co/api/spaces/" + space, timeout, hf_token)
     runtime = info.get("runtime") or {}
     build = fetch_json(origin + "/api/build-info", timeout)
     status = fetch_json(origin + "/api/a11oy/v1/series-a/status", timeout)
@@ -63,13 +66,14 @@ def measure(space, origin, timeout):
     }
 
 
-def bracketed_measure(space, origin, timeout, delay, budget, measure_fn=None):
+def bracketed_measure(space, origin, timeout, delay, budget, measure_fn=None, hf_token=None):
     """Accept two stable observations only strictly inside the deadline.
 
     Clamp each read's timeout and sleep to remaining budget. Network socket
     timeouts are not total I/O deadlines, so reject any late returned evidence.
     """
-    read = measure_fn or measure
+    read = measure_fn or (lambda space_name, origin_url, read_timeout:
+                          measure(space_name, origin_url, read_timeout, hf_token))
     deadline = time.monotonic() + budget
     last_code = "PIN_BRACKET_UNSTABLE"
 
@@ -247,7 +251,8 @@ def main(argv=None):
         if not HEX40.match(args.expected_sha):
             raise PinRefreshFailure("PIN_ATTESTED_REVISION_MISMATCH")
         measured = bracketed_measure(args.space, args.origin, args.request_timeout,
-                                     args.bracket_delay, args.budget_seconds)
+                                     args.bracket_delay, args.budget_seconds,
+                                     hf_token=os.environ.get("HF_TOKEN", "").strip() or None)
         receipt["measured"] = measured
         pins = validate(measured, args.expected_sha)
         writes, prior = advance_pins(token, args.repository, pins)
