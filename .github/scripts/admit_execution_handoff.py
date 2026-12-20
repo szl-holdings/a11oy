@@ -169,8 +169,8 @@ def admit(client, context, pins):
     try:
         for _ in range(BRACKET_ROUNDS):
             try:
-                before = read.bracket(client, context, hf_token=os.environ.get("HF_TOKEN", ""))
-                after = read.bracket(client, context, hf_token=os.environ.get("HF_TOKEN", ""))
+                before = read.bracket(client, context, hf_token=os.environ.get("HF_TOKEN"))
+                after = read.bracket(client, context, hf_token=os.environ.get("HF_TOKEN"))
             except read.CollectionBlocked as exc:
                 code = str(exc)
                 if code not in RUNTIME_FAILURE_CODES:
