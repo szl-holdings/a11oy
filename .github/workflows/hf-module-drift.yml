@@ -70,42 +70,9 @@ jobs:
       - name: Prove stable immutable deployed-base repository parity
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          HF_TOKEN: ${{ secrets.HF_CENSUS_READ_TOKEN || secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}
           SOURCE_REF: ${{ github.event.pull_request.base.sha }}
         run: |
-          cat > "$RUNNER_TEMP/verify_hf_repository_parity_authenticated.py" <<'PY'
-          import importlib.util
-          import os
-          import sys
-          import urllib.request
-          from pathlib import Path
-
-          target = Path("baseline/.github/scripts/verify_hf_repository_parity.py")
-          spec = importlib.util.spec_from_file_location("verify_hf_repository_parity", target)
-          if spec is None or spec.loader is None:
-              raise RuntimeError("unable to load parity verifier")
-          module = importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(module)
-
-          token = os.environ.get("HF_TOKEN", "").strip()
-          if not token:
-              raise RuntimeError("HF_TOKEN is required for Hugging Face parity proof")
-          original = module._read_url
-
-          def authenticated_read_url(url, *, opener=urllib.request.urlopen, max_bytes=None):
-              if not url.startswith("https://huggingface.co/"):
-                  return original(url, opener=opener, max_bytes=max_bytes)
-
-              def open_with_token(request, timeout=30):
-                  request.add_header("Authorization", f"Bearer {token}")
-                  return opener(request, timeout=timeout)
-
-              return original(url, opener=open_with_token, max_bytes=max_bytes)
-
-          module._read_url = authenticated_read_url
-          raise SystemExit(module.main(sys.argv[1:]))
-          PY
-          "$pythonLocation/bin/python3" -I -B "$RUNNER_TEMP/verify_hf_repository_parity_authenticated.py" \
+          "$pythonLocation/bin/python3" -I -B baseline/.github/scripts/verify_hf_repository_parity.py \
             --tools-script tools/.github/scripts/hf_module_drift_check.py \
             --github-repo "$GITHUB_REPOSITORY" \
             --github-ref "$SOURCE_REF" \
