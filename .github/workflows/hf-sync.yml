@@ -811,6 +811,7 @@ jobs:
     env:
       GH_TOKEN: ""
       GITHUB_TOKEN: ""
+      HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}
       SOURCE_SHA: ${{ github.sha }}
       VERDICT_PATH: /tmp/readiness-verdict.json
       PLATFORM_CANDIDATE_ORIGIN_REPORT: /tmp/platform-candidate-origin.json
@@ -938,6 +939,7 @@ jobs:
     outputs:
       verdict: ${{ steps.gate.outputs.verdict }}
     env:
+      HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}
       SOURCE_SHA: ${{ github.sha }}
       # Independently selected context; evidence cannot select its own authority.
       EXPECTED_EXECUTION_HF_REVISION: ${{ needs.execution-handoff.outputs.hf_revision }}
