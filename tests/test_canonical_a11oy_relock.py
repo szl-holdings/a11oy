@@ -1375,6 +1375,10 @@ class HfSyncWorkflowContractTests(unittest.TestCase):
         self.assertIn("needs: execution-handoff", readiness_verdict)
         self.assertIn("always() && needs.execution-handoff.result == 'success'", readiness_verdict)
         self.assertNotIn("HF_TOKEN", readiness_verdict)
+        execution_readiness = self.workflow.split(
+            "  execution-readiness:", 1
+        )[1].split("\n  relock:", 1)[0]
+        self.assertNotIn("HF_TOKEN", execution_readiness)
         relock_job = self.workflow.split("  relock:", 1)[1]
         self.assertIn(
             "needs: [execution-handoff, execution-readiness]",
