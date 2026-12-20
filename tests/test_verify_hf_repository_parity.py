@@ -758,6 +758,7 @@ class ImmutableRepositoryParityTests(unittest.TestCase):
                 "text": True,
                 "stdout": MODULE.subprocess.PIPE,
                 "stderr": MODULE.subprocess.STDOUT,
+                "env": MODULE.os.environ,
             },
         )
 
