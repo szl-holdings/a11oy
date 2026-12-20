@@ -152,7 +152,7 @@ def validate_text(workflow: str, sync_workflow: str) -> list[str]:
     )
     require(
         workflow,
-        "HF_INVENTORY_READ_TOKEN:\\n        required: false",
+        "HF_INVENTORY_READ_TOKEN:\n        required: false",
         "hf-module-drift must declare the read-only workflow-call credential",
         errors,
     )
