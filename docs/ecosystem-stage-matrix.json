@@ -28,7 +28,7 @@
     "huggingFacePublic": {
       "models": 159,
       "datasets": 177,
-      "spaces": 85,
+      "spaces": 86,
       "kernels": 14
     },
     "huggingFaceScope": {
@@ -4259,6 +4259,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/spaces/SZLHOLDINGS/curation-atlas"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/david-leads",
+      "repoType": "space",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/spaces/SZLHOLDINGS/david-leads"
       ]
     },
     {
