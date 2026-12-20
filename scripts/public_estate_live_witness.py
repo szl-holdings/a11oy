@@ -518,6 +518,13 @@ def github_token() -> str | None:
             return value
     return None
 
+def huggingface_token() -> str | None:
+    for name in ("HF_TOKEN", "HF_CENSUS_READ_TOKEN", "HF_ORG_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
+        value = os.getenv(name, "").strip()
+        if value:
+            return value
+    return None
+
 
 def github_api_url(repository: str, suffix: str) -> str:
     owner, separator, name = repository.partition("/")
@@ -705,12 +712,14 @@ def hf_space_revision(
     hf_repository: str,
     *,
     timeout: float,
+    token: str | None,
 ) -> tuple[str, dict[str, Any]]:
     encoded = urllib.parse.quote(hf_repository, safe="/")
     observation, payload = request_json(
         opener,
         f"https://huggingface.co/api/spaces/{encoded}",
         timeout=timeout,
+        token=token,
     )
     revision = str(payload.get("sha", "")).lower()
     require(bool(SHA40.fullmatch(revision)), f"Hugging Face returned invalid Space SHA: {hf_repository}")
@@ -722,7 +731,8 @@ def observe_surface(
     surface: Mapping[str, Any],
     *,
     timeout: float,
-    token: str | None,
+    github_token: str | None,
+    hf_token: str | None,
 ) -> dict[str, Any]:
     surface_id = str(surface["id"])
     route_receipts: list[dict[str, Any]] = []
@@ -791,7 +801,7 @@ def observe_surface(
                     expected_repository,
                     str(surface["default_branch"]),
                     timeout=timeout,
-                    token=token,
+                    token=github_token,
                 )
                 source_proof = {
                     "policy": surface["revision_policy"],
@@ -830,7 +840,7 @@ def observe_surface(
                     expected_repository,
                     observed_revision,
                     timeout=timeout,
-                    token=token,
+                    token=github_token,
                 )
                 source_proof = {
                     "policy": "declared-commit",
@@ -846,6 +856,7 @@ def observe_surface(
             opener,
             str(surface["hf_repository"]),
             timeout=timeout,
+            token=hf_token,
         )
         hf_revision_policy = str(surface["hf_revision_policy"])
         declared_hf_revision = str(fields.get("hf_revision", "")).lower()
@@ -955,7 +966,8 @@ def run_live(
     retry_interval: int,
 ) -> dict[str, Any]:
     opener = build_opener()
-    token = github_token()
+    github_read_token = github_token()
+    hf_read_token = huggingface_token()
     deadline = time.monotonic() + max(0, retry_seconds)
     attempt = 0
     receipt: dict[str, Any]
@@ -964,7 +976,13 @@ def run_live(
     while True:
         attempt += 1
         observations = [
-            observe_surface(opener, surface, timeout=timeout, token=token)
+            observe_surface(
+                opener,
+                surface,
+                timeout=timeout,
+                github_token=github_read_token,
+                hf_token=hf_read_token,
+            )
             for surface in surfaces
         ]
         receipt = build_receipt(
