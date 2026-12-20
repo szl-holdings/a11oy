@@ -217,7 +217,7 @@ class CollectorReasonCodes(unittest.TestCase):
     def test_collect_waits_on_a_not_yet_served_code_and_reraises_a_refusal(self):
         calls = {"n": 0}
 
-        def flaky(client, context, *, operator_token, tenant, now=None):
+        def flaky(client, context, *, operator_token, tenant, hf_token=None, now=None):
             calls["n"] += 1
             if calls["n"] == 1:
                 raise self.c.CollectionBlocked("RUNTIME_STAGE_NOT_RUNNING")
@@ -232,7 +232,7 @@ class CollectorReasonCodes(unittest.TestCase):
     def test_collect_does_not_wait_on_a_verified_refusal(self):
         calls = {"n": 0}
 
-        def refusing(client, context, *, operator_token, tenant, now=None):
+        def refusing(client, context, *, operator_token, tenant, hf_token=None, now=None):
             calls["n"] += 1
             raise self.c.CollectionBlocked("FENCED_STORAGE_UNAVAILABLE")
 
@@ -244,7 +244,7 @@ class CollectorReasonCodes(unittest.TestCase):
         self.assertEqual(calls["n"], 1)
 
     def test_collect_gives_up_after_the_bounded_window(self):
-        def never(client, context, *, operator_token, tenant, now=None):
+        def never(client, context, *, operator_token, tenant, hf_token=None, now=None):
             raise self.c.CollectionBlocked("READ_RESPONSE_UNAVAILABLE")
 
         with mock.patch.object(self.c, "_collect_once", never):
