@@ -731,9 +731,13 @@ def observe_surface(
     surface: Mapping[str, Any],
     *,
     timeout: float,
-    github_token: str | None,
-    hf_token: str | None,
+    token: str | None = None,
+    github_read_token: str | None = None,
+    hf_token: str | None = None,
 ) -> dict[str, Any]:
+    github_auth_token = (
+        github_read_token if github_read_token is not None else token
+    )
     surface_id = str(surface["id"])
     route_receipts: list[dict[str, Any]] = []
     build_payload: dict[str, Any] | None = None
@@ -801,7 +805,7 @@ def observe_surface(
                     expected_repository,
                     str(surface["default_branch"]),
                     timeout=timeout,
-                    token=github_token,
+                    token=github_auth_token,
                 )
                 source_proof = {
                     "policy": surface["revision_policy"],
@@ -819,7 +823,7 @@ def observe_surface(
                         observed_revision,
                         expected_revision,
                         timeout=timeout,
-                        token=token,
+                        token=github_auth_token,
                     )
                     source_proof["payload_equivalence"] = equivalence
                     if equivalence["equivalent"]:
@@ -840,7 +844,7 @@ def observe_surface(
                     expected_repository,
                     observed_revision,
                     timeout=timeout,
-                    token=github_token,
+                    token=github_auth_token,
                 )
                 source_proof = {
                     "policy": "declared-commit",
@@ -980,7 +984,7 @@ def run_live(
                 opener,
                 surface,
                 timeout=timeout,
-                github_token=github_read_token,
+                github_read_token=github_read_token,
                 hf_token=hf_read_token,
             )
             for surface in surfaces
