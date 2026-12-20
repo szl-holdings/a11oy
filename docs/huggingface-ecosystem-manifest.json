@@ -25,7 +25,7 @@
   "counts": {
     "models": 159,
     "datasets": 177,
-    "spaces": 85,
+    "spaces": 86,
     "kernels": 14
   },
   "guardrails": [
@@ -10587,6 +10587,34 @@
         "claimStatus": "inventory",
         "evidenceUrls": [
           "https://huggingface.co/spaces/SZLHOLDINGS/curation-atlas"
+        ],
+        "unsafeFlags": []
+      },
+      {
+        "id": "SZLHOLDINGS/david-leads",
+        "repoType": "space",
+        "private": false,
+        "gated": false,
+        "disabled": false,
+        "sdk": "docker",
+        "license": "apache-2.0",
+        "sha": "d9d81e1e33114c65b75dee9008b75d5143f846ed",
+        "lastModified": "2026-12-12T16:19:47.000Z",
+        "cardSemanticSha256": "34dc12678967e5ac9347233c2633ce3bf48ec7ccfbd468ed7a54fae1035087ec",
+        "createdAt": "2026-09-04T01:29:50.000Z",
+        "tags": [
+          "docker",
+          "insurance",
+          "lead-intelligence",
+          "public-data",
+          "receipts",
+          "governance",
+          "szl-holdings",
+          "region:us"
+        ],
+        "claimStatus": "inventory",
+        "evidenceUrls": [
+          "https://huggingface.co/spaces/SZLHOLDINGS/david-leads"
         ],
         "unsafeFlags": []
       },
