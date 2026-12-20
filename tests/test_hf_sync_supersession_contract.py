@@ -626,8 +626,9 @@ class HFSyncSupersessionContractTests(unittest.TestCase):
         fresh = step_block(job, "Fresh-read execution pins from repository configuration")
         self.assertIn("secrets.SZL_ORG_PAT", fresh)
         self.assertIn("read_execution_pins.py", fresh)
-        self.assertNotIn("secrets.", job.replace(fresh, ""))
-        self.assertNotIn("HF_TOKEN", job)
+        metadata_credential = "HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}"
+        self.assertEqual(job.count(metadata_credential), 1)
+        self.assertNotIn("secrets.", job.replace(fresh, "").replace(metadata_credential, ""))
         for step in (before, after):
             self.assertIn("scripts/hf_exact_main_ownership.py", step)
             self.assertIn('--expected-sha "$GITHUB_SHA"', step)
