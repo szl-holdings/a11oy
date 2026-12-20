@@ -121,6 +121,10 @@ class RepositoryBoundDriftWorkflowTests(unittest.TestCase):
             self.sync[awaited:],
         )
         self.assertIn(
+            "HF_INVENTORY_READ_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN }}",
+            self.sync[awaited:],
+        )
+        self.assertIn(
             "needs: [relock, post-deployment-parity, publish-vertical-flagships]",
             self.sync[terminal:],
         )
