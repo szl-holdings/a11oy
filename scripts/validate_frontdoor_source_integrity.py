@@ -780,6 +780,7 @@ def _validate_checkout_steps(
     else:
         expected_env = {
             "GITHUB_TOKEN": "${{ github.token }}",
+            "HF_TOKEN": "${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN }}",
             "SOURCE_REF": source_ref,
         }
         if label == "candidate":
@@ -838,6 +839,7 @@ def _validate_checkout_steps(
     if label == "candidate":
         expected_env = {
             "GITHUB_TOKEN": "${{ github.token }}",
+            "HF_TOKEN": "${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN }}",
             "BASE_REF": "${{ github.event.pull_request.base.sha }}",
             "SOURCE_REF": "${{ github.event.pull_request.head.sha }}",
         }
