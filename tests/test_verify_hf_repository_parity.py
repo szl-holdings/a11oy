@@ -21,10 +21,12 @@ SPEC.loader.exec_module(MODULE)
 class QueueOpener:
     def __init__(self, payloads: list[bytes]) -> None:
         self.payloads = list(payloads)
+        self.requests = []
 
-    def __call__(self, _request, timeout: int):
+    def __call__(self, request, timeout: int):
         if timeout != 30 or not self.payloads:
             raise AssertionError("unexpected HTTP request")
+        self.requests.append(request)
         return io.BytesIO(self.payloads.pop(0))
 
 
@@ -63,6 +65,26 @@ class ImmutableRepositoryParityTests(unittest.TestCase):
             ),
             revision,
         )
+
+    def test_hf_metadata_request_uses_only_the_hf_read_credential(self) -> None:
+        revision = "1" * 40
+        opener = QueueOpener([json.dumps({"sha": revision}).encode()] * 2)
+        with mock.patch.dict(
+            MODULE.os.environ,
+            {"HF_TOKEN": "hf_fixture_token", "GITHUB_TOKEN": "gh_fixture_token"},
+            clear=True,
+        ):
+            self.assertEqual(
+                MODULE.resolve_stable_revision(
+                    "SZLHOLDINGS/a11oy", opener=opener, pause=lambda _: None
+                ),
+                revision,
+            )
+        self.assertEqual(len(opener.requests), 2)
+        for request in opener.requests:
+            self.assertEqual(
+                request.headers.get("Authorization"), "Bearer hf_fixture_token"
+            )
 
     def test_revision_movement_fails_closed(self) -> None:
         opener = QueueOpener(
