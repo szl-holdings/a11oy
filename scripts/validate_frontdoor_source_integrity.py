@@ -88,7 +88,7 @@ BASELINE_INVOCATION = (
     f"{PYTHON_EXECUTABLE} baseline/.github/scripts/verify_hf_repository_parity.py"
 )
 CANDIDATE_INVOCATION = (
-    f"{PYTHON_EXECUTABLE} baseline/.github/scripts/select_hf_candidate_admission.py"
+    f"{PYTHON_EXECUTABLE} source/.github/scripts/select_hf_candidate_admission.py"
 )
 TOOLS_ARGUMENT = "--tools-script tools/.github/scripts/hf_module_drift_check.py"
 FAILURE_SUPPRESSORS = ("continue-on-error", "--warn-only", "|| true")
@@ -840,6 +840,7 @@ def _validate_checkout_steps(
     if label == "candidate":
         expected_env = {
             "GITHUB_TOKEN": "${{ github.token }}",
+            "HF_TOKEN": "${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}",
             "BASE_REF": "${{ github.event.pull_request.base.sha }}",
             "SOURCE_REF": "${{ github.event.pull_request.head.sha }}",
         }
