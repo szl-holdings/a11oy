@@ -735,3 +735,27 @@ def test_github_file_bytes_requires_the_matching_blob_sha(monkeypatch):
     with pytest.raises(witness.ContractError, match="blob proof mismatch"):
         witness.github_file_bytes(None, "szl-holdings/a11oy", "Dockerfile", A11OY_TIP,
                                   timeout=1, token=None)
+
+
+def test_hf_space_revision_passes_read_token_to_provider_api(monkeypatch):
+    calls = []
+
+    def fake_request_json(opener, url, *, timeout, token=None):
+        calls.append((url, timeout, token))
+        return (
+            type("Observation", (), {"receipt": lambda self: {"status": 200}})(),
+            {"sha": "a" * 40},
+        )
+
+    monkeypatch.setattr(witness, "request_json", fake_request_json)
+    revision, _proof = witness.hf_space_revision(
+        None,
+        "SZLHOLDINGS/example",
+        timeout=7,
+        token="read-token",
+    )
+
+    assert revision == "a" * 40
+    assert calls == [
+        ("https://huggingface.co/api/spaces/SZLHOLDINGS/example", 7, "read-token")
+    ]
