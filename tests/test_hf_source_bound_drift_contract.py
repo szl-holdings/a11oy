@@ -146,11 +146,14 @@ class RepositoryBoundDriftWorkflowTests(unittest.TestCase):
         drift_trigger, _ = self.drift.split("\npermissions:", 1)
         self.assertNotIn("\n  push:", drift_trigger)
 
-    def test_no_custom_credential_enters_the_pr_drift_guard(self) -> None:
+    def test_hf_metadata_read_credential_is_scoped_to_parity_jobs(self) -> None:
         self.assertIn("permissions:\n  contents: read", self.drift)
-        self.assertNotIn("secrets.", self.drift)
-        self.assertNotIn("GH_TOKEN", self.drift)
-        self.assertNotIn("HF_TOKEN", self.drift)
+        allowed = "HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}"
+        self.assertEqual(self.drift.count(allowed), 2)
+        self.assertNotIn("secrets.", self.drift.replace(allowed, ""))
+        self.assertIn("GITHUB_TOKEN: ${{ github.token }}", self.pr_job)
+        self.assertIn(allowed, self.pr_job)
+        self.assertIn(allowed, self.repository_job)
 
     def test_dedicated_lifecycle_validator_is_committed(self) -> None:
         self.assertTrue(LIFECYCLE_VALIDATOR.is_file())
