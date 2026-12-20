@@ -161,6 +161,10 @@ class HFParityLifecycleTests(unittest.TestCase):
         self.assertIn(expected, executable)
         self.assertNotIn("HF_ORG_TOKEN", executable)
         self.assertNotIn("HF_WRITE_TOKEN", executable)
+        self.assertIn(
+            "HF_INVENTORY_READ_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN }}",
+            SYNC,
+        )
         terminal = validator.job_block(SYNC, "terminal-source-authorization")
         self.assertNotIn("HF_TOKEN", validator.active_source(terminal))
         self.assertEqual(errors_for(), [])
