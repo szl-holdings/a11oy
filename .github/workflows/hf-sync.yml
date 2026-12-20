@@ -656,6 +656,8 @@ jobs:
         if: ${{ steps.owner.outputs.publish == 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.SZL_ORG_PAT }}
+          # The private Space metadata read uses the least-privilege HF read lane.
+          HF_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN || secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}
           CANONICAL_SPACE: ${{ env.CANONICAL_SPACE }}
           CANONICAL_ORIGIN: ${{ env.CANONICAL_ORIGIN }}
         shell: bash

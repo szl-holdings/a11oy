@@ -42,15 +42,23 @@ class PinRefreshFailure(Exception):
         self.rollback = rollback
 
 
-def fetch_json(url, timeout):
-    request = urllib.request.Request(url, headers={"User-Agent": "szl-estate-pin-refresh"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
+def fetch_json(url, timeout, token=None):
+    headers = {"User-Agent": "szl-estate-pin-refresh"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        if error.code in (401, 403):
+            raise PinRefreshFailure("PIN_CREDENTIAL_MISSING") from error
+        raise
 
 
-def measure(space, origin, timeout):
+def measure(space, origin, timeout, hf_token=None):
     """One governed GET pass over the live runtime identity."""
-    info = fetch_json("https://huggingface.co/api/spaces/" + space, timeout)
+    info = fetch_json("https://huggingface.co/api/spaces/" + space, timeout, hf_token)
     runtime = info.get("runtime") or {}
     build = fetch_json(origin + "/api/build-info", timeout)
     status = fetch_json(origin + "/api/a11oy/v1/series-a/status", timeout)
@@ -63,13 +71,17 @@ def measure(space, origin, timeout):
     }
 
 
-def bracketed_measure(space, origin, timeout, delay, budget, measure_fn=None):
+def bracketed_measure(space, origin, timeout, delay, budget, measure_fn=None,
+                      hf_token=None):
     """Accept two stable observations only strictly inside the deadline.
 
     Clamp each read's timeout and sleep to remaining budget. Network socket
     timeouts are not total I/O deadlines, so reject any late returned evidence.
     """
-    read = measure_fn or measure
+    read = measure_fn or (
+        lambda space_name, origin_url, request_timeout:
+        measure(space_name, origin_url, request_timeout, hf_token=hf_token)
+    )
     deadline = time.monotonic() + budget
     last_code = "PIN_BRACKET_UNSTABLE"
 
@@ -238,16 +250,20 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     token = os.environ.get("GITHUB_TOKEN")
+    hf_token = (os.environ.get("HF_TOKEN")
+                or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+                or os.environ.get("HUGGINGFACE_TOKEN"))
     receipt = {"schema": "szl.execution-pin-refresh/v1",
                "repository": args.repository,
                "expected_sha": args.expected_sha}
     try:
-        if not token:
+        if not token or not hf_token:
             raise PinRefreshFailure("PIN_CREDENTIAL_MISSING")
         if not HEX40.match(args.expected_sha):
             raise PinRefreshFailure("PIN_ATTESTED_REVISION_MISMATCH")
         measured = bracketed_measure(args.space, args.origin, args.request_timeout,
-                                     args.bracket_delay, args.budget_seconds)
+                                     args.bracket_delay, args.budget_seconds,
+                                     hf_token=hf_token)
         receipt["measured"] = measured
         pins = validate(measured, args.expected_sha)
         writes, prior = advance_pins(token, args.repository, pins)
