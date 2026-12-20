@@ -78,6 +78,9 @@ def _read_url(
     if token and url.startswith("https://api.github.com/"):
         headers["Authorization"] = f"Bearer {token}"
         headers["Accept"] = "application/vnd.github+json"
+    hf_token = os.environ.get("HF_TOKEN")
+    if hf_token and url.startswith("https://huggingface.co/api/"):
+        headers["Authorization"] = f"Bearer {hf_token}"
     request = urllib.request.Request(url, headers=headers)
     with opener(request, timeout=30) as response:
         body = response.read() if max_bytes is None else response.read(max_bytes + 1)
