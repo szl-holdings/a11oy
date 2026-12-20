@@ -30,6 +30,11 @@ on:
     - cron: '37 6 * * 1'
   workflow_dispatch:
   workflow_call:
+    secrets:
+      HF_INVENTORY_READ_TOKEN:
+        required: false
+      HF_READ_TOKEN:
+        required: false
 permissions:
   contents: read
   attestations: read
