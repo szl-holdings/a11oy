@@ -96,6 +96,27 @@ def bracketed_measure(space, origin, timeout, delay, budget, measure_fn=None):
         if left > 0:
             time.sleep(min(delay, left))
 
+    while remaining() > 0:
+        try:
+            first = bounded_read()
+            if first.get("runtime_stage") != "RUNNING":
+                last_code = "PIN_RUNTIME_NOT_RUNNING"
+                bounded_sleep()
+                continue
+            bounded_sleep()
+            second = bounded_read()
+            if second.get("runtime_stage") != "RUNNING":
+                last_code = "PIN_RUNTIME_NOT_RUNNING"
+                bounded_sleep()
+                continue
+            if first == second and remaining() > 0:
+                return first
+            last_code = "PIN_BRACKET_UNSTABLE"
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            last_code = "PIN_BRACKET_UNSTABLE"
+        bounded_sleep()
+    raise PinRefreshFailure(last_code)
+
 def validate(measured, expected_sha):
     """Prove the attested source SHA and a consistent derived Space revision.
 
