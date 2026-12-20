@@ -576,6 +576,11 @@ def _validate_trigger_and_runtime(workflow: str) -> list[str]:
         "- cron: '37 6 * * 1'",
         "workflow_dispatch:",
         "workflow_call:",
+        "secrets:",
+        "HF_INVENTORY_READ_TOKEN:",
+        "required: false",
+        "HF_READ_TOKEN:",
+        "required: false",
     ]:
         errors.append("HF drift workflow trigger set and schedule must be canonical")
 
