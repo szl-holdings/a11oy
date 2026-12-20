@@ -66,7 +66,7 @@ jobs:
           python-version: "3.12"
       - name: Prove stable immutable deployed-base repository parity
         run: |
-          "$pythonLocation/bin/python3" baseline/.github/scripts/verify_hf_repository_parity.py \
+          "$pythonLocation/bin/python3" .github/scripts/verify_hf_repository_parity.py \
             --tools-script tools/.github/scripts/hf_module_drift_check.py \
             --github-repo "$GITHUB_REPOSITORY" \
             --github-ref "$SOURCE_REF" \
