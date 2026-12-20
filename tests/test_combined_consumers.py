@@ -539,6 +539,7 @@ def test_passive_browser_job_keeps_credentials_separate_from_execution_reads():
     passive = text.split("  readiness-verdict:", 1)[1].split("  execution-readiness:", 1)[0]
     execution = text.split("  execution-readiness:", 1)[1].split("  relock:", 1)[0]
     assert "secrets." not in passive and "A11OY_CODE_ADMIN_KEY" not in passive
+    assert "HF_TOKEN" not in passive
     assert "collect_execution_readiness.py" not in passive and "publish_readiness_verdict.py" not in passive
     assert "canonical-a11oy-passive-${{ github.run_id }}-${{ github.run_attempt }}" in passive
     assert "needs: [readiness-verdict, execution-handoff]" in execution
