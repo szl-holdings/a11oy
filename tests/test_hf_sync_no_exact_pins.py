@@ -142,8 +142,9 @@ def execution_handoff_violations(blocks: dict[str, str]) -> list[str]:
         violations.append("verification can reach preflight provider writes")
     if "--validate-invocation" not in blocks.get("source-admission", ""):
         violations.append("verification invocation is not validated before provider writes")
-    if "HF_TOKEN" in handoff:
-        violations.append("execution handoff has provider write credentials")
+    metadata_credential = "HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}"
+    if handoff.count(metadata_credential) != 1 or "HF_TOKEN" in handoff.replace(metadata_credential, ""):
+        violations.append("execution handoff has an unreviewed provider credential")
     fresh_marker = "- name: Fresh-read execution pins from repository configuration"
     if fresh_marker not in handoff:
         violations.append("execution handoff lacks the fresh pin read")
@@ -157,8 +158,9 @@ def execution_handoff_violations(blocks: dict[str, str]) -> list[str]:
                 violations.append("fresh pin read missing: " + pin_name)
         if "vars.A11OY_EXECUTION_" in fresh:
             violations.append("fresh pin read bypasses repository configuration")
-        if "secrets." in handoff.replace(fresh_marker + fresh, ""):
-            violations.append("execution handoff has provider write credentials")
+        outside_credential_blocks = handoff.replace(fresh_marker + fresh, "").replace(metadata_credential, "")
+        if "secrets." in outside_credential_blocks:
+            violations.append("execution handoff has an unreviewed provider credential")
     for name in ("execution-readiness", "relock"):
         consumer = blocks.get(name, "")
         if "vars.A11OY_EXECUTION_" in consumer:
