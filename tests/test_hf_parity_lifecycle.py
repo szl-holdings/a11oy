@@ -161,11 +161,13 @@ class HFParityLifecycleTests(unittest.TestCase):
             "permissions:\n  contents: read\nenv:\n  HF_TOKEN: ${{ secrets.HF_TOKEN }}",
             1,
         )
-        # The dedicated lifecycle validator is temporal; the existing source-integrity
-        # validator separately rejects provider secrets. This assertion locks that the
-        # lifecycle validator does not mistake credential presence for parity proof.
+        # The dedicated lifecycle validator is temporal. Source-integrity tests
+        # enforce the exact credential allowlist on the two metadata parity jobs.
         self.assertEqual(errors_for(mutated), [])
-        self.assertNotIn("HF_TOKEN", validator.active_source(WORKFLOW))
+        self.assertEqual(
+            validator.active_source(WORKFLOW).count("HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}"),
+            2,
+        )
 
 
 if __name__ == "__main__":
