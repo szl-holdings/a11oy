@@ -74,6 +74,7 @@ jobs:
             --report-out hf-current-base-parity.out.json
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}
           SOURCE_REF: ${{ github.event.pull_request.base.sha }}
       - name: Upload immutable deployed-base proof
         if: always()
