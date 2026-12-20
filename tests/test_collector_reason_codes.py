@@ -98,6 +98,21 @@ class CollectorReasonCodes(unittest.TestCase):
                 self.assertEqual(str(caught.exception), reason)
                 self.assertEqual(self.c._safe_reason(caught.exception, ("fixture-auth", "fixture-tenant")), reason)
 
+    def test_hf_metadata_token_is_scoped_to_hf_metadata_route(self):
+        requests = []
+
+        def handler(request):
+            requests.append(request)
+            return self.c.httpx.Response(200, json={"id": "SZLHOLDINGS/a11oy"})
+
+        with self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler)) as client:
+            result = self.c.fetch_json(client, self.c.HF_INFO, hf_token="fixture-hf-read")
+
+        self.assertEqual(result, {"id": "SZLHOLDINGS/a11oy"})
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0].headers["authorization"], "Bearer fixture-hf-read")
+        self.assertNotIn("x-a11oy-tenant", requests[0].headers)
+
     def test_export_unavailable_conflict_is_named_and_fails_closed(self):
         export_url = self.c.ORIGIN + self.c.EXPORT_PREFIX + "a" * 64
         def handler(request):
