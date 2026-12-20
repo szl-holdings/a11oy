@@ -54,6 +54,13 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
 
+      - name: Checkout current PR verifier source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: current
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
       - name: Checkout exact reusable tools revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,7 +80,7 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}
           SOURCE_REF: ${{ github.event.pull_request.base.sha }}
         run: |
-          "$pythonLocation/bin/python3" -I -B baseline/.github/scripts/verify_hf_repository_parity.py \
+          "$pythonLocation/bin/python3" -I -B current/.github/scripts/verify_hf_repository_parity.py \
             --tools-script tools/.github/scripts/hf_module_drift_check.py \
             --github-repo "$GITHUB_REPOSITORY" \
             --github-ref "$SOURCE_REF" \
@@ -119,6 +126,13 @@ jobs:
         with:
           path: source
           ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Checkout current PR verifier source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: current
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       - name: Checkout exact reusable tools revision
