@@ -656,6 +656,7 @@ jobs:
         if: ${{ steps.owner.outputs.publish == 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.SZL_ORG_PAT }}
+          HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}
           CANONICAL_SPACE: ${{ env.CANONICAL_SPACE }}
           CANONICAL_ORIGIN: ${{ env.CANONICAL_ORIGIN }}
         shell: bash
