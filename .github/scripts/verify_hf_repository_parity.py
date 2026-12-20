@@ -399,6 +399,14 @@ def verify_github_tree_complete(
         )
 
 
+def _comparator_environment() -> dict[str, str]:
+    """Give the pinned comparator only the read credential it needs for HF metadata."""
+    environment = dict(os.environ)
+    if "HF_TOKEN" in os.environ:
+        environment["HF_TOKEN"] = os.environ["HF_TOKEN"]
+    return environment
+
+
 def run_comparator(
     *,
     tools_script: Path,
@@ -437,6 +445,7 @@ def run_comparator(
         text=True,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.STDOUT if capture else None,
+        env=_comparator_environment(),
     )
 
 
