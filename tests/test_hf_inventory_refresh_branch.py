@@ -169,6 +169,28 @@ class PublicRowLossTests(unittest.TestCase):
             candidate['inventory'][plural]=candidate['inventory'][plural]+[row]
         M.require_no_public_row_loss(self.manifest,candidate)
 
+    def test_reviewed_public_to_private_space_is_allowed(self):
+        candidate=copy.deepcopy(self.manifest)
+        removed=candidate['inventory']['spaces'].pop()
+        M.require_no_public_row_loss(
+            self.manifest,
+            candidate,
+            reviewed_public_to_private={removed['id']},
+        )
+
+    def test_review_only_exempts_spaces(self):
+        candidate=copy.deepcopy(self.manifest)
+        candidate['inventory']['models']=candidate['inventory']['models'][:-1]
+        with self.assertRaisesRegex(
+            M.PreparationError,
+            '1 tracked models left the anonymous public observation',
+        ):
+            M.require_no_public_row_loss(
+                self.manifest,
+                candidate,
+                reviewed_public_to_private={'SZLHOLDINGS/item'},
+            )
+
 
 class PublicEstatePreflightTests(unittest.TestCase):
     def setUp(self):
