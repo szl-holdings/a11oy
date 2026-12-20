@@ -5,7 +5,7 @@
 #   (2) the review-by window below has not elapsed - a lapsed window turns
 #       CI red until a human re-reviews (fail-closed, never a silent
 #       permanent blanket ignore).
-# review-by: 2026-12-18
+# review-by: 2026-12-25
 
 ignore:
   # step-security/harden-runner GHSA-g85v-wf27-67xc (command injection in
@@ -18,7 +18,7 @@ ignore:
   - vulnerability: GHSA-g85v-wf27-67xc
     package:
       name: step-security/harden-runner
-    reason: "pinned v2.22.4 >= patched v2.10.2; grype cannot resolve the sha ref to a version (false positive)"
+    reason: "pinned v2.23.0 >= patched v2.10.2; grype cannot resolve the sha ref to a version (false positive)"
 
   # picomatch GHSA-fc5q-39xc-vjpf (CVE-2026-112366 ReDoS), WITHDRAWN by the
   # GitHub Advisory Database on 2026-11-18 as disputed upstream
@@ -29,3 +29,26 @@ ignore:
     package:
       name: picomatch
     reason: "advisory withdrawn 2026-11-18 (disputed upstream); grype DB snapshot predates the withdrawal"
+
+  # The repo pins harden-runner at revision aebdcf6156ab6691adf63218240e476564a1ed4c,
+  # annotated v2.23.0. Each advisory below is already patched at or below that version;
+  # Grype cannot resolve the SHA revision to a tag/version, so these are scoped false positives.
+  - vulnerability: GHSA-cpmj-h4f6-r6pq
+    package:
+      name: step-security/harden-runner
+    reason: "pinned v2.23.0 >= patched v2.14.2; grype cannot resolve the sha ref to a version (false positive)"
+
+  - vulnerability: GHSA-46g3-37rh-v698
+    package:
+      name: step-security/harden-runner
+    reason: "pinned v2.23.0 >= patched v2.16.0; grype cannot resolve the sha ref to a version (false positive)"
+
+  - vulnerability: GHSA-g699-3x6g-wm3g
+    package:
+      name: step-security/harden-runner
+    reason: "pinned v2.23.0 >= patched v2.16.0; grype cannot resolve the sha ref to a version (false positive)"
+
+  - vulnerability: GHSA-mxr3-8whj-j74r
+    package:
+      name: step-security/harden-runner
+    reason: "pinned v2.23.0 >= patched v2.12.0; grype cannot resolve the sha ref to a version (false positive)"

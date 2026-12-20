@@ -6,9 +6,9 @@
     "qualification": false,
     "routing": false
   },
-  "generated_at": "2026-12-12T23:35:42.014948+00:00",
+  "generated_at": "2026-12-15T03:10:53.057964+00:00",
   "inventory_source": {
-    "model_ids_sha256": "56504b657e1de6a96b6692388cb9bd3dca0bbe96d92e84d410f5fcd94e05e300",
+    "model_ids_sha256": "1b1f02e6bfb4f88fd3d84bbf14dc8e4d9b43370f5b94143863d6f189eb89e18d",
     "path": "docs/huggingface-ecosystem-manifest.json"
   },
   "max_observation_age_seconds": 86400,
@@ -2974,22 +2974,22 @@
     {
       "assessment": {
         "artifact_class": "non_provider_artifact",
-        "hub_revision": "b1c1706de707cb287e06a2368e6727cc0e809871",
-        "observed_at": "2026-12-09T06:11:33.748293+00:00",
-        "qualification_note": "2026-12-09 public-inventory refresh source review: the repository lists .gitattributes, PROBE.md, probe_blob.bin at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "hub_revision": "5cf97bda02ba86cc1a4652f04dad510312d34cec",
+        "observed_at": "2026-12-15T03:10:53.006879+00:00",
+        "qualification_note": "2026-12-15 rename source review: SZLHOLDINGS/storage-probe-public was renamed on the Hub to SZLHOLDINGS/storage-quota-probe-retired (the old id answers 307 to the new id). At the observed revision the repository lists .gitattributes, PROBE.md, README.md, probe_blob.bin. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
         "request_disposition": "No support discussion for this repository is recorded in this catalog.",
-        "source_url": "https://huggingface.co/SZLHOLDINGS/storage-probe-public/blob/b1c1706de707cb287e06a2368e6727cc0e809871/README.md",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/storage-quota-probe-retired/blob/5cf97bda02ba86cc1a4652f04dad510312d34cec/README.md",
         "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
       },
-      "id": "SZLHOLDINGS/storage-probe-public",
+      "id": "SZLHOLDINGS/storage-quota-probe-retired",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": "d0eefc932bf6303033e76550b36e29057bc395033fb31e336c77c84bcccc41bd",
+        "capture_sha256": "c5a3dc8213200e986c682c25f089ba399ec955a0840075501e4ea5c504cded28",
         "error": null,
-        "hub_revision": "b1c1706de707cb287e06a2368e6727cc0e809871",
-        "observed_at": "2026-12-09T06:11:33.748293+00:00",
+        "hub_revision": "5cf97bda02ba86cc1a4652f04dad510312d34cec",
+        "observed_at": "2026-12-15T03:10:53.057813+00:00",
         "providers": [],
-        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/storage-probe-public?expand[]=inferenceProviderMapping&expand[]=sha",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/storage-quota-probe-retired?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
@@ -3915,7 +3915,7 @@
         "artifact_class": "non_provider_artifact",
         "hub_revision": "15776f19318fa7d2f0ad02faed10b3f1f1a0101a",
         "observed_at": "2026-12-12T23:35:41.799735+00:00",
-        "qualification_note": "2026-12-12 public-inventory refresh source review: the repository lists .gitattributes and mesh/ (JSON receipt storage under mesh/<date>/ouroboros/<lane>/) at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; receipt storage artifact as published.",
+        "qualification_note": "2026-12-12 public-inventory refresh source review: the repository lists .gitattributes and mesh/ (JSON receipt storage under mesh/<date>/ouroboros/<lane>/) at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; receipt storage artifact as published. Repository made private on 2026-12-14 (owner decision); the source_url links below are no longer publicly resolvable.",
         "request_disposition": "No support discussion for this repository is recorded in this catalog.",
         "source_url": "https://huggingface.co/SZLHOLDINGS/wave-logs/blob/15776f19318fa7d2f0ad02faed10b3f1f1a0101a/README.md",
         "suggested_route": "Consume the receipts per their own lane documentation; it is not a provider-servable model bundle."
