@@ -780,6 +780,7 @@ def _validate_checkout_steps(
     else:
         expected_env = {
             "GITHUB_TOKEN": "${{ github.token }}",
+            "HF_TOKEN": "${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}",
             "SOURCE_REF": source_ref,
         }
         if label == "candidate":
@@ -833,6 +834,7 @@ def _validate_checkout_steps(
     artifact_name = "hf-current-base-parity" if label == "protected-base" else "hf-repository-parity"
     expected_env = {
         "GITHUB_TOKEN": "${{ github.token }}",
+        "HF_TOKEN": "${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}",
         "SOURCE_REF": source_ref,
     }
     if label == "candidate":
