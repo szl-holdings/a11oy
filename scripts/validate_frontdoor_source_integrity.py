@@ -709,6 +709,7 @@ def _validate_checkout_steps(
     source_path: str,
     source_ref: str,
     report_path: str,
+    proof_source_ref: str | None = None,
 ) -> list[str]:
     errors: list[str] = []
     steps = _step_blocks(block)
@@ -781,7 +782,7 @@ def _validate_checkout_steps(
         expected_env = {
             "GITHUB_TOKEN": "${{ github.token }}",
             "HF_TOKEN": "${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}",
-            "SOURCE_REF": source_ref,
+            "SOURCE_REF": proof_source_ref or source_ref,
         }
         if label == "candidate":
             expected_env["SOURCE_REF"] = "${{ github.event.pull_request.head.sha }}"
@@ -946,7 +947,8 @@ def _validate_parity_jobs(workflow: str) -> list[str]:
             baseline,
             label="protected-base",
             source_path="baseline",
-            source_ref="${{ github.event.pull_request.base.sha }}",
+            source_ref="${{ github.sha }}",
+            proof_source_ref="${{ github.event.pull_request.base.sha }}",
             report_path="hf-current-base-parity.out.json",
         )
     )
