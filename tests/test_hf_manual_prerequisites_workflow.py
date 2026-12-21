@@ -305,7 +305,7 @@ RUN_VERDICT = "${{ needs.execution-readiness.outputs.verdict }}"
 # Reviewed publisher 5f140bab: isolated identity attestation and exact-main gates.
 REVIEWED_DEPLOY_JOB_SHA256 = "e127459c58a84fcc6e89f5aec6ae4f93cd355b914bb19949d96bf98b6ac4ebce"
 REVIEWED_RELOCK_JOB_SHA256 = "7ecd3eb7e956dc1d87af222b81841f600c0f058a69c8db1caf2584903d65c94b"
-REVIEWED_HANDOFF_JOB_SHA256 = "9c7787997e90a3db9b3a8cfa568ac3b63cbd9c7b549b1497bfdadc31569a7c39"
+REVIEWED_HANDOFF_JOB_SHA256 = "0448d8eaa8d566aed35587b80e6b1e12ccb79a88d2800373604770ce4ced8785"
 
 
 def exact_job_digest(source: str, name: str) -> str:
