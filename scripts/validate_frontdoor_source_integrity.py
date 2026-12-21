@@ -836,7 +836,7 @@ def _validate_checkout_steps(
     expected_env = {
         "GITHUB_TOKEN": "${{ github.token }}",
         "HF_TOKEN": "${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}",
-        "SOURCE_REF": source_ref,
+        "SOURCE_REF": proof_source_ref or source_ref,
     }
     if label == "candidate":
         expected_env = {
