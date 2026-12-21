@@ -85,7 +85,7 @@ def fetch_json(client, url, *, authorization=None, tenant=None, hf_token=None):
     headers = {"Accept": "application/json", "Accept-Encoding": "identity", "Cache-Control": "no-store"}
     if url == HF_INFO and hf_token is not None:
         require(type(hf_token) is str and bool(hf_token)
-                and not any(character in hf_token for character in "\\r\\n"),
+                and not any(character in hf_token for character in "\r\n"),
                 "HF_METADATA_CREDENTIALS_REQUIRED")
         headers["Authorization"] = "Bearer " + hf_token
     if authorization is not None or tenant is not None:
