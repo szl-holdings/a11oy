@@ -407,6 +407,9 @@ def _comparator_environment() -> dict[str, str]:
     return environment
 
 
+AUTHENTICATED_COMPARATOR = Path(__file__).with_name("hf_authenticated_comparator.py")
+
+
 def run_comparator(
     *,
     tools_script: Path,
@@ -424,6 +427,7 @@ def run_comparator(
         sys.executable,
         "-I",
         "-B",
+        str(AUTHENTICATED_COMPARATOR),
         str(tools_script),
         "--github-remote",
         "--github-repo",
