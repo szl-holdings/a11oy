@@ -31,6 +31,7 @@ class RepositoryBoundDriftWorkflowTests(unittest.TestCase):
         self.assertIn("name: Protected base matches immutable HF repository", self.pr_job)
         self.assertIn("if: github.event_name == 'pull_request'", self.pr_job)
         self.assertIn("github.event.pull_request.base.sha", self.pr_job)
+        self.assertIn("ref: ${{ github.sha }}", self.pr_job)
         self.assertNotIn("github.event.pull_request.head.sha", self.pr_job)
         self.assertIn(
             '"$pythonLocation/bin/python3" -I -B '
