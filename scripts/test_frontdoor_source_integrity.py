@@ -51,7 +51,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: baseline
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Checkout exact reusable tools revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
