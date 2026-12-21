@@ -44,7 +44,13 @@
   "web/khipu.html",
   "web/m1-model.html",
   "web/proof.html",
-  "web/trust.html"
+  "web/trust.html",
+  "brand-bridge.css",
+  "brand-tokens.css",
+  "index.html",
+  "style.css",
+  "szl-holo-v2.css",
+  "szl-holo-v2.js"
  ],
  "image_only_assets": [
   "a11oy_code_ide.html",

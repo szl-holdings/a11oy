@@ -70,6 +70,7 @@ jobs:
       - name: Prove stable immutable deployed-base repository parity
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          HF_SPACE_METADATA_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN || secrets.HF_ORG_TOKEN }}
           SOURCE_REF: ${{ github.event.pull_request.base.sha }}
         run: |
           "$pythonLocation/bin/python3" -I -B baseline/.github/scripts/verify_hf_repository_parity.py \

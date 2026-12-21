@@ -250,7 +250,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     token = os.environ.get("GITHUB_TOKEN")
-    hf_token = (os.environ.get("HF_TOKEN")
+    hf_token = (os.environ.get("HF_SPACE_METADATA_TOKEN")
                 or os.environ.get("HUGGING_FACE_HUB_TOKEN")
                 or os.environ.get("HUGGINGFACE_TOKEN"))
     receipt = {"schema": "szl.execution-pin-refresh/v1",
