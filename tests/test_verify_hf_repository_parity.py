@@ -735,6 +735,7 @@ class ImmutableRepositoryParityTests(unittest.TestCase):
                 MODULE.sys.executable,
                 "-I",
                 "-B",
+                str(MODULE.AUTHENTICATED_COMPARATOR),
                 str(tools_script),
                 "--github-remote",
                 "--github-repo",
