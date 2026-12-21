@@ -126,7 +126,7 @@ jobs:
           python-version: "3.12"
       - name: Prove the candidate introduces no unmanaged deployed-byte drift
         run: |
-          "$pythonLocation/bin/python3" source/.github/scripts/select_hf_candidate_admission.py \
+          "$pythonLocation/bin/python3" baseline/.github/scripts/select_hf_candidate_admission.py \
             --tools-script tools/.github/scripts/hf_module_drift_check.py \
             --github-repo "$GITHUB_REPOSITORY" \
             --base-ref "$BASE_REF" \
