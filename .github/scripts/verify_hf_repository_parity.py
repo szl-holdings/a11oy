@@ -79,7 +79,7 @@ def _read_url(
         headers["Authorization"] = f"Bearer {token}"
         headers["Accept"] = "application/vnd.github+json"
     hf_token = os.environ.get("HF_TOKEN")
-    if hf_token and url.startswith("https://huggingface.co/api/"):
+    if hf_token and url.startswith("https://huggingface.co/"):
         headers["Authorization"] = f"Bearer {hf_token}"
     request = urllib.request.Request(url, headers=headers)
     with opener(request, timeout=30) as response:
