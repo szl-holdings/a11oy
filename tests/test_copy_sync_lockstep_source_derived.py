@@ -617,7 +617,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             self.reviewed_workflow + "\n" + escaped_relock))
         deploy = self.fixture_job("deploy")
         for header in ("    needs: " + self.deploy_needs + "\n", "    if: " + self.deploy_if + "\n",
-                       "    uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f\n",
+                       "    uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a\n",
                        "    <<: *hidden\n", "    continue-on-error: true\n",
                        "    ? continue-on-error\n    : true\n",
                        "    &bypass continue-on-error: true\n"):
@@ -725,7 +725,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             """
             jobs:
               deploy:
-                uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f
+                uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a
                 with:
                   hf-repo: SZLHOLDINGS/a11oy
                   ref: ${{ github.sha }}
@@ -744,7 +744,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             """
             jobs:
               deploy:
-                uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f
+                uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a
                 with:
                   hf-repo: SZLHOLDINGS/a11oy
                   ref: ${{ github.sha }}
@@ -767,7 +767,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             """
             jobs:
               deploy:
-                uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f
+                uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a
             """,
             """
             jobs:
@@ -792,7 +792,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             """
             jobs:
               deploy:
-                uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f
+                uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a
                 with:
                   hf-repo: SZLHOLDINGS/a11oy
                   ref: ${{ github.sha }}
@@ -811,7 +811,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
               INERT_DEPLOY_EXAMPLE: |
                 jobs:
                   deploy:
-                    uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f
+                    uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a
                     with:
                       hf-repo: SZLHOLDINGS/a11oy
                       ref: ${{ github.sha }}
@@ -836,7 +836,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
                   - run: echo no-op
               deploy:
                 name: Deploy, source-bind, and attest exact surface
-                uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f
+                uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a
                 with:
                   hf-repo: SZLHOLDINGS/a11oy
                   ref: ${{ github.sha }}
@@ -899,7 +899,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
                     """
                     jobs:
                       deploy:
-                        uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f
+                        uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a
                         with:
                     """
                 )
@@ -925,7 +925,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
                 jobs:
                   deploy:
                     {condition_entry}
-                    uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f
+                    uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a
                     with:
                       hf-repo: SZLHOLDINGS/a11oy
                       ref: ${{{{ github.sha }}}}
@@ -954,7 +954,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
                       - run: echo skipped
                   deploy:
                     {needs_entry}
-                    uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f
+                    uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a
                     with:
                       hf-repo: SZLHOLDINGS/a11oy
                       ref: ${{{{ github.sha }}}}
@@ -977,7 +977,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             """
             jobs:
               deploy:
-                uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f
+                uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a
                 with:
                   hf-repo: SZLHOLDINGS/a11oy
                   ref: ${{ github.sha }}
@@ -1036,7 +1036,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             """
             jobs:
               deploy:
-                uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f
+                uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a
                 with:
                   hf-repo: SZLHOLDINGS/a11oy
                   ref: ${{ github.sha }}
@@ -1121,7 +1121,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             """
             jobs:
               deploy:
-                uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f
+                uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a
                 with:
                   hf-repo: SZLHOLDINGS/a11oy
                   ref: ${{ github.sha }}

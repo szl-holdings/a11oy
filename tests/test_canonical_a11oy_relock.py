@@ -1323,7 +1323,7 @@ class HfSyncWorkflowContractTests(unittest.TestCase):
 
     def test_deployment_is_one_exact_pinned_reusable_call(self) -> None:
         self.assertIn(
-            "uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f",
+            "uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a",
             self.workflow,
         )
         self.assertIn("ref: ${{ github.sha }}", self.workflow)
