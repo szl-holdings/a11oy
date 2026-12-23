@@ -59,8 +59,12 @@
   function readBody(body) {
     if (!body || typeof body !== 'object') return null;
     var build = body.build || {};
+    // The flagship's current envelope carries no schema field; require the
+    // evidence fields both shapes share (status + build) and keep the
+    // schema string as optional detail.
+    if (typeof body.status !== 'string' || !build || typeof build !== 'object') return null;
     return {
-      status: typeof body.status === 'string' ? body.status : null,
+      status: body.status,
       service: typeof body.service === 'string' ? body.service : null,
       spaceId: typeof body.space_id === 'string' ? body.space_id : null,
       state: typeof build.state === 'string' ? build.state : null,
@@ -86,7 +90,7 @@
           .then(
             function (body) {
               var identity = readBody(body);
-              if (!identity || !identity.schema) return { kind: 'IDENTITY_MALFORMED' };
+              if (!identity) return { kind: 'IDENTITY_MALFORMED' };
               return { kind: 'READ', identity: identity };
             },
             function () {

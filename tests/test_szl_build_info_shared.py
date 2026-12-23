@@ -122,6 +122,10 @@ def test_badge_component_contract_is_honest() -> None:
     assert "backend identity unavailable" in BADGE
     assert "ENDPOINT_UNREACHABLE" in BADGE
     assert "IDENTITY_MALFORMED" in BADGE
+    # Accepts the flagship's current schema-less envelope: identity parsing
+    # keys on the shared evidence fields (status + build), never on schema.
+    assert "typeof body.status !== 'string'" in BADGE
+    assert "!identity.schema" not in BADGE
     # No hardcoded revision label of any shape: the badge renders only what
     # the live endpoint reports.
     import re
