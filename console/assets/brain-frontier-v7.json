@@ -1,6 +1,6 @@
 {
   "advisory_dag": {
-    "contract_digest": "63018ec36d0695b0678bd4823f5034955a452eeaede0a9bbdba6069d03d03617",
+    "contract_digest": "6152a2356741083f83cc3ed5b43479021a6d17724f4e0d66bd51e2d73f5a44f1",
     "contracts": {
       "anchor_types": [
         "source"
@@ -57,7 +57,7 @@
       },
       "external_inputs": [
         "brain-candidates:sha256:25723adabbe8cfe80ef33f9e27d5b010af916fa49e5186768c3f62032e6b0862",
-        "ouroboros-controller:git:8f1b62cbb79d3e18dd277a2dc24dc50ec119b753"
+        "ouroboros-controller:git:2c2c1d1b3ccb7cad54ae08c6ab8b4e6784a16319"
       ],
       "goal": "Inspect the source-bound Second Brain and existing Ouroboros advisory review composition. This MODELED topology grants no execution authority and makes no claim that its nodes ran.",
       "graph_id": "brain-frontier-review-25723adabbe8cfe80ef3",
@@ -66,7 +66,7 @@
           "authority": "READ_ONLY",
           "consumes": [
             "brain-candidates:sha256:25723adabbe8cfe80ef33f9e27d5b010af916fa49e5186768c3f62032e6b0862",
-            "ouroboros-controller:git:8f1b62cbb79d3e18dd277a2dc24dc50ec119b753"
+            "ouroboros-controller:git:2c2c1d1b3ccb7cad54ae08c6ab8b4e6784a16319"
           ],
           "control_after": [],
           "depends_on": [],
@@ -193,7 +193,7 @@
       "schema": "szl.governed-graph/v1"
     },
     "ok": true,
-    "plan_id": "ggp-63018ec36d0695b0678b",
+    "plan_id": "ggp-6152a2356741083f83cc",
     "schema": "szl.governed-graph.analysis/v1",
     "topology": {
       "control_edge_count": 0,
@@ -1317,9 +1317,9 @@
       "signature_verified": false
     },
     "freshness": {
-      "expires_at": "2026-12-18T18:55:00Z",
+      "expires_at": "2026-12-22T06:57:35Z",
       "max_age_seconds": 21600,
-      "observed_at": "2026-12-18T12:55:00Z"
+      "observed_at": "2026-12-22T00:57:35Z"
     },
     "observation": {
       "bounded": null,
@@ -1333,16 +1333,16 @@
       "terminated": null,
       "wall_ms": null
     },
-    "observation_sha256": "a2507b633b67d569329781179f7746cb7777bb14bc9dc662c6037b9113ad1145",
+    "observation_sha256": "d6504e94f1ace0692b7cb21fd9ffb830ab6348594bc6cbf4066a581e84b4209a",
     "reason": "REVIEW_RECEIPT_REJECTED",
     "run": {
       "attempt": 1,
       "conclusion": "success",
-      "head_sha": "8f1b62cbb79d3e18dd277a2dc24dc50ec119b753",
-      "id": 50298472174,
+      "head_sha": "2c2c1d1b3ccb7cad54ae08c6ab8b4e6784a16319",
+      "id": 50939059270,
       "status": "completed",
-      "updated_at": "2026-12-18T12:55:00Z",
-      "url": "https://github.com/szl-holdings/szl-ouroboros/actions/runs/50298472174"
+      "updated_at": "2026-12-22T00:57:35Z",
+      "url": "https://github.com/szl-holdings/szl-ouroboros/actions/runs/50939059270"
     },
     "schema": "szl.ouroboros.frontier-observation/v1",
     "source": {
@@ -1350,7 +1350,7 @@
       "candidate_file_sha256": "25723adabbe8cfe80ef33f9e27d5b010af916fa49e5186768c3f62032e6b0862",
       "candidate_set_sha256": "25723adabbe8cfe80ef33f9e27d5b010af916fa49e5186768c3f62032e6b0862",
       "controller_repository": "szl-holdings/szl-ouroboros",
-      "controller_revision": "8f1b62cbb79d3e18dd277a2dc24dc50ec119b753",
+      "controller_revision": "2c2c1d1b3ccb7cad54ae08c6ab8b4e6784a16319",
       "second_brain_repository": "szl-holdings/szl-second-brain",
       "second_brain_revision": "fb4b68d66bb4290a322f6dca1111217b9c16109a",
       "state_file_sha256": "78fe862f3a0dd5826414a22e3f65f89ed04958431800388bc54c0a653781a9ed",
@@ -1360,7 +1360,7 @@
   },
   "schema": "szl.a11oy.brain-frontier-holographic-v7/v1",
   "selected_handle_count": 72,
-  "snapshot_sha256": "502cc36fedb3dacd23a2e6bbb938bda81b0d471607d7b6ff401d4f586468962d",
+  "snapshot_sha256": "80b86634d5fe35e2e7ef150c4a6a5c8f10ea76192b3d3a18fe6200a945529cea",
   "sources": {
     "anatomy": {
       "holographic_v7_path": "/api/anatomy/v1/holographic-v7",
@@ -1375,7 +1375,7 @@
     "ouroboros": {
       "repository": "szl-holdings/szl-ouroboros",
       "review_workflow": ".github/workflows/codex-continuous-frontier.yml",
-      "revision": "8f1b62cbb79d3e18dd277a2dc24dc50ec119b753"
+      "revision": "2c2c1d1b3ccb7cad54ae08c6ab8b4e6784a16319"
     },
     "second_brain": {
       "candidate_count": 151,
