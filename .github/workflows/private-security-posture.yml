@@ -39,6 +39,12 @@ jobs:
       SZL_SECURITY_TOKEN_3: ${{ secrets.SZL_GITHUB_TOKEN }}
       SZL_SECURITY_TOKEN_4: ${{ secrets.GH_PAT }}
       SZL_SECURITY_TOKEN_5: ${{ github.token }}
+      # Repository-provisioned PAT: the only ladder credential that can observe
+      # the dependabot and secret_scanning families and branch protection
+      # (diagnostic run 51456248449: HTTP 200 on all four endpoints; slots 1-4
+      # reference absent or expired secrets and slot 5 is the under-scoped
+      # workflow token). The controller already reads slot 6.
+      SZL_SECURITY_TOKEN_6: ${{ secrets.SZL_ORG_PAT }}
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0

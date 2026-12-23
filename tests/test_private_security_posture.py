@@ -483,6 +483,12 @@ class SourceAndWorkflowContractTests(unittest.TestCase):
             "SZL_SECURITY_TOKEN_1",
             "SZL_SECURITY_TOKEN_5",
             "github.token",
+            # Issue #1714: the dependabot and secret_scanning families are
+            # observable only through the repository-provisioned PAT. Slot 6
+            # must stay wired to that secret and the controller must keep
+            # reading slot 6, or those families silently regress to
+            # UNAVAILABLE again (fail-closed receipt, but blind).
+            "SZL_SECURITY_TOKEN_6: ${{ secrets.SZL_ORG_PAT }}",
             "--revision \"$GITHUB_SHA\"",
             "--apply",
             "retention-days: 90",
@@ -500,6 +506,21 @@ class SourceAndWorkflowContractTests(unittest.TestCase):
             "SZL_SECURITY_TOKEN: ${{",
         ):
             self.assertNotIn(forbidden, workflow)
+
+    def test_ladder_slot_six_wires_the_provisioned_repository_pat(self):
+        # Regression for issue #1714: dependabot and secret_scanning went
+        # UNAVAILABLE (HTTP 403 on every wired credential) while the repo had a
+        # working admin PAT in SZL_ORG_PAT that no ladder slot referenced.
+        workflow = (ROOT / ".github" / "workflows" / "private-security-posture.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("SZL_SECURITY_TOKEN_6: ${{ secrets.SZL_ORG_PAT }}", workflow)
+        self.assertIn("SZL_SECURITY_TOKEN_6", posture.SECURITY_TOKEN_ENV_NAMES)
+
+    def test_ladder_slot_six_is_tried_after_declared_slots(self):
+        environ = {"SZL_SECURITY_TOKEN_6": "token-six", "SZL_SECURITY_TOKEN_5": "token-five"}
+        candidates = posture.security_token_candidates(environ)
+        self.assertEqual(candidates, ["token-five", "token-six"])
 
 
 if __name__ == "__main__":
