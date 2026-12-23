@@ -291,13 +291,23 @@ def _insert_only(original, served, max_insertions=16, anchor=64):
     return True
 
 
+# Explicit same-file alias routes registered in szl_runtime_contracts.py.
+# Each maps a served URL path (no leading slash) to the installed file whose
+# exact bytes the route returns, so the image-closure verdict stays
+# fail-closed: an alias whose target is not in the COPY set still fails.
+ALIAS_ROUTES = {
+    "assets/landing-honest-bind.js": "static/landing-honest-bind.js",
+}
+
+
 def asset_verdict(url, status, content_type, body, layout, source_root):
     """Explain why ``url`` is not served from the installed file it names, or None.
 
-    The installed file must sit at the URL path (or a mount root above it) and
-    the response must be that file's bytes (read from the COPY source, which is
-    what COPY installs); HTML documents may only gain insertions.  An SPA
-    fallback, a JSON 404 or a path absent from the COPY set all fail.
+    The installed file must sit at the URL path (or a mount root above it), be
+    an explicit registered alias of such a file, and the response must be that
+    file's bytes (read from the COPY source, which is what COPY installs);
+    HTML documents may only gain insertions.  An SPA fallback, a JSON 404 or a
+    path absent from the COPY set all fail.
     """
     if status != 200:
         return "HTTP %s" % status
@@ -309,6 +319,8 @@ def asset_verdict(url, status, content_type, body, layout, source_root):
     if expected_type and expected_type not in (content_type or "").lower():
         return "content-type %r is not %s" % (content_type, expected_type)
     candidates = [p for p in layout if p == rel or p.endswith("/" + rel)]
+    if not candidates and rel in ALIAS_ROUTES and ALIAS_ROUTES[rel] in layout:
+        candidates = [ALIAS_ROUTES[rel]]
     if not candidates:
         return "no installed file for /%s in the Dockerfile COPY set" % rel
     for candidate in candidates:
