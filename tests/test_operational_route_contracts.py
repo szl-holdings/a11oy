@@ -112,6 +112,7 @@ def test_permanent_sync_uses_the_reusable_source_bound_authority() -> None:
         "/assets/brain-frontier-v7.js",
         "/assets/brain-frontier-v7.json",
         "/static/landing-honest-bind.js",
+        "/assets/landing-honest-bind.js",
         "/atelier/frontier",
         "/api/a11oy/v1/atelier/frontier/registry",
         (

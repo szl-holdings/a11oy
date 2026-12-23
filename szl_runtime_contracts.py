@@ -530,6 +530,35 @@ def register(app: Any, ns: str = "a11oy") -> dict[str, Any]:
             status_code=404,
         )
 
+    @app.get("/assets/landing-honest-bind.js", include_in_schema=False)
+    async def _landing_honest_bind_js_assets():
+        # Same packaged binder at an /assets/ path: the Cloudflare-proxied
+        # product domain challenges /static/* (observed 403 with an HTML
+        # challenge body for real browsers), which left a-11-oy.com visitors
+        # without the binder. /assets/* is not challenged. The /static/ route
+        # stays for same-origin and existing consumers.
+        from fastapi.responses import FileResponse
+
+        candidates = (
+            Path("/app/static/landing-honest-bind.js"),
+            Path(__file__).resolve().parent / "static" / "landing-honest-bind.js",
+        )
+        for path in candidates:
+            if path.is_file():
+                return FileResponse(
+                    path,
+                    media_type="application/javascript",
+                    headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+                )
+        return _no_store_json(
+            {
+                "status": "NOT_FOUND",
+                "path": "/assets/landing-honest-bind.js",
+                "reason": "binder is not in this image",
+            },
+            status_code=404,
+        )
+
     def _aup_page_response():
         from fastapi.responses import FileResponse
 
