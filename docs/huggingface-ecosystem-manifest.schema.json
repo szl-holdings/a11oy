@@ -64,6 +64,117 @@
     "canonicalRule": {
       "type": "string"
     },
+    "sourceBindingPolicy": {
+      "type": "string"
+    },
+    "bindingCoverage": {
+      "type": "object",
+      "required": [
+        "bound",
+        "unbound",
+        "requiredMissing",
+        "policySource",
+        "meaning"
+      ],
+      "properties": {
+        "bound": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unbound": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "requiredMissing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "policySource": {
+          "type": "string"
+        },
+        "meaning": {
+          "type": "string"
+        }
+      }
+    },
+    "governanceExceptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "repoType",
+          "historicalDisposition",
+          "currentState",
+          "review",
+          "limitations"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "repoType": {
+            "enum": [
+              "model",
+              "dataset",
+              "space",
+              "kernel"
+            ]
+          },
+          "historicalDisposition": {
+            "type": "object",
+            "required": [
+              "action",
+              "registry",
+              "declared",
+              "statusInRegistry"
+            ],
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "registry": {
+                "type": "string"
+              },
+              "declared": {
+                "type": "string"
+              },
+              "statusInRegistry": {
+                "type": "string"
+              }
+            }
+          },
+          "currentState": {
+            "type": "string"
+          },
+          "review": {
+            "type": "object",
+            "required": [
+              "record",
+              "decision",
+              "note"
+            ],
+            "properties": {
+              "record": {
+                "type": "string",
+                "pattern": "^https://"
+              },
+              "decision": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          },
+          "limitations": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "publicApiEndpoints": {
       "type": "array",
       "items": {
@@ -158,7 +269,10 @@
           "lastModified",
           "cardSemanticSha256",
           "unsafeFlags",
-          "evidenceUrls"
+          "evidenceUrls",
+          "claimStatus",
+          "sourceBinding",
+          "limitations"
         ],
         "properties": {
           "id": {
@@ -219,7 +333,14 @@
             "type": "array"
           },
           "claimStatus": {
-            "type": "string"
+            "enum": [
+              "inventory",
+              "source-mirror",
+              "generated-mirror",
+              "restricted-inventory",
+              "folded-source-only",
+              "revived-public-by-owner-direction"
+            ]
           },
           "evidenceUrls": {
             "type": "array",
@@ -231,6 +352,97 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "limitations": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sourceBinding": {
+            "type": "object",
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "enum": [
+                  "BOUND",
+                  "UNBOUND"
+                ]
+              },
+              "repository": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{40}$"
+              },
+              "observedCommit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tracking": {
+                "enum": [
+                  "protected-main",
+                  null
+                ]
+              },
+              "backlinkUrl": {
+                "type": "string",
+                "pattern": "^https://"
+              },
+              "releaseEvidenceUrl": {
+                "type": "string",
+                "pattern": "^https://"
+              },
+              "runtimeProbeUrl": {
+                "type": "string",
+                "pattern": "^https://"
+              },
+              "probeObservation": {
+                "type": "object",
+                "required": [
+                  "state",
+                  "observedCommit"
+                ],
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "OBSERVED",
+                      "UNAVAILABLE",
+                      "INVALID"
+                    ]
+                  },
+                  "observedCommit": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[0-9a-f]{40}$"
+                  }
+                }
+              },
+              "claimStatus": {
+                "enum": [
+                  "inventory",
+                  "source-mirror",
+                  "generated-mirror",
+                  "restricted-inventory",
+                  "folded-source-only",
+                  "revived-public-by-owner-direction"
+                ]
+              },
+              "limitations": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "unboundReason": {
+                "type": "string"
+              }
             }
           },
           "cardObservation": {

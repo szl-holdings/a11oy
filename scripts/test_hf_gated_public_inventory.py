@@ -162,7 +162,16 @@ class GatedPublicInventoryTests(unittest.TestCase):
 
     def test_full_check_accepts_only_unchanged_restricted_metadata(self):
         current = fixture()
-        with patch.object(audit, "api_items", side_effect=lambda kind: [current] if kind == "models" else []):
+        # The synthetic manifest carries no reviewed source bindings: the
+        # check must evaluate it with an empty binding document (no network).
+        empty_bindings = {
+            "schema": "szl.hf-github-source-bindings/v1",
+            "entries": [],
+            "required_ids": [],
+            "governanceExceptions": [],
+        }
+        with patch.object(audit, "api_items", side_effect=lambda kind: [current] if kind == "models" else []), \
+                patch.object(audit, "load_source_bindings", return_value=empty_bindings):
             with patch.object(audit, "fetch_card_markdown", side_effect=AssertionError("protected request")):
                 snapshot = audit.build_manifest(observed_at=NOW.isoformat())
                 self.assertEqual(snapshot["schemaVersion"], 2)

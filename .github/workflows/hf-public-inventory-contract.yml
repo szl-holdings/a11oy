@@ -11,6 +11,9 @@ on:
     - scripts/test_hf_resolve_transport_schema_v2.py
     - scripts/hf_revision_classes.py
     - scripts/test_hf_revision_classes.py
+    - scripts/hf_source_bindings.py
+    - scripts/test_hf_source_bindings.py
+    - docs/hf-github-source-bindings.v1.json
     - docs/huggingface-ecosystem-manifest.schema.json
     - docs/huggingface-revision-classes.v1.json
     - model_release/**/*.json
@@ -25,6 +28,9 @@ on:
     - scripts/test_hf_resolve_transport_schema_v2.py
     - scripts/hf_revision_classes.py
     - scripts/test_hf_revision_classes.py
+    - scripts/hf_source_bindings.py
+    - scripts/test_hf_source_bindings.py
+    - docs/hf-github-source-bindings.v1.json
     - docs/huggingface-ecosystem-manifest.schema.json
     - docs/huggingface-revision-classes.v1.json
     - model_release/**/*.json
@@ -56,7 +62,9 @@ jobs:
       - name: Run all inventory evidence regressions without network or packages
         run: |
           python -S scripts/test_audit_huggingface_ecosystem.py
+          python -S scripts/test_hf_source_bindings.py
           python -S scripts/test_hf_gated_public_inventory.py
           python -S scripts/test_hf_resolve_transport_schema_v2.py
           python -S scripts/test_hf_revision_classes.py
-          python -S -m py_compile scripts/audit_huggingface_ecosystem.py scripts/hf_revision_classes.py
+          python -S -m py_compile scripts/audit_huggingface_ecosystem.py scripts/hf_revision_classes.py scripts/hf_source_bindings.py
+          python -S scripts/hf_source_bindings.py --manifest docs/huggingface-ecosystem-manifest.json

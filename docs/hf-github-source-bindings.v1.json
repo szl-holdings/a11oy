@@ -1,0 +1,80 @@
+{
+  "schema": "szl.hf-github-source-bindings/v1",
+  "reviewedAt": "2026-12-23",
+  "reviewRecord": "https://github.com/szl-holdings/a11oy/issues/4619",
+  "policy": "GitHub releases, CI, manifests, and checksums are canonical; Hugging Face is a generated discovery and diligence mirror. A BOUND entry carries the exact GitHub repository and either an exact 40-hex source commit or a protected-main tracking probe verified at every check. An UNBOUND entry is an honest inventory record, never a source claim. Claim status is a closed set; readiness or production claims may not be inferred from Hugging Face runtime state.",
+  "entries": [
+    {
+      "repoType": "space",
+      "id": "SZLHOLDINGS/a11oy",
+      "required": true,
+      "claimStatus": "source-mirror",
+      "github": {
+        "repository": "szl-holdings/a11oy",
+        "tracking": "protected-main",
+        "commit": null,
+        "unboundReason": null,
+        "backlinkUrl": "https://github.com/szl-holdings/a11oy"
+      },
+      "releaseEvidence": {
+        "url": "https://github.com/szl-holdings/a11oy/actions/workflows/hf-sync.yml",
+        "note": "Canonical deployer workflow; run conclusions are CI evidence, not runtime attestation."
+      },
+      "runtimeProbe": {
+        "kind": "build-info",
+        "url": "https://szlholdings-a11oy.hf.space/api/build-info"
+      },
+      "limitations": "Hugging Face is a generated mirror of protected main; GitHub is canonical. Liveness or a RUNNING runtime stage is not readiness and never a production claim."
+    },
+    {
+      "repoType": "model",
+      "id": "SZLHOLDINGS/a11oy-v19-substrate",
+      "claimStatus": "generated-mirror",
+      "github": {
+        "repository": "szl-holdings/a11oy",
+        "commit": null,
+        "unboundReason": "Generated dist/ mirror republished after canonical-source changes; the exact published commit is carried by the publishing workflow run, not pinned here yet.",
+        "backlinkUrl": "https://github.com/szl-holdings/a11oy"
+      },
+      "limitations": "Generated mirror; republish from dist/huggingface/a11oy after every GitHub canonical-source change. Not an independently released model."
+    },
+    {
+      "repoType": "space",
+      "id": "SZLHOLDINGS/yarqa",
+      "claimStatus": "revived-public-by-owner-direction",
+      "github": {
+        "repository": "szl-holdings/a11oy",
+        "commit": null,
+        "unboundReason": "Historical disposition is FOLD (publishing/space-fold-registry.json, declared 2026-10-03, status pending); the Space is public and live by owner direction. The registry entry is preserved, not overwritten; no exact source commit is established yet.",
+        "backlinkUrl": "https://github.com/szl-holdings/a11oy"
+      },
+      "limitations": "Not production-authorized. Live by owner direction only; the historical FOLD disposition stays recorded in the fold registry."
+    }
+  ],
+  "required_ids": [
+    {
+      "repoType": "space",
+      "id": "SZLHOLDINGS/a11oy",
+      "because": "The canonical product Space must always be exactly bound to protected main with a live build-info probe."
+    }
+  ],
+  "governanceExceptions": [
+    {
+      "id": "SZLHOLDINGS/yarqa",
+      "repoType": "space",
+      "historicalDisposition": {
+        "action": "FOLD",
+        "registry": "publishing/space-fold-registry.json",
+        "declared": "2026-10-03",
+        "statusInRegistry": "pending"
+      },
+      "currentState": "PUBLIC_AND_LIVE_BY_OWNER_DIRECTION",
+      "review": {
+        "record": "https://github.com/szl-holdings/a11oy/issues/4619",
+        "decision": "REVIVED_PUBLIC_EXCEPTION",
+        "note": "The historical FOLD disposition stays recorded in the fold registry and is not silently overwritten. The Space remains public and live by owner direction; production authorization is not implied."
+      },
+      "limitations": "Not production-authorized; live by owner direction only."
+    }
+  ]
+}

@@ -23,10 +23,12 @@ from typing import Any, Callable
 try:
     from scripts.hf_public_inventory import KINDS, MAX_PAGES, MAX_ITEMS, InventoryError, REPO, public_get, next_url, reserved_readme, validate_url
     from scripts import hf_revision_classes as revision_classes
+    from scripts import hf_source_bindings as source_bindings
 except ModuleNotFoundError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from hf_public_inventory import KINDS, MAX_PAGES, MAX_ITEMS, InventoryError, REPO, public_get, next_url, reserved_readme, validate_url
     import hf_revision_classes as revision_classes
+    import hf_source_bindings as source_bindings
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +47,56 @@ RETRYABLE_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
 CHECK_REPORT_SCHEMA = "szl.hf-ecosystem-check/v1"
 # Every result except CURRENT exits 1, as before; the label only says why.
 CHECK_RESULTS = ("CURRENT", "DRIFT", "INVALID", "UNAVAILABLE")
+
+# Item keys the manifest may carry — nothing else. A generated item cannot
+# smuggle a readiness, approval, or production field past --check, so no
+# readiness claim can ever be inferred from Hugging Face runtime state.
+ITEM_KEYS = frozenset({
+    "id", "repoType", "private", "gated", "disabled", "sdk", "license",
+    "sha", "lastModified", "cardSemanticSha256", "cardObservation",
+    "createdAt", "tags", "claimStatus", "evidenceUrls", "unsafeFlags",
+    "sourceBinding", "limitations",
+})
+
+SOURCE_BINDING_POLICY = (
+    "Each item carries a reviewed GitHub source binding: BOUND names the "
+    "exact GitHub repository and either an exact 40-hex source commit or a "
+    "protected-main tracking probe verified at every check, with release/CI "
+    "evidence and limitations; UNBOUND is an honest inventory record and is "
+    "counted in bindingCoverage, never presented as a source claim. Claim "
+    "status is a closed set; readiness or production claims may not be "
+    "inferred from Hugging Face runtime state such as a RUNNING stage or an "
+    "anonymous HTTP 200."
+)
+
+
+class BindingDrift(ValueError):
+    """A reviewed source binding no longer matches the live observation."""
+
+
+def load_source_bindings() -> dict[str, Any]:
+    """Load the reviewed binding file; a broken file is a hard failure."""
+    return source_bindings.load_bindings()
+
+
+def probe_build_info(url: str) -> dict[str, Any]:
+    """Observe the deployed build identity of a tracked runtime (read-only)."""
+    try:
+        with open_url_with_retry(url, timeout=20) as response:
+            raw = response.read(2_000_000 + 1)
+        if len(raw) > 2_000_000:
+            raise ValueError("build identity response exceeded the byte budget")
+        payload = json.loads(raw.decode("utf-8"))
+        build = payload.get("build") if isinstance(payload, dict) else None
+        revision = build.get("revision") if isinstance(build, dict) else None
+        state = build.get("state") if isinstance(build, dict) else None
+        if isinstance(revision, str) and GIT_SHA_RE.fullmatch(revision) and isinstance(state, str):
+            return {"state": "OBSERVED", "revision": revision, "buildState": state.upper()}
+        return {"state": "INVALID", "revision": None, "buildState": None}
+    except Exception as exc:
+        if hub_unavailable(exc):
+            raise HubUnavailable(f"build identity probe {url} could not be observed: {exc}") from exc
+        return {"state": "INVALID", "revision": None, "buildState": None}
 
 
 class HubUnavailable(Exception):
@@ -552,6 +604,111 @@ def validate_generated_revision_evidence(
                 raise ValueError(
                     f"{item_id} lastModified must not be later than observedAt"
                 )
+            validate_item_binding_shape(item, plural)
+
+
+def validate_item_binding_shape(item: dict[str, Any], plural: str) -> None:
+    """Every item: closed key set, closed claim statuses, valid binding shape.
+
+    The key allow-list means no generated item can smuggle a readiness,
+    approval, or production field past --check; claim status outside the
+    reviewed closed set is an unauthorized readiness inference.
+    """
+    item_id = item.get("id")
+    unknown = sorted(set(item) - set(ITEM_KEYS))
+    if unknown:
+        raise ValueError(f"{item_id} carries fields outside the manifest contract: {unknown}")
+    claim_status = item.get("claimStatus")
+    if claim_status not in source_bindings.CLAIM_STATUSES:
+        raise ValueError(
+            f"{item_id} claimStatus {claim_status!r} is not an admitted status "
+            "(unauthorized readiness inference is rejected)"
+    )
+    binding = item.get("sourceBinding")
+    if not isinstance(binding, dict):
+        raise ValueError(f"{item_id} sourceBinding must be an object")
+    state = binding.get("state")
+    if state == "BOUND":
+        repository = binding.get("repository")
+        if not isinstance(repository, str) or not GITHUB_REPO_ID_RE.fullmatch(repository):
+            raise ValueError(f"{item_id} bound sourceBinding needs a valid GitHub repository")
+        backlink = binding.get("backlinkUrl")
+        if not isinstance(backlink, str) or not backlink.startswith("https://"):
+            raise ValueError(f"{item_id} bound sourceBinding needs an https backlink")
+        claim = binding.get("claimStatus")
+        if claim not in source_bindings.CLAIM_STATUSES:
+            raise ValueError(f"{item_id} bound sourceBinding claimStatus {claim!r} is not admitted")
+        limitations = binding.get("limitations")
+        if not isinstance(limitations, str) or not limitations.strip():
+            raise ValueError(f"{item_id} bound sourceBinding needs limitations")
+        commit = binding.get("commit")
+        tracking = binding.get("tracking")
+        if commit is None and tracking == source_bindings.TRACKING_PROTECTED_MAIN:
+            probe_url = binding.get("runtimeProbeUrl")
+            observation = binding.get("probeObservation")
+            if not isinstance(probe_url, str) or not probe_url.startswith("https://"):
+                raise ValueError(f"{item_id} protected-main tracking needs a probe URL")
+            if not isinstance(observation, dict) or observation.get("state") not in ("OBSERVED", "UNAVAILABLE", "INVALID"):
+                raise ValueError(f"{item_id} protected-main tracking needs a recorded probe observation")
+        elif not (isinstance(commit, str) and GIT_SHA_RE.fullmatch(commit)):
+            raise ValueError(
+                f"{item_id} bound sourceBinding needs a 40-character commit or protected-main tracking"
+            )
+    elif state == "UNBOUND":
+        if not isinstance(binding.get("reason"), str) or not binding["reason"].strip():
+            raise ValueError(f"{item_id} unbound sourceBinding needs a reason")
+    else:
+        raise ValueError(f"{item_id} sourceBinding state {state!r} is invalid")
+
+
+GITHUB_REPO_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$")
+
+
+def validate_source_bindings(
+    existing: dict[str, Any],
+    bindings: dict[str, Any],
+) -> None:
+    """Fail closed on invalid, required-missing, or stale reviewed bindings.
+
+    A protected-main tracking probe recorded OBSERVED in the tracked manifest
+    must still match the live observation: a drift means the tracked binding
+    is stale (for example the canonical Space was redeployed from a newer
+    protected main) and the snapshot must be refreshed by review.
+    """
+    for entry in bindings.get("required_ids", []):
+        plural = {"model": "models", "dataset": "datasets",
+                  "space": "spaces", "kernel": "kernels"}[entry["repoType"]]
+        item_id = entry["id"]
+        item = next((row for row in existing.get("inventory", {}).get(plural, [])
+                     if isinstance(row, dict) and row.get("id") == item_id), None)
+        if item is None:
+            raise ValueError(f"required binding {item_id} is absent from the tracked manifest")
+        if (item.get("sourceBinding") or {}).get("state") != "BOUND":
+            raise ValueError(f"required binding {item_id} is not BOUND in the tracked manifest")
+    for entry in bindings.get("entries", []):
+        if entry.get("runtimeProbe") is None:
+            continue
+        plural = {"model": "models", "dataset": "datasets",
+                  "space": "spaces", "kernel": "kernels"}[entry["repoType"]]
+        item = next((row for row in existing.get("inventory", {}).get(plural, [])
+                     if isinstance(row, dict) and row.get("id") == entry["id"]), None)
+        if item is None:
+            continue
+        observation = (item.get("sourceBinding") or {}).get("probeObservation") or {}
+        recorded = observation.get("observedCommit")
+        probe_url = entry["runtimeProbe"]["url"]
+        live_observation = probe_build_info(probe_url)
+        live_revision = live_observation.get("revision")
+        if observation.get("state") == "OBSERVED":
+            if live_observation["state"] != "OBSERVED" or not live_revision:
+                raise HubUnavailable(
+                    f"{entry['id']} tracking probe {probe_url} could not be re-observed"
+                )
+            if live_revision != recorded:
+                raise BindingDrift(
+                    f"{entry['id']} source binding is stale: tracked observation {recorded} "
+                    f"no longer matches the live deployed revision {live_revision}"
+                )
 
 
 def evidence_url(item_id: str, repo_type: str) -> str:
@@ -602,6 +759,12 @@ def semantic_manifest(
             ):
                 item.pop("sha", None)
                 item.pop("lastModified", None)
+            # The recorded tracking-probe observation is volatile evidence: its
+            # staleness is caught by validate_source_bindings with a specific
+            # stale-binding reason, so it stays out of the row comparison.
+            binding = item.get("sourceBinding")
+            if isinstance(binding, dict):
+                binding.pop("probeObservation", None)
             if repo_type == "datasets" and isinstance(item.get("tags"), list):
                 item["tags"] = [
                     tag
@@ -621,7 +784,88 @@ def semantic_manifest(
     return stable
 
 
-def item_summary(item: dict[str, Any], repo_type: str) -> dict[str, Any]:
+def source_binding_fields(
+    item_id: str,
+    repo_type: str,
+    bindings: Mapping[tuple[str, str], Mapping[str, Any]],
+    probe_observations: Mapping[str, Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Resolve the reviewed GitHub source binding for one item.
+
+    BOUND requires an exact source commit, or a protected-main tracking probe
+    whose observation succeeded; a declared repository without either is
+    honestly UNBOUND while still naming the referred repository. Claim status
+    and limitations always come from the reviewed binding, never from
+    Hugging Face runtime state.
+    """
+    entry = bindings.get((repo_type, item_id))
+    if entry is None:
+        return {
+            "sourceBinding": {
+                "state": "UNBOUND",
+                "reason": "no reviewed GitHub source binding is declared for this item yet",
+            },
+            "claimStatus": "inventory",
+            "limitations": "Inventory-only membership record; no GitHub source claim is made.",
+        }
+    github = entry["github"]
+    claim_status = entry["claimStatus"]
+    limitations = entry["limitations"]
+    tracking = github.get("tracking")
+    probe = entry.get("runtimeProbe")
+    observation = None
+    if probe is not None:
+        observation = probe_observations.get(probe["url"], {"state": "UNAVAILABLE"})
+    commit = github.get("commit")
+    exact = commit is not None
+    tracked = tracking == source_bindings.TRACKING_PROTECTED_MAIN and (
+        observation or {"state": "UNAVAILABLE"}
+    ).get("state") == "OBSERVED"
+    if exact or tracked:
+        binding: dict[str, Any] = {
+            "state": "BOUND",
+            "repository": github["repository"],
+            "backlinkUrl": github["backlinkUrl"],
+            "tracking": tracking,
+            "claimStatus": claim_status,
+            "limitations": limitations,
+        }
+        if commit is not None:
+            binding["commit"] = commit
+        if probe is not None:
+            binding["runtimeProbeUrl"] = probe["url"]
+            binding["probeObservation"] = {
+                "state": observation["state"],
+                "observedCommit": observation.get("revision"),
+            }
+        return {"sourceBinding": binding, "claimStatus": claim_status, "limitations": limitations}
+    binding = {
+        "state": "UNBOUND",
+        "repository": github["repository"],
+        "backlinkUrl": github["backlinkUrl"],
+        "claimStatus": claim_status,
+        "limitations": limitations,
+        "reason": (
+            github.get("unboundReason")
+            or "the reviewed binding names the repository but no exact source commit is established yet"
+        ),
+    }
+    if probe is not None:
+        binding["runtimeProbeUrl"] = probe["url"]
+        binding["probeObservation"] = {
+            "state": observation["state"] if observation else "UNAVAILABLE",
+            "observedCommit": observation.get("revision") if observation else None,
+        }
+    return {"sourceBinding": binding, "claimStatus": claim_status, "limitations": limitations}
+
+
+def item_summary(
+    item: dict[str, Any],
+    repo_type: str,
+    *,
+    bindings: Mapping[tuple[str, str], Mapping[str, Any]] | None = None,
+    probe_observations: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
     item_id = item.get("id") or item.get("modelId")
     tags = item.get("tags") or []
     card = item.get("cardData") or {}
@@ -640,6 +884,9 @@ def item_summary(item: dict[str, Any], repo_type: str) -> dict[str, Any]:
         card_fields = {"cardSemanticSha256": card_semantic_sha256(
             fetch_card_markdown(str(item_id), repo_type, revision)
         )}
+    resolved = source_binding_fields(
+        str(item_id), repo_type, bindings or {}, probe_observations or {}
+    )
     return {
         "id": item_id,
         "repoType": repo_type,
@@ -653,11 +900,13 @@ def item_summary(item: dict[str, Any], repo_type: str) -> dict[str, Any]:
         **card_fields,
         "createdAt": item.get("createdAt"),
         "tags": tags,
-        "claimStatus": "generated-mirror" if item_id == "SZLHOLDINGS/a11oy-v19-substrate" else "inventory",
+        "claimStatus": resolved["claimStatus"],
         "evidenceUrls": [
             evidence_url(str(item_id), repo_type),
         ],
         "unsafeFlags": unsafe_flags(str(item_id), repo_type, tags, card),
+        "sourceBinding": resolved["sourceBinding"],
+        "limitations": resolved["limitations"],
     }
 
 
@@ -680,6 +929,21 @@ def unsafe_flags(item_id: str, repo_type: str, tags: list[Any], card: dict[str, 
 
 
 def build_manifest(*, observed_at: str | None) -> dict[str, Any]:
+    binding_document = load_source_bindings()
+    bindings = source_bindings.binding_index(binding_document)
+    probe_observations: dict[str, dict[str, Any]] = {}
+    for entry in binding_document["entries"]:
+        probe = entry.get("runtimeProbe")
+        if probe is not None and probe["url"] not in probe_observations:
+            probe_observations[probe["url"]] = probe_build_info(probe["url"])
+            observation = probe_observations[probe["url"]]
+            if observation["state"] != "OBSERVED" or not observation.get("revision"):
+                # A tracked runtime that cannot be observed must not be
+                # written as if its binding were current: fail closed.
+                raise HubUnavailable(
+                    f"{entry['id']} tracking probe {probe['url']} did not return "
+                    f"an observable build identity (state {observation['state']})"
+                )
     model_rows = api_items("models")
     dataset_rows = api_items("datasets")
     space_rows = api_items("spaces")
@@ -687,10 +951,10 @@ def build_manifest(*, observed_at: str | None) -> dict[str, Any]:
     # Bound the observation window without unbounded task or worker fan-out.
     # executor.map preserves the provider-independent sorted input order.
     with ThreadPoolExecutor(max_workers=8) as executor:
-        models = list(executor.map(partial(item_summary, repo_type="model"), model_rows))
-        datasets = list(executor.map(partial(item_summary, repo_type="dataset"), dataset_rows))
-        spaces = list(executor.map(partial(item_summary, repo_type="space"), space_rows))
-        kernels = list(executor.map(partial(item_summary, repo_type="kernel"), kernel_rows))
+        models = list(executor.map(partial(item_summary, repo_type="model", bindings=bindings, probe_observations=probe_observations), model_rows))
+        datasets = list(executor.map(partial(item_summary, repo_type="dataset", bindings=bindings, probe_observations=probe_observations), dataset_rows))
+        spaces = list(executor.map(partial(item_summary, repo_type="space", bindings=bindings, probe_observations=probe_observations), space_rows))
+        kernels = list(executor.map(partial(item_summary, repo_type="kernel", bindings=bindings, probe_observations=probe_observations), kernel_rows))
     public_api_endpoints = [
         endpoint
         for kind, rows in (("models", model_rows), ("datasets", dataset_rows), ("spaces", space_rows), ("kernels", kernel_rows))
@@ -706,6 +970,17 @@ def build_manifest(*, observed_at: str | None) -> dict[str, Any]:
         "spaces": len(spaces),
         "kernels": len(kernels),
     }
+    all_items = [
+        (repo_type, item)
+        for plural, repo_type in (("models", "model"), ("datasets", "dataset"), ("spaces", "space"), ("kernels", "kernel"))
+        for item in {"models": models, "datasets": datasets, "spaces": spaces, "kernels": kernels}[plural]
+    ]
+    bound = sum(1 for _, item in all_items if item["sourceBinding"]["state"] == "BOUND")
+    unbound = len(all_items) - bound
+    required_missing = source_bindings.required_missing(
+        binding_document,
+        {"models": models, "datasets": datasets, "spaces": spaces, "kernels": kernels},
+    )
     return {
         "schemaVersion": 2,
         "generatedBy": "scripts/audit_huggingface_ecosystem.py",
@@ -739,9 +1014,31 @@ def build_manifest(*, observed_at: str | None) -> dict[str, Any]:
                 "and Hugging Face-generated dataset size, modality, format, "
                 "or library tags."
             ),
+            "readinessBoundary": (
+                "No readiness, approval, or production status is derived from "
+                "Hugging Face runtime state. A RUNNING stage, an HTTP 200, or a "
+                "live endpoint is liveness evidence only; item fields are "
+                "allow-listed so no readiness field can be smuggled in, and "
+                "claim status is a closed set without production values."
+            ),
         },
         "canonicalGitHubRepo": "https://github.com/szl-holdings/a11oy",
         "canonicalRule": "GitHub releases, CI, manifests, checksums, and DOI records are canonical; Hugging Face is a generated discovery and diligence mirror.",
+        "sourceBindingPolicy": SOURCE_BINDING_POLICY,
+        "bindingCoverage": {
+            "bound": bound,
+            "unbound": unbound,
+            "requiredMissing": required_missing,
+            "policySource": "docs/hf-github-source-bindings.v1.json",
+            "meaning": (
+                "BOUND items carry a reviewed exact GitHub source binding; "
+                "UNBOUND items are honest inventory records with no source "
+                "claim. requiredMissing lists ids whose reviewed binding is "
+                "required and must be BOUND; --check fails closed on any "
+                "required-missing, structurally invalid, stale, or "
+                "readiness-inferring binding."
+            ),
+        },
         "publicApiEndpoints": public_api_endpoints,
         "counts": counts,
         "guardrails": [
@@ -749,7 +1046,9 @@ def build_manifest(*, observed_at: str | None) -> dict[str, Any]:
             "Do not use KORA, LUMINA, PARAGON, or active Lyte framing.",
             "Do not claim zero-sorry or all-green Lean proof status without current machine-readable proof evidence.",
             "Do not claim signed UDS release assets exist unless tarball, signature, sha256, and public key assets are present and verify.",
+            "Do not label any asset production-ready because Hugging Face reports RUNNING or an endpoint answers HTTP 200.",
         ],
+        "governanceExceptions": binding_document["governanceExceptions"],
         "inventory": {
             "models": models,
             "datasets": datasets,
@@ -936,6 +1235,29 @@ def check_manifest(output: Path, rename: list[str] | None, report: Path | None) 
             traceback.print_exc()
             detail = f"{type(exc).__name__}: {exc}"
         return done("INVALID", f"Hugging Face ecosystem manifest is invalid: {output}: {detail}")
+    try:
+        # Reviewed source bindings: structure, required coverage, closed claim
+        # statuses (no unauthorized readiness inference), and tracked-probe
+        # staleness. A drifted tracking probe is DRIFT, not INVALID: the
+        # snapshot is refreshable evidence, not a broken contract.
+        binding_document = load_source_bindings()
+        for plural in KINDS:
+            for item in existing.get("inventory", {}).get(plural, []):
+                if isinstance(item, dict):
+                    validate_item_binding_shape(item, plural)
+        missing_required = source_bindings.required_missing(
+            binding_document, existing.get("inventory", {}))
+        if missing_required:
+            raise ValueError(
+                f"required source bindings are missing from the tracked manifest: {missing_required}"
+            )
+        validate_source_bindings(existing, binding_document)
+    except BindingDrift as exc:
+        return done("DRIFT", f"Hugging Face ecosystem manifest has a stale source binding: {exc}")
+    except Exception as exc:
+        if hub_unavailable(exc):
+            return done("UNAVAILABLE", f"Hugging Face ecosystem source-binding evidence is unavailable: {output}: {exc}")
+        return done("INVALID", f"Hugging Face ecosystem source bindings are invalid: {output}: {exc}")
     if stable_existing != stable_live:
         rows, top_level = changed_rows(existing, live, classes)
         return done("DRIFT", f"Hugging Face ecosystem manifest is stale: {output}", rows=rows, top_level=top_level)

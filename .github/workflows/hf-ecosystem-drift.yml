@@ -3,6 +3,14 @@ name: HF Ecosystem manifest drift
 on:
   push:
     branches: [main]
+    paths:
+      - 'docs/huggingface-ecosystem-manifest.json'
+      - 'docs/hf-github-source-bindings.v1.json'
+      - 'scripts/audit_huggingface_ecosystem.py'
+      - 'scripts/hf_source_bindings.py'
+      - 'scripts/test_audit_huggingface_ecosystem.py'
+      - 'scripts/test_hf_source_bindings.py'
+      - '.github/workflows/hf-ecosystem-drift.yml'
   schedule:
     - cron: '11 7 * * 1'
   workflow_dispatch: {}
@@ -40,7 +48,8 @@ jobs:
       - name: Prove the manifest collector and revision contracts offline
         run: |
           python3 scripts/test_audit_huggingface_ecosystem.py
-          python3 -m py_compile scripts/audit_huggingface_ecosystem.py
+          python3 scripts/test_hf_source_bindings.py
+          python3 -m py_compile scripts/audit_huggingface_ecosystem.py scripts/hf_source_bindings.py
       - name: Compare the tracked manifest with current public Hub evidence
         id: check
         shell: bash
