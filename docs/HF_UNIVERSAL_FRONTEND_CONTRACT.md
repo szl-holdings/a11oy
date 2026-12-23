@@ -63,6 +63,21 @@ Source-native application repairs may reuse the framework-local stylesheet adapt
 
 The Hub controller does not apply these adapters to Spaces. Python adapters preserve shebangs, encoding declarations, module docstrings, and `__future__` imports and parse generated source before use. Existing Gradio `css=` integrations, multiline Streamlit page configuration, and all ambiguous source mappings require source-native review.
 
+## Runtime identity contract
+
+Every SZL frontend surface shows the exact live backend identity through one status API path and one reusable component:
+
+- Status API path: `GET /api/build-info`, schema `szl.build-info/v1`. The canonical envelope is `{status, service, space_id, build{state, revision, revision_source, version, working_tree, field_evidence}, runtime, receipt_minted}`.
+- Reusable component: `static/shared/szl_identity_badge.js`, mounted with `<div data-szl-identity></div>` plus `<script src="/assets/szl-identity-badge.js" defer></script>`. It is dependency-free, reads only the same-origin identity endpoint, and re-reads it on every page load.
+- Reference implementation for thin Space adapters: `huggingface/spaces/_shared/szl_build_info.py` (stdlib only). The flagship a11oy server serves the same envelope from `szl_runtime_contracts.py`.
+
+Evidence rules, binding for every shell:
+
+- The build revision is observed only from the process environment (`SZL_GIT_SHA` or `A11OY_GIT_SHA`) and accepted only as an immutable 40-hex commit that is not all zeros.
+- A missing or invalid revision is reported `UNAVAILABLE` with HTTP 503 (fail closed). It is never defaulted to a build-time label, inferred from a name, or mocked.
+- The badge renders the endpoint's answer verbatim and shows `backend identity unavailable` when the endpoint is missing, unreachable, or unobserved. It stores no previous answer anywhere, so a stale cached identity label cannot outlive an endpoint outage.
+- Identity surfaces are read-only: no signing, no receipts minted on read, no provider mutation, and no network reads beyond the same-origin identity endpoint.
+
 ## Transaction and evidence
 
 Before processing any mutable asset, the controller validates the complete public Space inventory and computes every Space decision through anonymous revision-bound reads. Model and dataset writes remain disabled unless every Space is terminally `SOURCE_BOUND_VERIFIED`.

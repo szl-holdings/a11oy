@@ -559,6 +559,33 @@ def register(app: Any, ns: str = "a11oy") -> dict[str, Any]:
             status_code=404,
         )
 
+    @app.get("/assets/szl-identity-badge.js", include_in_schema=False)
+    async def _szl_identity_badge_js():
+        # Runtime identity contract: the one reusable identity component,
+        # served at an /assets/ path so the Cloudflare-proxied product domain
+        # (which challenges /static/*) reaches it on a-11-oy.com too.
+        from fastapi.responses import FileResponse
+
+        candidates = (
+            Path("/app/static/shared/szl_identity_badge.js"),
+            Path(__file__).resolve().parent / "static" / "shared" / "szl_identity_badge.js",
+        )
+        for path in candidates:
+            if path.is_file():
+                return FileResponse(
+                    path,
+                    media_type="application/javascript",
+                    headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+                )
+        return _no_store_json(
+            {
+                "status": "NOT_FOUND",
+                "path": "/assets/szl-identity-badge.js",
+                "reason": "identity badge is not in this image",
+            },
+            status_code=404,
+        )
+
     def _aup_page_response():
         from fastapi.responses import FileResponse
 
