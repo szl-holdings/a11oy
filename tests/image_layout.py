@@ -292,7 +292,8 @@ def _insert_only(original, served, max_insertions=16, anchor=64):
 
 
 # Explicit same-file alias routes registered in szl_runtime_contracts.py.
-# Each maps a served URL path (no leading slash) to the installed file whose
+# Each maps a served URL path (site-root relative, without the initial slash)
+# to the installed file whose
 # exact bytes the route returns, so the image-closure verdict stays
 # fail-closed: an alias whose target is not in the COPY set still fails.
 ALIAS_ROUTES = {
