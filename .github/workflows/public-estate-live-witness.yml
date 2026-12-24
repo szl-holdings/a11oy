@@ -52,7 +52,7 @@ jobs:
 
       - name: Prove topology, bounded origins, and fail-closed truth labels
         run: |
-          python -m pip install --disable-pip-version-check --no-cache-dir "pytest==8.3.5"
+          python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r .github/requirements/pytest-835.txt
           python -m pytest -q tests/test_public_estate_live_witness.py tests/test_public_estate_availability_readiness_boundary.py
           python scripts/public_estate_live_witness.py \
             --offline-contract-only \

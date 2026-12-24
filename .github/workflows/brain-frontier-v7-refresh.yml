@@ -62,7 +62,7 @@ jobs:
             | tee reports/brain-frontier-v7-materialization.json
           python -m py_compile scripts/materialize_brain_frontier_v7.py scripts/brain_frontier_v7_refresh.py scripts/observe_ouroboros_frontier.py
           node --check console/assets/brain-frontier-v7.js
-          python -m pip install --disable-pip-version-check --no-cache-dir "pytest==8.3.5" "PyYAML==6.0.2"
+          python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r .github/requirements/pytest-yaml-835.txt
           python -m pytest -q \
             tests/test_brain_frontier_v7.py \
             tests/test_brain_frontier_v7_surface.py \
