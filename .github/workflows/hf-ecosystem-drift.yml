@@ -163,7 +163,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install the existing projection import closure
-        run: python -m pip install 'fastapi==0.141.1' 'starlette==1.6.0'
+        run: python -m pip install --require-hashes -r .github/requirements/webapi-1411.txt
       - name: Verify offline admission controls
         run: python -B -m unittest discover -s tests -p 'test_hf_inventory_refresh*.py' -v
       - name: Create or fast-forward the rolling source review branch from this collector run

@@ -79,7 +79,7 @@ jobs:
           --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
           --preservation-exit-code "$PRESERVATION_EXIT_CODE"
       - name: Install exact historical signature verifier
-        run: python3 -m pip install --disable-pip-version-check --no-cache-dir 'cryptography==50.0.1'
+        run: python3 -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r .github/requirements/crypto-50-0-1.txt
       - name: Qualify this run's private capture without provider mutation
         env:
           HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}

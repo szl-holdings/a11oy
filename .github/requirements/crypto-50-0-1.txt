@@ -1,0 +1,9 @@
+#
+# Curated hash-pinned closure: cryptography==50.0.1 (signature verification).
+# Resolved with pip download (py3.12, linux, wheels only); sha256 of the exact downloaded wheels.
+# Do not edit by hand; regenerate from the b3 download set.
+#
+
+cffi==2.1.1 --hash=sha256:c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf
+cryptography==50.0.1 --hash=sha256:51593d180cf6d179bde5c5d065bed81386b1f381656ae7d042b7ffc87a9895ad
+pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
