@@ -53,7 +53,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install pinned Hub client used by the renderer import
-        run: python -m pip install --disable-pip-version-check --no-cache-dir 'huggingface_hub==1.31.0'
+        run: python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r .github/requirements/hf-hub-1.31.0.txt
 
       - name: Report drift and maintain the tracking issue
         run: >-
