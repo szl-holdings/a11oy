@@ -483,6 +483,8 @@ class SourceAndWorkflowContractTests(unittest.TestCase):
             "SZL_SECURITY_TOKEN_1",
             "SZL_SECURITY_TOKEN_5",
             "github.token",
+            "secrets.SZL_ORG_PAT",
+            "SZL_SECURITY_TOKEN_6",
             "--revision \"$GITHUB_SHA\"",
             "--apply",
             "retention-days: 90",
@@ -500,6 +502,20 @@ class SourceAndWorkflowContractTests(unittest.TestCase):
             "SZL_SECURITY_TOKEN: ${{",
         ):
             self.assertNotIn(forbidden, workflow)
+
+    def test_slot_six_preserves_owner_provisioned_fallback(self):
+        workflow = (ROOT / ".github" / "workflows" / "private-security-posture.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("SZL_SECURITY_TOKEN_6: ${{ secrets.SZL_ORG_PAT }}", workflow)
+        self.assertLess(
+            posture.SECURITY_TOKEN_ENV_NAMES.index("SZL_SECURITY_TOKEN_5"),
+            posture.SECURITY_TOKEN_ENV_NAMES.index("SZL_SECURITY_TOKEN_6"),
+        )
+
+    def test_slot_six_fallback_follows_the_workflow_token(self):
+        environ = {"SZL_SECURITY_TOKEN_5": "token-five", "SZL_SECURITY_TOKEN_6": "token-six"}
+        self.assertEqual(posture.security_token_candidates(environ), ["token-five", "token-six"])
 
 
 if __name__ == "__main__":
