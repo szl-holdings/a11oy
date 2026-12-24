@@ -8,6 +8,8 @@ workflow is the single writer of the kernel surface kernels/SZLHOLDINGS/<n> and
 of the model twin SZLHOLDINGS/<n>, where it writes a pointer README and prunes
 code files. A copy of an organ source pushed from a11oy re-adds what that
 publisher removed, so a11oy may not target those ids at all.
+The legacy Khipu model-type card is held separately: it is documentation-only,
+not a native kernel release or an authorized executable publication target.
 
 Stdlib only. The atelier publish job runs this file before it uploads anything.
 """
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import re
 import textwrap
 import unittest
@@ -25,6 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 ATELIER_WORKFLOW = WORKFLOWS / "atelier-hub-publish.yml"
+HUB_OWNERSHIP = ROOT / "publishing" / "hf-hub-ownership.json"
 SINGLE_WRITER_TEST = ROOT / "tests" / "test_hf_single_writer.py"
 HUB_OWNER = "SZLHOLDINGS"
 
@@ -66,11 +70,13 @@ EXPECTED_ATELIER_TARGETS = frozenset(
         "waman",
         "chakana",
         "tinku",
-        "szl-khipu-kernels",
         "szl-nemo",
         "szl-training-scripts",
     )
 )
+
+# A documentation-only legacy model is held without assigning another writer.
+CARD_ONLY_HOLD_REPOS = frozenset({f"{HUB_OWNER}/szl-khipu-kernels"})
 
 # Hub model repos whose files are owned by another writer (per-file ownership:
 # .npz + TRAINING_RECEIPT.json from szl-holdings/szl-khipu, TinyKhipu/ReceiptAgent
@@ -286,11 +292,41 @@ class AtelierPublisherTargetTests(unittest.TestCase):
     def test_remaining_atelier_targets_are_intact(self) -> None:
         self.assertEqual(publisher_targets(self.source), set(EXPECTED_ATELIER_TARGETS))
 
-    def test_kernel_pack_still_carries_every_organ(self) -> None:
-        # The organ sources still ship, in the khipu kernel pack only.
-        self.assertIn('kdir.glob("*.py")', self.source)
-        self.assertIn('path_in_repo=f"kernels/{pth.name}"', self.source)
-        self.assertIn(f'repo_id="{HUB_OWNER}/szl-khipu-kernels"', self.source)
+    def test_legacy_card_only_repo_is_not_a_publication_target(self) -> None:
+        targets = {repo.casefold() for repo in publisher_targets(self.source)}
+        held = {repo.casefold() for repo in CARD_ONLY_HOLD_REPOS}
+        self.assertFalse(targets & held, sorted(targets & held))
+        executed = _executable_lines(self.workflow).casefold()
+        for repo in held:
+            self.assertNotIn(repo, executed, repo)
+
+    def test_legacy_card_only_ownership_stays_unassigned_here(self) -> None:
+        manifest = json.loads(HUB_OWNERSHIP.read_text(encoding="utf-8"))
+        entries = [
+            row for row in manifest["targets"]
+            if row["repo_type"] == "model" and row["repo_id"] in CARD_ONLY_HOLD_REPOS
+        ]
+        self.assertEqual(len(entries), len(CARD_ONLY_HOLD_REPOS))
+        for entry in entries:
+            self.assertEqual(entry["writer"], "none")
+            self.assertIn("CARD_ONLY / HOLD", entry["note"])
+            self.assertTrue(any(
+                retired.get("workflow") == ".github/workflows/atelier-hub-publish.yml"
+                and retired.get("retire") is True
+                for retired in entry["retired_writers"]
+            ))
+
+    def test_legacy_code_copy_removed_and_nemo_rules_preserved(self) -> None:
+        self.assertNotIn('kdir.glob("*.py")', self.source)
+        self.assertNotIn('path_in_repo=f"kernels/{pth.name}"', self.source)
+        self.assertIn('kdir = root / "kit" / "kernels"', self.source)
+        self.assertIn(
+            'api.upload_file(path_or_fileobj=str(kdir / "nemo_rules.py"), '
+            'path_in_repo="szl_nemo/rules.py", repo_id="SZLHOLDINGS/szl-nemo", '
+            'repo_type="model", commit_message="code(atelier): rule_check R1-R5 — '
+            'joblib stays quarantined")',
+            self.source,
+        )
 
     def test_publish_step_runs_this_contract_first(self) -> None:
         guard = "run: python3 a11oy-src/tests/test_atelier_hub_publish_contract.py"
