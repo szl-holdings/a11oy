@@ -829,7 +829,7 @@ SOURCE_DERIVED_CONTROLLER_REVISIONS = frozenset({
     # Reviewed reusable-hf-deploy controller that expands Dockerfile COPY
     # sources into the HF payload. A generic 40-hex pin proves immutability,
     # not this capability; additions require an explicit guard review.
-    "816b83265b2eb5e4b73f6dab21e67eb28d53381f",
+    "12fd7665c0b925b636efcbecc68c21483d4fa60a",
 })
 
 
@@ -997,7 +997,7 @@ def job_has_source_derived_deploy_contract(block_lines, job_indent, *,
         "if": REVIEWED_DEPLOY_GATES["if"],
         "uses": (
             "szl-holdings/.github/.github/workflows/"
-            "reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f"
+            "reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a"
         ),
         "with": "",
         "secrets": "",
