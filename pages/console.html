@@ -3017,7 +3017,6 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
       /* inputs.class SAMPLE: built-in default constants, not a measured posture. */
       color=C.gray; prefix='Λ SAMPLE';
     } else {
-      var clears=(state.pass===true) || (state.pass==null && state.lambda>=FLOOR);
       color=C.gray;
       prefix='Λ '+state.lambda.toFixed(3)+' · advisory';
     }
@@ -4265,7 +4264,7 @@ window.warboard_init=warboard_init; window.warboard_all=warboard_all;
    Co-Authored-By: Perplexity Computer Agent <agent@perplexity.ai>
    ============================================================================ */
 (function(){
-  var GOLD='#c9b787', TEAL='#5fb3a3', RED='#b06a5a', AMBER='#c9a05f', GRAY='#6b6b6b';
+  var GOLD='#c9b787', TEAL='#5fb3a3', RED='#b06a5a', AMBER='#c9a05f';
   function _e(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]||c);});}
   function _el(id){return document.getElementById(id);}
   function _set(id,h){var x=_el(id);if(x)x.innerHTML=h;}
@@ -9744,7 +9743,7 @@ window.warboard_init=warboard_init; window.warboard_all=warboard_all;
   "use strict";
   var DB='/api/a11oy/v1/devb', CODE='/api/a11oy/v1/code';
   var TL=(window.TEAL||'#5fb3a3'), FG=(window.GOLD||'#c9b787'), RD='#b06a5a', AM=(window.AMBER||'#d8a657'), CR=(window.CREAM||'#eee');
-  function gj(p){return window.getJSON(p);} function pj(p,b){return window.postJSON(p,b);}
+  function gj(p){return window.getJSON(p);}
   function E(id){return document.getElementById(id);} function esc(s){return window.esc(s);}
   function poll(fn){ if(window._devbPoll){window._devbPoll(fn);} else if(window.a11oyPoll){window.a11oyPoll(fn);} else {fn();} }
   function pack(c,pk,tabs){ return window._dbPack(c,pk,tabs); }
@@ -17127,15 +17126,19 @@ window.warboard_init=warboard_init; window.warboard_all=warboard_all;
 window.a11oyInvestor = (function(){
   function el(){ try{ return document.getElementById('inv-overlay'); }catch(_){ return null; } }
   function btn(){ try{ return document.getElementById('inv-toggle'); }catch(_){ return null; } }
-  function set(open){
+  /* The overlay is retired: deep-links and open() land on the V.investor view via
+     go('investor') and must never revive it. set() is only ever called with false,
+     so only the cleanup path exists (CodeQL #1212/#1213: the truthy branches were
+     unreachable dead code). */
+  function set(){
     try{
       var o=el(); if(!o) return;
-      o.classList.toggle('open', !!open);
-      var b=btn(); if(b) b.setAttribute('aria-pressed', open?'true':'false');
-      try{ document.body.style.overflow = open ? 'hidden' : ''; }catch(_){}
+      o.classList.remove('open');
+      var b=btn(); if(b) b.setAttribute('aria-pressed','false');
+      try{ document.body.style.overflow = ''; }catch(_){}
       try{
         var u=new URL(window.location.href);
-        if(open){ u.searchParams.set('investor','1'); } else { u.searchParams.delete('investor'); }
+        u.searchParams.delete('investor');
         window.history.replaceState(null,'',u.toString());
       }catch(_){}
     }catch(_){}
@@ -17143,7 +17146,7 @@ window.a11oyInvestor = (function(){
   function open(){
     try{ if(window.go) window.go('investor'); else location.href='/console?view=investor'; }catch(_){}
   }
-  function close(){ try{ if(window.go) window.go('command'); }catch(_){} set(false); }
+  function close(){ try{ if(window.go) window.go('command'); }catch(_){} set(); }
   function toggle(){ try{ open(); }catch(_){ } }
   try{
     document.addEventListener('keydown', function(e){
@@ -17284,7 +17287,7 @@ window.a11oyInvestor = (function(){
     var V=window.VIEWS; if(!V) return;
     var E=window.el, H=window.setHTML, gj=window.getJSON, pj=window.postJSON, esc=window.esc;
     var API=window.API||'/api/a11oy';
-    var GOLD='#c9b787', TEAL='#5fb3a3', RED='#b06a5a', AMBER='#c9a05f', DIM='#9a9a9a';
+    var GOLD='#c9b787';
 
     // honest label -> chip color class
     function labelClass(s){ s=String(s||'').toUpperCase();
@@ -17490,7 +17493,7 @@ window.a11oyInvestor = (function(){
           +'<div class="mono dim" style="font-size:10.5px;margin-top:.25rem">expected: '+esc(r.expected||'')+' \u2014 '+esc(r.detail||'')+'</div>'
           +(r.note?'<div class="mono dim" style="font-size:10px;margin-top:.15rem">'+esc(r.note)+'</div>':'')+'</div>'; }).join('');
         H('fe-cases', rows||'<div class="row mono dim">no cases.</div>');
-        var rc=d.receipt||{}; var rb=rc.body||{}; var dsse=rc.dsse||rc.envelope||{}; var sigs=(dsse.signatures||rc.signatures||[]);
+        var rc=d.receipt||{}; var dsse=rc.dsse||rc.envelope||{}; var sigs=(dsse.signatures||rc.signatures||[]);
         var signed=(sigs.length>0)||rc.signed||dsse.signed;
         var axes=agg.lambda_axes||{}; var axh=Object.keys(axes).map(function(k){ return '<div class="fw-cell"><div class="cl">'+esc(k)+'</div><div class="cv">'+esc(axes[k])+'</div></div>'; }).join('');
         H('fe-receipt','<div class="fw-lane">'
