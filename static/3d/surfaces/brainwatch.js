@@ -33,7 +33,6 @@ const C_OK     = 0x3af4c8;  // proof-teal — healthy posture bar
 const C_MID    = 0x5b8dee;  // lattice-blue — neutral posture bar
 const C_WARN   = 0x8a6bff;  // violet-blue — elevated (attention) bar
 const C_CONJ   = 0x5a6570;  // GREY — conjecture / degraded floor — never green
-const C_BASE   = 0x1b3a44;  // dim base grid
 
 const MAX_BARS = 24;
 

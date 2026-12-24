@@ -53,7 +53,6 @@ const EP = {
 // 1 and renders GRAY, never green. Never fabricated; never upgraded past what the
 // endpoint declares.
 const S = { label: null, compute: null, roe: null };
-const LAMBDA_GRAY = 0x9aa7b0;   // Λ = Conjecture 1 → GRAY (never green). Doctrine v11.
 
 // Globe radius (world units) + altitude scale (alt_m -> world units above surface).
 const R = 3.0;

@@ -213,7 +213,6 @@ function _updateBlockRow() {
 
   // union of blocks selected across all groups (per-group Top-k, coalesced)
   const selected = new Set();
-  let massByBlock = null;
   if (live && S.perGroup && S.perGroup.length) {
     for (const g of S.perGroup) {
       if (Array.isArray(g.selected_blocks)) g.selected_blocks.forEach((b) => selected.add(b));

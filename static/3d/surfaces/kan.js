@@ -49,7 +49,6 @@ const EP = "/api/a11oy/v1/kan/fit?seed=42&hidden=3&knots=7&epochs=120";
 const C_EDGE     = 0x5b8dee;  // lattice-blue (KAN edge-spline curves)
 const C_NODE     = 0x8a6bff;  // violet-blue (hidden-layer nodes)
 const C_ACCENT   = 0x3af4c8;  // proof-teal (best-fit / output node / HUD accent)
-const C_MLP      = 0x5a6570;  // grey (MLP-baseline contrast lattice)
 const C_DIM      = 0x42505d;  // grey (degraded / no-live-data)
 const C_GRID     = 0x1b3a44;  // floor / link colour
 
@@ -225,7 +224,6 @@ function _onKan(j) {
 // geometry updater — drives the lattice curves from live edge-shape data
 // =============================================================================
 function _updateLattice() {
-  const THREE = _THREE;
   const live = S.state === "live";
   const shapes = live && S.edgeShapes ? S.edgeShapes : [];
 
@@ -289,7 +287,6 @@ function _updateLattice() {
 // nodeFrom to nodeTo, bowing in Z proportional to phi(u) (this is what makes
 // each KAN edge visually distinct — an MLP's edges would all be straight).
 function _paintCurve(line, curveData, fromPos, toPos, colorHex) {
-  const THREE = _THREE;
   const n = curveData.length;
   const pos = line.geometry.attributes.position;
   const count = Math.min(pos.count, n);

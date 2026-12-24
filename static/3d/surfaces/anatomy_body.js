@@ -295,7 +295,6 @@ function _dash(v) { return (v === null || v === undefined || v === "") ? "NO-LIV
 
 function _onData(json, meta) {
   if (!json || typeof json !== "object") return;
-  const THREE = _THREE;
 
   // verbatim top-level disclaimer
   if (_hud.view && typeof json.view === "string") _hud.view.textContent = json.view;

@@ -38,7 +38,6 @@ const EP_QUERY = "/api/a11oy/v1/rag/query";
 // palette (matches the estate)
 const C_PASSAGE = 0x39d3c4;   // corpus passage — teal
 const C_GROUND = 0x2fd07a;    // grounded citation beam — green
-const C_UNGROUND = 0x8a6a3a;  // ungrounded — dim gold
 const C_CORE = 0xe8c074;      // query core — gold
 const C_BEAM = 0x6fb1ff;      // retrieval beam — blue
 

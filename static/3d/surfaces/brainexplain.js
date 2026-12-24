@@ -38,7 +38,6 @@ const C_OK     = 0x3af4c8;  // proof-teal — a direct query-term match
 const C_MID    = 0x5b8dee;  // lattice-blue — graph traversal / neutral
 const C_WARN   = 0x8a6bff;  // violet-blue — a MODELED similarity proxy (attention)
 const C_CONJ   = 0x5a6570;  // GREY — unattributed / conjecture floor — never green
-const C_BASE   = 0x1b3a44;  // dim base grid
 
 const MAX_BARS = 24;
 const DEFAULT_Q = "brain graph";
@@ -47,7 +46,6 @@ const DEFAULT_Q = "brain graph";
 const BASIS_DIRECT      = "direct-term-match";
 const BASIS_SUBSTRING   = "substring-match";
 const BASIS_VECTOR      = "vector-similarity";
-const BASIS_TRAVERSAL   = "graph-traversal";
 const BASIS_UNATTRIB    = "unattributed";
 
 let _stage = null, _THREE = null, _ctx = null, _group = null, _show = null;

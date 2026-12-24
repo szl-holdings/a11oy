@@ -144,7 +144,6 @@ function _project(vec) {
 }
 
 function _disposeTrajectory() {
-  const THREE = _THREE;
   [_obsPts, _predPts].forEach((arr) => {
     arr.forEach((m) => {
       if (m.geometry && m.geometry.dispose) m.geometry.dispose();
