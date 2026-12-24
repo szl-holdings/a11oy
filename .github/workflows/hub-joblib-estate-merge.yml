@@ -45,7 +45,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install Hub client
-        run: python -m pip install --disable-pip-version-check "huggingface_hub==1.23.0"
+        run: python -m pip install --disable-pip-version-check --require-hashes -r .github/requirements/hf-hub-1.23.0.txt
 
       - name: Verify exact diffs, merge, and read back
         env:

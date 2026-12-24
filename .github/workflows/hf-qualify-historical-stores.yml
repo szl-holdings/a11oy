@@ -48,7 +48,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/branches/main" |
             python3 -c 'import json, os, sys; b=json.load(sys.stdin); sys.exit(0 if b.get("name")=="main" and b.get("protected") is True and b.get("commit",{}).get("sha")==os.environ["GITHUB_SHA"] else 1)'
       - name: Install exact reviewed private bucket SDK
-        run: python3 -m pip install --disable-pip-version-check --no-cache-dir 'huggingface_hub==1.23.0' 'cryptography==50.0.0'
+        run: python3 -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r .github/requirements/hf-hub-1.23.0.txt
       - name: Rehearse source-pinned historical capture without provider writes
         id: qualification
         env:
