@@ -39,6 +39,16 @@ The browser contract checks:
 - uncaught page errors
 - title and release-marker observations
 
+Primary-interaction selectors (v1.1) cover submit buttons, primary-class and
+btn-class controls, ARIA `[role='button']` elements, `header nav a` and
+`header button` controls, form submit inputs, and anchors inside `.cta-row`
+containers. Every candidate still passes the same actionable and visibility
+gates (real href, enabled, rendered inside the initial viewport, not
+aria-hidden), so pages with no rendered interaction still report
+`PRIMARY_TARGETS_MISSING`. The 2026-12-22 baseline undercounted pages whose
+in-fold primary controls use CTA-row or header-button markup; v1.1 closes that
+selector gap without changing any gate.
+
 Console errors are retained as evidence but are not automatically hard failures because optional fonts, blocked analytics, and external browser policy can create non-contract noise. Uncaught page errors remain fail-closed.
 
 ## Metadata and runtime gates

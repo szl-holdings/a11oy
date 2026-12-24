@@ -45,6 +45,16 @@ PRIMARY_SELECTORS = (
     ".gr-button-primary",
     "[data-testid*='submit']",
     "header nav a",
+    # v1.1 coverage, evidence-based on the live estate (2026-12-23 probes):
+    # the flagship front door keeps two >=44px in-fold CTAs (hero-artifact /
+    # hero-tool) inside .cta-row plus a 48px header menu button; a census that
+    # misses them reports PRIMARY_TARGETS_MISSING for pages that do render
+    # primary interactions. These selectors still pass the same
+    # actionable()+visible() gates, so blank or static pages stay missing.
+    "input[type='submit']",
+    "[role='button']",
+    "header button",
+    ".cta-row a",
 )
 
 
