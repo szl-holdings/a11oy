@@ -90,7 +90,7 @@ jobs:
           python-version: '3.12'
       - name: Install the existing pinned browser test runner
         run: |
-          python -m pip install --disable-pip-version-check 'playwright==1.57.0'
+          python -m pip install --disable-pip-version-check --require-hashes -r .github/requirements/browser-1-57.txt
           # GitHub-hosted ubuntu-24.04 images ship the Chromium system libraries;
           # apt-based --with-deps is currently broken on the runner image and is not needed here.
           python -m playwright install chromium
