@@ -142,8 +142,9 @@ def test_flagship_landing_mounts_the_badge() -> None:
     landing = (ROOT / "a11oy_landing.html").read_text(encoding="utf-8")
     assert 'data-szl-identity' in landing
     assert 'src="/assets/szl-identity-badge.js"' in landing
-    # The single honest-bind writer stays packaged and untouched.
-    assert 'src="/static/landing-honest-bind.js"' in landing
+    # The single honest-bind writer stays packaged and untouched (now served
+    # from its /assets path per the merged #4662).
+    assert 'src="/assets/landing-honest-bind.js"' in landing
 
 
 def test_flagship_dockerfile_ships_the_badge() -> None:
