@@ -102,12 +102,12 @@ COPY requirements-runtime.txt /tmp/requirements-runtime.txt
 # #3770: the publisher regenerates the release manifest at deploy time, so it is
 # a derived selector beside the runtime marker, never immutable /app source.
 COPY .szl-runtime-marker.json .szl-release-manifest.json /tmp/
-RUN pip install --no-cache-dir -r /tmp/requirements-runtime.txt
+RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements-runtime.txt
 
 # Canonical non-generative Nemo witness: exact immutable source revision,
 # zero action authority, and import-time doctrine identity verification.
-RUN pip install --no-cache-dir \
-    "https://github.com/szl-holdings/szl-nemo/archive/810231a531188bb569e3faa17396386eb0a5e260.tar.gz" && \
+COPY .github/requirements/szl-nemo-pin.txt /tmp/szl-nemo-pin.txt
+RUN pip install --no-cache-dir --require-hashes /tmp/szl-nemo-pin.txt && \
     python3 -c "import szl_nemo; assert szl_nemo.__version__ == '0.4.0'; assert tuple(szl_nemo.LOCKED_PROVEN_FORMULA_IDS) == ('F1','F4','F7','F11','F12','F18','F19','F22'); assert szl_nemo.ENVELOPE_RULE_VERSION == 'doctrine-v11/E1-E10'"
 
 # sqlite-vss removed from build: no pre-built wheel for python:3.12-slim;

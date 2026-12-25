@@ -1,0 +1,1 @@
+szl-substrate @ https://github.com/szl-holdings/szl-substrate/archive/ad2e04374717ef79dbf7dbb91aea5a8480ed10c3.tar.gz --hash=sha256:3be7434960a2115b37acb9c41c557835c74a1a9d220ed9811ada98194eb86d31
