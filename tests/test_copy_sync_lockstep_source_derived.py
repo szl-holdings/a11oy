@@ -388,7 +388,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             ("        id: runtime\n        if: ${{ steps.admit.outputs.publish == 'true' }}\n",
              "        id: runtime\n"),
             ("      restart_required: ${{ steps.runtime.outputs.restart_required }}", "      restart_required: 'true'"),
-            ('"huggingface_hub==1.31.0"', '"huggingface_hub"'),
+            ("--require-hashes -r .github/requirements/hf-hub-1.31.0.txt", "-r .github/requirements/hf-hub-1.31.0.txt"),
             ("          persist-credentials: false\n", "          persist-credentials: true\n"),
             ("await_hf_configuration_handover.py capture", "await_hf_configuration_handover.py wait"),
             ("await_hf_configuration_handover.py wait", "await_hf_configuration_handover.py capture"),
