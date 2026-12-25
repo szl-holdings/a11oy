@@ -461,7 +461,7 @@ REVIEWED_TOP_LEVEL_ENV = {
     "GH_TOKEN": "${{ github.token }}",
     "CANONICAL_SPACE": "SZLHOLDINGS/a11oy",
     "CANONICAL_ORIGIN": "https://szlholdings-a11oy.hf.space",
-    "REPORT_PATH": "reports/canonical-a11oy-relock-v4.json",
+    "REPORT_PATH": "tools/readiness-harness/reports/canonical-a11oy-relock-v4.json",
 }
 REVIEWED_TOP_LEVEL_PERMISSIONS = {"contents": "read"}
 REVIEWED_TOP_LEVEL_CONCURRENCY = {
@@ -853,7 +853,7 @@ REVIEWED_RUNTIME_CONFIG_JOB_SHA256 = "97e8984ca6c46878b548d7815c52ea5b3048a81d56
 # This exact post-deploy readiness job has no provider credential, verifies the
 # candidate at both literal reviewed origins, witnesses both routes in the
 # package-bound Chromium revision, and gates relock on success.
-REVIEWED_READINESS_VERDICT_JOB_SHA256 = "87482e3028be2e44063d1c9f2ba89a5fe39fbe60fc6ecb05f0eeea5485b33c98"
+REVIEWED_READINESS_VERDICT_JOB_SHA256 = "eade691f88a879ed6586d54669df40d990d0bc768bbf99b5b5fcec231201cec1"
 # The relock job holds the provider read credential and consumes the readiness
 # verdict.  Bind its complete job body so an extra step, secret, permission, or
 # failure bypass cannot inherit that authority unnoticed.
@@ -897,7 +897,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     "scripts/witness_platform_candidate_preview.py": "292cbddfc9b603c3a17ca301f07270e9cef309a382548c0ec88fa89f60bb9604",
     ".github/requirements/platform-candidate-browser.txt": "a676dfbac807caaccbcebd65d7dbf43101d2f9a1f3583f956d0743ba3e1b44fa",
     ".github/scripts/publish_readiness_verdict.py": "e823c027fa3be4e440fdbbe99681fa903da70b86aecf785f3f7a795045f439a5",
-    "tools/readiness-harness/probe_runner.mjs": "85936fa56b87d7269e4085b4ca0592df1f03516d5db0a5d2b1a6d054f772ab50",
+    "tools/readiness-harness/probe_runner.mjs": "e86a9f04ba3e17b21f12e06a5ccbb5f2725d05863ca760671c4f2aa93de8b8be",
     "tools/readiness-harness/canonical_unavailable.mjs": "ca50ca28195281bccdc3cfae09831eabdacff2028946ebaf0c403776cb905e24",
     "tools/readiness-harness/tabs.json": "612c58b45c69811305c96b1b23fa010a842a1a1b960fc83bcaf82bc589484c0a",
     # Read-only terminal verifier used by the exact relock job.

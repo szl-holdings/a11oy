@@ -38,7 +38,7 @@ UNFILTERED_MAIN_PUSH = textwrap.dedent(
       GH_TOKEN: ${{ github.token }}
       CANONICAL_SPACE: SZLHOLDINGS/a11oy
       CANONICAL_ORIGIN: https://szlholdings-a11oy.hf.space
-      REPORT_PATH: reports/canonical-a11oy-relock-v4.json
+      REPORT_PATH: tools/readiness-harness/reports/canonical-a11oy-relock-v4.json
     """
 )
 
@@ -116,7 +116,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
                       GH_TOKEN: ${{ github.token }}
                       CANONICAL_SPACE: SZLHOLDINGS/a11oy
                       CANONICAL_ORIGIN: https://szlholdings-a11oy.hf.space
-                      REPORT_PATH: reports/canonical-a11oy-relock-v4.json
+                      REPORT_PATH: tools/readiness-harness/reports/canonical-a11oy-relock-v4.json
                     """
                 )
                 workflow = workflow.replace("\njobs:\n", "\n" + inherited + "jobs:\n", 1)
@@ -248,7 +248,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             ("  CANONICAL_ORIGIN: https://szlholdings-a11oy.hf.space",
              "  CANONICAL_ORIGIN: https://example.invalid"),
             ("  GH_TOKEN: ${{ github.token }}", "  GH_TOKEN: forged"),
-            ("  REPORT_PATH: reports/canonical-a11oy-relock-v4.json",
+            ("  REPORT_PATH: tools/readiness-harness/reports/canonical-a11oy-relock-v4.json",
              "  REPORT_PATH: /tmp/forged.json"),
             ("permissions:\n  contents: read",
              "permissions:\n  contents: write"),

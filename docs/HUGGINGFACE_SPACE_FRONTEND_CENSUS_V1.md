@@ -19,6 +19,14 @@ Unresolved or unavailable values remain unavailable; the audit never reconstruct
 
 The listing names every field it reads with `expand` (`sha`, `runtime`, `sdk`, `cardData`, `subdomain`). The Hub list endpoint returns only expanded fields, and its `full=true` form omits `runtime`; before 2026-11-06 the census used `full=true`, so every Space was reported `SPACE_RUNTIME_NOT_RUNNING` with stage `UNAVAILABLE` and no viewport was checked. A record that still carries no runtime stage is reported as not observed, never as an observed stage.
 
+The listed `subdomain` and SDK determine the public browser origin: static
+Spaces use `https://<subdomain>.static.hf.space/`; Docker/Gradio/Streamlit
+use `https://<subdomain>.hf.space/`. The list API does not support expanding
+`host`; individual Space metadata confirmed the static host family. Explicit
+host metadata, when present, must agree with the bound origin. Conflicting or
+invalid origin metadata blocks the asset without navigation, rather than
+reporting an unrelated HTTP failure. No viewport or metadata gate is removed.
+
 ## Browser matrix
 
 Every `RUNNING` Space is rendered at:

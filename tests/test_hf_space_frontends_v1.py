@@ -49,13 +49,43 @@ def _page(**overrides):
 
 
 def test_space_url_prefers_observed_host() -> None:
-    record = _space(host="szlholdings-custom.hf.space")
+    record = _space(subdomain="szlholdings-custom", host="szlholdings-custom.hf.space")
     assert MODULE.space_url(record) == "https://szlholdings-custom.hf.space/"
 
 
 def test_space_url_fallback_is_deterministic() -> None:
     record = _space(id="SZLHOLDINGS/Example_Space.v1")
     assert MODULE.space_url(record) == "https://szlholdings-example-space-v1.hf.space/"
+
+
+def test_static_space_origin_uses_advertised_host_family() -> None:
+    for slug in ("khipu-hologram", "szl-bench-suite", "szl-brand-campaign", "szl-safe-stack"):
+        record = _space(id=f"SZLHOLDINGS/{slug}", sdk="static", subdomain=f"szlholdings-{slug}")
+        expected = f"https://szlholdings-{slug}.static.hf.space/"
+        assert MODULE.space_url(record) == expected
+        assert MODULE.space_url(dict(record, host=expected[:-1])) == expected
+    assert MODULE.space_url(_space(sdk="static")) == "https://szlholdings-example-space.static.hf.space/"
+
+
+def test_conflicting_or_unbound_origin_fails_closed() -> None:
+    for overrides in (
+        {"host": "https://szlholdings-example-space.hf.space:443"},
+        {"host": "http://szlholdings-example-space.hf.space"},
+        {"host": "https://szlholdings-example-space.hf.space/path"},
+        {"host": "https://szlholdings-example-space.hf.space/?redirect=1"},
+        {"host": "https://user@szlholdings-example-space.hf.space"},
+        {"host": "https://szlholdings-example-space.hf.space.evil.test"},
+        {"host": "https://other.hf.space"},
+        {"sdk": "static", "host": "https://szlholdings-example-space.hf.space"},
+        {"subdomain": "someone-else-space"},
+        {"subdomain": "szlholdings-example-space.evil.test"},
+        {"subdomain": "szlholdings-example-space/"},
+        {"id": "OTHER/example-space"},
+        {"sdk": None},
+    ):
+        record = _space(**overrides)
+        assert MODULE.space_url(record) is None
+        assert "SPACE_ORIGIN_UNAVAILABLE" in {f["code"] for f in MODULE.metadata_failures(record)}
 
 
 def test_metadata_accepts_bound_running_docker_space() -> None:

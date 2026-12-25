@@ -151,42 +151,41 @@ def repository_sha(record: dict[str, Any]) -> str | None:
     return str(value).strip().lower() if _valid_sha(value) else None
 
 
-def _host_from_record(record: dict[str, Any]) -> str | None:
+def space_url(record: dict[str, Any]) -> str | None:
+    """Bind the public browser origin to the listed Space and SDK."""
+    repo_id = record.get("id")
+    if not isinstance(repo_id, str) or not re.fullmatch(
+        r"(?i:SZLHOLDINGS)/[a-zA-Z0-9][a-zA-Z0-9_.-]*", repo_id
+    ):
+        return None
+    space_sdk = sdk(record)
+    if space_sdk not in {"static", "docker", "gradio", "streamlit"}:
+        return None
+    # The list API exposes subdomain, not host (expand=host is unsupported).
+    # Static Spaces are served from a separate host family, per the Hub's
+    # individual public Space metadata. Do not probe a Docker-style alias.
+    slug = re.sub(r"[^a-z0-9-]+", "-", repo_id.lower().replace("/", "-"))
+    slug = re.sub(r"-+", "-", slug).strip("-")
+    subdomain = record.get("subdomain")
+    if subdomain is not None:
+        if not isinstance(subdomain, str) or not re.fullmatch(
+            r"szlholdings-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", subdomain
+        ) or len(subdomain) > 63:
+            return None
+        slug = subdomain
+    if len(slug) > 63:
+        return None
+    suffix = ".static.hf.space" if space_sdk == "static" else ".hf.space"
+    host = slug + suffix
+    url = "https://" + host + "/"
+    # An explicitly observed host must agree with this SDK/subdomain binding.
+    # Never silently fall back from conflicting host metadata.
     runtime = _runtime(record)
     raw = runtime.get("raw") if isinstance(runtime.get("raw"), dict) else {}
-    candidates = (
-        record.get("host"),
-        runtime.get("host"),
-        raw.get("host"),
-        record.get("subdomain"),
-        runtime.get("subdomain"),
-        raw.get("subdomain"),
-    )
-    for candidate in candidates:
-        if not isinstance(candidate, str):
-            continue
-        text = candidate.strip()
-        if not text:
-            continue
-        parsed = urllib.parse.urlparse(text if "://" in text else "//" + text)
-        host = parsed.netloc or parsed.path
-        host = host.strip("/").lower()
-        if host.endswith(".hf.space"):
-            return host
-    return None
-
-
-def _fallback_host(repo_id: str) -> str:
-    owner, name = repo_id.split("/", 1)
-    slug = f"{owner}-{name}".lower()
-    slug = re.sub(r"[^a-z0-9-]+", "-", slug)
-    slug = re.sub(r"-+", "-", slug).strip("-")
-    return slug + ".hf.space"
-
-
-def space_url(record: dict[str, Any]) -> str:
-    repo_id = str(record["id"])
-    return "https://" + (_host_from_record(record) or _fallback_host(repo_id)) + "/"
+    for value in (record.get("host"), runtime.get("host"), raw.get("host")):
+        if value is not None and value not in (host, url, url[:-1]):
+            return None
+    return url
 
 
 def sdk(record: dict[str, Any]) -> str | None:
@@ -263,6 +262,12 @@ def metadata_failures(record: dict[str, Any]) -> list[dict[str, Any]]:
                 "detail": "The public Space record exposes no SDK.",
             }
         )
+    if space_url(record) is None:
+        failures.append({
+            "code": "SPACE_ORIGIN_UNAVAILABLE",
+            "priority": "P0",
+            "detail": "No SDK-bound public Space origin could be established.",
+        })
     if not description:
         failures.append(
             {
@@ -562,7 +567,7 @@ def audit_spaces(
                 "metadata_failures": metadata_failures(record),
                 "viewport_results": [],
             }
-            if stage in NON_RUNNING_STAGES or stage != "RUNNING":
+            if stage in NON_RUNNING_STAGES or stage != "RUNNING" or asset["url"] is None:
                 results.append(asset)
                 continue
 
