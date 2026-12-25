@@ -593,7 +593,7 @@ def assert_deploy_path_contract(source):
                 "GH_TOKEN": "",
                 "GITHUB_TOKEN": "",
                 "SOURCE_SHA": "${{ github.sha }}",
-                "VERDICT_PATH": "/tmp/readiness-verdict.json",
+                "VERDICT_PATH": "tools/readiness-harness/readiness-verdict.json",
                 "PLATFORM_CANDIDATE_ORIGIN_REPORT": "/tmp/platform-candidate-origin.json",
                 "PLATFORM_CANDIDATE_PRODUCT_REPORT": "/tmp/platform-candidate-product.json",
                 "PLATFORM_CANDIDATE_BROWSER_REPORT": "/tmp/platform-candidate-browser.json",
