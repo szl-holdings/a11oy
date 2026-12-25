@@ -120,6 +120,15 @@ def security_token_candidates(
     return tokens
 
 
+def issue_token_candidate(environ: Mapping[str, str] | None = None) -> str:
+    """Require the workflow credential; observation tokens cannot authorize issue writes."""
+    source = os.environ if environ is None else environ
+    token = str(source.get("SZL_SECURITY_TOKEN_5") or "").strip()
+    if not token:
+        raise PostureError("ISSUE_TOKEN_UNAVAILABLE")
+    return token
+
+
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -621,9 +630,8 @@ def main() -> int:
         ),
     )
     if args.apply:
-        issue_token = os.environ.get("SZL_SECURITY_TOKEN_5") or tokens[-1]
         receipt["incident_action"] = synchronize_issue(
-            GitHubClient(issue_token), repository, receipt
+            GitHubClient(issue_token_candidate()), repository, receipt
         )
     else:
         receipt["incident_action"] = "DRY_RUN"

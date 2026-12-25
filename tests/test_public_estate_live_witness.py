@@ -759,3 +759,31 @@ def test_hf_space_revision_passes_read_token_to_provider_api(monkeypatch):
     assert calls == [
         ("https://huggingface.co/api/spaces/SZLHOLDINGS/example", 7, "read-token")
     ]
+
+
+@pytest.mark.parametrize("reader", [None, "hf-test-reader"])
+def test_live_witness_isolates_provider_credentials(monkeypatch, reader):
+    manifest = witness.load_and_validate_manifest(MANIFEST)
+    manifest["platforms"] = []
+    manifest["public_products"] = [lyte_surface()]
+    install_lyte_observations(monkeypatch, lyte_payload())
+    monkeypatch.setenv("GITHUB_TOKEN", "github-test-reader")
+    monkeypatch.setenv("HF_ORG_TOKEN", "unused-org-token")
+    monkeypatch.setenv("HF_TOKEN", "unused-general-token")
+    monkeypatch.setenv("HF_INVENTORY_READ_TOKEN", reader or "  ")
+    seen = []
+
+    def github_tip(_opener, repository, branch, *, timeout, token):
+        seen.append(("github", token))
+        return "d" * 40, {"status": 200}
+
+    def hf_revision(_opener, repository, *, timeout, token):
+        seen.append(("hf", token))
+        return "f" * 40, {"status": 200}
+
+    monkeypatch.setattr(witness, "github_default_tip", github_tip)
+    monkeypatch.setattr(witness, "hf_space_revision", hf_revision)
+    receipt = witness.run_live(manifest, timeout=1, retry_seconds=0, retry_interval=1)
+    assert seen == [("github", "github-test-reader"), ("hf", reader)]
+    assert receipt["surfaces"][0]["verified"] is True
+    assert "test-reader" not in json.dumps(receipt)

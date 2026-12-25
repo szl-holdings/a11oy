@@ -796,7 +796,13 @@ class FailedParityReceiptTests(unittest.TestCase):
     def test_json_decoder_recursion_failure_retains_digest(self):
         raw=b'['*10000+b'0'+b']'*10000
         value=self.exercise_failure(raw)
-        self.assertEqual(value['error_type'],'RecursionError')
+        # CPython 3.12 raises RecursionError while decoding this payload;
+        # newer decoders may accept it and the verifier's explicit nesting
+        # bound then fails closed with ParityError. Both paths must retain the
+        # raw-report digest and must not admit an unbounded parsed report.
+        self.assertIn(value['error_type'], {'RecursionError', 'ParityError'})
+        if value['error_type'] == 'ParityError':
+            self.assertIn('nesting exceeds evidence bound', value['reason'])
         self.assertEqual(value['comparators']['strict']['sha256'],MODULE.hashlib.sha256(raw).hexdigest())
         self.assertNotIn('report',value['comparators']['strict'])
 

@@ -95,7 +95,7 @@ jobs:
       - name: Verify all public products from fixed origins
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          HF_TOKEN: ${{ secrets.HF_CENSUS_READ_TOKEN || secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}
+          HF_INVENTORY_READ_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN || secrets.HF_CENSUS_READ_TOKEN }}
         run: |
           python scripts/public_estate_live_witness.py \
             --output public-estate-live-witness.json \
