@@ -5703,20 +5703,19 @@ def _brain_health_signal(ttl: float = 30.0) -> dict:
 
 @app.api_route("/api/a11oy/healthz", methods=["GET", "HEAD"])
 async def healthz() -> JSONResponse:
-    from starlette.concurrency import run_in_threadpool
+    from szl_backend_hardening import health_probe_snapshot
     from szl_brain import mcp_inventory_snapshot
     _mcp_inventory = mcp_inventory_snapshot("a11oy")
     # QHAPAQ 2026-08-28: this rollup.signer is the only health JSON that may
     # stamp DSSE-LIVE (pure status of the actual a11oy runtime key). Other /healthz
     # bodies must stay ABSENT/UNAVAILABLE — never copy this stamp.
-    dep = await _healthz_dep_ping()
+    dep, _frontier, _sovereign, _brain = await health_probe_snapshot(
+        app, _healthz_dep_ping, _frontier_liveness_signal,
+        _sovereign_health_signal, _brain_health_signal,
+    )
     _ca = dep.get("checked_at")
     _storage = _ledger_storage_signal()
     _signer = _signer_availability_signal()
-    # These cached rollups may perform bounded synchronous probes on a miss.
-    _frontier = await run_in_threadpool(_frontier_liveness_signal)
-    _sovereign = await run_in_threadpool(_sovereign_health_signal)
-    _brain = _brain_health_signal()
     _preflight = _preflight_signal()
     # Source/image identity is diagnostic evidence, never an attestation.  The
     # build-info reader is captured by szl_runtime_contracts at process startup;
@@ -5773,6 +5772,11 @@ async def healthz() -> JSONResponse:
         _degraded_reasons.append("signer-probe-unavailable")
     if str(_frontier.get("status")) == "unavailable":
         _degraded_reasons.append("frontier-probe-unavailable")
+    # A completed report of an offline optional node is distinct from a
+    # missing observation. Never present a partial snapshot as fully ready.
+    for _name, _result in (("sovereign", _sovereign), ("brain", _brain)):
+        if _result.get("error") in ("HEALTH_PROBE_DEADLINE", "HEALTH_PROBE_FAILED"):
+            _degraded_reasons.append(f"{_name}-probe-unavailable")
     # Preflight: a DEGRADED preflight (optional secret absent) is EXPECTED on a
     # stock CPU Space and does NOT flip overall (mirrors signer UNSIGNED-LOCAL).
     # Only an UNAVAILABLE preflight — a hard-required env missing or the module
