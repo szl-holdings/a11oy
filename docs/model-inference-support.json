@@ -6,7 +6,7 @@
     "qualification": false,
     "routing": false
   },
-  "generated_at": "2026-12-25T19:03:36Z",
+  "generated_at": "2026-12-25T19:14:11.308755+00:00",
   "inventory_source": {
     "model_ids_sha256": "2c975cbacf926afaf2a50052dfce24bc72b68d6d2c15d2139a4cb140a31d5ffd",
     "path": "docs/huggingface-ecosystem-manifest.json"
@@ -80,13 +80,13 @@
       "id": "SZLHOLDINGS/Chaski-Qwen35-0.8B-ou30",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "6b281bb434dcf48af4c48680a20f2f99980f9f64aab5d559228340944ec2d15b",
+        "error": null,
+        "hub_revision": "a67e24acb0ec2a7e418b6a62134705f98cde783b",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/Chaski-Qwen35-0.8B-ou30?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -107,13 +107,13 @@
       "id": "SZLHOLDINGS/Chaski5050-Qwen35-0.8B-ou30",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "7830d368500d77da6d7f62403310382cd6f31aaa67f2585c62969bf1616c97c2",
+        "error": null,
+        "hub_revision": "968a559e97b43020ed0ba70b3b0462fab565d5db",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/Chaski5050-Qwen35-0.8B-ou30?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -134,13 +134,13 @@
       "id": "SZLHOLDINGS/ChaskiR2-Qwen35-0.8B-ou30",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "cdd465ea9e172e74318dd1b9871eb96a97f368a94b74fbe9700f6c698ba05ee6",
+        "error": null,
+        "hub_revision": "46c10cb507f203cb0f70feda623552a8ddc29e84",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/ChaskiR2-Qwen35-0.8B-ou30?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -161,13 +161,13 @@
       "id": "SZLHOLDINGS/ChaskiR4-Qwen35-0.8B-ou30",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "e65c0f41cea7672f9f2be2b2d3f081262b66524e00a8e7b2b6d4ea9800165043",
+        "error": null,
+        "hub_revision": "3fe35372a5ccd44891b66be16e6008ad5c7768af",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/ChaskiR4-Qwen35-0.8B-ou30?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -257,13 +257,13 @@
       "id": "SZLHOLDINGS/Khipu-Nano-v2",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "04ba833aad9daf9ae52c22fad1c7ae9ec09e3306ea148fc0e7c8273bf77fecdc",
+        "error": null,
+        "hub_revision": "bef851d1d3df44ebdbba93d744ab9354fb248876",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/Khipu-Nano-v2?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -392,13 +392,13 @@
       "id": "SZLHOLDINGS/ReceiptAgent-Nano-v2",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "8d0c891a29caae825b7bb0369241326afe0a0b2a14f6aea4749c9037e2dc30fb",
+        "error": null,
+        "hub_revision": "783b2dbc5df2322620b67aea9f2d21f0dba43c5e",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/ReceiptAgent-Nano-v2?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -419,13 +419,13 @@
       "id": "SZLHOLDINGS/ReceiptAgent-Qwen35-0.8B-v2",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "f42ce91e8b89a7558da063ead975f057e01d6e0493b3064463cd1432cb9e36e1",
+        "error": null,
+        "hub_revision": "a3ea05fb9a597e49d521388409c754db7aa26b72",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/ReceiptAgent-Qwen35-0.8B-v2?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -446,13 +446,13 @@
       "id": "SZLHOLDINGS/ReceiptAgent-Qwen35-0.8B-v3",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "37e36292136e0d3dd4c27c483a685deebd8261e4427f42e76cab2c5d4dda53d5",
+        "error": null,
+        "hub_revision": "d7941d65a704778187b871c1f40188e77af0546c",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/ReceiptAgent-Qwen35-0.8B-v3?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -473,13 +473,13 @@
       "id": "SZLHOLDINGS/ReceiptAgent-Qwen35-0.8B-v3c",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "0c2d433009ada40cc456c4a1f30cc7770f96b15de1eefdb4f6470f09d9f4f2ac",
+        "error": null,
+        "hub_revision": "0f9aa676a9f615cd6b4d6955f51fbe1e51c61252",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/ReceiptAgent-Qwen35-0.8B-v3c?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -500,13 +500,13 @@
       "id": "SZLHOLDINGS/START-HERE",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "8173d767d814caa2c351e3a6e5afcb3fe81f9c34c82cd1689fba71464c1e9e52",
+        "error": null,
+        "hub_revision": "07687421c054952d8ac3773ae5c87abbdaf95bc2",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/START-HERE?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -1205,13 +1205,13 @@
       "id": "SZLHOLDINGS/SZLHOLDINGS",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "c3df0d9f4df973ea5285451483fcc7e9892aa0a83a5263c04054eb4acff87948",
+        "error": null,
+        "hub_revision": "fcae68958f11b3f95b3f18ed136c2bc9c80ad0e3",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZLHOLDINGS?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -1328,13 +1328,13 @@
       "id": "SZLHOLDINGS/Willay-Qwen25-0.5B-ou30",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "a4e7ef80da62feb93f814435ee8ab9cee13af3ef95f0fc97b780d16186090839",
+        "error": null,
+        "hub_revision": "61bb6cc02e6172d5a352788c84389a509a6691b9",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/Willay-Qwen25-0.5B-ou30?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -1601,13 +1601,13 @@
       "id": "SZLHOLDINGS/chakana-r1-candidate",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "ee8e10707cb0dcaa848dd70e2b46b4fd663ddb741cf5432a27466ab337a47b84",
+        "error": null,
+        "hub_revision": "7b50eafe5baf06d322b9e9bdf4757243b8b82792",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/chakana-r1-candidate?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -1997,13 +1997,13 @@
       "id": "SZLHOLDINGS/hamutaq-0p8b-y2-sft-localonly",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "20923366664bd44d7fb98a44509b791aff2db1c0fd48edd374f73658802ca64d",
+        "error": null,
+        "hub_revision": "7841ec3b0c6288fa8e2147743fa9e36f8391f39e",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/hamutaq-0p8b-y2-sft-localonly?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2024,13 +2024,13 @@
       "id": "SZLHOLDINGS/hamutaq-0p8b-y3-sft-localonly",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "105eb6ccc3530998ec3fa0d82daed5faac85a9f1e37fac49e2bfba50b9f9a69e",
+        "error": null,
+        "hub_revision": "b074bc2a112ba2de9ebe9ef9751058d48c2bdbc2",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/hamutaq-0p8b-y3-sft-localonly?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2051,13 +2051,13 @@
       "id": "SZLHOLDINGS/hamutaq-0p8b-y4-sft-localonly",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "e84fdab835cd4ef4ceff06caa896816ddb3882e954860e7bdc98120211619cb1",
+        "error": null,
+        "hub_revision": "047ce00ca7ebc045641f42397068557283c77704",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/hamutaq-0p8b-y4-sft-localonly?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2078,13 +2078,13 @@
       "id": "SZLHOLDINGS/hamutaq-0p8b-y5-sft-localonly",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "7bde4d38bacb3f0a7609e6323c0bb3217c07ca7b0d10ee13e0802a76da3b634f",
+        "error": null,
+        "hub_revision": "ab3458b165561effe3b06891f27e8fda46ad7944",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/hamutaq-0p8b-y5-sft-localonly?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2105,13 +2105,13 @@
       "id": "SZLHOLDINGS/hamutaq-0p8b-y6-sft-localonly",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "7a3ad97a009f30b56e23af1795e36aea977ab2109bd5ee9e29ec234fd821c0e9",
+        "error": null,
+        "hub_revision": "936b21870139323df136b035fec006b17110448d",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/hamutaq-0p8b-y6-sft-localonly?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2525,13 +2525,13 @@
       "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "c850103bc02550f20413ec779aaf3de78902b8f5e728bff471b9e56a71c01249",
+        "error": null,
+        "hub_revision": "b97fd636ac10ac71fd6457ad8907a20bd63a85e9",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2552,13 +2552,13 @@
       "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-posthoc1",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "c13a332bf4a66dcff88703330a73cf15627083c7be1c1382ec654c19a71fbc6f",
+        "error": null,
+        "hub_revision": "ac32ab10f8ad979d60b5a910657e3c0a9b96dab2",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-posthoc1?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2579,13 +2579,13 @@
       "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-posthoc2",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "6d7f9ebc8e6641aca0ff561d5cb7d41b53ab7e8686c7af8e46a741fa23fe703d",
+        "error": null,
+        "hub_revision": "8cc2832931c15ff08f8e3a004c8a80278104ddd4",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-posthoc2?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2606,13 +2606,13 @@
       "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r11",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "cc8427d8f6cfc963ba0ff74098d408c3a7d22f230894ea860f3d33be199a1f6e",
+        "error": null,
+        "hub_revision": "fe31e0c0f5aea358a4158aaaa00ecff7cefbddae",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r11?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2633,13 +2633,13 @@
       "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r12",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "50ba789f6d5b2f920ba3676d465a013f7df8cbde5d1f69b3b8a23dcca569df79",
+        "error": null,
+        "hub_revision": "141ebe0fbf453daea4a5c7730f4ff45a73a1e62d",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r12?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2660,13 +2660,13 @@
       "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r13",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "d6ffc4033264de45d7e78fb0c72b83bd0b36d431a188e2405ebd886c987c0991",
+        "error": null,
+        "hub_revision": "05b9c562217c28cd5acf6c73905d3dba7bf1631c",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r13?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2687,13 +2687,13 @@
       "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r14",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "38e63ff856c2a756dd899691ac8d1abdd38ad78ccf0d64405b6a06c0c12e24ec",
+        "error": null,
+        "hub_revision": "a84781aa371cb27d28962e1cc9fde918fad70715",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r14?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2714,13 +2714,13 @@
       "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r15",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "def9787b10f09064294bff417a89650eed0dfd374eb3d9cdbaba1dbe59801865",
+        "error": null,
+        "hub_revision": "bdd5277682e400a9eeaa27532bbafbd9de2ac8d4",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r15?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2741,13 +2741,13 @@
       "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r16",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "917fd91e05bfeae0e86585ccd54d2ebddbd57d013f2f8815b3bbe75aebc07685",
+        "error": null,
+        "hub_revision": "613470686c7ebcec62586aafa62e5c417666edba",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r16?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2768,13 +2768,13 @@
       "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r19smoke",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "7a9195fd83eb68c7f39b28aa228cb63cf560962f21d8e647c2b912d4e76e1380",
+        "error": null,
+        "hub_revision": "c2d6b2f4081fca541c5177bf571689b7c2267de4",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r19smoke?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2795,13 +2795,13 @@
       "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r19smoke2",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "ec40c0b1800232ea5a210bfafa8e40d0eca5f45bda528e73e651512a6b4872d7",
+        "error": null,
+        "hub_revision": "6343c2d89f3b2345ee8218fa16ee4995ea0bb193",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r19smoke2?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2822,13 +2822,13 @@
       "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r2",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "3ad980dd95d41e2e1ea52931edd7f71a51b004736cb6535297bc2857993c7cb1",
+        "error": null,
+        "hub_revision": "47a96211e3413c41b2a96425ff030af891ada67a",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r2?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -2849,13 +2849,13 @@
       "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r3",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "8b89eab3d9036392ae6dcbe1e1458d2d48aacd02440e3c98a606fac34fa6a5f4",
+        "error": null,
+        "hub_revision": "309a9e6078fb6bbcb84ecea15897bdedbdb44092",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r3?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -3038,13 +3038,13 @@
       "id": "SZLHOLDINGS/salad-patternagent-qwen35-0.8b-m1",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "4cfd3730ce62ba2c163922ce9d984a1db6415d629d47f2de723b5d2963562c35",
+        "error": null,
+        "hub_revision": "be5f492314b47958fbda3cf7d22be2acfa88b0c9",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-patternagent-qwen35-0.8b-m1?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -3065,13 +3065,13 @@
       "id": "SZLHOLDINGS/salad-ring-ouro-l12",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "2691d21d376ab167a53aba109b1b568256c03867d50f4008d3990f67da86c981",
+        "error": null,
+        "hub_revision": "3987752c0f82ffb4328addde4d218ef0ffa8a3ce",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-ring-ouro-l12?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -3092,13 +3092,13 @@
       "id": "SZLHOLDINGS/salad-ring-ouro-l13b",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "eb8bce1071a4ec0d1fccbe586993fc4c50ad479bf4225a43c0c714ec8a0fb84f",
+        "error": null,
+        "hub_revision": "64de3aa5048d97d07e10d13219a7c89d0a7ba0e4",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-ring-ouro-l13b?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -3119,13 +3119,13 @@
       "id": "SZLHOLDINGS/salad-ring-ouro-l15",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "5232f08fa7ecff6bd0996b036b2ca14a33bd7f032510786d4b4f6a3fa97e6f93",
+        "error": null,
+        "hub_revision": "58e52edea01699d1f3e4430f0372de35156f27dc",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-ring-ouro-l15?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -3146,13 +3146,13 @@
       "id": "SZLHOLDINGS/salad-ring-ouro-l16",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "9e6c1c10bafb0de0dfa8439d2ec556d6561226ee6b2781abd356d4f688913aa3",
+        "error": null,
+        "hub_revision": "eb39b8da19dd2fb6e5e28f51c9fa785f30064813",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-ring-ouro-l16?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -3173,13 +3173,13 @@
       "id": "SZLHOLDINGS/salad-ring-ouro-l17",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "4bb9be7d447396e8a625ea85088a334e30f53ffc9f0f64d5b45748aab499be63",
+        "error": null,
+        "hub_revision": "613b45fad2de1df1b644e37c077fbf84bc7e4338",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-ring-ouro-l17?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -3200,13 +3200,13 @@
       "id": "SZLHOLDINGS/salad-ring-ouro-l18",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "cda05ce394ada2ec05abd155e0d25bdeeedadcb6818d1fbff0960b9271d26020",
+        "error": null,
+        "hub_revision": "fc8c8a02615505dd58f78052b2fce5cd5dbdeec2",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-ring-ouro-l18?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -3227,13 +3227,13 @@
       "id": "SZLHOLDINGS/salad-ring-serve-gemma1",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "6312ec054429e5882c5593296a8b00792efb7017b7d65e3c6caf7412cc50f3b9",
+        "error": null,
+        "hub_revision": "3f26bef98a952f7dfa81c81e7a5faae40ea9b6c8",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/salad-ring-serve-gemma1?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -3551,13 +3551,13 @@
       "id": "SZLHOLDINGS/szl-governed-grounded-0p8b-p1",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "52d94505bf28dcae2f77086a0b08beb78a97b87d2bee361907b9fd809df68783",
+        "error": null,
+        "hub_revision": "4c1d524e70b4bf887dbe2f9a998f9fc0e1fe9839",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-governed-grounded-0p8b-p1?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -3866,13 +3866,13 @@
       "id": "SZLHOLDINGS/szl-ou30-seed-qw35b-r1",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "ab5b5ec69e245723f0c48303d5a8bfbc14641356d862efea808d44c55193d059",
+        "error": null,
+        "hub_revision": "939ab3b90b712081275a8382a4ec172f9512d306",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-ou30-seed-qw35b-r1?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -3893,13 +3893,13 @@
       "id": "SZLHOLDINGS/szl-ou30-seed-ra-v2-r1",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "712b162c0f2f272b686d6425dd9a5d719354f8ef7f28daf32a5ba5567617f28a",
+        "error": null,
+        "hub_revision": "b0aed90518fe973c38f350d13d0af50ee942101b",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-ou30-seed-ra-v2-r1?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -3920,13 +3920,13 @@
       "id": "SZLHOLDINGS/szl-ou30-seed-ra-v2m-r1",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "a94afe70053af4690d1c0ae653da7483c59b069c52ba907c432c7bc15a2537e0",
+        "error": null,
+        "hub_revision": "4489743db1ccf5af481254168c615b8bf93c0c9e",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-ou30-seed-ra-v2m-r1?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -3947,13 +3947,13 @@
       "id": "SZLHOLDINGS/szl-ou30-seed-ra-v3-r1",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "6e3b892017c83e213090a981f6ba42b80bfb4781706912de528f72ce43d51bf4",
+        "error": null,
+        "hub_revision": "00403b51819037eff8e95a1d90689bf7348b9e1a",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-ou30-seed-ra-v3-r1?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -4028,13 +4028,13 @@
       "id": "SZLHOLDINGS/szl-qlora-smoke-7b-v1",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "4316d2cdc330d6258eb3ed23ff00290ff99b8dd2f1b255b2cfc9e29c9949b007",
+        "error": null,
+        "hub_revision": "5f82e4dacf32884d24a59453a540921e734842c5",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-qlora-smoke-7b-v1?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -4247,13 +4247,13 @@
       "id": "SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3-salad-r1",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "ef0b6f1c562d902f3f49147e80a30cb1c240878617ba9397b504db971c636abb",
+        "error": null,
+        "hub_revision": "f899204d5524e113fe7aec466da2a62a1134f158",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3-salad-r1?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -4274,13 +4274,13 @@
       "id": "SZLHOLDINGS/szl-scratch-frontier-canary-r4",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "ea3b0cb131cd5152682d4e7de04b453a4417285e57db24c1cd5a34397e19fe45",
+        "error": null,
+        "hub_revision": "c241234ad314dfb3a6ac77733fd4a5799d7316cd",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-scratch-frontier-canary-r4?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -4355,13 +4355,13 @@
       "id": "SZLHOLDINGS/szl1-experimental-estate-sft-v1",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "fbab524e5b26109a42779dd87824e4eded4d89a956b083e6d201454fdbe9f502",
+        "error": null,
+        "hub_revision": "ef55fa0e20c7a528e23c1bc458e1bae758296e05",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl1-experimental-estate-sft-v1?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -4382,13 +4382,13 @@
       "id": "SZLHOLDINGS/szl1-experimental-massed-20261104",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "eb7fa13c88d263e07d86c2a8677e6b649bd1e8d867fdc211a6c835e1d0948884",
+        "error": null,
+        "hub_revision": "d0afc1feb4a54426fdc97f45c33707e10ef0af23",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl1-experimental-massed-20261104?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -4463,13 +4463,13 @@
       "id": "SZLHOLDINGS/w27z-egress-probe-m1",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "4cf0e0187b13e26024f2e1dec180c0152dab29a1783a9f900cff41be26e45458",
+        "error": null,
+        "hub_revision": "aca0347acc02fa51d2a21f9236324f6b9020ca40",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/w27z-egress-probe-m1?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -4490,13 +4490,13 @@
       "id": "SZLHOLDINGS/w27z-heavy-boot-canary-m1",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "ffe8cd2a82d05609e15411dc23f2fc131585e6293703f66115c6a68ee795ced4",
+        "error": null,
+        "hub_revision": "4e1a0890071690905d2ae79de1c69fe57322dfc4",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/w27z-heavy-boot-canary-m1?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
@@ -4517,13 +4517,13 @@
       "id": "SZLHOLDINGS/w27z-heavy-boot-canary-m2",
       "inference": {
         "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
-        "capture_sha256": null,
-        "error": "HTTP_ERROR",
-        "hub_revision": null,
-        "observed_at": "2026-12-25T19:03:36Z",
+        "capture_sha256": "d18497ac10026a3cc175089efa2a1bd27ca5892d4865ce1b6811a7c32b97ea01",
+        "error": null,
+        "hub_revision": "e5a2746387ef55ce324ce277e2e638c7e0ec9195",
+        "observed_at": "2026-12-25T19:14:11.308755+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/w27z-heavy-boot-canary-m2?expand[]=inferenceProviderMapping&expand[]=sha",
-        "state": "UNAVAILABLE"
+        "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
       "support": {
