@@ -41,6 +41,16 @@ model load.
 
 ## Queue a real governed run
 
+> **QUARANTINED 2026-12-25.** The laptop-targeted training instructions and
+> this admission path are quarantined: `training/box/` is removed from the
+> tree, the contract carries `runtime.laptop_lane_state:
+> QUARANTINED_20261225`, and the runner refuses `train`, `resume`, and
+> `capacity-probe` launches (read-only `preflight` still works). See
+> `training/QUARANTINE-legacy-box-20261225.md`. Legitimate training work
+> migrates to the Forge-owned, Blackwell-qualified environment with
+> supported Transformers/PEFT/TRL dependencies. The queue description below
+> is retained as the historical record of the governed path.
+
 The queue has two GPU gates: a three-sample probe, followed by an eleven-sample
 training soak. Thresholds are fixed at at least 6,656 MiB free, at most 10%
 utilization, and at most 60 C. The queue never closes applications, downloads a
@@ -86,9 +96,11 @@ reload, and enforces both the 80 C training ceiling and the two-hour wall-clock
 contract at stage/step boundaries. It is not a hard process supervisor and does
 not claim to interrupt native code that never returns control to Python.
 
-The historical `training/box/requirements-box.txt` lock describes a legacy
-CUDA 12.8 environment and is retained only as provenance. It is not runtime
-authority for this path. The measured, fail-closed runtime policy in
+The historical `training/box/requirements-box.txt` lock (a legacy CUDA 12.8
+laptop environment) was quarantined out of the active tree on 2026-12-25 and
+is retained only in git history; see
+`training/QUARANTINE-legacy-box-20261225.md`. It is not runtime authority for
+this path. The measured, fail-closed runtime policy in
 `training-contract.json` is authoritative and records the exact package and GPU
 identity in the training receipt before model load.
 

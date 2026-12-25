@@ -99,6 +99,29 @@ def load_json(path: Path) -> dict[str, Any]:
     return value
 
 
+def enforce_lane_quarantine(contract: dict[str, Any]) -> None:
+    """Fail closed while the legacy laptop-targeted training lane is quarantined.
+
+    The 2026-12-25 owner work order quarantines the obsolete laptop-targeted
+    training instructions and admission path (training/box removed from the
+    tree; see training/QUARANTINE-legacy-box-20261225.md). Any attempt to
+    launch a training, resume, or capacity workload through this legacy
+    queue refuses admission until the contract's runtime.laptop_lane_state is
+    explicitly cleared by a reviewed change that also names the replacement
+    lane. Read-only verification (preflight) stays available.
+    """
+    state = str(contract.get("runtime", {}).get("laptop_lane_state", ""))
+    if state.startswith("QUARANTINED"):
+        raise GateRefused(
+            "legacy laptop training lane is quarantined ("
+            + state
+            + "); migrate legitimate training work to the Forge-owned, "
+            "Blackwell-qualified environment with supported "
+            "Transformers/PEFT/TRL dependencies; see "
+            "training/QUARANTINE-legacy-box-20261225.md"
+        )
+
+
 def iter_jsonl(path: Path) -> Iterable[dict[str, Any]]:
     with path.open("r", encoding="utf-8") as stream:
         for line_number, line in enumerate(stream, 1):
@@ -1582,6 +1605,7 @@ def run_capacity_probe(
     confirmation: str,
     sequence_length: int,
 ) -> dict[str, Any]:
+    enforce_lane_quarantine(load_json(CONTRACT_PATH))
     with training_mutex():
         return _run_capacity_probe_locked(base_snapshot, output_path, confirmation, sequence_length)
 
@@ -1894,6 +1918,7 @@ def _run_training_locked(
 
 def run_training(base_snapshot: Path, output_dir: Path, confirmation: str, resume: bool = False) -> int:
     contract = load_json(CONTRACT_PATH)
+    enforce_lane_quarantine(contract)
     if confirmation != contract["training"]["confirmation_phrase"]:
         raise GateRefused("exact training confirmation phrase is required")
     with training_mutex():
