@@ -98,11 +98,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # … (full rationale: docs/DOCKERFILE_NOTES.md §2)
 # Pins live ONLY in requirements-runtime.txt (single source of truth; the audit
 # closure includes it with -r). Never re-list them inline here.
-COPY requirements-runtime.txt /tmp/requirements-runtime.txt
+COPY requirements-runtime-lock.txt /tmp/requirements-runtime-lock.txt
 # #3770: the publisher regenerates the release manifest at deploy time, so it is
 # a derived selector beside the runtime marker, never immutable /app source.
 COPY .szl-runtime-marker.json .szl-release-manifest.json /tmp/
-RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements-runtime.txt
+RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements-runtime-lock.txt
 
 # Canonical non-generative Nemo witness: exact immutable source revision,
 # zero action authority, and import-time doctrine identity verification.

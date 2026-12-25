@@ -88,9 +88,9 @@ _REVIEWED_RUNS = frozenset({
     # The mount is optional so constrained HF builds remain honest; strict builds fail closed on 401.
     "9baab67957b2c7364fd17dd476be9418da019e8877feb1ab9b554ca2f768263b",
     # Reviewed (PR #4711, security/pin-hash-swaps-b6): runtime install now
-    # --require-hashes over the hashed requirements-runtime.txt closure
-    # (63-wheel sha256 set resolved from the same pins; no version drift).
-    "dd87dcfa73868fff34c183bb5f052b2f85389fbae9466bb089f15c161b7e789d",
+    # --require-hashes over the hashed requirements-runtime-lock.txt closure
+    # (64-wheel sha256 set resolved from the same pins; no version drift).
+    "84de6aaf01d72fe810ec736bab37b24c4f2a2d8851e45271de6c1512b8ab56d4",
     # Reviewed (PR #4711, security/pin-hash-swaps-b6): szl-nemo archive
     # install now --require-hashes over the sha256-pinned archive URL
     # (.github/requirements/szl-nemo-pin.txt); the doctrine identity

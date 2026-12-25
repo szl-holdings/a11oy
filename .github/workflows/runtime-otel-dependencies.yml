@@ -53,7 +53,7 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: ${{ matrix.python }}
-      - name: Install the two telemetry pins from the actual runtime manifest
+      - name: Install the runtime manifest lock (carries the two telemetry pins, hash-verified)
         shell: bash
         run: |
           set -euo pipefail
@@ -62,20 +62,19 @@ jobs:
           import re
           import subprocess
           import sys
-          # requirements-runtime.txt is the full hash-pinned runtime closure
-          # (64 wheels). The two telemetry pins this job proves live inside
-          # it; installing the full closure with --require-hashes keeps
-          # EVERY package in the job hash-verified (a partial file would
-          # leave grpcio/protobuf unpinned and fail closed anyway).
-          assert all(
-              re.match(r'^' + n + r'(\[[^\]]*\])?==', s)
-              for n in ('opentelemetry-sdk', 'opentelemetry-exporter-otlp')
-              for s in Path('requirements-runtime.txt').read_text().splitlines()
-              if s.strip().startswith(n)
-          ), 'telemetry pins missing from requirements-runtime.txt'
+          # requirements-runtime-lock.txt is the full hash-pinned runtime
+          # closure (derived from requirements-runtime.txt). The two
+          # telemetry pins this job proves live inside it; installing the
+          # full lock with --require-hashes keeps EVERY package in the job
+          # hash-verified (a partial file would leave grpcio/protobuf
+          # unpinned and fail closed anyway).
+          lock = Path('requirements-runtime-lock.txt').read_text().splitlines()
+          for n in ('opentelemetry-sdk', 'opentelemetry-exporter-otlp'):
+              assert any(re.match(r'^' + re.escape(n) + r'==[0-9]', s) for s in lock), \
+                  'telemetry pin missing from the runtime lock: ' + n
           subprocess.run([sys.executable, '-m', 'pip', 'install', '--only-binary=:all:',
                           '--disable-pip-version-check', '--require-hashes',
-                          '-r', 'requirements-runtime.txt'], check=True)
+                          '-r', 'requirements-runtime-lock.txt'], check=True)
           PY
       - name: Verify source closure and native loopback delivery
         shell: bash
