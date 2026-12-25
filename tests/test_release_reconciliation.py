@@ -243,6 +243,16 @@ class QualificationMatrixTests(unittest.TestCase):
         self.assertEqual(result["state"], "DENIED")
         self.assertEqual(result["reason_code"], "RELEASE_CONFLICT")
 
+    def test_malformed_release_conflict_is_unknown_without_differences(self):
+        result = self.reconcile(make_record(release_conflict="yes"))
+        self.assertEqual(result["state"], "UNKNOWN")
+        self.assertEqual(result["reason_code"], "RELEASE_CONFLICT_UNKNOWN")
+
+    def test_malformed_stable_content_match_is_unknown_without_differences(self):
+        result = self.reconcile(make_record(stable_content_match="false"))
+        self.assertEqual(result["state"], "UNKNOWN")
+        self.assertEqual(result["reason_code"], "STABLE_CONTENT_UNKNOWN")
+
     def test_exact_byte_retry_is_idempotent_success(self):
         receipts = [{
             "release_id": "release-1",
@@ -306,6 +316,11 @@ class QualificationMatrixTests(unittest.TestCase):
         self.assertEqual(result["state"], "UNKNOWN")
         self.assertEqual(result["reason_code"], "REVISION_RELATION_UNKNOWN")
 
+    def test_equal_revisions_without_relation_are_not_ready(self):
+        result = self.reconcile(make_record(revision_relation=None))
+        self.assertEqual(result["state"], "UNKNOWN")
+        self.assertEqual(result["reason_code"], "REVISION_RELATION_UNKNOWN")
+
     def test_failed_detailed_proof_overrides_summary_true(self):
         result = self.reconcile(make_record(
             proofs_verified=True,
@@ -321,6 +336,16 @@ class QualificationMatrixTests(unittest.TestCase):
         ))
         self.assertEqual(result["state"], "DEGRADED")
         self.assertEqual(result["reason_code"], "VERIFICATION_INCOMPLETE")
+
+    def test_unrecognized_detailed_proofs_cannot_be_discarded(self):
+        for proofs in ([{"name": "verify", "state": "PENDING"}], {"verify": "false"}):
+            with self.subTest(proofs=proofs):
+                result = self.reconcile(make_record(
+                    proofs_verified=True,
+                    proofs=proofs,
+                ))
+                self.assertEqual(result["state"], "UNKNOWN")
+                self.assertEqual(result["reason_code"], "VERIFICATION_INCOMPLETE")
 
     def test_contradictory_rollback_states_block(self):
         result = self.reconcile(make_record(
@@ -467,6 +492,18 @@ class RegistryAndPaginationTests(unittest.TestCase):
         self.assertEqual(registry["status"], "DENIED")
         self.assertEqual(registry["reason_code"], "REGISTRY_VERIFICATION_FAILED")
         self.assertEqual(registry["records"], [])
+
+    def test_loader_rejects_missing_revision_relation(self):
+        record = make_record()
+        record.pop("revision_relation")
+        _seal(record)
+        outer = make_envelope([record])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "registry.json"
+            path.write_text(json.dumps(outer), encoding="utf-8")
+            registry = srr.load_verified_release_registry(path, verifier=verified_verifier)
+        self.assertEqual(registry["status"], "DENIED")
+        self.assertEqual(registry["reason_code"], "REGISTRY_RECORD_INVALID")
 
     def test_loader_denies_record_digest_tampering(self):
         record = make_record()

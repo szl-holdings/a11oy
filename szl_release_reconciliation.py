@@ -56,6 +56,7 @@ REASON_CODES = frozenset({
     "VERIFICATION_INCOMPLETE",
     "RECONCILIATION_REQUIRED",
     "RELEASE_CONFLICT",
+    "RELEASE_CONFLICT_UNKNOWN",
     "STABLE_CONTENT_UNKNOWN",
     "RELEASE_IDENTITY_UNKNOWN",
     "PUBLICATION_DIFFERENCES_INVALID",
@@ -343,7 +344,9 @@ def _proof_status(record: dict[str, Any]) -> bool | None:
         value = record.get("proofs_verified")
         statuses.append(value if isinstance(value, bool) else None)
     detailed = _detailed_proof_status(record.get("proofs"))
-    if detailed is not None:
+    if "proofs" in record:
+        # A present but unrecognized detailed proof is unknown evidence, not
+        # permission to discard it and rely on the summary flag alone.
         statuses.append(detailed)
     if not statuses:
         return None
@@ -442,6 +445,7 @@ def _publication_assessment(record: dict[str, Any]) -> dict[str, Any]:
         and isinstance(observed_release_id, str) and observed_release_id
         and expected_release_id != observed_release_id
     )
+    raw_conflict = record.get("release_conflict")
     exact_byte = record.get("exact_byte_readback_verified")
     identity_readback = record.get("release_identity_readback_verified")
     stable_content = record.get("stable_content_match")
@@ -449,9 +453,11 @@ def _publication_assessment(record: dict[str, Any]) -> dict[str, Any]:
         "expected_release_id": expected_release_id or "UNKNOWN",
         "observed_release_id": observed_release_id or "UNKNOWN",
         "release_conflict": conflict,
+        "release_conflict_invalid": "release_conflict" in record and not isinstance(raw_conflict, bool),
         "exact_byte_readback_verified": exact_byte if isinstance(exact_byte, bool) else "UNKNOWN",
         "release_identity_readback_verified": identity_readback if isinstance(identity_readback, bool) else "UNKNOWN",
         "stable_content_match": stable_content if isinstance(stable_content, bool) else "UNKNOWN",
+        "stable_content_invalid": "stable_content_match" in record and not isinstance(stable_content, bool),
         "differences": differences,
         "differences_invalid": invalid,
         "volatile_only": bool(differences) and all(_volatile_difference(item) for item in differences),
@@ -596,6 +602,10 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
 
     if publication["release_conflict"]:
         return finish("DENIED", "RELEASE_CONFLICT", "observed and intended release identities differ; refusing a blind overwrite")
+    if publication["release_conflict_invalid"]:
+        return finish("UNKNOWN", "RELEASE_CONFLICT_UNKNOWN", "release_conflict must be a boolean when supplied")
+    if publication["stable_content_invalid"]:
+        return finish("UNKNOWN", "STABLE_CONTENT_UNKNOWN", "stable_content_match must be a boolean when supplied")
     if publication["differences_invalid"]:
         return finish("UNKNOWN", "PUBLICATION_DIFFERENCES_INVALID", "publication_differences must be a list")
     if publication["stable_content_match"] is False:
@@ -632,6 +642,8 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
     if observed == expected:
         if revision_relation in {"older", "newer", "diverged", "different"}:
             return finish("DENIED", "RELEASE_CONFLICT", "revision relation contradicts the observed revision equality")
+        if revision_relation != "same":
+            return finish("UNKNOWN", "REVISION_RELATION_UNKNOWN", "equal revisions require an explicit same relation")
     else:
         if revision_relation in {"same", "newer", "diverged", "different"}:
             return finish("DENIED", "RELEASE_CONFLICT", "revision relationship is not an older/publication-lag relationship")
@@ -747,10 +759,9 @@ def _validate_record(record: Any) -> None:
         raise ValueError("record expected_artifact_sha256 is invalid")
     if record.get("observed_artifact_sha256") is not None and not _sha256(record.get("observed_artifact_sha256")):
         raise ValueError("record observed_artifact_sha256 is invalid")
-    if "revision_relation" in record:
-        relation = record.get("revision_relation")
-        if relation is not None and (not isinstance(relation, str) or relation not in _REVISION_RELATIONS):
-            raise ValueError("record revision_relation is invalid")
+    relation = record.get("revision_relation")
+    if not isinstance(relation, str) or relation not in _REVISION_RELATIONS:
+        raise ValueError("record revision_relation is invalid")
     if not isinstance(record.get("expected_publisher"), str) or not record.get("expected_publisher"):
         raise ValueError("record expected_publisher is required")
     if not _link(record.get("evidence_link")):

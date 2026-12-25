@@ -43,8 +43,9 @@ The loader rejects unsigned envelopes, failed signature/digest checks, malformed
 records, duplicate services, and digest mismatches. It never turns a declared or
 placeholder manifest into verified evidence. The payload builder accepts a
 registry path, not a prebuilt registry or caller-supplied verdict, and invokes
-this loader itself. Revision relations are restricted to `same`, `older`,
-`newer`, `diverged`, or `different`; malformed proof and rollback evidence
+this loader itself. Revision relations are required and restricted to `same`,
+`older`, `newer`, `diverged`, or `different`; equal revisions require `same`.
+Malformed proof, publication-conflict, stable-content, and rollback evidence
 fails closed instead of being treated as verified or compatible.
 
 ## States and reason codes
