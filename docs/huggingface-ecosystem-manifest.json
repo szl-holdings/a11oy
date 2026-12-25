@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedBy": "scripts/audit_huggingface_ecosystem.py",
-  "observedAt": "2026-12-25T23:36:22Z",
+  "observedAt": "2026-12-25T23:41:13Z",
   "org": "SZLHOLDINGS",
   "inventoryScope": {
     "visibility": "public-only",
@@ -15,7 +15,7 @@
   "canonicalRule": "GitHub releases, CI, manifests, checksums, and DOI records are canonical; Hugging Face is a generated discovery and diligence mirror.",
   "publicApiEndpoints": [
     "https://huggingface.co/api/models?author=SZLHOLDINGS&limit=100&full=true",
-    "https://huggingface.co/api/models?author=SZLHOLDINGS&limit=100&full=true&cursor=eyIkb3IiOlt7InRyZW5kaW5nU2NvcmUiOjAsIl9pZCI6eyIkZ3QiOiI2YjA3ZDA2MDgzNWIzMzkzOTQ2Nzk3N2MifX0seyJ0cmVuZGluZ1Njb3JlIjp7IiRsdCI6MH19LHsidHJlbmRpbmdTY29yZSI6bnVsbH1dLCJzZWFyY2hTZXF1ZW5jZVRva2VuIjoiQ09ISXZ3SWFDU0VBQUFBQUFBQUFBQm9PV2d4ckI5QmdnMXN6azVSbmwzd2lEbG9NYXdmUVlJTmJNNU9VWjVkOCJ9",
+    "https://huggingface.co/api/models?author=SZLHOLDINGS&limit=100&full=true&cursor=eyIkb3IiOlt7InRyZW5kaW5nU2NvcmUiOjAsIl9pZCI6eyIkZ3QiOiI2YjA3ZDA2MDgzNWIzMzkzOTQ2Nzk3N2MifX0seyJ0cmVuZGluZ1Njb3JlIjp7IiRsdCI6MH19LHsidHJlbmRpbmdTY29yZSI6bnVsbH1dLCJzZWFyY2hTZXF1ZW5jZVRva2VuIjoiQ015NzBnSWFDU0VBQUFBQUFBQUFBQm9PV2d4ckI5QmdnMXN6azVSbmwzd2lEbG9NYXdmUVlJTmJNNU9VWjVkOCJ9",
     "https://huggingface.co/api/datasets?author=SZLHOLDINGS&limit=100&full=true",
     "https://huggingface.co/api/datasets?author=SZLHOLDINGS&limit=100&full=true&cursor=eyIkb3IiOlt7InRyZW5kaW5nU2NvcmUiOjAsIl9pZCI6eyIkZ3QiOiI2YWZhMmNmMmViMDI1YmFhMGMyMDJkOGQifX0seyJ0cmVuZGluZ1Njb3JlIjp7IiRsdCI6MH19LHsidHJlbmRpbmdTY29yZSI6bnVsbH1dfQ%3D%3D",
     "https://huggingface.co/api/spaces?author=SZLHOLDINGS&limit=100&full=true",
@@ -6987,8 +6987,8 @@
         "disabled": false,
         "sdk": null,
         "license": "other",
-        "sha": "1c667bf2191d6a6e73c7bb024a19bc040f9b5e93",
-        "lastModified": "2026-12-25T23:31:45.000Z",
+        "sha": "bf9f237b58319547e919a932b46cfb2fcbbd77e9",
+        "lastModified": "2026-12-25T23:37:06.000Z",
         "cardSemanticSha256": "91064f6f7257309b749f3ce0f7590405efb74eb0d28aed9313f9fb42549e7c04",
         "createdAt": "2026-06-12T11:38:04.000Z",
         "tags": [
@@ -7741,9 +7741,9 @@
         "disabled": false,
         "sdk": null,
         "license": "apache-2.0",
-        "sha": "98ec7808af6285052bdaaf958bbd391f2d21cbf2",
-        "lastModified": "2026-12-25T23:34:24.000Z",
-        "cardSemanticSha256": "6df4a7bf1d6fc5ea2077e2dcf73445f9a2bbb5921e6bd87ebd1e7254a1bd949a",
+        "sha": "3d62f18aa1bdf0f5cb29336b72455474f7fa56fa",
+        "lastModified": "2026-12-25T23:39:45.000Z",
+        "cardSemanticSha256": "39117f46cf8e29dd7a81c8c5b2f3c331ffa3c1b804889f3a02f9f518d2d494a3",
         "createdAt": "2026-06-01T13:06:04.000Z",
         "tags": [
           "task_categories:other",
@@ -9263,8 +9263,8 @@
         "disabled": false,
         "sdk": null,
         "license": "cc-by-4.0",
-        "sha": "96cbc8ede77b8b3e035574def221bfdcc6819c08",
-        "lastModified": "2026-12-25T23:31:39.000Z",
+        "sha": "347c54799f31b72a7acda9e11d5575c8d75983ac",
+        "lastModified": "2026-12-25T23:36:55.000Z",
         "cardSemanticSha256": "9e3faa36c90f30ebf292d6f830a74973d36f39cd629426f50e58a66b20d1f0ea",
         "createdAt": "2026-11-17T03:10:01.000Z",
         "tags": [
