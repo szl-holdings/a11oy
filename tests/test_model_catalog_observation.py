@@ -539,7 +539,7 @@ def test_protected_status_distinguishes_generic_router_from_forge(monkeypatch, p
     assert len(protected_gateway.calls) == 1 and not protected_gateway.receipts
 
 
-@pytest.mark.parametrize("method", ["GET", "POST"])
+@pytest.mark.parametrize("method", ["GET", "POST", "ABSTENTION"])
 def test_cancelled_profile_turn_interrupts_active_transport(monkeypatch, protected_gateway, method):
     import socket
     import threading
@@ -550,7 +550,7 @@ def test_cancelled_profile_turn_interrupts_active_transport(monkeypatch, protect
     previous = provider_http.http_json
 
     def stalled(url, **kwargs):
-        if kwargs["method"] != method:
+        if kwargs["method"] != ("GET" if method == "ABSTENTION" else method):
             return previous(url, **kwargs)
         client, peer = socket.socketpair()
         with client, peer:
@@ -565,8 +565,15 @@ def test_cancelled_profile_turn_interrupts_active_transport(monkeypatch, protect
                 stopped.set()
 
     async def cancel_turn():
-        task = asyncio.create_task(orchestrator.agent_model_complete(
-            [{"role": "user", "content": "fixture"}], local_profile="BrainNavigator-v1"))
+        if method == "ABSTENTION":
+            from ayllu import backend
+
+            monkeypatch.setattr(orchestrator, "agent_rag_context", lambda *a, **k: {"ready": False})
+            turn = backend.model_complete("system", "fixture", persona="Maskaq")
+        else:
+            turn = orchestrator.agent_model_complete(
+                [{"role": "user", "content": "fixture"}], local_profile="BrainNavigator-v1")
+        task = asyncio.create_task(turn)
         assert await asyncio.to_thread(started.wait, 3)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -575,7 +582,7 @@ def test_cancelled_profile_turn_interrupts_active_transport(monkeypatch, protect
 
     monkeypatch.setattr(provider_http, "http_json", stalled)
     asyncio.run(cancel_turn())
-    assert len(protected_gateway.calls) == (0 if method == "GET" else 1)
+    assert len(protected_gateway.calls) == (1 if method == "POST" else 0)
     assert not protected_gateway.receipts
 
 

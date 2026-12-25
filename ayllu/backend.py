@@ -158,8 +158,12 @@ async def model_complete(
             if not grounding.get("ready"):
                 attestation = None
                 try:
-                    attestation = await asyncio.to_thread(
-                        _o.attest_local_model, profile)
+                    from szl_provider_http import cancellable_call
+
+                    attestation = await asyncio.wait_for(
+                        cancellable_call(_o.attest_local_model, profile),
+                        timeout=bounded_timeout,
+                    )
                 except Exception:
                     pass
                 return {
@@ -202,7 +206,7 @@ async def model_complete(
                 "timeout_s": bounded_timeout,
                 "honesty": (
                     f"model turn exceeded the {bounded_timeout:g}s deadline; "
-                    "the client stopped waiting and no answer was used"
+                    "the client stopped waiting and no answer was fabricated"
                 ),
             }
         except Exception as exc:
