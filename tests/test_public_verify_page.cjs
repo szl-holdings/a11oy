@@ -18,15 +18,15 @@ class Element {
   scrollIntoView() {}
 }
 function setup(fetcher=()=>Promise.reject(new Error('offline')), search='') {
-  const elements=new Map(), timers=new Map(); let timerId=0;
+  const elements=new Map(), timers=new Map(), replaced=[]; let timerId=0;
   const get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
   const sandbox={TextEncoder,TextDecoder,Uint8Array,URLSearchParams,AbortController,atob,btoa,
     location:{origin:'http://localhost',search},
-    window:{crypto:crypto.webcrypto,location:{origin:'http://localhost',search}},
-    document:{getElementById:get,createElement:()=>new Element(),addEventListener(){}},history:{replaceState(){}},navigator:{},fetch:fetcher,
+    window:{crypto:crypto.webcrypto,location:{origin:'http://localhost',pathname:'/verify',search}},
+    document:{getElementById:get,createElement:()=>new Element(),addEventListener(){}},history:{replaceState(_state,_title,url){replaced.push(url);}},navigator:{},fetch:fetcher,
     setTimeout(fn){timers.set(++timerId,fn);return timerId;},clearTimeout(id){timers.delete(id);}};
   vm.runInNewContext(script,sandbox,{timeout:1000});
-  return {get,timers,click:id=>get(id).fire('click'),edit:(id,value)=>{get(id).value=value;get(id).fire('input');},
+  return {get,timers,replaced,click:id=>get(id).fire('click'),edit:(id,value)=>{get(id).value=value;get(id).fire('input');},
     result:()=>JSON.parse(get('raw').textContent),hidden:()=>get('result').classes.has('hide')};
 }
 const keyPair=crypto.generateKeyPairSync('ec',{namedCurve:'prime256v1'});
@@ -130,8 +130,20 @@ test('HTTP errors, malformed checks, and inconsistent PASS all fail closed',asyn
     const h=setup(async()=>response);fill(h);await h.click('goOnline');assert.equal(h.hidden(),true);assert.match(h.get('status').textContent,/UNAVAILABLE/);
   }
 });
-test('query links populate input without transmitting it',()=>{
+test('legacy query links warn, scrub address, and never submit verification automatically',()=>{
   let calls=0;const h=setup(()=>{calls++;},'?receipt=abc123');assert.equal(h.get('rid').value,'abc123');assert.equal(calls,0);
+  assert.deepEqual(h.replaced,['/verify']);assert.match(h.get('status').textContent,/already reached the hosting edge/);
+  const env=setup(()=>{calls++;},'?envelope=abc123');assert.equal(env.get('env').value,'abc123');assert.deepEqual(env.replaced,['/verify']);assert.equal(calls,0);
+  const duplicate=setup(()=>{calls++;},'?receipt=abc&receipt=def');assert.equal(duplicate.get('rid').value,'');assert.deepEqual(duplicate.replaced,['/verify']);assert.equal(calls,0);
+  const clean=setup(()=>{calls++;},'');assert.deepEqual(clean.replaced,[]);assert.equal(calls,0);
+});
+test('legacy runtime links are neither rendered nor shown in raw details',async()=>{
+  const res=onlineResult();res.shareable_link={by_envelope:'/verify?envelope=secret-test-data',by_receipt_id:'/verify?receipt=secret-test-id'};
+  const h=setup(async()=>({ok:true,json:async()=>res}));fill(h);await h.click('goOnline');
+  assert.equal(h.result().verdict,'PARTIAL');assert.equal(h.result().shareable_link,undefined);
+  assert.doesNotMatch(h.get('raw').textContent,/secret-test/);
+  assert.doesNotMatch(html,/data-copy="share(?:Id|Env)"/);
+  assert.match(html,/<meta name="referrer" content="no-referrer"/);
 });
 
 
@@ -204,4 +216,17 @@ test('offline DSSE verifies arbitrary binary payload bytes without JSON reinterp
   assert.equal(result.checks[2].status, 'UNAVAILABLE');
   assert.equal(result.evidence.authorization, 'UNKNOWN');
   assert.equal(requests, 0);
+});
+
+// Public, synthetic test-only DSSE vector and public key from governed-receipt-spec
+// 33f1d8f1305bc6b472ff879cf8aea992046151ed, conformance/szl-receipt-v1/
+// valid/signature-verified.json (index 0), keys/test-p256.pub. No private key.
+test('pinned public conformance sample verifies offline and detects tampering',async()=>{
+  const env={"payloadType":"application/vnd.szl.receipt+json","payload":"eyJhY3Rpb24iOiJjb25mb3JtYW5jZS1maXh0dXJlIiwibnMiOiJzemwtcmVjZWlwdC12MSIsInNlcSI6MCwicHJldiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJkaWdlc3QiOiJmMjM4MDFmZGY0NDNkMzEzNWNmZGYwNzg3Njg4ZGNhYzY3ZTIwNDIwOGU4NGE4MTczM2ExODk1NWI4NjI2ZDM1IiwicGF5bG9hZF9kaWdlc3QiOiI1NDhjZmQ0NTVjNzE2MjNkZGNhZmYyZmI5MTY1ZDA2YTE3Mzg0OTAyMGNmNGNiNGFjMGM5Nzc1MGMyYzY1YTM4IiwidHMiOiIyMDI2LTEyLTA1VDA0OjAwOjAwWiIsInByb2ZpbGUiOiJzemwtZ292ZXJuZWQtcmVjZWlwdC1wcm9maWxlL3YxIn0=","signatures":[{"keyid":"szl-receipt-v1-test-only","sig":"MEUCIQDkddpBd8rhqBRZoOE10Tmg8rrkMDyzjfW3qRpvQnPs5AIgWIkfYY40SwTzU8N69nBIl6g61Rl5FK99iXDYNzFXYpU="}],"_pae_sha256":"deeb67d2ea6c5474ead2f6550dec165cf7e1d28ba19e18a999daa2c471bd030e","signed":true};
+  const pub="-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE9+c3ZP5iG6hLQXD082Qww2Xf1xe8\n+jePBT6fuzT0fxegIdl6fssh0E9YBMNc1X+npJ/ZyV0xUpRR5HtvhUJU+A==\n-----END PUBLIC KEY-----\n";
+  let calls=0; const h=setup(()=>{calls++;throw new Error('network forbidden');});
+  h.get('env').value=JSON.stringify(env);h.get('publicKey').value=pub;h.get('expectedKeyId').value='szl-receipt-v1-test-only';
+  await h.click('go');assert.equal(h.result().verdict,'PARTIAL');assert.equal(h.result().checks[0].status,'VERIFIED');
+  assert.equal(h.result().checks[2].status,'UNAVAILABLE');assert.equal(h.result().checks[3].status,'UNAVAILABLE');
+  h.click('tamper');await h.click('go');assert.equal(h.result().verdict,'FAIL');assert.equal(h.result().checks[0].status,'MISMATCH');assert.equal(calls,0);
 });

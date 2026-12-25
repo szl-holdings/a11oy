@@ -457,6 +457,7 @@ def _exact_yaml_child_mapping(lines, parent_index, parent_indent, expected):
     )
 
 
+# REPORT_PATH moved inside the harness directory by owner-merged main (#4712/#4715).
 REVIEWED_TOP_LEVEL_ENV = {
     "GH_TOKEN": "${{ github.token }}",
     "CANONICAL_SPACE": "SZLHOLDINGS/a11oy",
@@ -853,6 +854,8 @@ REVIEWED_RUNTIME_CONFIG_JOB_SHA256 = "97e8984ca6c46878b548d7815c52ea5b3048a81d56
 # This exact post-deploy readiness job has no provider credential, verifies the
 # candidate at both literal reviewed origins, witnesses both routes in the
 # package-bound Chromium revision, and gates relock on success.
+# Re-pinned after owner-merged main: #4712 (933041b) moved VERDICT_PATH inside this
+# job and #4686 (19c62f0) added the fail-closed --out guard to probe_runner.mjs.
 REVIEWED_READINESS_VERDICT_JOB_SHA256 = "eade691f88a879ed6586d54669df40d990d0bc768bbf99b5b5fcec231201cec1"
 # The relock job holds the provider read credential and consumes the readiness
 # verdict.  Bind its complete job body so an extra step, secret, permission, or
