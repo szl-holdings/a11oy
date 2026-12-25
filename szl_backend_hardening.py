@@ -271,6 +271,7 @@ class TTLCache:
         self._store: Dict[Any, Tuple[Any, float]] = {}
         self._inflight: Dict[Any, Future] = {}
         self._generations: Dict[Any, int] = {}
+        self._refresh_started = False
 
     def _fresh(self, stored_at: float) -> bool:
         return (time.monotonic() - stored_at) < self.ttl
@@ -281,6 +282,63 @@ class TTLCache:
             if ent and self._fresh(ent[1]):
                 return ent[0]
             return None
+
+    def _publish(self, key, flight, generation, producer):
+        """Share the same invalidation and error semantics for both refresh paths."""
+        try:
+            value = producer()
+            if isinstance(value, dict) and "cached_at" not in value:
+                value = {**value, "cached_at": _now_iso()}
+            with self._lock:
+                valid = generation == self._generations.get(key, 0)
+                if valid:
+                    self._store[key] = (value, time.monotonic())
+                    if key == "_":
+                        self._refresh_started = False
+                del self._inflight[key]
+        except BaseException as exc:
+            with self._lock:
+                if self._inflight.get(key) is flight:
+                    del self._inflight[key]
+            flight.set_exception(exc)
+            raise
+        flight.set_result((valid, value))
+        return valid, value
+
+    def refresh_default_if_due(self, producer: Callable[[], Any], lead: float) -> None:
+        """Start at most one early refresh per real default-key sample.
+
+        No timer, no work when idle, and no extension of the current sample's TTL.
+        Expired readers must join the flight or make a new synchronous observation.
+        """
+        key = "_"
+        with self._lock:
+            ent = self._store.get(key)
+            if ent is None or key in self._inflight or self._refresh_started:
+                return
+            remaining = self.ttl - (time.monotonic() - ent[1])
+            if not 0 < remaining <= min(lead, self.ttl / 3):
+                return
+            generation = self._generations.get(key, 0)
+            flight = Future()
+            self._inflight[key] = flight
+            self._refresh_started = True
+
+        def refresh():
+            try:
+                self._publish(key, flight, generation, producer)
+            except Exception:
+                # Failed work does not slide the TTL or trigger a retry per reader.
+                _stderr("[a11oy:hardening] early fabric observation failed")
+
+        try:
+            threading.Thread(target=refresh, daemon=True, name="fabric-refresh").start()
+        except Exception as exc:
+            with self._lock:
+                if self._inflight.get(key) is flight:
+                    del self._inflight[key]
+            flight.set_exception(exc)
+            _stderr("[a11oy:hardening] early fabric worker unavailable")
 
     def get_or_compute(self, producer: Callable[[], Any], key: Any = "_") -> Any:
         # One producer per key. Waiters share its outcome without holding the
@@ -301,26 +359,11 @@ class TTLCache:
                 # A waiter may resume after expiry or invalidation. Recheck the
                 # current cache instead of returning an older flight's value.
                 continue
-            try:
-                value = producer()
-                if isinstance(value, dict) and "cached_at" not in value:
-                    value = {**value, "cached_at": _now_iso()}
-                with self._lock:
-                    valid = generation == self._generations.get(key, 0)
-                    if valid:
-                        self._store[key] = (value, time.monotonic())
-                    del self._inflight[key]
-                flight.set_result((valid, value))
-                if valid:
-                    return value
-                # Invalidation during a refresh cannot republish old evidence.
-                # Retry only after the previous producer has completed.
-            except BaseException as exc:
-                with self._lock:
-                    if self._inflight.get(key) is flight:
-                        del self._inflight[key]
-                flight.set_exception(exc)
-                raise
+            valid, value = self._publish(key, flight, generation, producer)
+            if valid:
+                return value
+            # Invalidation during a refresh cannot republish old evidence.
+            # Retry only after the previous producer has completed.
 
     def invalidate(self, key: Any = "_") -> None:
         with self._lock:
@@ -864,11 +907,19 @@ def probe_fabric_pool(
     only gives a slow node time to answer honestly — it NEVER fabricates reachable.
     """
     use_nodes = list(nodes) if nodes is not None else None
-    use_cache = cache if cache is not None else _FABRIC_CACHE
+    # Custom inventory, retry and TTL choices cannot read or prime the public
+    # snapshot. Dedicated caller caches still support explicit reuse.
+    canonical = (use_nodes is None and ttl is None and timeout == DEFAULT_PROBE_TIMEOUT
+                 and retries == DEFAULT_PROBE_RETRIES)
+    if cache is None or cache is _FABRIC_CACHE:
+        use_cache = _FABRIC_CACHE if canonical else TTLCache()
+    else:
+        use_cache = cache
+    key = "_" if use_nodes is None else ("nodes", json.dumps(use_nodes, sort_keys=True))
     if ttl is not None:
         use_cache.ttl = float(ttl)
     if force:
-        use_cache.invalidate()
+        use_cache.invalidate(key)
 
     def _produce() -> Dict[str, Any]:
         if use_nodes is not None:
@@ -878,7 +929,11 @@ def probe_fabric_pool(
         payload["rented_gpu_config"] = {
             "env": RENTED_GPU_NODES_ENV, "accepted": len(rented), "rejected": rejected}
         return payload
-    return use_cache.get_or_compute(_produce)
+    if use_cache is _FABRIC_CACHE and not force:
+        # A full retry can take seven seconds. Start one sweep near expiry on
+        # active pools only. The normal read below still enforces hard expiry.
+        use_cache.refresh_default_if_due(_produce, lead=timeout * (retries + 1) + 3.0)
+    return use_cache.get_or_compute(_produce, key=key)
 
 
 # ===========================================================================
