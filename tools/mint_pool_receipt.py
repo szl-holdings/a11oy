@@ -94,16 +94,40 @@ def _http_json(url: str, *, method: str = "GET", body: Optional[bytes] = None, t
         return 0, None
 
 
+def _json_object(raw: Optional[bytes]) -> Dict[str, Any]:
+    try:
+        value = json.loads(raw or b"")
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _probe_completed(raw: Optional[bytes], model: str) -> bool:
+    result = _json_object(raw)
+    choices = result.get("choices")
+    if result.get("error") is not None or result.get("model") != model:
+        return False
+    if not isinstance(choices, list) or len(choices) != 1:
+        return False
+    choice = choices[0]
+    if not isinstance(choice, dict) or choice.get("finish_reason") != "stop":
+        return False
+    message = choice.get("message")
+    if not isinstance(message, dict) or message.get("role") != "assistant":
+        return False
+    content = message.get("content")
+    return isinstance(content, str) and content.strip().casefold() == "ready"
+
+
 def _model_digest(base_url: str, token: str, model: str, timeout_s: float) -> Optional[str]:
     status, raw = _http_json(base_url.rstrip("/") + "/api/tags", token=token, timeout_s=timeout_s)
     if status != 200 or not raw:
         return None
-    try:
-        tags = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    models = _json_object(raw).get("models")
+    if not isinstance(models, list):
         return None
-    for entry in tags.get("models", []) or []:
-        if entry.get("model") == model or entry.get("name") == model:
+    for entry in models:
+        if isinstance(entry, dict) and (entry.get("model") == model or entry.get("name") == model):
             digest = str(entry.get("digest") or "")
             if digest.startswith("sha256:"):
                 digest = digest[len("sha256:"):]
@@ -134,16 +158,13 @@ def mint_once(args: Any, private_key: Any) -> bool:
         timeout_s=args.timeout_ms / 1000.0,
     )
     duration_ms = (time.monotonic() - started) * 1000.0
-    success = status == 200 and bool(response_body)
-    if not success:
-        print(f"mint: inference failed (status={status})", file=sys.stderr)
+    if status != 200 or duration_ms > args.timeout_ms or not _probe_completed(response_body, args.model):
+        print(f"mint: fixed inference probe failed (status={status})", file=sys.stderr)
         return False
-    try:
-        completion = json.loads(response_body or b"")
-        choices = completion.get("choices") or []
-        serving = bool(choices) and completion.get("model") == args.model
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        serving = False
+    # The registry tag may have changed while the completion was in flight.
+    if _model_digest(args.base_url, token, args.model, args.timeout_ms / 1000.0) != digest:
+        print("mint: model digest changed or became unavailable", file=sys.stderr)
+        return False
     observed_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     payload = {
         "schema_version": RECEIPT_SCHEMA,
@@ -155,7 +176,7 @@ def mint_once(args: Any, private_key: Any) -> bool:
         "response_sha256": hashlib.sha256(response_body).hexdigest(),
         "duration_ms": round(duration_ms, 3),
         "success": True,
-        "serving": serving,
+        "serving": True,
         "bounds": {
             "timeout_ms": args.timeout_ms,
             "max_input_tokens": args.max_input_tokens,
@@ -184,10 +205,13 @@ def mint_once(args: Any, private_key: Any) -> bool:
         token=ingest_token,
         timeout_s=args.ingest_timeout_s,
     )
-    if status != 202:
-        print(f"mint: ingestion refused (status={status})", file=sys.stderr)
+    digest = hashlib.sha256(envelope).hexdigest()
+    ack = _json_object(raw)
+    if (status != 202 or ack.get("accepted") is not True or ack.get("receipt_sha256") != digest
+            or ack.get("node_id") != args.node_id or ack.get("observed_at") != observed_at):
+        print(f"mint: storage acknowledgement unconfirmed (status={status})", file=sys.stderr)
         return False
-    print("mint: accepted " + hashlib.sha256(envelope).hexdigest()[:16])
+    print("mint: accepted " + digest[:16])
     return True
 
 
