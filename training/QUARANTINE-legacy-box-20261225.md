@@ -56,10 +56,18 @@ removed with the lane itself: the finding no longer exists to suppress.
 
 ## Enforcement (fail-closed, not documentation-only)
 
-`model_release/szl-forge/szl_forge_training.py` refuses to launch a
-training, resume, or capacity-probe workload while the contract's
-`runtime.laptop_lane_state` starts with `QUARANTINED`. `preflight`
-(read-only curriculum and base identity verification) keeps working.
+The runner refuses training, resume, capacity probes and GPU preflight
+before device access. Missing or unknown migration state also refuses.
+Plain preflight still checks inputs and source identity. A valid input
+set on a quarantined profile reports `BLOCKED` with exit code 5. The
+queue also refuses launches before creating state or building inputs.
+
+A reviewed migration requires the explicit `MIGRATED_TO_FORGE_ENV` state,
+a named successor, a non-laptop device and an exact stable Transformers
+pin at or above the [patched floor](https://github.com/advisories/GHSA-p9cj-vqc4-6qf6).
+The existing runtime, source, GPU and confirmation checks still apply.
+The pinned historical laptop contract remains quarantined.
+
 `tests/test_legacy_training_box_quarantine.py` holds the negative
 controls:
 

@@ -35,9 +35,13 @@ python model_release/szl-forge/szl_forge_training.py preflight `
   --base-snapshot C:\path\to\the\pinned\local\snapshot
 ```
 
-`preflight` verifies every curriculum hash and every pinned base-file hash. It
-does not sample the GPU unless `--check-gpu` is supplied and never starts a
-model load.
+Plain `preflight` checks the curriculum, immutable base, and source identity.
+While the laptop profile is quarantined, successful input verification still
+returns `BLOCKED` with exit code 5. The receipt identifies `LANE_ADMISSION`
+as blocked and `GPU_ADMISSION` as unevaluated. A request for `--check-gpu`
+refuses before input verification or GPU sampling. The queue checks this
+same contract with `check-lane` before creating state or building the
+curriculum for a launch. Status mode inspects the existing curriculum.
 
 ## Queue a real governed run
 

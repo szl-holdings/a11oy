@@ -100,26 +100,26 @@ def load_json(path: Path) -> dict[str, Any]:
 
 
 def enforce_lane_quarantine(contract: dict[str, Any]) -> None:
-    """Fail closed while the legacy laptop-targeted training lane is quarantined.
+    """Require explicit migration away from the quarantined laptop profile.
 
-    The 2026-12-25 owner work order quarantines the obsolete laptop-targeted
-    training instructions and admission path (training/box removed from the
-    tree; see training/QUARANTINE-legacy-box-20261225.md). Any attempt to
-    launch a training, resume, or capacity workload through this legacy
-    queue refuses admission until the contract's runtime.laptop_lane_state is
-    explicitly cleared by a reviewed change that also names the replacement
-    lane. Read-only verification (preflight) stays available.
+    The reviewed contract pins exact package and device identities. A missing
+    field, a typo, or a label change on the old profile cannot reopen it.
+    Passing this check alone never authorizes a workload.
     """
-    state = str(contract.get("runtime", {}).get("laptop_lane_state", ""))
-    if state.startswith("QUARANTINED"):
-        raise GateRefused(
-            "legacy laptop training lane is quarantined ("
-            + state
-            + "); migrate legitimate training work to the Forge-owned, "
-            "Blackwell-qualified environment with supported "
-            "Transformers/PEFT/TRL dependencies; see "
-            "training/QUARANTINE-legacy-box-20261225.md"
-        )
+    runtime = contract.get("runtime")
+    if not isinstance(runtime, dict) or runtime.get("laptop_lane_state") != "MIGRATED_TO_FORGE_ENV":
+        raise GateRefused("legacy laptop training lane is quarantined; see training/QUARANTINE-legacy-box-20261225.md")
+    successor = runtime.get("superseded_by")
+    device = runtime.get("required_device_name")
+    if not isinstance(successor, str) or not successor.strip():
+        raise GateRefused("migration requires a named successor")
+    if not isinstance(device, str) or not device.strip() or "laptop" in device.casefold():
+        raise GateRefused("migration requires a non-laptop device profile")
+    packages = runtime.get("package_exact")
+    version = packages.get("transformers") if isinstance(packages, dict) else None
+    if (not isinstance(version, str) or not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version)
+            or tuple(map(int, version.split("."))) < (5, 25, 0)):
+        raise GateRefused("migration requires a patched Transformers release for GHSA-p9cj-vqc4-6qf6")
 
 
 def iter_jsonl(path: Path) -> Iterable[dict[str, Any]]:
@@ -965,6 +965,19 @@ def preflight(base_snapshot: Path | None, check_gpu: bool, gpu_samples: int | No
     contract = load_json(CONTRACT_PATH)
     checks: list[dict[str, Any]] = []
     try:
+        # GPU probes refuse before any expensive input verification. Plain
+        # preflight still reports the read-only identity checks for diagnosis.
+        def check_lane() -> None:
+            try:
+                enforce_lane_quarantine(contract)
+            except GateRefused as exc:
+                checks.append({"id": "LANE_ADMISSION", "state": "BLOCKED", "reason": str(exc)})
+                checks.append({"id": "GPU_ADMISSION", "state": "NOT_EVALUATED"})
+                raise
+            checks.append({"id": "LANE_ADMISSION", "state": "PASS"})
+
+        if check_gpu:
+            check_lane()
         manifest = validate_curriculum()
         checks.append({
             "id": "CURRICULUM_ADMISSION", "state": "PASS",
@@ -997,6 +1010,7 @@ def preflight(base_snapshot: Path | None, check_gpu: bool, gpu_samples: int | No
             gpu = sample_gpu(contract["gpu_admission"], count, contract["gpu_admission"]["sample_interval_seconds"], query, sleeper)
             checks.append({"id": "GPU_ADMISSION", "state": "PASS", "samples": gpu})
         else:
+            check_lane()
             checks.append({"id": "GPU_ADMISSION", "state": "NOT_EVALUATED"})
         state = "PASS" if check_gpu else "READY_FOR_GPU_ADMISSION"
         return {"schema_version": "szl.forge-preflight-receipt.v1", "contract_id": contract["contract_id"], "state": state, "gpu_policy": contract["gpu_admission"], "checks": checks, "external_mutations": {"training_started": False, "uploaded": False, "published": False, "deployed": False}}
@@ -1425,6 +1439,7 @@ def _run_capacity_probe_locked(
     if output_path.exists() or attestation_path.exists():
         raise GateRefused("capacity-probe receipt or DSSE path already exists; evidence is append-only")
 
+    enforce_lane_quarantine(contract)
     source_control = _git_identity(contract)
     input_identity = _collect_input_identity(base_snapshot)
     gpu_policy = contract["gpu_admission"]
@@ -1619,6 +1634,7 @@ def _run_training_locked(
     contract = load_json(CONTRACT_PATH)
     if confirmation != contract["training"]["confirmation_phrase"]:
         raise GateRefused("exact training confirmation phrase is required")
+    enforce_lane_quarantine(contract)
     source_control_before_admission = _git_identity(contract)
     receipt_dir = output_dir / "receipts"
     if resume:
@@ -1929,6 +1945,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("build", help="build the deterministic project-authored curriculum")
+    sub.add_parser("check-lane", help="check the training contract before queue setup without touching the GPU")
     status = sub.add_parser("preflight", help="validate data/base and optionally the fixed GPU admission gate")
     status.add_argument("--base-snapshot", type=Path)
     status.add_argument("--check-gpu", action="store_true")
@@ -1953,6 +1970,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "check-lane":
+            enforce_lane_quarantine(load_json(CONTRACT_PATH))
+            return 0
         if args.command == "build":
             with training_mutex():
                 print(json.dumps(build_curriculum(), indent=2))
@@ -1964,6 +1984,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.receipt:
                 atomic_json(args.receipt, result)
             print(json.dumps(result, indent=2))
+            if any(check["id"] == "LANE_ADMISSION" and check["state"] == "BLOCKED" for check in result["checks"]):
+                return 5
             return 0 if result["state"] in {"PASS", "READY_FOR_GPU_ADMISSION"} else 3
         if args.command == "capacity-probe":
             result = run_capacity_probe(
@@ -1985,7 +2007,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     except GateRefused as exc:
         print(f"SZL-Forge gate refused: {exc}", file=sys.stderr)
-        return 5 if args.command in {"train", "resume", "capacity-probe"} else 3
+        return 5 if args.command in {"train", "resume", "capacity-probe", "check-lane"} else 3
 
 
 if __name__ == "__main__":
