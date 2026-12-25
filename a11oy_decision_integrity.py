@@ -601,7 +601,6 @@ def register(app, ns: str = "a11oy") -> dict[str, Any]:
             payload = await request.json()
         except Exception:
             return _json({"error": "expected JSON body"}, 400)
-        kernel = _load_kernel()
         receipt = payload if isinstance(payload, dict) else {}
         if "eval_id" in request.query_params:
             ids = request.query_params.getlist("eval_id")
@@ -609,9 +608,9 @@ def register(app, ns: str = "a11oy") -> dict[str, Any]:
                 return _json({"error": "expected one frozen evaluation id"}, 400)
             try:
                 return _json(replay_frozen_case(request.path_params["vertical"], ids[0], receipt))
-            except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            except (OSError, ImportError, ValueError, KeyError, TypeError, RecursionError):
                 return _json({"error": "frozen replay unavailable"}, 503)
-        return _json(kernel.replay_receipt(receipt))
+        return _json(_load_kernel().replay_receipt(receipt))
 
     async def _page(request):
         path = (request.url.path or "").rstrip("/") or "/decision"
