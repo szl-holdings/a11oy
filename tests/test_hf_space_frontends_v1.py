@@ -257,3 +257,36 @@ def test_missing_runtime_is_reported_as_unobserved_not_as_a_stage() -> None:
         if failure["code"] == "SPACE_RUNTIME_NOT_RUNNING"
     ]
     assert details == ["Observed runtime stage is PAUSED."]
+
+
+def test_primary_selectors_cover_keyboard_and_cta_patterns() -> None:
+    """v1.1: in-fold hero CTAs, menu buttons, and ARIA buttons are primary targets.
+
+    Live probes (2026-12-23) showed the flagship front door renders two
+    >=44px in-fold CTAs (hero-artifact/hero-tool inside .cta-row) and a 48px
+    header menu button at mobile widths, while the v1 selector list matched
+    none of them and reported PRIMARY_TARGETS_MISSING on a page that does
+    render primary interactions.
+    """
+    selectors = set(MODULE.PRIMARY_SELECTORS)
+    assert {
+        "input[type='submit']",
+        "[role='button']",
+        "header button",
+        ".cta-row a",
+    } <= selectors
+    # The v1 patterns stay: this is coverage, not a replacement.
+    assert "header nav a" in selectors and ".btn" in selectors
+
+
+def test_page_contract_still_rejects_targets_missing() -> None:
+    result = _page(metrics={
+        "viewport_meta": "width=device-width, initial-scale=1",
+        "inner_width": 390,
+        "scroll_width": 390,
+        "horizontal_overflow": False,
+        "primary_targets": 0,
+        "undersized_primary_targets": [],
+    })
+    codes = {failure["code"] for failure in MODULE.evaluate_page(result)}
+    assert "PRIMARY_TARGETS_MISSING" in codes

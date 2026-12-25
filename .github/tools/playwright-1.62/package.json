@@ -1,0 +1,10 @@
+{
+  "name": "@szl-holdings/a11oy-playwright-1-62",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pinned Playwright 1.62.0 toolchain for CI jobs that install into RUNNER_TEMP with npm ci (hash-verified lockfile).",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "playwright": "1.62.0"
+  }
+}
