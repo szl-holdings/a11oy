@@ -366,6 +366,7 @@ def ttl_cache(ttl: float = DEFAULT_CACHE_TTL) -> Callable[[Callable[..., Any]], 
 # probe degrades to the previous behaviour rather than inventing reachability.
 # Env override `A11OY_GPU_NODE_<NAME>_IP` (e.g. A11OY_GPU_NODE_BETTERWITHAGE_IP)
 # wins over both, for explicit pinning without a code change.
+import ipaddress as _ipaddress
 import json as _json
 import os as _os
 import subprocess as _subprocess
@@ -375,35 +376,40 @@ _TAILSCALE_CACHE = TTLCache(ttl=30.0)
 def _tailscale_peers() -> Dict[str, str]:
     """Return {lowercased-hostname: 100.x.y.z} from `tailscale status --json`.
     Empty dict (never raises) if tailscale is missing/unreadable."""
-    def _producer() -> Dict[str, str]:
-        out: Dict[str, str] = {}
+    def _producer() -> Tuple[Tuple[str, str], ...]:
+        # Cache immutable pairs. TTLCache adds a cached_at field to dictionaries,
+        # and a stamp must never become a candidate machine name.
+        candidates: Dict[str, set] = {}
         try:
             raw = _subprocess.run(
                 ["tailscale", "status", "--json"],
-                capture_output=True, text=True, timeout=4.0,
+                capture_output=True, text=True, timeout=1.0,
             )
-            if raw.returncode != 0 or not raw.stdout:
-                return out
+            if raw.returncode or not raw.stdout:
+                return ()
             data = _json.loads(raw.stdout)
             peers = list((data.get("Peer") or {}).values())
-            # include Self so the box can resolve its own siblings consistently
             if data.get("Self"):
                 peers.append(data["Self"])
-            for p in peers:
-                ips = p.get("TailscaleIPs") or []
-                ip4 = next((a for a in ips if ":" not in a), None)
-                if not ip4:
+            address_space = _ipaddress.IPv4Network("100.64.0.0/10")
+            for peer in peers:
+                ips = peer.get("TailscaleIPs") or []
+                addresses = {ip for ip in ips if isinstance(ip, str) and ":" not in ip
+                             and _ipaddress.IPv4Address(ip) in address_space}
+                if len(addresses) != 1:
                     continue
-                for key in (p.get("HostName"), (p.get("DNSName") or "").split(".")[0]):
-                    if key:
-                        out[key.strip().lower()] = ip4
-        except Exception:
-            return {}
-        return out
-    try:
-        return _TAILSCALE_CACHE.get("peers", _producer)
-    except Exception:
-        return {}
+                for key in (peer.get("HostName"), (peer.get("DNSName") or "").split(".")[0]):
+                    if isinstance(key, str) and key.strip():
+                        candidates.setdefault(key.strip().lower(), set()).update(addresses)
+        except (OSError, _subprocess.SubprocessError, ValueError, TypeError, AttributeError):
+            return ()
+        # Conflicting machine names cannot safely disambiguate a node. Retain
+        # them as unavailable so a neighboring suffixed peer cannot take over.
+        return tuple((key, next(iter(values)) if len(values) == 1 else "")
+                     for key, values in candidates.items())
+
+    return dict(_TAILSCALE_CACHE.get_or_compute(_producer, key="peers"))
+
 
 import re as _re
 
@@ -496,52 +502,22 @@ def _resolve_node_target(name: str, fallback_ip: str,
         _host, _src, _url_port = from_url
         return _host, (static_port if _url_port is None else _url_port), _src
     peers = _tailscale_peers()
-    # Prefix-collision guard (2026-06-15): BOTH Windows GPU boxes are tailscale-named
-    # 'betterwithage' (the RTX 5050 laptop and the OMEN), so the bare suffix
-    # 'betterwithage' is AMBIGUOUS and tailscale assigns suffixed hostnames
-    # (betterwithage, betterwithage-1, ...). The previous logic interleaved exact +
-    # prefix matching per-candidate, so 'omen-betterwithage' fell through to an exact
-    # match on the bare peer 'betterwithage' and mis-mapped the OMEN to the LAPTOP's
-    # IP. Honest fix: (a) try the FULL node name exact-match first; (a') declared
-    # tailnet aliases exact-match (e.g. chaski's Replit hostname, which is NOT literally
-    # 'chaski'); (b) require the peer hostname to carry the node's DISTINGUISHING prefix
-    # token (omen-/rtx-) before any suffix-based match; (c) only then fall back to a
-    # bare-suffix match, and ONLY if that suffix is unambiguous (exactly one peer carries
-    # it). If the suffix is ambiguous we DECLINE and degrade to the static fallback rather
-    # than guess — never fabricate a wrong remap.
+    # Match full identity first. Avoid arbitrary substrings and never map
+    # both hardware roles on the strength of a shared bare name.
     lname = name.lower()
-    # (a) exact full-name hostname match always wins
+    fallback = fallback_ip, static_port, "static-fallback"
     if lname in peers:
-        return peers[lname], static_port, "tailscale-live"
-    # (a') declared aliases exact-match (e.g. chaski's Replit tailnet hostnames), so a
-    #      node whose tailnet host is not literally its name still resolves WITHOUT
-    #      a loose prefix match that could collide with the betterwithage twins.
-    for alias in _NODE_RESOLVE.get(lname, {}).get("aliases", []):
-        al = alias.lower()
-        if al != lname and al in peers:
-            return peers[al], static_port, "tailscale-alias"
-    lead = lname.split("-", 1)[0] if "-" in lname else ""      # e.g. 'omen', 'rtx'
-    suffix = lname.split("-", 1)[1] if "-" in lname else ""   # e.g. 'betterwithage'
-    # (b) disambiguate by the prefix token: a peer hostname that contains the
-    #     node's distinguishing token (omen / rtx) AND the shared suffix.
-    if lead and suffix:
-        lead_matches = [(hn, ip) for hn, ip in peers.items()
-                        if lead in hn and suffix in hn]
-        if len(lead_matches) == 1:
-            return lead_matches[0][1], static_port, "tailscale-lead"
-        # a peer carrying just the prefix token (e.g. 'omen', 'omen-1')
-        lead_only = [(hn, ip) for hn, ip in peers.items() if hn.startswith(lead)]
-        if len(lead_only) == 1:
-            return lead_only[0][1], static_port, "tailscale-lead"
-    # (c) bare-suffix fallback — ONLY if exactly one peer carries the suffix, so an
-    #     ambiguous 'betterwithage' (laptop vs OMEN) NEVER silently mis-maps.
-    key = suffix or lname
-    suffix_matches = [(hn, ip) for hn, ip in peers.items()
-                       if hn == key or hn.startswith(key + "-")]
-    if len(suffix_matches) == 1:
-        return suffix_matches[0][1], static_port, "tailscale-suffix"
-    # Ambiguous or no live match -> honest static fallback (never guess a target).
-    return fallback_ip, static_port, "static-fallback"
+        return (peers[lname], static_port, "tailscale-live") if peers[lname] else fallback
+    aliases = set(_NODE_RESOLVE.get(lname, {}).get("aliases", [])) | {lname}
+    matches = {ip for host, ip in peers.items()
+               if host in aliases or any(
+                   host.startswith(alias + "-") and host[len(alias) + 1:].isdigit()
+                   for alias in aliases)}
+    if len(matches) != 1 or "" in matches:
+        return fallback
+    address = next(iter(matches))
+    source = "tailscale-alias" if any(peers.get(a) == address for a in aliases) else "tailscale-lead"
+    return address, static_port, source
 
 # OMEN always-on home anchor — SINGLE SOURCE OF TRUTH for its tailnet endpoint.
 # Both this hardened fabric pool AND the energy loop (szl_energy_operator._default_nodes)
