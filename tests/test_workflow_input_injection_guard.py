@@ -37,7 +37,9 @@ def run_block_violations(workflow_text: str) -> list[str]:
     violations: list[str] = []
     i = 0
     while i < len(lines):
-        run = re.match(r"^(\s*)run:\s*(>|>-)?\s*$", lines[i])
+        run = re.match(
+            r"^( *(?:- +)?)run:\s*(?:[|>][+-]?)?\s*(?:#.*)?$", lines[i]
+        )
         if not run:
             i += 1
             continue
@@ -56,6 +58,25 @@ def run_block_violations(workflow_text: str) -> list[str]:
 
 
 class DispatchInputsReachBashOnlyViaEnv(unittest.TestCase):
+    def test_detects_literal_and_folded_scripts_but_ignores_sibling_env(self) -> None:
+        for marker in ("|", "|-", "|+", ">", ">-", ">+"):
+            with self.subTest(marker=marker):
+                script = "echo '${{ inputs.confirm }}'"
+                legacy = "echo '${{ github.event.inputs.expect }}'"
+                workflow = (
+                    "steps:\n"
+                    "  - name: Check dispatch arguments\n"
+                    "    env:\n"
+                    "      SAFE: ${{ inputs.confirm }}\n"
+                    f"    run: {marker}\n"
+                    f"      {script}\n"
+                    f"  - run: {marker} # next step\n"
+                    f"      {legacy}\n"
+                    "    env:\n"
+                    "      SAFE: ${{ inputs.expect }}\n"
+                )
+                self.assertEqual([script, legacy], run_block_violations(workflow))
+
     def test_covered_workflows_interpolate_no_inputs_into_run_bodies(self) -> None:
         for relpath in COVERED_WORKFLOWS:
             with self.subTest(workflow=relpath):
