@@ -24,15 +24,15 @@
 # pinned by SHA-256 and verified for size plus glibc linkage.
 ARG A11OY_REQUIRE_LOCAL_LLM=1
 FROM python:3.14-slim@sha256:caaf356f40667c496d405780745b9ac25771c189a51dfcc42430d531ea09f8a2 AS llama-build-1
-ARG LLAMA_CPP_WHEEL=llama_cpp_python-0.3.35-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+ARG LLAMA_CPP_WHEEL=llama_cpp_python-0.3.38-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
 COPY scripts/fetch_owned_khipu_wheel.py /tmp/fetch_owned_khipu_wheel.py
 RUN python3 /tmp/fetch_owned_khipu_wheel.py && rm /tmp/fetch_owned_khipu_wheel.py
 RUN python3 <<'WHEELCHK'
 import hashlib, os, zipfile
-path = "/wheels/llama_cpp_python-0.3.35-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
-assert os.path.getsize(path) == 23912624, os.path.getsize(path)
+path = "/wheels/llama_cpp_python-0.3.38-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+assert os.path.getsize(path) == 33067224, os.path.getsize(path)
 digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
-assert digest == "d172f3d3c8cdd194c3c47c71cb077ed6e61354a2d0f939ceeac0c8fd29999596", digest
+assert digest == "9a27213ff2b65614f3a25d87cf1721829588ed475650e84ded16a8dedb033426", digest
 with zipfile.ZipFile(path) as archive:
     shared = [name for name in archive.namelist() if name.endswith("libllama.so")]
     assert shared, "official wheel is missing libllama.so"
