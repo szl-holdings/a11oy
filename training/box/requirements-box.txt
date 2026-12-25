@@ -12,20 +12,29 @@
 # (RUN_ON_BOX.md has the exact PowerShell sequence.)
 
 # --- core training stack ---
-# stack pinned TOGETHER (transformers 5.x cascades with trl/unsloth) - jointly
-# resolved set Dec 2026: transformers 5.12.1 clears CVE-2026-12499 (HIGH; fixed
-# >=5.12.0), and unsloth 2026.6.x-2026.9.9 caps transformers <=5.5.0, so the pair
-# moved together; resolver-verified with every other pin below unchanged.
+# stack pinned TOGETHER (transformers 5.x cascades with trl/unsloth/kernels) -
+# jointly resolved set Dec 2026: transformers 5.25.1 clears GHSA-p9cj-vqc4-6qf6
+# (HIGH "serve model-pin bypass"; OSV: introduced 0, fixed 5.25.0, not withdrawn)
+# on top of CVE-2026-12499 (fixed >=5.12.0). No PyPI unsloth release admits
+# transformers >=5.25.0 (2026.12.16, the latest, caps <=5.18.0; ResolutionImpossible
+# proven), so unsloth is pinned to upstream-official git main @
+# ff98202806389213da5edd62772d2a85bc2ba06a (author Daniel Han, 2026-12-25; pyproject
+# at that SHA: transformers is NOT a base dep, extras admit >=4.52.4,<=5.27.1).
+# kernels moves to 0.19.x because transformers 5.25.1 requires kernels>=0.19.1,<0.20.
+# Resolver-verified joint set (pip --dry-run --report, exit 0): transformers 5.25.1 +
+# unsloth(git ff982028) + kernels 0.19.3 + hub 2.8.0 + tokenizers 0.23.3 +
+# safetensors 0.8.0 + datasets 5.2.0 + accelerate 1.16.0 (trl/peft/bitsandbytes/
+# xformers/sentencepiece/protobuf unchanged below).
 # Do not bump package-by-package.
-unsloth==2026.10.1
-transformers==5.12.1
+unsloth @ git+https://github.com/unslothai/unsloth@ff98202806389213da5edd62772d2a85bc2ba06a
+transformers==5.25.1
 trl==0.24.0
 peft==0.19.1
 bitsandbytes==0.49.2
-kernels>=0.12,<0.13           # transformers 5.5 hub_kernels rejects >=0.13 (LayerRepository revision/version API change) — import crash before any training
+kernels>=0.19.1,<0.20         # REQUIRED by transformers 5.25.1 (wants >=0.19.1,<0.20); old 0.12/0.13 pin was a transformers-5.5 hub_kernels import-crash workaround, now obsolete
 accelerate>=1.10,<2         # keep compatible with the 5.x stack; latest 1.x that resolves - do not pin to a version that fights the above
-datasets                    # let it resolve to a transformers-5.12-compatible version
-tokenizers                  # let it resolve to a transformers-5.12-compatible version
+datasets                    # let it resolve to a transformers-5.25-compatible version
+tokenizers                  # let it resolve to a transformers-5.25-compatible version
 
 # --- attention / kernels (Unsloth prefers a matching xformers; optional on
 #     native Windows - see the Windows note in RUN_ON_BOX.md) ---
@@ -34,7 +43,7 @@ xformers==0.0.34            # cu128 build - matches the unslothai Blackwell dock
 # --- misc pins to keep the resolver stable ---
 sentencepiece==0.2.1
 protobuf==5.29.6
-huggingface-hub             # let it resolve to what transformers 5.12 needs
+huggingface-hub             # let it resolve to what transformers 5.25 needs
 
 # torch is intentionally NOT pinned here - install it from the cu128 index
 # BEFORE this file (see the header above), so pip does not pull a non-Blackwell
