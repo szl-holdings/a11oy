@@ -42,6 +42,42 @@ percent-encoding rejected, path traversal rejected, redirect host allowlist
 (huggingface.co / *.huggingface.co / *.hf.co), 256 KiB response cap,
 10s upstream timeout, 5-minute public cache.
 
+## Check the public receipt paths
+
+A successful `/api/estate/healthz` response means the Worker can report its
+configuration. The `auth_binding` flag checks only whether a value is present.
+On December 25, 2026, both domains reported HTTP 200 with the binding present,
+while both flat and nested receipt requests returned HTTP 502 with
+`upstream_401`. The health endpoint does not test upstream access.
+
+Run from this directory with Node 22 or later. The first command runs offline
+tests with the real Worker handler and a simulated upstream. The second is an
+explicit, read-only live check.
+
+```sh
+node --test check-readiness.test.mjs
+node check-readiness.mjs
+```
+
+The live check issues six anonymous GETs, one per route and host, without
+redirects, retries or user-supplied paths. It uses the flat path documented in
+[PR 4253](https://github.com/szl-holdings/a11oy/pull/4253) and the path of
+[a published nested sample](https://github.com/szl-holdings/szl-mesh/blob/2e7e2ca6dbfe595b1409402920a23336a172fdd2/wave-logs/mesh/2026-12-12/ouroboros/lap214-joule-tape/lap214_receipt.json).
+GitHub is a path reference only. The check reads each receipt from the two
+public gateway domains and never uses a substitute data source.
+
+Exit 0 means both health contracts passed and both sampled JSON objects
+were retrievable with the expected source header and identical bytes across
+hosts. Other outcomes return 1 and report HOLD. A successful read may come
+from cache. It cannot establish upstream freshness, signature validity,
+chain integrity, completeness or readiness of any other service. This follows
+[Google SRE's guidance on monitoring user-visible symptoms](https://sre.google/sre-book/monitoring-distributed-systems/).
+
+For `upstream_401`, check that the deployed secret still grants read access
+to the intended private dataset. Confirm any recovery through the existing
+owner-controlled release process. Re-run after the five-minute cache window.
+Do not print credentials or broaden dataset visibility for a passing check.
+
 ## Deploy
 
 ```bash
