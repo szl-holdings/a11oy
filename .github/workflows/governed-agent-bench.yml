@@ -130,8 +130,10 @@ jobs:
         env:
           SZL_PW_DEB_CACHE: ~/.cache/szl-chromium-debs
         run: |
-          python -m pip install --disable-pip-version-check -r benchmarks/governed-agent-bench/huggingface/requirements.txt
-          npm install --prefix "$RUNNER_TEMP/bench-browser" --ignore-scripts --save-exact playwright@1.62.0
+          python -m pip install --disable-pip-version-check --require-hashes -r .github/requirements/gradio-bench-6-20.txt
+          mkdir -p "$RUNNER_TEMP/bench-browser"
+          cp .github/tools/playwright-1.62/package.json .github/tools/playwright-1.62/package-lock.json "$RUNNER_TEMP/bench-browser/"
+          npm ci --prefix "$RUNNER_TEMP/bench-browser" --ignore-scripts --no-audit --no-fund
           bash .github/scripts/install_playwright_chromium.sh node "$RUNNER_TEMP/bench-browser/node_modules/playwright/cli.js"
 
       - name: Save Chromium OS packages for later jobs
