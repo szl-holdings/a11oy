@@ -1363,6 +1363,40 @@ class DeployPathWorkflowTests(unittest.TestCase):
             assert_deploy_path_contract(changed)
 
 
+class SpaceSecretMutationProhibitionTests(unittest.TestCase):
+    """Space-secret mutation is a credential-forwarding donor effect.
+
+    The one-shot operator credential donor (sync-operator-credential.yml) was
+    removed after its single reviewed dispatch; the donor effect stays removed
+    everywhere except the reviewed universal-frontend estate writer.
+    """
+
+    def test_one_shot_operator_credential_donor_stays_removed(self):
+        donor = ROOT / ".github" / "workflows" / "sync-operator-credential.yml"
+        self.assertFalse(
+            donor.exists(),
+            "the one-shot operator credential donor workflow must stay removed",
+        )
+
+    def test_space_secret_mutation_stays_outside_the_reviewed_estate_writer(self):
+        reviewed_writers = {"hf-universal-frontend-estate.yml"}
+        workflow_paths = sorted(
+            list((ROOT / ".github" / "workflows").glob("*.yml"))
+            + list((ROOT / ".github" / "workflows").glob("*.yaml"))
+        )
+        self.assertTrue(workflow_paths)
+        for path in workflow_paths:
+            if path.name in reviewed_writers:
+                continue
+            with self.subTest(workflow=path.name):
+                source = path.read_text(encoding="utf-8")
+                for token in ("add_space_secret", "delete_space_secret"):
+                    self.assertNotIn(
+                        token, source,
+                        "Space-secret mutation must stay removed from unreviewed workflows",
+                    )
+
+
 class RestartDrillWorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
