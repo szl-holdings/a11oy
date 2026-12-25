@@ -75,7 +75,9 @@ _REVIEWED_RUNS = frozenset({
     # bytes unchanged.
     "24961dedee281ce14073dd9e361d91dc12977bb9ef422254bef746d7e07113f1",
     "390f3679f990ada5d981c2b137675744fda09c39bdceb5f39daae3177e0b5881",
-    "a35a26a82f617413b433151e190dd1e9b95c26cdc7a12ca335dc0b058e649fea",
+    # #4708: official v0.3.38 CPU wheel verification block; only pinned
+    # path/size/digest changed, no added RUN effect. Reject all other blocks.
+    "dd8c60d316964b4659edeb7754d27a754318c5f42914d6452813b2e071871c49",
     "e39a2e3ea22b3b11ca25c0ff9a315699c10fab38fa5c724c4fd8531f9fa90e52",
     "9bc7b45b7cfa01134562baf3556bdb838699015be5fec064bac8b6c59a692b3c",
     "3601742ada1aed23b68016307b3e64138bad11f1ed8227705b62e6debaefb4b0",
