@@ -6,9 +6,14 @@
 # will fail at runtime with "no kernel image is available for execution".
 # Install torch FIRST, from the cu128 index, then install the rest:
 #
-#   pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cu128
+#   pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cu128
 #   pip install -r requirements-box.txt
 #
+# (torch 2.10.0+cu128 win_amd64 wheels exist on the cu128 index, cp310-cp312,
+#  uploaded 2026-01-21; xformers 0.0.34 below requires exactly torch==2.10.0 -
+#  an older preinstall such as 2.7.1 would be silently upgraded by pip when
+#  xformers installs, breaking the Blackwell cu128 guarantee this header warns
+#  about. Resolver RUN B resolved torch-2.10.0 with this exact pin set.)
 # (RUN_ON_BOX.md has the exact PowerShell sequence.)
 
 # --- core training stack ---
@@ -38,7 +43,7 @@ tokenizers                  # let it resolve to a transformers-5.25-compatible v
 
 # --- attention / kernels (Unsloth prefers a matching xformers; optional on
 #     native Windows - see the Windows note in RUN_ON_BOX.md) ---
-xformers==0.0.34            # cu128 build - matches the unslothai Blackwell docker set
+xformers==0.0.34            # cu128 build - matches the unslothai Blackwell docker set; PyPI metadata requires torch==2.10.0 (see header)
 
 # --- misc pins to keep the resolver stable ---
 sentencepiece==0.2.1
