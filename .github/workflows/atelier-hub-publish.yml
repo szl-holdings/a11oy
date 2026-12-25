@@ -75,7 +75,7 @@ jobs:
         run: python3 a11oy-src/tests/test_atelier_hub_publish_contract.py
 
       - name: Install Hub client
-        run: python -m pip install --disable-pip-version-check --require-hashes -r .github/requirements/hf-hub-1.23.0.txt
+        run: python -m pip install --disable-pip-version-check --require-hashes -r a11oy-src/.github/requirements/hf-hub-1.23.0.txt
 
       - name: Publish Space and MEASURED nano files
         env:
