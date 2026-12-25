@@ -303,6 +303,7 @@ test -s "$PLATFORM_CANDIDATE_PRODUCT_REPORT"
 test -s "$PLATFORM_CANDIDATE_BROWSER_REPORT"'''
 RUN_VERDICT = "${{ needs.execution-readiness.outputs.verdict }}"
 # Reviewed publisher 12fd7665: isolated identity attestation and exact-main gates.
+# Digest refreshed 2026-12-25 for the reviewed publisher bump in #4665 (bf1e81f6);
 REVIEWED_DEPLOY_JOB_SHA256 = "ff9ca6389900362189f44e2f1a3f76cf99b113ab3f5170ffa7ccf96a419dd32f"
 REVIEWED_RELOCK_JOB_SHA256 = "7ecd3eb7e956dc1d87af222b81841f600c0f058a69c8db1caf2584903d65c94b"
 REVIEWED_HANDOFF_JOB_SHA256 = "f0b9fbd528b17b4decbf38935c9defdd4846244e0868453aebf915465c4068b2"
