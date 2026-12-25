@@ -71,6 +71,7 @@ _MAX_LINK_CHARS = 2048
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
 _SERVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
+_REVISION_RELATIONS = frozenset({"same", "older", "newer", "diverged", "different"})
 _VOLATILE_DIFFERENCE_FIELDS = frozenset({
     "observed_hub_revision_before_binding",
     "hub_files",
@@ -289,6 +290,10 @@ def _detailed_proof_status(proofs: Any) -> bool | None:
         for proof in proofs:
             if not isinstance(proof, dict):
                 return False
+            if "verified" in proof and not isinstance(proof.get("verified"), bool):
+                return False
+            if "state" in proof and not isinstance(proof.get("state"), str):
+                return False
             verified = proof.get("verified")
             state = str(proof.get("state", "")).upper()
             if verified is False or state in {"FAIL", "FAILED", "DENIED", "STALE"}:
@@ -306,6 +311,10 @@ def _detailed_proof_status(proofs: Any) -> bool | None:
         values = []
         for proof in proofs.values():
             if isinstance(proof, dict):
+                if "verified" in proof and not isinstance(proof.get("verified"), bool):
+                    return False
+                if "state" in proof and not isinstance(proof.get("state"), str):
+                    return False
                 verified = proof.get("verified")
                 state = str(proof.get("state", "")).upper()
                 if verified is False or state in {"FAIL", "FAILED", "DENIED", "STALE"}:
@@ -349,14 +358,27 @@ def _rollback_status(record: dict[str, Any]) -> bool | None:
     statuses: list[bool | None] = []
     rollback = record.get("rollback")
     if isinstance(rollback, dict):
+        recognized = False
         if "migration_compatible" in rollback:
+            recognized = True
             value = rollback.get("migration_compatible")
             statuses.append(value if isinstance(value, bool) else None)
-        state = str(rollback.get("state", "")).upper()
-        if state in {"ROLLBACK_BLOCKED", "INCOMPATIBLE", "FAIL", "FAILED"}:
-            statuses.append(False)
-        elif state in {"COMPATIBLE", "PASS"}:
-            statuses.append(True)
+        if "state" in rollback:
+            recognized = True
+            raw_state = rollback.get("state")
+            if not isinstance(raw_state, str):
+                statuses.append(None)
+            else:
+                state = raw_state.upper()
+                if state in {"ROLLBACK_BLOCKED", "INCOMPATIBLE", "FAIL", "FAILED"}:
+                    statuses.append(False)
+                elif state in {"COMPATIBLE", "PASS"}:
+                    statuses.append(True)
+                else:
+                    # Unknown nested state is evidence failure, not compatibility.
+                    statuses.append(None)
+        if not recognized:
+            statuses.append(None)
     if "rollback_migration_compatible" in record:
         value = record.get("rollback_migration_compatible")
         statuses.append(value if isinstance(value, bool) else None)
@@ -456,9 +478,15 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
     expected_hash = _sha256(record.get("expected_artifact_sha256")) or "UNKNOWN"
     observed_hash_raw = record.get("observed_artifact_sha256")
     observed_hash = _sha256(observed_hash_raw) or "UNKNOWN"
-    revision_relation = record.get("revision_relation")
-    if not isinstance(revision_relation, str):
-        revision_relation = None
+    raw_revision_relation = record.get("revision_relation")
+    revision_relation = raw_revision_relation if isinstance(raw_revision_relation, str) else None
+    revision_relation_invalid = (
+        raw_revision_relation is not None
+        and (
+            not isinstance(raw_revision_relation, str)
+            or raw_revision_relation not in _REVISION_RELATIONS
+        )
+    )
     expected_publisher = record.get("expected_publisher")
     observed_publisher = record.get("observed_publisher")
     expected_publisher = expected_publisher if isinstance(expected_publisher, str) and expected_publisher else "UNKNOWN"
@@ -563,6 +591,8 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
         return finish("UNKNOWN", "PUBLISHER_UNKNOWN", "expected or observed publisher is missing")
     if observed_publisher != expected_publisher:
         return finish("DENIED", "DENIED", "observed publisher is not the authorized release publisher")
+    if revision_relation_invalid:
+        return finish("UNKNOWN", "REVISION_RELATION_UNKNOWN", "revision relation is not in the supported vocabulary")
 
     if publication["release_conflict"]:
         return finish("DENIED", "RELEASE_CONFLICT", "observed and intended release identities differ; refusing a blind overwrite")
@@ -717,6 +747,10 @@ def _validate_record(record: Any) -> None:
         raise ValueError("record expected_artifact_sha256 is invalid")
     if record.get("observed_artifact_sha256") is not None and not _sha256(record.get("observed_artifact_sha256")):
         raise ValueError("record observed_artifact_sha256 is invalid")
+    if "revision_relation" in record:
+        relation = record.get("revision_relation")
+        if relation is not None and (not isinstance(relation, str) or relation not in _REVISION_RELATIONS):
+            raise ValueError("record revision_relation is invalid")
     if not isinstance(record.get("expected_publisher"), str) or not record.get("expected_publisher"):
         raise ValueError("record expected_publisher is required")
     if not _link(record.get("evidence_link")):
@@ -852,58 +886,39 @@ def load_verified_release_registry(
     }
 
 
-def _registry_has_verified_envelope(registry: dict[str, Any]) -> bool:
-    records = registry.get("records")
-    if not isinstance(records, list) or registry.get("snapshot_sha256") != _digest(records):
-        return False
-    verification = registry.get("verification")
-    if not isinstance(verification, dict) or not isinstance(verification.get("verdict"), dict):
-        return False
-    checks = verification["verdict"].get("checks")
-    if not isinstance(checks, list):
-        return False
-    by_name = {
-        str(check.get("check")): check
-        for check in checks if isinstance(check, dict)
-    }
-    if by_name.get("signature", {}).get("status") != "VERIFIED":
-        return False
-    if by_name.get("payload_digest", {}).get("status") != "VERIFIED":
-        return False
-    return not any(
-        isinstance(check, dict) and check.get("status") in {"MISMATCH", "FAIL"}
-        for check in checks
-    )
-
-
 def release_reconciliation_payload(
     *,
-    registry: Any = None,
+    registry_path: Any = None,
     now: Any = None,
     limit: int = 50,
     offset: int = 0,
+    _verifier: Any = None,
+    _runtime_verify_fn: Any = None,
 ) -> dict[str, Any]:
-    """Build a paginated, read-only response and a verified-only graph."""
+    """Build a paginated response from a registry loaded and verified here.
+
+    There is deliberately no caller-supplied registry or verdict argument.
+    The underscored hooks exist only for offline tests; production routes pass
+    neither a registry nor a verification verdict.
+    """
     current = _coerce_now(now)
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
         raise PaginationError("limit must be an integer from 1 to 100")
     if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
         raise PaginationError("offset must be a non-negative integer")
 
-    if registry is None:
-        registry = load_verified_release_registry(now=current)
+    registry = load_verified_release_registry(
+        path=registry_path,
+        verifier=_verifier,
+        runtime_verify_fn=_runtime_verify_fn,
+        now=current,
+    )
     if not isinstance(registry, dict):
         registry = _registry_error("UNKNOWN", "REGISTRY_INVALID", "registry loader returned an invalid result")
 
     registry_status = registry.get("status", "UNKNOWN")
     source_records = registry.get("records", []) if registry_status == "VERIFIED" else []
     if not isinstance(source_records, list):
-        source_records = []
-    if registry_status == "VERIFIED" and not _registry_has_verified_envelope(registry):
-        registry_status = "UNKNOWN"
-        registry = dict(registry)
-        registry["status"] = "UNKNOWN"
-        registry["reason_code"] = "REGISTRY_RECORD_UNVERIFIED"
         source_records = []
     if registry_status == "VERIFIED" and not all(record_is_verified(record) for record in source_records):
         registry_status = "UNKNOWN"

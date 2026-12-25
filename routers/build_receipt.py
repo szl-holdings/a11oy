@@ -96,13 +96,10 @@ def register(app) -> dict[str, Any]:
         import szl_release_reconciliation as srr
 
         try:
-            registry = srr.load_verified_release_registry(
-                runtime_verify_fn=getattr(app.state, "szl_verify_receipt", None),
-            )
             payload = srr.release_reconciliation_payload(
-                registry=registry,
                 limit=limit,
                 offset=offset,
+                _runtime_verify_fn=getattr(app.state, "szl_verify_receipt", None),
             )
             return JSONResponse(payload, headers={"Cache-Control": "no-store"})
         except srr.PaginationError as exc:

@@ -120,20 +120,16 @@ def make_envelope(records, *, records_digest=None):
 
 
 def payload_for_records(records, **kwargs):
-    """Test-only adapter for pure payload tests; never used by the route."""
-    registry = {
-        "status": "VERIFIED",
-        "reason_code": "VERIFIED",
-        "registry_id": "synthetic-test-registry",
-        "snapshot_sha256": _digest(records),
-        "records": records,
-        "verification": {"verdict": {"checks": [
-            {"check": "signature", "status": "VERIFIED"},
-            {"check": "payload_digest", "status": "VERIFIED"},
-            {"check": "hash_chain", "status": "UNAVAILABLE"},
-        ]}},
-    }
-    return srr.release_reconciliation_payload(registry=registry, **kwargs)
+    """Write a synthetic signed envelope and exercise the real loader path."""
+    outer = make_envelope(records)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "registry.json"
+        path.write_text(json.dumps(outer), encoding="utf-8")
+        return srr.release_reconciliation_payload(
+            registry_path=path,
+            _verifier=verified_verifier,
+            **kwargs,
+        )
 
 
 def verified_verifier(_envelope):
@@ -305,10 +301,23 @@ class QualificationMatrixTests(unittest.TestCase):
         self.assertEqual(result["state"], "UNKNOWN")
         self.assertEqual(result["reason_code"], "REVISION_RELATION_UNKNOWN")
 
+    def test_equal_revisions_with_unknown_relation_are_not_ready(self):
+        result = self.reconcile(make_record(revision_relation="bogus"))
+        self.assertEqual(result["state"], "UNKNOWN")
+        self.assertEqual(result["reason_code"], "REVISION_RELATION_UNKNOWN")
+
     def test_failed_detailed_proof_overrides_summary_true(self):
         result = self.reconcile(make_record(
             proofs_verified=True,
             proofs=[{"name": "verify", "verified": False}],
+        ))
+        self.assertEqual(result["state"], "DEGRADED")
+        self.assertEqual(result["reason_code"], "VERIFICATION_INCOMPLETE")
+
+    def test_malformed_detailed_proof_cannot_pass_with_string_false(self):
+        result = self.reconcile(make_record(
+            proofs_verified=True,
+            proofs=[{"name": "verify", "verified": "false", "state": "PASS"}],
         ))
         self.assertEqual(result["state"], "DEGRADED")
         self.assertEqual(result["reason_code"], "VERIFICATION_INCOMPLETE")
@@ -320,6 +329,14 @@ class QualificationMatrixTests(unittest.TestCase):
         ))
         self.assertEqual(result["state"], "DEGRADED")
         self.assertEqual(result["reason_code"], "ROLLBACK_BLOCKED")
+
+    def test_unknown_nested_rollback_state_is_not_compatible(self):
+        result = self.reconcile(make_record(
+            rollback_migration_compatible=True,
+            rollback={"state": "UNKNOWN"},
+        ))
+        self.assertEqual(result["state"], "UNKNOWN")
+        self.assertEqual(result["reason_code"], "ROLLBACK_STATUS_UNKNOWN")
 
     def test_missing_observation_is_unknown_not_ready(self):
         result = self.reconcile(make_record(observed_revision=None))
@@ -352,10 +369,11 @@ class QualificationMatrixTests(unittest.TestCase):
 class RegistryAndPaginationTests(unittest.TestCase):
     def test_missing_registry_is_explicit_unknown(self):
         with tempfile.TemporaryDirectory() as tmp:
-            registry = srr.load_verified_release_registry(Path(tmp) / "missing.json")
+            path = Path(tmp) / "missing.json"
+            registry = srr.load_verified_release_registry(path)
+            payload = srr.release_reconciliation_payload(registry_path=path, now=NOW)
         self.assertEqual(registry["status"], "UNKNOWN")
         self.assertEqual(registry["reason_code"], "REGISTRY_UNAVAILABLE")
-        payload = srr.release_reconciliation_payload(registry=registry, now=NOW)
         self.assertEqual(payload["state"], "UNKNOWN")
         self.assertEqual(payload["items"], [])
         self.assertEqual(payload["graph"]["nodes"], [])
@@ -394,16 +412,23 @@ class RegistryAndPaginationTests(unittest.TestCase):
         unknown = payload_for_records([make_record("service-a"), make_record("service-b", observed_revision=None)], now=NOW)
         self.assertEqual(unknown["state"], "UNKNOWN")
 
-    def test_payload_requires_verification_metadata_not_bare_records(self):
-        records = [make_record()]
-        registry = {
-            "status": "VERIFIED",
-            "records": records,
-            "snapshot_sha256": _digest(records),
-        }
-        payload = srr.release_reconciliation_payload(registry=registry, now=NOW)
-        self.assertEqual(payload["state"], "UNKNOWN")
-        self.assertEqual(payload["reason_code"], "REGISTRY_RECORD_UNVERIFIED")
+    def test_payload_never_trusts_bare_records_or_verdict_strings(self):
+        with self.assertRaises(TypeError):
+            srr.release_reconciliation_payload(
+                registry={"status": "VERIFIED", "records": [make_record()]},
+                now=NOW,
+            )
+        outer = make_envelope([make_record()])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "registry.json"
+            path.write_text(json.dumps(outer), encoding="utf-8")
+            payload = srr.release_reconciliation_payload(
+                registry_path=path,
+                now=NOW,
+                _verifier=unverified_verifier,
+            )
+        self.assertEqual(payload["state"], "DENIED")
+        self.assertEqual(payload["reason_code"], "REGISTRY_VERIFICATION_FAILED")
         self.assertEqual(payload["items"], [])
         self.assertEqual(payload["graph"]["nodes"], [])
 

@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 import szl_release_reconciliation as srr
 from routers import build_receipt
-from tests.test_release_reconciliation import _digest, make_envelope, make_record
+from tests.test_release_reconciliation import NOW, _digest, make_envelope, make_record
 
 
 def _client():
@@ -165,3 +165,21 @@ def test_real_dsse_signature_verifies_registry(monkeypatch, tmp_path):
     registry = srr.load_verified_release_registry(path)
     assert registry["status"] == "VERIFIED"
     assert registry["records"][0]["service"] == "a11oy"
+
+
+def test_real_dsse_payload_route_emits_verified_ready_graph(monkeypatch, tmp_path):
+    import json
+
+    outer = _signed_registry_envelope([make_record()], monkeypatch)
+    path = tmp_path / "signed-registry.json"
+    path.write_text(json.dumps(outer), encoding="utf-8")
+    monkeypatch.setenv(srr.REGISTRY_ENV, str(path))
+    # Fixed clock is test-only; the production route exposes no clock input.
+    monkeypatch.setattr(srr, "_coerce_now", lambda _value=None: NOW)
+    response = _client().get("/api/a11oy/v1/release/reconciliation?limit=50&offset=0")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["state"] == "PRODUCTION_READY"
+    assert payload["items"][0]["state"] == "PRODUCTION_READY"
+    assert [node["id"] for node in payload["graph"]["nodes"]] == ["a11oy"]
+    assert payload["graph"]["verified_only"] is True
