@@ -13,8 +13,8 @@ MODEL_FILE = "SZL-Khipu-1.5B-Q4_K_M.gguf"
 MODEL_SHA256 = "13c1a1993063e1dff92f7413ccf48eaca6d48efc8801ae9af35961ae3396623a"
 MODEL_SIZE = "986047904"
 NEMO_REVISION = "810231a531188bb569e3faa17396386eb0a5e260"
-WHEEL = "llama_cpp_python-0.3.35-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
-WHEEL_SHA256 = "d172f3d3c8cdd194c3c47c71cb077ed6e61354a2d0f939ceeac0c8fd29999596"
+WHEEL = "llama_cpp_python-0.3.38-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+WHEEL_SHA256 = "9a27213ff2b65614f3a25d87cf1721829588ed475650e84ded16a8dedb033426"
 # The stage selector falls back to the fail-closed default (1) when the global
 # ARG reaches the FROM line empty or unset; an empty value would otherwise make
 # the reference "llama-build-" and fail the build before any log line.
@@ -151,3 +151,23 @@ def test_build_workflows_supply_the_model_read_secret() -> None:
         workflow = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
         assert "secrets: |" in workflow, name
         assert secret_line in workflow, name
+
+
+def test_reviewed_wheel_run_rejects_changed_digest_and_length() -> None:
+    from scripts.build_gdw_installed_source_manifest import (
+        InstalledSourceError, _instructions,
+    )
+
+    raw = DOCKERFILE.read_bytes()
+    _instructions(raw)
+    for before, after in (
+        (WHEEL_SHA256.encode(), b"0" * 64),
+        (b"== 33067224", b"== 33067225"),
+    ):
+        assert before in raw
+        try:
+            _instructions(raw.replace(before, after, 1))
+        except InstalledSourceError as exc:
+            assert exc.code == "UNREVIEWED_DOCKER_RUN"
+        else:
+            raise AssertionError("unreviewed wheel verification RUN was admitted")
