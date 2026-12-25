@@ -82,6 +82,25 @@ class GrypeGateAllowlistContractTests(unittest.TestCase):
                 "entry lacks an evidence reason: " + entry[:80],
             )
 
+    def test_transformers_exception_cannot_mask_other_locations_or_versions(self) -> None:
+        entries = self._entries()
+        matches = [entry for entry in entries
+                   if entry.splitlines()[0].strip() == "GHSA-p9cj-vqc4-6qf6"]
+        self.assertLessEqual(len(matches), 1, "duplicate Transformers exception")
+        if not matches:
+            return  # Removing the exception after remediation is permitted.
+        entry = matches[0]
+        fields = [line.strip() for line in entry.splitlines()[1:] if line.strip()]
+        self.assertEqual(fields[:4], [
+            "package:",
+            "name: transformers",
+            'version: "5.10.1"',
+            'location: "/training/box/requirements-box.txt"',
+        ])
+        self.assertEqual(len(fields), 5, "unexpected exception selectors")
+        self.assertTrue(fields[4].startswith("reason:"))
+        self.assertIn("unpatched", fields[4])
+
     def test_allowlist_review_window_has_not_elapsed(self) -> None:
         match = IGNORE_REVIEW_BY.search(IGNORE_CONFIG.read_text(encoding="utf-8"))
         self.assertIsNotNone(
