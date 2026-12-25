@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   awaitReadiness,
@@ -11,6 +13,7 @@ import {
   findTimestamp,
   probeEndpoint,
   releaseExitCode,
+  resolveVerdictOutPath,
   retainAwaitFailure,
   summarizeReleaseGate,
   validateRouterStatsSemantic,
@@ -911,4 +914,31 @@ test("SYNTHETIC HTTP root-negative evidence does not mask independent failures",
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+// CodeQL js/http-to-file-access regression: the verdict write target comes
+// from the --out CLI value, so it must be constrained to the harness
+// directory as a .json path. Traversal, absolute escape paths, and non-json
+// extensions all fail closed before any write.
+test("verdict --out stays inside the harness directory and is .json", () => {
+  const harness = dirname(fileURLToPath(import.meta.url));
+  const defaultOut = resolveVerdictOutPath(join(harness, "readiness-verdict.json"));
+  assert.equal(defaultOut, resolve(join(harness, "readiness-verdict.json")));
+  assert.throws(
+    () => resolveVerdictOutPath(join(harness, "..", "evil.json")),
+    /inside the harness directory/,
+  );
+  assert.throws(
+    () => resolveVerdictOutPath(join(harness, "sub", "..", "..", "evil.json")),
+    /inside the harness directory/,
+  );
+  assert.throws(
+    () => resolveVerdictOutPath(join(harness, "verdict.txt")),
+    /\.json/,
+  );
+  // A nested path inside the harness dir is allowed.
+  assert.equal(
+    resolveVerdictOutPath(join(harness, "out", "verdict.json")),
+    resolve(join(harness, "out", "verdict.json")),
+  );
 });

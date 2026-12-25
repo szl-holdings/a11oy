@@ -142,9 +142,8 @@ def execution_handoff_violations(blocks: dict[str, str]) -> list[str]:
         violations.append("verification can reach preflight provider writes")
     if "--validate-invocation" not in blocks.get("source-admission", ""):
         violations.append("verification invocation is not validated before provider writes")
-    metadata_credential = "HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}"
-    if handoff.count(metadata_credential) != 1 or "HF_TOKEN" in handoff.replace(metadata_credential, ""):
-        violations.append("execution handoff has an unreviewed provider credential")
+    if "HF_TOKEN" in handoff:
+        violations.append("execution handoff has provider write credentials")
     fresh_marker = "- name: Fresh-read execution pins from repository configuration"
     if fresh_marker not in handoff:
         violations.append("execution handoff lacks the fresh pin read")
@@ -158,9 +157,12 @@ def execution_handoff_violations(blocks: dict[str, str]) -> list[str]:
                 violations.append("fresh pin read missing: " + pin_name)
         if "vars.A11OY_EXECUTION_" in fresh:
             violations.append("fresh pin read bypasses repository configuration")
-        outside_credential_blocks = handoff.replace(fresh_marker + fresh, "").replace(metadata_credential, "")
-        if "secrets." in outside_credential_blocks:
-            violations.append("execution handoff has an unreviewed provider credential")
+        metadata = "HF_METADATA_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN }}"
+        outside_fresh = handoff.replace(fresh_marker + fresh, "")
+        if ("        id: context\n        env:\n          " + metadata + "\n" not in outside_fresh
+                or handoff.count(metadata) != 1
+                or "secrets." in outside_fresh.replace(metadata, "")):
+            violations.append("execution handoff has provider write credentials")
     for name in ("execution-readiness", "relock"):
         consumer = blocks.get(name, "")
         if "vars.A11OY_EXECUTION_" in consumer:
@@ -258,7 +260,7 @@ class HfSyncNoExactPinsTests(unittest.TestCase):
         for line in pinned:
             self.assertRegex(line, USES_LINE)
         self.assertIn(
-            "uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f",
+            "uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a",
             self.text,
         )
 

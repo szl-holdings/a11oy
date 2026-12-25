@@ -78,9 +78,6 @@ def _read_url(
     if token and url.startswith("https://api.github.com/"):
         headers["Authorization"] = f"Bearer {token}"
         headers["Accept"] = "application/vnd.github+json"
-    hf_token = os.environ.get("HF_TOKEN")
-    if hf_token and url.startswith("https://huggingface.co/"):
-        headers["Authorization"] = f"Bearer {hf_token}"
     request = urllib.request.Request(url, headers=headers)
     with opener(request, timeout=30) as response:
         body = response.read() if max_bytes is None else response.read(max_bytes + 1)
@@ -399,17 +396,6 @@ def verify_github_tree_complete(
         )
 
 
-def _comparator_environment() -> dict[str, str]:
-    """Give the pinned comparator only the read credential it needs for HF metadata."""
-    environment = dict(os.environ)
-    if "HF_TOKEN" in os.environ:
-        environment["HF_TOKEN"] = os.environ["HF_TOKEN"]
-    return environment
-
-
-AUTHENTICATED_COMPARATOR = Path(__file__).with_name("hf_authenticated_comparator.py")
-
-
 def run_comparator(
     *,
     tools_script: Path,
@@ -427,7 +413,6 @@ def run_comparator(
         sys.executable,
         "-I",
         "-B",
-        str(AUTHENTICATED_COMPARATOR),
         str(tools_script),
         "--github-remote",
         "--github-repo",
@@ -449,7 +434,6 @@ def run_comparator(
         text=True,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.STDOUT if capture else None,
-        env=_comparator_environment(),
     )
 
 

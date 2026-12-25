@@ -161,6 +161,7 @@ def admit(client, context, pins):
     # is declared still changing and admission fail-closes with the last
     # observed diagnostic (never fake readiness).
     stable = None
+    hf_token = os.environ.get("HF_METADATA_TOKEN") or None
     last_code = None
     transients = 0
     deadline = time.monotonic() + READBACK_RETRY_BUDGET_S
@@ -169,8 +170,8 @@ def admit(client, context, pins):
     try:
         for _ in range(BRACKET_ROUNDS):
             try:
-                before = read.bracket(client, context, hf_token=os.environ.get("HF_TOKEN"))
-                after = read.bracket(client, context, hf_token=os.environ.get("HF_TOKEN"))
+                before = read.bracket(client, context, hf_token=hf_token)
+                after = read.bracket(client, context, hf_token=hf_token)
             except read.CollectionBlocked as exc:
                 code = str(exc)
                 if code not in RUNTIME_FAILURE_CODES:

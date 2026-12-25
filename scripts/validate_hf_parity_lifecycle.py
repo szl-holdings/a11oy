@@ -96,7 +96,7 @@ def validate_text(workflow: str, sync_workflow: str) -> list[str]:
     require(base, "name: Protected base matches immutable HF repository", "protected-base check name drifted", errors)
     require(base, "if: github.event_name == 'pull_request'", "protected-base parity must run only for pull requests", errors)
     require(base, "path: baseline", "protected-base verifier must use the baseline checkout", errors)
-    require(base, "ref: ${{ github.sha }}", "protected-base checkout must use the current workflow verifier source", errors)
+    require(base, "ref: ${{ github.event.pull_request.base.sha }}", "protected-base checkout must use the exact PR base SHA", errors)
     require(base, "SOURCE_REF: ${{ github.event.pull_request.base.sha }}", "protected-base command must receive the exact PR base SHA", errors)
     require(base, "baseline/.github/scripts/verify_hf_repository_parity.py", "protected-base job must execute the base-controlled verifier", errors)
     require(base, "--report-out hf-current-base-parity.out.json", "protected-base report path drifted", errors)

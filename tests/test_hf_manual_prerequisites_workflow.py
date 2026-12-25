@@ -97,6 +97,7 @@ CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
 UPLOAD = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
 HF_CREDENTIAL = "${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}"
+HF_METADATA_CREDENTIAL = "${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN }}"
 CONTROL_CLIENT = 'python -I -m pip install --disable-pip-version-check "huggingface_hub==1.31.0" "requests==2.32.5" "cryptography==50.0.1"'
 EXACT_CHECKOUT = {"name": "Checkout exact protected source", "uses": CHECKOUT,
                   "with": {"ref": "${{ github.sha }}", "persist-credentials": False, "fetch-depth": "1"}}
@@ -302,10 +303,10 @@ test -s "$PLATFORM_CANDIDATE_ORIGIN_REPORT"
 test -s "$PLATFORM_CANDIDATE_PRODUCT_REPORT"
 test -s "$PLATFORM_CANDIDATE_BROWSER_REPORT"'''
 RUN_VERDICT = "${{ needs.execution-readiness.outputs.verdict }}"
-# Reviewed publisher 5f140bab: isolated identity attestation and exact-main gates.
-REVIEWED_DEPLOY_JOB_SHA256 = "e127459c58a84fcc6e89f5aec6ae4f93cd355b914bb19949d96bf98b6ac4ebce"
+# Reviewed publisher 12fd7665: isolated identity attestation and exact-main gates.
+REVIEWED_DEPLOY_JOB_SHA256 = "ff9ca6389900362189f44e2f1a3f76cf99b113ab3f5170ffa7ccf96a419dd32f"
 REVIEWED_RELOCK_JOB_SHA256 = "7ecd3eb7e956dc1d87af222b81841f600c0f058a69c8db1caf2584903d65c94b"
-REVIEWED_HANDOFF_JOB_SHA256 = "9c7787997e90a3db9b3a8cfa568ac3b63cbd9c7b549b1497bfdadc31569a7c39"
+REVIEWED_HANDOFF_JOB_SHA256 = "d33168923ae64f45b64b9c08e08587f6f3e1210a24f6dd8a149f01ab71e67baf"
 
 
 def exact_job_digest(source: str, name: str) -> str:
@@ -395,6 +396,7 @@ def assert_execution_evidence_contract(jobs, source):
                 '"huggingface_hub==1.23.0" "requests==2.32.5" "cryptography==50.0.2" "httpx==0.28.1"'},
         {"name": "Collect the independently admitted completed execution export",
          "env": {"EXECUTION_EVIDENCE_DIR": "${{ runner.temp }}/execution-evidence",
+                 "HF_METADATA_TOKEN": HF_METADATA_CREDENTIAL,
                  "A11OY_EXECUTION_AUTHORITY_PINS_JSON": "${{ needs.execution-handoff.outputs.authority_pins }}",
                  "A11OY_CODE_ADMIN_KEY": "${{ secrets.A11OY_CODE_ADMIN_KEY }}",
                  "A11OY_CODE_TENANT": "${{ secrets.A11OY_CODE_TENANT }}"},
@@ -473,20 +475,19 @@ def assert_deploy_path_contract(source):
         "run": "python3 -I -B .github/scripts/admit_execution_handoff.py --validate-invocation",
     }, "verification invocation must reject contradictory provider inputs")
     handoff = jobs["execution-handoff"]
-    # Ruling SZL-KIMI-LAP119-HFSYNC-PIN-ORDERING: only the reviewed fresh-read
-    # pin step may hold the scoped org PAT; every other part of the handoff
-    # job stays secret-free and read-only.
+    # Isolate the pin reader and the metadata reader in separate steps.
     fresh_read = named_step(handoff, "Fresh-read execution pins from repository configuration")
-    handoff_without_metadata_credential = dict(handoff)
-    handoff_without_metadata_credential["env"] = {}
-    handoff_without_metadata_credential["steps"] = [
-        step for step in handoff["steps"] if step is not fresh_read
-    ]
-    if (fresh_read.get("env") != {"GITHUB_TOKEN": "${{ secrets.SZL_ORG_PAT }}"}
-            or handoff.get("env") != {"HF_TOKEN": HF_CREDENTIAL}
-            or "secrets." in json.dumps(handoff_without_metadata_credential)
-            or any("secrets." in json.dumps(step) for step in handoff["steps"] if step is not fresh_read)
+    context = named_step(handoff, "Admit exact current runtime with independent context")
+    context_env = dict(context.get("env", {}))
+    metadata = context_env.pop("HF_METADATA_TOKEN", None)
+    if (metadata != HF_METADATA_CREDENTIAL
+            or "secrets." in json.dumps(dict(context, env=context_env))
+            or fresh_read.get("env") != {"GITHUB_TOKEN": "${{ secrets.SZL_ORG_PAT }}"}
+            or "secrets." in json.dumps({key: value for key, value in handoff.items() if key != "steps"})
+            or any("secrets." in json.dumps(step) for step in handoff["steps"]
+                   if step is not fresh_read and step is not context)
             or handoff.get("permissions") != {"contents": "read"}
+            or "HF_TOKEN" in json.dumps(handoff)
             or exact_job_digest(source, "execution-handoff") != REVIEWED_HANDOFF_JOB_SHA256):
         raise WorkflowContractError("execution handoff read-only authority contract changed")
 
@@ -598,7 +599,7 @@ def assert_deploy_path_contract(source):
                 "GH_TOKEN": "",
                 "GITHUB_TOKEN": "",
                 "SOURCE_SHA": "${{ github.sha }}",
-                "VERDICT_PATH": "/tmp/readiness-verdict.json",
+                "VERDICT_PATH": "tools/readiness-harness/readiness-verdict.json",
                 "PLATFORM_CANDIDATE_ORIGIN_REPORT": "/tmp/platform-candidate-origin.json",
                 "PLATFORM_CANDIDATE_PRODUCT_REPORT": "/tmp/platform-candidate-product.json",
                 "PLATFORM_CANDIDATE_BROWSER_REPORT": "/tmp/platform-candidate-browser.json",
@@ -1077,8 +1078,9 @@ class DeployPathWorkflowTests(unittest.TestCase):
             ("          OPEN_DEPLOY_WINDOW: ${{ inputs.open_deploy_window || false }}\n", "",
              "verification invocation"),
             ("--validate-invocation", "--unreviewed-mode", "verification invocation"),
-            ("    env:\n      HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}\n    outputs:\n",
-             "    env:\n      HF_TOKEN: ${{ secrets.HF_TOKEN }}\n    outputs:\n",
+            ("  execution-handoff:\n", "  execution-handoff:\n    env:\n      HF_TOKEN: ${{ secrets.HF_TOKEN }}\n",
+             "execution handoff read-only authority"),
+            ("HF_METADATA_TOKEN: " + HF_METADATA_CREDENTIAL, "HF_METADATA_TOKEN: " + HF_CREDENTIAL,
              "execution handoff read-only authority"),
             ('--output "$RUNNER_TEMP/execution-handoff.json"', '--output "$RUNNER_TEMP/execution-handoff.json" --execute',
              "execution handoff read-only authority"),

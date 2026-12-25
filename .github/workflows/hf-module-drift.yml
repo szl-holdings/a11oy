@@ -51,7 +51,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: baseline
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
 
       - name: Checkout exact reusable tools revision
@@ -70,7 +70,6 @@ jobs:
       - name: Prove stable immutable deployed-base repository parity
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}
           SOURCE_REF: ${{ github.event.pull_request.base.sha }}
         run: |
           "$pythonLocation/bin/python3" -I -B baseline/.github/scripts/verify_hf_repository_parity.py \
@@ -137,7 +136,6 @@ jobs:
       - name: Prove exact post-deployment repository byte parity
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}
           SOURCE_REF: ${{ github.sha }}
         run: |
           "$pythonLocation/bin/python3" -I -B source/.github/scripts/verify_hf_repository_parity.py \

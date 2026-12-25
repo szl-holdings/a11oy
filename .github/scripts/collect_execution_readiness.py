@@ -326,7 +326,7 @@ def main():
         with httpx.Client(timeout=httpx.Timeout(20, connect=10), follow_redirects=False, trust_env=True) as client:
             bundle, report = collect(client, context, operator_token=os.environ.get("A11OY_CODE_ADMIN_KEY", ""),
                                      tenant=os.environ.get("A11OY_CODE_TENANT", ""),
-                                     hf_token=os.environ.get("HF_TOKEN"))
+                                     hf_token=os.environ.get("HF_METADATA_TOKEN") or None)
         folder = Path(args.out_dir)
         folder.mkdir(parents=True, exist_ok=False)
         for name, value in (("execution-observations.json", bundle), ("execution-collection.json", report),
@@ -337,7 +337,9 @@ def main():
                           "execution_authorized": False, "provider_state_changed": False}))
         return 0
     except Exception as exc:
-        code = _safe_reason(exc, (os.environ.get("A11OY_CODE_ADMIN_KEY", ""), os.environ.get("A11OY_CODE_TENANT", "")))
+        code = _safe_reason(exc, (os.environ.get("A11OY_CODE_ADMIN_KEY", ""),
+                                  os.environ.get("A11OY_CODE_TENANT", ""),
+                                  os.environ.get("HF_METADATA_TOKEN", "")))
         print(json.dumps({"collected": False, "error": code, "execution_authorized": False}), file=sys.stderr)
         return 2
 

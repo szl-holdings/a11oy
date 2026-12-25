@@ -51,7 +51,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: baseline
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
       - name: Checkout exact reusable tools revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -74,7 +74,6 @@ jobs:
             --report-out hf-current-base-parity.out.json
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}
           SOURCE_REF: ${{ github.event.pull_request.base.sha }}
       - name: Upload immutable deployed-base proof
         if: always()
@@ -135,7 +134,6 @@ jobs:
             --report-out hf-repository-parity.out.json
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}
           BASE_REF: ${{ github.event.pull_request.base.sha }}
           SOURCE_REF: ${{ github.event.pull_request.head.sha }}
       - name: Upload immutable candidate repository parity report

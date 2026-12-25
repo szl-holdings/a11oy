@@ -21,12 +21,10 @@ SPEC.loader.exec_module(MODULE)
 class QueueOpener:
     def __init__(self, payloads: list[bytes]) -> None:
         self.payloads = list(payloads)
-        self.requests = []
 
-    def __call__(self, request, timeout: int):
+    def __call__(self, _request, timeout: int):
         if timeout != 30 or not self.payloads:
             raise AssertionError("unexpected HTTP request")
-        self.requests.append(request)
         return io.BytesIO(self.payloads.pop(0))
 
 
@@ -65,26 +63,6 @@ class ImmutableRepositoryParityTests(unittest.TestCase):
             ),
             revision,
         )
-
-    def test_hf_metadata_request_uses_only_the_hf_read_credential(self) -> None:
-        revision = "1" * 40
-        opener = QueueOpener([json.dumps({"sha": revision}).encode()] * 2)
-        with mock.patch.dict(
-            MODULE.os.environ,
-            {"HF_TOKEN": "hf_fixture_token", "GITHUB_TOKEN": "gh_fixture_token"},
-            clear=True,
-        ):
-            self.assertEqual(
-                MODULE.resolve_stable_revision(
-                    "SZLHOLDINGS/a11oy", opener=opener, pause=lambda _: None
-                ),
-                revision,
-            )
-        self.assertEqual(len(opener.requests), 2)
-        for request in opener.requests:
-            self.assertEqual(
-                request.headers.get("Authorization"), "Bearer hf_fixture_token"
-            )
 
     def test_revision_movement_fails_closed(self) -> None:
         opener = QueueOpener(
@@ -735,7 +713,6 @@ class ImmutableRepositoryParityTests(unittest.TestCase):
                 MODULE.sys.executable,
                 "-I",
                 "-B",
-                str(MODULE.AUTHENTICATED_COMPARATOR),
                 str(tools_script),
                 "--github-remote",
                 "--github-repo",
@@ -759,7 +736,6 @@ class ImmutableRepositoryParityTests(unittest.TestCase):
                 "text": True,
                 "stdout": MODULE.subprocess.PIPE,
                 "stderr": MODULE.subprocess.STDOUT,
-                "env": MODULE.os.environ,
             },
         )
 
@@ -820,7 +796,13 @@ class FailedParityReceiptTests(unittest.TestCase):
     def test_json_decoder_recursion_failure_retains_digest(self):
         raw=b'['*10000+b'0'+b']'*10000
         value=self.exercise_failure(raw)
-        self.assertEqual(value['error_type'],'RecursionError')
+        # CPython 3.12 raises RecursionError while decoding this payload;
+        # newer decoders may accept it and the verifier's explicit nesting
+        # bound then fails closed with ParityError. Both paths must retain the
+        # raw-report digest and must not admit an unbounded parsed report.
+        self.assertIn(value['error_type'], {'RecursionError', 'ParityError'})
+        if value['error_type'] == 'ParityError':
+            self.assertIn('nesting exceeds evidence bound', value['reason'])
         self.assertEqual(value['comparators']['strict']['sha256'],MODULE.hashlib.sha256(raw).hexdigest())
         self.assertNotIn('report',value['comparators']['strict'])
 
