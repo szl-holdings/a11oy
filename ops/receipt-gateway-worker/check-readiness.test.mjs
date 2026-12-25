@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createHash } from "node:crypto";
 import worker from "./src/index.mjs";
 import { checkGateway } from "./check-readiness.mjs";
 
@@ -20,10 +21,11 @@ test("the real worker can report healthy while both layouts fail upstream authen
 test("all six public reads pass through the real handler without sending credentials to the gateway", async t => {
   t.mock.method(globalThis, "fetch", stub);
   const calls = [];
+  const digest = createHash("sha256").update(await stub().text()).digest("hex");
   const report = await checkGateway((url, init) => {
     calls.push({ url, init });
     return requestWorker(url, init);
-  });
+  }, { flat: digest, nested: digest });
   assert.equal(calls.length, 6);
   assert.equal(new Set(calls.map(c => c.url)).size, 6);
   for (const {url, init} of calls) {
@@ -72,10 +74,20 @@ for (const [reason, response] of [
 ]) {
   test("one bad response prevents readiness: " + reason, async t => {
     t.mock.method(globalThis, "fetch", stub);
-    const report = await checkGateway((url, init) => url.includes("a11oy.net") && url.includes("lap118")
+    const report = await checkGateway((url, init) => url.includes("a11oy.net") && url.includes("w25-model-receipts")
       ? response() : requestWorker(url, init));
     assert.equal(report.transport, "HOLD");
     assert.deepEqual(report.results.filter(r => !r.ok).map(r => r.reason), [reason]);
     assert.equal(JSON.stringify(report).includes("private-error-text"), false);
   });
 }
+
+test("identical unexpected bytes from both hosts cannot pass the pinned source check", async t => {
+  t.mock.method(globalThis, "fetch", stub);
+  const report = await checkGateway(requestWorker);
+  assert.equal(report.transport, "HOLD");
+  assert.deepEqual(report.mismatches, []);
+  assert.equal(report.sourceMismatches.length, 4);
+  assert.match(report.sourceRevision, /^[0-9a-f]{40}$/);
+  assert.equal(report.results.some(r => r.url.includes("lap118_receipt")), false);
+});

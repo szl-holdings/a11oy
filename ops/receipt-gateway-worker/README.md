@@ -60,11 +60,14 @@ node check-readiness.mjs
 ```
 
 The live check issues six anonymous GETs, one per route and host, without
-redirects, retries or user-supplied paths. It uses the flat path documented in
-[PR 4253](https://github.com/szl-holdings/a11oy/pull/4253) and the path of
-[a published nested sample](https://github.com/szl-holdings/szl-mesh/blob/2e7e2ca6dbfe595b1409402920a23336a172fdd2/wave-logs/mesh/2026-12-12/ouroboros/lap214-joule-tape/lap214_receipt.json).
-GitHub is a path reference only. The check reads each receipt from the two
-public gateway domains and never uses a substitute data source.
+redirects, retries or user-supplied paths. Both sample files were read directly from the
+[pinned Hub revision](https://huggingface.co/datasets/SZLHOLDINGS/wave-logs/tree/8ea87d8cf7a8205c73e10dabfa5b43fe8313758b/mesh)
+on December 25. The flat sample is an existing JSON coverage proposal used only
+to test transport. The nested sample is the lap214 receipt. The older lap118
+flat example returned 404 at that revision. Expect 2,306 and 5,465 bytes
+respectively. The live check reads the gateway only. It compares both hosts
+against the two independently recorded SHA-256 digests and each other.
+A legitimate source update requires a new review of the pinned samples.
 
 Exit 0 means both health contracts passed and both sampled JSON objects
 were retrievable with the expected source header and identical bytes across
@@ -74,7 +77,9 @@ chain integrity, completeness or readiness of any other service. This follows
 [Google SRE's guidance on monitoring user-visible symptoms](https://sre.google/sre-book/monitoring-distributed-systems/).
 
 For `upstream_401`, check that the deployed secret still grants read access
-to the intended private dataset. Confirm any recovery through the existing
+to the intended dataset. The December 25 Hub read showed a public, ungated
+repository, while the Worker still requires a credential. The earlier private
+state above is historical. Confirm any recovery through the existing
 owner-controlled release process. Re-run after the five-minute cache window.
 Do not print credentials or broaden dataset visibility for a passing check.
 
@@ -91,7 +96,6 @@ Route (already live, points at the script name):
 ## Credential note (owner decision)
 
 The v1 design intended receipts to be publicly readable via this gateway.
-That requires EITHER a read-capable `HF_TOKEN` secret binding (current
-design) OR making the dataset public. A dedicated read-only token is
-recommended over broad write-capable tokens; rotate when the owner's token
-rotation program runs.
+The deployed Worker requires a read-capable credential regardless of the
+current dataset visibility. Use a dedicated read-only binding through the
+owner-managed rotation process.

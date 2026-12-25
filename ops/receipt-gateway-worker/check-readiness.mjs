@@ -6,9 +6,14 @@ import { pathToFileURL } from "node:url";
 const HOSTS = ["a-11-oy.com", "a11oy.net"];
 const PATHS = {
   health: "healthz",
-  flat: "receipts/2026-12-06/lap118_receipt.json",
+  flat: "receipts/2026-11-22/w25-model-receipts-coverage-matrix-proposal-r1.json",
   nested: "receipts/2026-12-12/ouroboros/lap214-joule-tape/lap214_receipt.json",
 };
+const SOURCE_REVISION = "8ea87d8cf7a8205c73e10dabfa5b43fe8313758b";
+const SOURCE_DIGESTS = Object.freeze({
+  flat: "8a95d5ad5eabba3239c541287275e43686a889e9517fce70c8c61b29e012ce9e",
+  nested: "c6a9dd7fca2c10a51ad2d42e7925700f0010b4b719c0dd3df352aad61de84bf8",
+});
 const LIMIT = 256 * 1024;
 const service = "szl-receipt-gateway";
 
@@ -72,17 +77,23 @@ async function probe(host, kind, get) {
   }
 }
 
-export async function checkGateway(get = fetch) {
+export async function checkGateway(get = fetch, expected = SOURCE_DIGESTS) {
   const results = await Promise.all(HOSTS.flatMap(host =>
     Object.keys(PATHS).map(kind => probe(host, kind, get))));
   const mismatches = ["flat", "nested"].filter(kind => {
     const reads = results.filter(row => row.kind === kind && row.ok);
     return new Set(reads.map(row => row.sha256)).size > 1;
   });
-  const passed = results.every(row => row.ok) && mismatches.length === 0;
+  // Agreement between two routes alone cannot detect an identical wrong response.
+  const sourceMismatches = results
+    .filter(row => row.ok && row.kind !== "health" && row.sha256 !== expected[row.kind])
+    .map(row => ({ host: row.host, kind: row.kind }));
+  const passed = results.every(row => row.ok) && !mismatches.length && !sourceMismatches.length;
   return {
     observedAt: new Date().toISOString(),
-    scope: "Public sample retrieval and cross-host byte agreement only",
+    scope: "Sample retrieval, cross-host agreement and pinned source bytes only",
+    sourceRevision: expected === SOURCE_DIGESTS ? SOURCE_REVISION : null,
+    sourceMismatches,
     transport: passed ? "PASS" : "HOLD",
     signature: "NOT_RUN", chain: "NOT_RUN", originFreshness: "UNKNOWN",
     mismatches, results,
