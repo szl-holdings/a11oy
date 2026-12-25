@@ -453,6 +453,55 @@ def evaluate_case(vertical_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def replay_frozen_case(vertical_id: str, eval_id: str, envelope: dict[str, Any]) -> dict[str, Any]:
+    """Check both the displayed sample and its receipt against the pinned desk.
+
+    Kernel receipts alone do not include the evidence rows. A self-consistent
+    digest is insufficient to identify the input the operator reviewed.
+    """
+    result = {
+        "schema": "szl.frozen-replay/v1",
+        "vertical_id": vertical_id,
+        "eval_id": eval_id,
+        "data_label": DATA_LABEL,
+        "formula_authority": "NONE",
+        "matches": False,
+    }
+    if vertical_id not in VERTICAL_IDS or not eval_id:
+        return result
+    cases = [c for c in load_vertical(vertical_id)["cases"] if c.get("eval_id") == eval_id]
+    if len(cases) != 1:
+        return result
+    case = cases[0]
+    seed = case.get("payload", case)
+    receipt = envelope.get("receipt")
+    if not isinstance(receipt, dict) or not isinstance(seed, dict) or not seed.get("case_id"):
+        return result
+
+    def browser_numbers(value: Any) -> Any:
+        # JSON.stringify emits 1 for 1.0. Keep bool distinct from 0 and 1.
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
+        if isinstance(value, dict):
+            return {k: browser_numbers(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [browser_numbers(v) for v in value]
+        return value
+
+    kernel = _load_kernel()
+    canonical = kernel.canonical_json
+    if canonical(browser_numbers(seed)) != canonical(browser_numbers(envelope.get("input"))):
+        return result
+    expected = kernel.evaluate(resolve_eval_payload(vertical_id, case))["receipt"]
+    if expected.get("vertical_id") != vertical_id or expected.get("case_id") != seed["case_id"]:
+        return result
+    if canonical(browser_numbers(receipt)) != canonical(browser_numbers(expected)):
+        return result
+    # Replay the canonical Python representation after browser round-trip comparison.
+    replay = kernel.replay_receipt(expected)
+    return {**result, **replay, "matches": replay["hold"] is True}
+
+
 def register(app, ns: str = "a11oy") -> dict[str, Any]:
     try:
         from starlette.responses import FileResponse, JSONResponse
@@ -554,6 +603,14 @@ def register(app, ns: str = "a11oy") -> dict[str, Any]:
             return _json({"error": "expected JSON body"}, 400)
         kernel = _load_kernel()
         receipt = payload if isinstance(payload, dict) else {}
+        if "eval_id" in request.query_params:
+            ids = request.query_params.getlist("eval_id")
+            if len(ids) != 1 or not ids[0] or len(ids[0]) > 128:
+                return _json({"error": "expected one frozen evaluation id"}, 400)
+            try:
+                return _json(replay_frozen_case(request.path_params["vertical"], ids[0], receipt))
+            except (OSError, ValueError, KeyError, TypeError, RecursionError):
+                return _json({"error": "frozen replay unavailable"}, 503)
         return _json(kernel.replay_receipt(receipt))
 
     async def _page(request):
