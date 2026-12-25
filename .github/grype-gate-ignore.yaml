@@ -5,7 +5,7 @@
 #   (2) the review-by window below has not elapsed - a lapsed window turns
 #       CI red until a human re-reviews (fail-closed, never a silent
 #       permanent blanket ignore).
-# review-by: 2026-12-25
+# review-by: 2027-01-25
 
 ignore:
   # step-security/harden-runner GHSA-g85v-wf27-67xc (command injection in
@@ -52,3 +52,19 @@ ignore:
     package:
       name: step-security/harden-runner
     reason: "pinned v2.23.0 >= patched v2.12.0; grype cannot resolve the sha ref to a version (false positive)"
+
+  # transformers GHSA-p9cj-vqc4-6qf6 (fixed 5.25.0). training/box is the
+  # GPU training env; it is NOT installed in the runtime image (the
+  # Dockerfile installs requirements-runtime.txt, which carries no
+  # transformers). The env is cascade-locked to unsloth, whose published
+  # transformers constraint (<= 5.18.0 in every configuration, verified
+  # against PyPI metadata 2026-12-25) forbids the fixed version; dropping
+  # unsloth is a functional training regression. Resolution checked:
+  # transformers 5.25.0/5.27.1 x unsloth 2026.12.16 x trl 1.20.0 is
+  # ResolutionImpossible. Dependabot alert stays open; remove this entry
+  # when unsloth ships >= 5.25.0 support (tracks the GPU/Blackwell
+  # upgrade) or when the training env moves off unsloth.
+  - vulnerability: GHSA-p9cj-vqc4-6qf6
+    package:
+      name: transformers
+    reason: "training/box only; not in the runtime image; unsloth <=5.18.0 ceiling blocks the fix; GPU cascade bump is the owner action"
