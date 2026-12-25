@@ -193,7 +193,7 @@ jobs:
 
       - name: Install exact browser controller
         if: ${{ steps.preflight.outputs.stale != 'true' }}
-        run: python3 -m pip install --disable-pip-version-check 'playwright==1.55.0'
+        run: python3 -m pip install --disable-pip-version-check --require-hashes -r .github/requirements/browser-1-55.txt
 
       - name: Resolve system Chromium
         if: ${{ steps.preflight.outputs.stale != 'true' }}
