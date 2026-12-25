@@ -81,6 +81,8 @@ def backend_status() -> dict[str, Any]:
         "has_credential": has_cred,
         "local_backend_ready": local_ready,
         "backend_ready": backend_ready,
+        "mode_scope": "GENERIC_ROUTER" if (profile_runtime or {}).get("protected_catalog")
+                      else "DEFAULT_BACKEND",
         "mode": mode,
         "note": {
             "unavailable": "a11oy_code_orchestrator not importable — ask/council return "
@@ -162,7 +164,8 @@ async def model_complete(
                     pass
                 return {
                     "text": None,
-                    "model": ((attestation or {}).get("expected_model") or "khipu-unavailable"),
+                    # No inference ran. Profile intent belongs in the attestation.
+                    "model": None,
                     "stub": True,
                     "timeout": False,
                     "token_budget": bounded_tokens,

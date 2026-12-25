@@ -620,6 +620,7 @@ def forge_profile_runtime_status() -> dict[str, Any]:
         }
     result = {
         "schema": "szl.forge.profile-runtime-status/v1",
+        "protected_catalog": protected,
         "base_url": (None if protected else
                      base if catalog_state == "MODEL_CATALOG_OBSERVED" else HF_ROUTER_BASE),
         "local_endpoint": catalog_state == "MODEL_CATALOG_OBSERVED",
@@ -1625,8 +1626,8 @@ async def _protected_forge_complete(messages: list[dict], profile: str,
                                     limit: int, temperature: float) -> dict[str, Any]:
     """Bind both operations to one validated origin and one credential snapshot."""
     tag = forge_profile_model_map().get(profile) if isinstance(profile, str) else None
-    out = {"text": None, "model": tag or "unavailable", "stub": True,
-           "honesty": "Protected Forge request refused before dispatch."}
+    out: dict[str, Any] = {"text": None, "model": None, "stub": True,
+                           "honesty": "Protected Forge request refused before dispatch."}
     try:
         if (not tag or type(limit) is not int or not 1 <= limit <= 2048
                 or type(temperature) not in (int, float) or not 0 <= temperature <= 2):
@@ -1646,7 +1647,7 @@ async def _protected_forge_complete(messages: list[dict], profile: str,
                       "max_tokens": limit, "temperature": temperature},
                 timeout=30.0, headers=headers, allow_private=False, max_redirects=0)
             answer = _checked_forge_text(data, tag, limit)
-            out.update(text=answer, stub=False, honesty=None,
+            out.update(text=answer, model=tag, stub=False, honesty=None,
                        model_identity_state="EXACT_ATTESTED_TAG")
     except _ProviderDocumentError as exc:
         if exc.code == "RESPONSE_TAG_MISMATCH":
@@ -1655,7 +1656,8 @@ async def _protected_forge_complete(messages: list[dict], profile: str,
         # Never return a transport message, provider body, endpoint or secret.
         pass
     # Access authenticates a destination. It cannot prove local GPU execution.
-    rcpt = _emit_turn_receipt(out["text"] or out["honesty"], out["model"], False, out["stub"])
+    rcpt = _emit_turn_receipt(out["text"] or out["honesty"],
+                              out["model"] or "unavailable", False, out["stub"])
     if rcpt is not None:
         out["energy_receipt"] = rcpt
     return out

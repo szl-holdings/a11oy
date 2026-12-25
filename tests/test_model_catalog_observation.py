@@ -485,3 +485,55 @@ def test_protected_second_brain_surfaces_catalog_refusal(monkeypatch, protected_
     assert result["model_attestation"]["catalog_denial_http_status"] == 401
     assert "catalog" in result["honesty"] and "citation_validation" not in result["grounding"]
     assert len(protected_gateway.calls) == 1
+
+
+@pytest.mark.parametrize("failure", ["retrieval", "post", "wrong_tag", "missing_tag"])
+def test_refused_turn_cannot_reconcile_catalog_tag_as_actual_model(monkeypatch, protected_gateway, failure):
+    from ayllu import backend
+    from ayllu.loop import run_turn
+    from ayllu.personas import get_persona
+
+    state = protected_gateway
+    monkeypatch.setattr(orchestrator, "agent_rag_context", lambda *args, **kwargs: {
+        "ready": failure != "retrieval", "handles": [], "evidence": []})
+    if failure == "post":
+        state.post_error = "HTTP_STATUS:403"
+    elif failure == "wrong_tag":
+        state.answer["model"] = "untrusted-model"
+    elif failure == "missing_tag":
+        state.answer.pop("model")
+    turn = asyncio.run(run_turn(get_persona("Maskaq"), "fixture", model_complete=backend.model_complete))
+    assert turn["stub"] is True and turn["model"] is None and turn["answer"] is None
+    binding = turn["model_binding"]
+    assert binding["attested_served_model"] == "khipu:latest"
+    assert binding["actual_model"] is None and binding["model_identity_reconciled"] is False
+    assert len(state.calls) == (1 if failure == "retrieval" else 2)
+    assert "fixture response" not in json.dumps(turn) and "untrusted-model" not in json.dumps(turn)
+
+
+def test_access_rotation_is_picked_up_between_turns_only(monkeypatch, protected_gateway):
+    previous = provider_http.http_json
+
+    def rotate_after_catalog(url, **kwargs):
+        response = previous(url, **kwargs)
+        if url.endswith("/models"):
+            monkeypatch.setenv("A11OY_MODEL_CF_ACCESS_CLIENT_SECRET", "synthetic-rotated")
+        return response
+
+    monkeypatch.setattr(provider_http, "http_json", rotate_after_catalog)
+    assert _forge_turn()["stub"] is False
+    assert _forge_turn()["stub"] is False
+    assert [req["headers"]["CF-Access-Client-Secret"] for _, req in protected_gateway.calls] == [
+        "synthetic-access", "synthetic-access", "synthetic-rotated", "synthetic-rotated"]
+
+
+def test_protected_status_distinguishes_generic_router_from_forge(monkeypatch, protected_gateway):
+    from ayllu import backend
+
+    monkeypatch.setattr(orchestrator, "_resolve_hf_token", lambda: "synthetic-hf")
+    protected_gateway.catalog_error = "HTTP_STATUS:403"
+    status = backend.backend_status()
+    assert status["mode_scope"] == "GENERIC_ROUTER"
+    assert status["forge_profiles"]["protected_catalog"] is True
+    assert status["forge_profiles"]["catalog_state"] == "MODEL_CATALOG_UNAUTHORIZED"
+    assert len(protected_gateway.calls) == 1 and not protected_gateway.receipts
