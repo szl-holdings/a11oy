@@ -361,5 +361,7 @@ def register(app) -> dict:
             "/frontier-tooling", "/api/a11oy/v1/frontier-tooling",
             "/api/build", "/api/a11oy/v1/build",
             "/api/a11oy/v1/release/gate",
+            "/api/a11oy/v1/release/reconciliation",
+            "/api/build/reconciliation",
         ],
     }
