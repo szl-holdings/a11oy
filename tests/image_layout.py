@@ -298,6 +298,8 @@ def _insert_only(original, served, max_insertions=16, anchor=64):
 # fail-closed: an alias whose target is not in the COPY set still fails.
 ALIAS_ROUTES = {
     "assets/landing-honest-bind.js": "static/landing-honest-bind.js",
+    "assets/szl-identity-badge.js": "static/shared/szl_identity_badge.js",
+
 }
 
 
