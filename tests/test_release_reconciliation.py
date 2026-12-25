@@ -268,6 +268,18 @@ class QualificationMatrixTests(unittest.TestCase):
         self.assertEqual(result["state"], "UNKNOWN")
         self.assertEqual(result["reason_code"], "OBSERVED_REVISION_UNKNOWN")
 
+    def test_ready_requires_stage_evidence_links(self):
+        stages = copy.deepcopy(make_record()["stages"])
+        stages["VERIFY"]["evidence_link"] = None
+        result = self.reconcile(make_record(stages=stages))
+        self.assertEqual(result["state"], "UNKNOWN")
+        self.assertEqual(result["reason_code"], "VERIFICATION_INCOMPLETE")
+
+    def test_ready_requires_last_successful_verification_timestamp(self):
+        result = self.reconcile(make_record(last_successful_verification_at=None))
+        self.assertEqual(result["state"], "UNKNOWN")
+        self.assertEqual(result["reason_code"], "VERIFICATION_INCOMPLETE")
+
     def test_unverified_record_cannot_become_a_graph_node(self):
         record = make_record()
         record["registry_verification"]["status"] = "UNVERIFIED"
@@ -307,6 +319,15 @@ class RegistryAndPaginationTests(unittest.TestCase):
         self.assertIn({"source": "service-b", "target": "service-a"}, payload["graph"]["edges"])
         self.assertEqual(payload["graph"]["unresolved_dependencies"], [{"source": "service-c", "target": "service-missing"}])
         self.assertTrue(payload["graph"]["verified_only"])
+
+    def test_duplicate_services_are_rejected_even_for_direct_payload_callers(self):
+        payload = srr.release_reconciliation_payload(
+            [make_record("service-a"), make_record("service-a")],
+            now=NOW,
+        )
+        self.assertEqual(payload["state"], "DENIED")
+        self.assertEqual(payload["reason_code"], "REGISTRY_RECORD_INVALID")
+        self.assertEqual(payload["graph"]["nodes"], [])
 
     def test_invalid_pagination_is_rejected(self):
         with self.assertRaises(ValueError):

@@ -169,6 +169,10 @@ def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def _nonfinite_json(value: str) -> None:
+    raise ValueError("non-finite JSON number: " + value)
+
+
 def _record_body(record: dict[str, Any]) -> dict[str, Any]:
     """Return the record body covered by registry_verification.record_sha256."""
     body = dict(record)
@@ -572,6 +576,10 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
         if proofs_verified is None:
             return finish("UNKNOWN", "VERIFICATION_INCOMPLETE", "proof verification status is unknown")
         return finish("DEGRADED", "VERIFICATION_INCOMPLETE", "not all release proofs are verified")
+    if any(not stage["evidence_link"] for stage in stages.values()):
+        return finish("UNKNOWN", "VERIFICATION_INCOMPLETE", "one or more release stages lack an evidence link")
+    if last_verified is None or last_verified > current:
+        return finish("UNKNOWN", "VERIFICATION_INCOMPLETE", "last successful verification timestamp is missing, invalid, or in the future")
     if freshness_state != "FRESH":
         return finish("UNKNOWN", "FRESHNESS_UNKNOWN", "registry freshness cannot be established")
     return finish("PRODUCTION_READY", "PRODUCTION_READY", "all registry, artifact, stage, rollback, and proof checks passed")
@@ -619,7 +627,11 @@ def _decode_envelope_payload(envelope: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("DSSE payload is not valid base64") from exc
     if not raw or len(raw) > MAX_REGISTRY_BYTES:
         raise ValueError("DSSE payload is empty or too large")
-    value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
+    value = json.loads(
+        raw.decode("utf-8"),
+        object_pairs_hook=_unique_pairs,
+        parse_constant=_nonfinite_json,
+    )
     if not isinstance(value, dict):
         raise ValueError("DSSE payload is not an object")
     return value
@@ -713,7 +725,11 @@ def load_verified_release_registry(
     if len(raw) > MAX_REGISTRY_BYTES:
         return _registry_error("DENIED", "REGISTRY_INVALID", "registry snapshot exceeds the bounded size")
     try:
-        outer = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
+        outer = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_unique_pairs,
+            parse_constant=_nonfinite_json,
+        )
     except (UnicodeError, ValueError, TypeError):
         return _registry_error("UNKNOWN", "REGISTRY_INVALID", "registry snapshot is not strict JSON")
     if not isinstance(outer, dict) or outer.get("schema") != REGISTRY_ENVELOPE_SCHEMA or not isinstance(outer.get("envelope"), dict):
@@ -811,6 +827,14 @@ def release_reconciliation_payload(
         registry["status"] = "UNKNOWN"
         registry["reason_code"] = "REGISTRY_RECORD_UNVERIFIED"
         source_records = []
+    if registry_status == "VERIFIED":
+        services = [record["service"] for record in source_records]
+        if len(set(services)) != len(services):
+            registry_status = "DENIED"
+            registry = dict(registry)
+            registry["status"] = "DENIED"
+            registry["reason_code"] = "REGISTRY_RECORD_INVALID"
+            source_records = []
 
     all_items = [reconcile_release_record(record, now=current) for record in source_records]
     total = len(all_items)
