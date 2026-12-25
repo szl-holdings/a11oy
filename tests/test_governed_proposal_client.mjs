@@ -237,6 +237,66 @@ test('contradictory authority and unsupported receipt payloads are never display
   }
 });
 
+test('readiness deadline releases a stuck body reader and ignores its late completion after refresh', async () => {
+  let resolveBody, first = true;
+  const stalled = new Promise(resolve => { resolveBody = resolve; });
+  const h = harness({healthResponse: () => {
+    if (!first) return Response.json(health);
+    first = false;
+    return {ok: true, headers: new Headers({'content-type': 'application/json'}), json: () => stalled};
+  }});
+  await flush();
+  [...h.timers.values()].find(timer => timer.ms === 10000).fn();
+  await flush();
+  assert.match(h.status(), /^UNAVAILABLE.*timed out.*Refresh availability/);
+  assert.ok(h.calls.every(call => call.signal.aborted));
+  assert.equal(h.button('Generate proposal').disabled, true);
+  assert.equal(h.button('Refresh availability').disabled, false);
+  await h.button('Refresh availability').click();
+  assert.match(h.status(), /^AVAILABLE/);
+  resolveBody({status: 'UNAVAILABLE'});
+  await flush();
+  assert.match(h.status(), /^AVAILABLE/);
+  assert.equal(h.calls.length, 4);
+  assert.equal(postCalls(h).length, 0);
+  assert.equal(h.timers.size, 0);
+  h.api.destroy();
+});
+
+test('health governance timeout remains unavailable with a manual recovery path', async () => {
+  const h = await ready({healthResponse: () => Response.json({
+    ...health, status: 'UNAVAILABLE', error: 'governance_evidence_timeout'
+  }, {status: 503})});
+  assert.match(h.status(), /^UNAVAILABLE.*governance check timed out.*Refresh availability/);
+  assert.equal(h.button('Generate proposal').disabled, true);
+  assert.equal(h.button('Refresh availability').disabled, false);
+  assert.equal(postCalls(h).length, 0);
+  h.api.destroy();
+});
+
+test('edge timeout guidance preserves draft and attempt ID without retrying or claiming cancellation', async () => {
+  for (const [status, error, guidance] of [
+    [408, 'request_body_timeout', /Check your connection/],
+    [503, 'governance_evidence_timeout', /Refresh availability/],
+    [504, 'model_timeout', /Generation may still finish/]
+  ]) {
+    const h = await ready(); await fillLora(h);
+    h.setPost(() => Response.json({
+      schema: 'szl.cloudflare-governed-inference-error/v1', error,
+      executed: false, authority_state: 'NO_ACTION_AUTHORITY', attempt_id: proposal.attempt_id
+    }, {status}));
+    await h.form().fire('submit');
+    assert.match(h.status(), guidance);
+    assert.ok(h.status().includes(proposal.attempt_id));
+    assert.equal(h.get('prompt').value, 'Review the supplied evidence.');
+    assert.equal(h.button('Generate proposal').disabled, false);
+    assert.equal(h.button('Download unsigned receipt'), undefined);
+    assert.equal(postCalls(h).length, 1);
+    assert.equal(h.timers.size, 0);
+    h.api.destroy();
+  }
+});
+
 test('HTTP error shows a returned attempt identifier and never retries', async () => {
   const h = await ready(); await fillLora(h);
   h.setPost(() => Response.json({
@@ -360,4 +420,44 @@ test('ancestor detachment during hashing or availability clears inputs without a
   assert.equal(pendingPrompt.value, '');
   assert.equal(loading.button('Generate proposal').disabled, true);
   assert.equal(postCalls(loading).length, 0);
+});
+
+test('panel shows the worker timeout attempt once and discards late model output', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const h = await ready(); await fillLora(h);
+  t.after(() => h.api.destroy());
+  const started = Promise.withResolvers(), stalled = Promise.withResolvers();
+  let calls = 0, edge;
+  h.setPost(async (path, init) => {
+    const request = new Request('https://a-11-oy.com' + path, init);
+    const response = await handleRequest(request, {
+      ...env, AI: {run() { calls++; started.resolve(); return stalled.promise; }}
+    }, evidenceFetch);
+    edge = response.clone();
+    return response;
+  });
+  const submitted = h.form().fire('submit');
+  await started.promise;
+  assert.ok([...h.timers.values()].some(timer => timer.ms === 90000));
+  t.mock.timers.tick(75000);
+  await submitted;
+  assert.equal(edge.status, 504);
+  const body = await edge.json();
+  assert.equal(body.error, 'model_timeout');
+  assert.equal(body.executed, false);
+  assert.equal(body.authority_state, 'NO_ACTION_AUTHORITY');
+  assert.ok(body.attempt_id);
+  assert.equal(body.attempt_id, edge.headers.get('x-szl-attempt-id'));
+  const status = h.status();
+  assert.match(status, /^FAILED.*Generation may still finish/);
+  assert.ok(status.includes('Attempt ID: ' + body.attempt_id));
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.button('Generate proposal').disabled, false);
+  stalled.resolve({response: 'Late proposal must stay hidden'});
+  await flush();
+  assert.equal(h.status(), status);
+  assert.doesNotMatch(h.container.textContent, /Late proposal must stay hidden/);
+  assert.equal(h.button('Download unsigned receipt'), undefined);
+  assert.equal(postCalls(h).length, 1);
+  assert.equal(calls, 1);
 });
