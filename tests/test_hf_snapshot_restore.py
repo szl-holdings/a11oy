@@ -80,3 +80,4 @@ def test_workflow_pins_compatible_snapshot_progress_runtime() -> None:
     ).read_text(encoding="utf-8")
     assert "huggingface-hub==1.29.0" in closure
     assert "tqdm==4.70.2" in closure
+    assert "pytest==9.0.3" in closure
