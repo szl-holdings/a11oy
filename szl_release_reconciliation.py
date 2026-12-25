@@ -59,6 +59,7 @@ REASON_CODES = frozenset({
     "STABLE_CONTENT_UNKNOWN",
     "RELEASE_IDENTITY_UNKNOWN",
     "PUBLICATION_DIFFERENCES_INVALID",
+    "REVISION_RELATION_UNKNOWN",
 })
 class PaginationError(ValueError):
     """A caller-supplied pagination value is outside the bounded contract."""
@@ -265,7 +266,7 @@ def _stage_state(value: Any) -> str:
     return state if state in allowed else "UNKNOWN"
 
 
-def _stages(record: dict[str, Any], observed: str, expected: str) -> dict[str, Any]:
+def _stages(record: dict[str, Any]) -> dict[str, Any]:
     raw = record.get("stages")
     raw = raw if isinstance(raw, dict) else {}
     result: dict[str, Any] = {}
@@ -273,7 +274,7 @@ def _stages(record: dict[str, Any], observed: str, expected: str) -> dict[str, A
         value = raw.get(name)
         value = value if isinstance(value, dict) else {}
         state = _stage_state(value.get("state"))
-        revision = _revision(value.get("revision")) or (observed if observed != "UNKNOWN" else expected)
+        revision = _revision(value.get("revision")) or "UNKNOWN"
         result[name] = {
             "state": state,
             "revision": revision or "UNKNOWN",
@@ -282,42 +283,90 @@ def _stages(record: dict[str, Any], observed: str, expected: str) -> dict[str, A
     return result
 
 
-def _proof_status(record: dict[str, Any]) -> bool | None:
-    if "proofs_verified" in record:
-        value = record.get("proofs_verified")
-        return value if isinstance(value, bool) else None
-    proofs = record.get("proofs")
+def _detailed_proof_status(proofs: Any) -> bool | None:
     if isinstance(proofs, list) and proofs:
         values = []
         for proof in proofs:
             if not isinstance(proof, dict):
                 return False
-            values.append(
-                proof.get("verified") is True
-                or str(proof.get("state", "")).upper() in {"VERIFIED", "PASS"}
-            )
+            verified = proof.get("verified")
+            state = str(proof.get("state", "")).upper()
+            if verified is False or state in {"FAIL", "FAILED", "DENIED", "STALE"}:
+                values.append(False)
+            elif verified is True or state in {"VERIFIED", "PASS"}:
+                values.append(True)
+            else:
+                values.append(None)
+        if any(value is False for value in values):
+            return False
+        if any(value is None for value in values):
+            return None
         return all(values)
     if isinstance(proofs, dict) and proofs:
         values = []
         for proof in proofs.values():
             if isinstance(proof, dict):
-                values.append(
-                    proof.get("verified") is True
-                    or str(proof.get("state", "")).upper() in {"VERIFIED", "PASS"}
-                )
+                verified = proof.get("verified")
+                state = str(proof.get("state", "")).upper()
+                if verified is False or state in {"FAIL", "FAILED", "DENIED", "STALE"}:
+                    values.append(False)
+                elif verified is True or state in {"VERIFIED", "PASS"}:
+                    values.append(True)
+                else:
+                    values.append(None)
+            elif proof is True:
+                values.append(True)
+            elif proof is False:
+                values.append(False)
             else:
-                values.append(proof is True)
+                values.append(None)
+        if any(value is False for value in values):
+            return False
+        if any(value is None for value in values):
+            return None
         return all(values)
     return None
 
 
+def _proof_status(record: dict[str, Any]) -> bool | None:
+    statuses: list[bool | None] = []
+    if "proofs_verified" in record:
+        value = record.get("proofs_verified")
+        statuses.append(value if isinstance(value, bool) else None)
+    detailed = _detailed_proof_status(record.get("proofs"))
+    if detailed is not None:
+        statuses.append(detailed)
+    if not statuses:
+        return None
+    if any(value is False for value in statuses):
+        return False
+    if any(value is None for value in statuses):
+        return None
+    return all(statuses)
+
+
 def _rollback_status(record: dict[str, Any]) -> bool | None:
+    statuses: list[bool | None] = []
     rollback = record.get("rollback")
-    if isinstance(rollback, dict) and "migration_compatible" in rollback:
-        value = rollback.get("migration_compatible")
-        return value if isinstance(value, bool) else None
-    value = record.get("rollback_migration_compatible")
-    return value if isinstance(value, bool) else None
+    if isinstance(rollback, dict):
+        if "migration_compatible" in rollback:
+            value = rollback.get("migration_compatible")
+            statuses.append(value if isinstance(value, bool) else None)
+        state = str(rollback.get("state", "")).upper()
+        if state in {"ROLLBACK_BLOCKED", "INCOMPATIBLE", "FAIL", "FAILED"}:
+            statuses.append(False)
+        elif state in {"COMPATIBLE", "PASS"}:
+            statuses.append(True)
+    if "rollback_migration_compatible" in record:
+        value = record.get("rollback_migration_compatible")
+        statuses.append(value if isinstance(value, bool) else None)
+    if not statuses:
+        return None
+    if any(value is False for value in statuses):
+        return False
+    if any(value is None for value in statuses):
+        return None
+    return all(statuses)
 
 
 def _publication_idempotency(record: dict[str, Any]) -> dict[str, Any]:
@@ -409,7 +458,7 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
     observed_hash = _sha256(observed_hash_raw) or "UNKNOWN"
     revision_relation = record.get("revision_relation")
     if not isinstance(revision_relation, str):
-        revision_relation = "UNKNOWN"
+        revision_relation = None
     expected_publisher = record.get("expected_publisher")
     observed_publisher = record.get("observed_publisher")
     expected_publisher = expected_publisher if isinstance(expected_publisher, str) and expected_publisher else "UNKNOWN"
@@ -428,7 +477,7 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
     if observed_at is not None and observed_at > current:
         freshness_state = "UNKNOWN"
 
-    stages = _stages(record, observed, expected)
+    stages = _stages(record)
     proofs_verified = _proof_status(record)
     rollback_compatible = _rollback_status(record)
     idempotency = _publication_idempotency(record)
@@ -444,7 +493,7 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
         "revision": observed,
         "expected_revision": expected,
         "observed_revision": observed,
-        "revision_relation": revision_relation,
+        "revision_relation": revision_relation or "UNKNOWN",
         "revision_match": (
             True if expected != "UNKNOWN" and observed != "UNKNOWN" and expected == observed
             else False if expected != "UNKNOWN" and observed != "UNKNOWN" else None
@@ -550,10 +599,16 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
 
     if expected == "UNKNOWN" or observed == "UNKNOWN":
         return finish("UNKNOWN", "OBSERVED_REVISION_UNKNOWN", "expected or observed revision is missing or malformed")
-    if build_green is True and observed != expected:
-        if revision_relation in {"newer", "diverged", "different", "same"}:
+    if observed == expected:
+        if revision_relation in {"older", "newer", "diverged", "different"}:
+            return finish("DENIED", "RELEASE_CONFLICT", "revision relation contradicts the observed revision equality")
+    else:
+        if revision_relation in {"same", "newer", "diverged", "different"}:
             return finish("DENIED", "RELEASE_CONFLICT", "revision relationship is not an older/publication-lag relationship")
-        return finish("DEGRADED", "PUBLICATION_LAG", "build is green but the observed Hugging Face revision is older than the approved revision")
+        if revision_relation != "older":
+            return finish("UNKNOWN", "REVISION_RELATION_UNKNOWN", "revision relation is required to classify a revision mismatch")
+        if build_green is True:
+            return finish("DEGRADED", "PUBLICATION_LAG", "build is green but the observed Hugging Face revision is older than the approved revision")
     if expected_hash == "UNKNOWN" or observed_hash == "UNKNOWN":
         return finish("UNKNOWN", "ARTIFACT_HASH_UNKNOWN", "expected or observed artifact hash is missing or malformed")
     if observed == expected and observed_hash != expected_hash:
@@ -572,6 +627,10 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
         if any(stage["state"] == "UNKNOWN" for stage in stages.values()):
             return finish("UNKNOWN", "VERIFICATION_INCOMPLETE", "one or more release stages have unknown evidence")
         return finish("DEGRADED", "NOT_READY", "one or more BUILD/PUBLISH/DEPLOY/VERIFY stages are not passing")
+    if any(stage["revision"] == "UNKNOWN" for stage in stages.values()):
+        return finish("UNKNOWN", "VERIFICATION_INCOMPLETE", "one or more passing stages lack an explicit revision")
+    if any(stage["revision"] != expected for stage in stages.values()):
+        return finish("DEGRADED", "INTEGRITY_FAILURE", "one or more stage revisions do not match the approved revision")
     if proofs_verified is not True:
         if proofs_verified is None:
             return finish("UNKNOWN", "VERIFICATION_INCOMPLETE", "proof verification status is unknown")
@@ -585,10 +644,14 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
     return finish("PRODUCTION_READY", "PRODUCTION_READY", "all registry, artifact, stage, rollback, and proof checks passed")
 
 
-def _default_registry_verifier(envelope: dict[str, Any]) -> dict[str, Any]:
+def _default_registry_verifier(
+    envelope: dict[str, Any],
+    *,
+    runtime_verify_fn: Any = None,
+) -> dict[str, Any]:
     from szl_public_verify import verify_receipt
 
-    return verify_receipt(envelope=envelope)
+    return verify_receipt(envelope=envelope, runtime_verify_fn=runtime_verify_fn)
 
 
 def _verify_envelope(envelope: dict[str, Any], verifier: Any) -> tuple[bool, dict[str, Any]]:
@@ -700,6 +763,7 @@ def load_verified_release_registry(
     path: Any = None,
     *,
     verifier: Any = None,
+    runtime_verify_fn: Any = None,
     now: Any = None,
 ) -> dict[str, Any]:
     """Load and authenticate a registry snapshot without network or writes.
@@ -735,7 +799,13 @@ def load_verified_release_registry(
     if not isinstance(outer, dict) or outer.get("schema") != REGISTRY_ENVELOPE_SCHEMA or not isinstance(outer.get("envelope"), dict):
         return _registry_error("DENIED", "REGISTRY_INVALID", "registry envelope schema is invalid")
 
-    verify = verifier or _default_registry_verifier
+    if verifier is not None:
+        verify = verifier
+    else:
+        verify = lambda envelope: _default_registry_verifier(
+            envelope,
+            runtime_verify_fn=runtime_verify_fn,
+        )
     verified, verification = _verify_envelope(outer["envelope"], verify)
     if not verified:
         return _registry_error("DENIED", "REGISTRY_VERIFICATION_FAILED", "registry DSSE verification failed")
@@ -782,8 +852,31 @@ def load_verified_release_registry(
     }
 
 
+def _registry_has_verified_envelope(registry: dict[str, Any]) -> bool:
+    records = registry.get("records")
+    if not isinstance(records, list) or registry.get("snapshot_sha256") != _digest(records):
+        return False
+    verification = registry.get("verification")
+    if not isinstance(verification, dict) or not isinstance(verification.get("verdict"), dict):
+        return False
+    checks = verification["verdict"].get("checks")
+    if not isinstance(checks, list):
+        return False
+    by_name = {
+        str(check.get("check")): check
+        for check in checks if isinstance(check, dict)
+    }
+    if by_name.get("signature", {}).get("status") != "VERIFIED":
+        return False
+    if by_name.get("payload_digest", {}).get("status") != "VERIFIED":
+        return False
+    return not any(
+        isinstance(check, dict) and check.get("status") in {"MISMATCH", "FAIL"}
+        for check in checks
+    )
+
+
 def release_reconciliation_payload(
-    records: Any = None,
     *,
     registry: Any = None,
     now: Any = None,
@@ -797,21 +890,6 @@ def release_reconciliation_payload(
     if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
         raise PaginationError("offset must be a non-negative integer")
 
-    if records is not None:
-        if not isinstance(records, list):
-            raise ValueError("records must be a list")
-        if registry is None:
-            verified = all(record_is_verified(record) for record in records)
-            registry = {
-                "status": "VERIFIED" if verified else "UNKNOWN",
-                "reason_code": "VERIFIED" if verified else "REGISTRY_RECORD_UNVERIFIED",
-                "registry_id": "synthetic-test-registry",
-                "snapshot_sha256": _digest(records),
-                "records": records,
-            }
-        else:
-            registry = dict(registry)
-            registry["records"] = records
     if registry is None:
         registry = load_verified_release_registry(now=current)
     if not isinstance(registry, dict):
@@ -820,6 +898,12 @@ def release_reconciliation_payload(
     registry_status = registry.get("status", "UNKNOWN")
     source_records = registry.get("records", []) if registry_status == "VERIFIED" else []
     if not isinstance(source_records, list):
+        source_records = []
+    if registry_status == "VERIFIED" and not _registry_has_verified_envelope(registry):
+        registry_status = "UNKNOWN"
+        registry = dict(registry)
+        registry["status"] = "UNKNOWN"
+        registry["reason_code"] = "REGISTRY_RECORD_UNVERIFIED"
         source_records = []
     if registry_status == "VERIFIED" and not all(record_is_verified(record) for record in source_records):
         registry_status = "UNKNOWN"
@@ -839,7 +923,8 @@ def release_reconciliation_payload(
     all_items = [reconcile_release_record(record, now=current) for record in source_records]
     total = len(all_items)
     page_items = all_items[offset:offset + limit]
-    verified_records = [record for record in source_records if record_is_verified(record)]
+    page_records = source_records[offset:offset + limit]
+    verified_records = [record for record in page_records if record_is_verified(record)]
     verified_by_service = {
         record["service"]: record for record in verified_records if _service(record.get("service"))
     }
@@ -865,25 +950,32 @@ def release_reconciliation_payload(
             if target in verified_by_service:
                 edges.append({"source": source, "target": target})
             else:
+                # The target may be off-page or unknown. It is reported rather
+                # than inventing a node outside the paginated table fallback.
                 unresolved.append({"source": source, "target": target})
     edges = sorted({(edge["source"], edge["target"]): edge for edge in edges}.values(), key=lambda edge: (edge["source"], edge["target"]))
     unresolved = sorted({(item["source"], item["target"]): item for item in unresolved}.values(), key=lambda item: (item["source"], item["target"]))
 
+    state_counts: dict[str, int] = {}
+    for item in all_items:
+        state_counts[item["state"]] = state_counts.get(item["state"], 0) + 1
     if registry_status != "VERIFIED":
         overall_state = registry_status if registry_status in {"UNKNOWN", "DENIED"} else "UNKNOWN"
         overall_reason = registry.get("reason_code", "REGISTRY_UNAVAILABLE")
     elif not all_items:
         overall_state = "UNKNOWN"
         overall_reason = "NO_VERIFIED_RECORDS"
-    elif all(item["state"] == "PRODUCTION_READY" for item in all_items):
-        overall_state = "PRODUCTION_READY"
-        overall_reason = "PRODUCTION_READY"
     else:
-        overall_state = "DEGRADED"
-        overall_reason = "RECONCILIATION_REQUIRED"
-    state_counts: dict[str, int] = {}
-    for item in all_items:
-        state_counts[item["state"]] = state_counts.get(item["state"], 0) + 1
+        # Preserve the most severe explicit state instead of flattening every
+        # non-ready result into a generic DEGRADED response.
+        overall_state = next(
+            (state for state in ("DENIED", "STALE", "UNKNOWN", "DEGRADED") if state_counts.get(state)),
+            "PRODUCTION_READY",
+        )
+        overall_reason = next(
+            (item["reason_code"] for item in all_items if item["state"] == overall_state),
+            overall_state,
+        )
 
     return {
         "kind": RECONCILIATION_KIND,
@@ -910,6 +1002,7 @@ def release_reconciliation_payload(
             "edges": edges,
             "unresolved_dependencies": unresolved,
             "verified_only": True,
+            "scope": "page",
         },
         "state_counts": state_counts,
         "honesty": {

@@ -24,6 +24,9 @@ def test_dashboard_uses_real_endpoint_and_accessible_fallback():
     assert "Evidence drill-down" in script
     assert "verified_only" in script
     assert "graph.verified_only !== true" in script
+    assert "unresolvedFooter" in script
+    assert "if (!response.ok)" in script
+    assert "renderUnavailable('HTTP ' + response.status, reason)" in script
     for stage in ("BUILD", "PUBLISH", "DEPLOY", "VERIFY"):
         assert stage in script
     for state in ("DEGRADED", "STALE", "UNKNOWN", "DENIED", "PRODUCTION_READY"):

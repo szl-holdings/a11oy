@@ -51,6 +51,7 @@ def make_record(service="a11oy", **overrides):
         "service": service,
         "expected_revision": REV_A,
         "observed_revision": REV_A,
+        "revision_relation": "same",
         "expected_artifact_sha256": HASH_A,
         "observed_artifact_sha256": HASH_A,
         "expected_publisher": PUBLISHER,
@@ -118,6 +119,23 @@ def make_envelope(records, *, records_digest=None):
     }
 
 
+def payload_for_records(records, **kwargs):
+    """Test-only adapter for pure payload tests; never used by the route."""
+    registry = {
+        "status": "VERIFIED",
+        "reason_code": "VERIFIED",
+        "registry_id": "synthetic-test-registry",
+        "snapshot_sha256": _digest(records),
+        "records": records,
+        "verification": {"verdict": {"checks": [
+            {"check": "signature", "status": "VERIFIED"},
+            {"check": "payload_digest", "status": "VERIFIED"},
+            {"check": "hash_chain", "status": "UNAVAILABLE"},
+        ]}},
+    }
+    return srr.release_reconciliation_payload(registry=registry, **kwargs)
+
+
 def verified_verifier(_envelope):
     """Test double for envelope orchestration; not a production verifier."""
     return {"checks": [
@@ -139,7 +157,7 @@ class QualificationMatrixTests(unittest.TestCase):
         return srr.reconcile_release_record(record, now=NOW)
 
     def test_build_green_hf_old_is_publication_lag(self):
-        result = self.reconcile(make_record(observed_revision=REV_B))
+        result = self.reconcile(make_record(observed_revision=REV_B, revision_relation="older"))
         self.assertEqual(result["state"], "DEGRADED")
         self.assertEqual(result["reason_code"], "PUBLICATION_LAG")
         self.assertFalse(result["revision_match"])
@@ -263,6 +281,46 @@ class QualificationMatrixTests(unittest.TestCase):
         self.assertEqual(set(result["stages"]), set(srr.STAGES))
         self.assertTrue(all(stage["state"] == "PASS" for stage in result["stages"].values()))
 
+    def test_passing_stage_without_revision_is_unknown(self):
+        stages = copy.deepcopy(make_record()["stages"])
+        stages["BUILD"].pop("revision")
+        result = self.reconcile(make_record(stages=stages))
+        self.assertEqual(result["state"], "UNKNOWN")
+        self.assertEqual(result["reason_code"], "VERIFICATION_INCOMPLETE")
+
+    def test_stage_revision_mismatch_is_integrity_failure(self):
+        stages = copy.deepcopy(make_record()["stages"])
+        stages["DEPLOY"]["revision"] = REV_B
+        result = self.reconcile(make_record(stages=stages))
+        self.assertEqual(result["state"], "DEGRADED")
+        self.assertEqual(result["reason_code"], "INTEGRITY_FAILURE")
+
+    def test_equal_revisions_with_newer_relation_is_conflict(self):
+        result = self.reconcile(make_record(revision_relation="newer"))
+        self.assertEqual(result["state"], "DENIED")
+        self.assertEqual(result["reason_code"], "RELEASE_CONFLICT")
+
+    def test_mismatch_without_relation_is_unknown(self):
+        result = self.reconcile(make_record(observed_revision=REV_B, revision_relation=None))
+        self.assertEqual(result["state"], "UNKNOWN")
+        self.assertEqual(result["reason_code"], "REVISION_RELATION_UNKNOWN")
+
+    def test_failed_detailed_proof_overrides_summary_true(self):
+        result = self.reconcile(make_record(
+            proofs_verified=True,
+            proofs=[{"name": "verify", "verified": False}],
+        ))
+        self.assertEqual(result["state"], "DEGRADED")
+        self.assertEqual(result["reason_code"], "VERIFICATION_INCOMPLETE")
+
+    def test_contradictory_rollback_states_block(self):
+        result = self.reconcile(make_record(
+            rollback_migration_compatible=True,
+            rollback={"migration_compatible": False},
+        ))
+        self.assertEqual(result["state"], "DEGRADED")
+        self.assertEqual(result["reason_code"], "ROLLBACK_BLOCKED")
+
     def test_missing_observation_is_unknown_not_ready(self):
         result = self.reconcile(make_record(observed_revision=None))
         self.assertEqual(result["state"], "UNKNOWN")
@@ -286,7 +344,7 @@ class QualificationMatrixTests(unittest.TestCase):
         result = self.reconcile(record)
         self.assertEqual(result["state"], "UNKNOWN")
         self.assertEqual(result["reason_code"], "REGISTRY_RECORD_UNVERIFIED")
-        payload = srr.release_reconciliation_payload([record], now=NOW)
+        payload = payload_for_records([record], now=NOW)
         self.assertEqual(payload["graph"]["nodes"], [])
         self.assertEqual(payload["items"], [])
 
@@ -307,21 +365,50 @@ class RegistryAndPaginationTests(unittest.TestCase):
         first = make_record("service-a")
         second = make_record("service-b", dependencies=["service-a"])
         third = make_record("service-c", dependencies=["service-missing"])
-        payload = srr.release_reconciliation_payload([first, second, third], now=NOW, limit=2, offset=1)
+        payload = payload_for_records([first, second, third], now=NOW, limit=2, offset=1)
         self.assertEqual(payload["pagination"]["total"], 3)
         self.assertEqual(payload["pagination"]["count"], 2)
         self.assertFalse(payload["pagination"]["has_more"])
         self.assertEqual([item["service"] for item in payload["items"]], ["service-b", "service-c"])
-        next_page = srr.release_reconciliation_payload([first, second, third], now=NOW, limit=1, offset=1)
+        next_page = payload_for_records([first, second, third], now=NOW, limit=1, offset=1)
         self.assertTrue(next_page["pagination"]["has_more"])
         self.assertEqual([item["service"] for item in next_page["items"]], ["service-b"])
-        self.assertEqual({node["id"] for node in payload["graph"]["nodes"]}, {"service-a", "service-b", "service-c"})
-        self.assertIn({"source": "service-b", "target": "service-a"}, payload["graph"]["edges"])
-        self.assertEqual(payload["graph"]["unresolved_dependencies"], [{"source": "service-c", "target": "service-missing"}])
+        self.assertEqual({node["id"] for node in payload["graph"]["nodes"]}, {"service-b", "service-c"})
+        self.assertEqual(payload["graph"]["edges"], [])
+        self.assertEqual(payload["graph"]["unresolved_dependencies"], [
+            {"source": "service-b", "target": "service-a"},
+            {"source": "service-c", "target": "service-missing"},
+        ])
+        self.assertEqual(payload["graph"]["scope"], "page")
+        full_page = payload_for_records([first, second, third], now=NOW, limit=3, offset=0)
+        self.assertIn({"source": "service-b", "target": "service-a"}, full_page["graph"]["edges"])
+        self.assertEqual(full_page["graph"]["unresolved_dependencies"], [{"source": "service-c", "target": "service-missing"}])
         self.assertTrue(payload["graph"]["verified_only"])
 
+    def test_overall_state_preserves_denied_stale_and_unknown(self):
+        denied = payload_for_records([make_record("service-a"), make_record("service-b", observed_publisher="unauthorized")], now=NOW)
+        self.assertEqual(denied["state"], "DENIED")
+        self.assertEqual(denied["reason_code"], "DENIED")
+        stale = payload_for_records([make_record("service-a"), make_record("service-b", expires_at="2026-12-24T00:00:00Z")], now=NOW)
+        self.assertEqual(stale["state"], "STALE")
+        unknown = payload_for_records([make_record("service-a"), make_record("service-b", observed_revision=None)], now=NOW)
+        self.assertEqual(unknown["state"], "UNKNOWN")
+
+    def test_payload_requires_verification_metadata_not_bare_records(self):
+        records = [make_record()]
+        registry = {
+            "status": "VERIFIED",
+            "records": records,
+            "snapshot_sha256": _digest(records),
+        }
+        payload = srr.release_reconciliation_payload(registry=registry, now=NOW)
+        self.assertEqual(payload["state"], "UNKNOWN")
+        self.assertEqual(payload["reason_code"], "REGISTRY_RECORD_UNVERIFIED")
+        self.assertEqual(payload["items"], [])
+        self.assertEqual(payload["graph"]["nodes"], [])
+
     def test_duplicate_services_are_rejected_even_for_direct_payload_callers(self):
-        payload = srr.release_reconciliation_payload(
+        payload = payload_for_records(
             [make_record("service-a"), make_record("service-a")],
             now=NOW,
         )
@@ -331,9 +418,9 @@ class RegistryAndPaginationTests(unittest.TestCase):
 
     def test_invalid_pagination_is_rejected(self):
         with self.assertRaises(ValueError):
-            srr.release_reconciliation_payload([], now=NOW, limit=0)
+            payload_for_records([], now=NOW, limit=0)
         with self.assertRaises(ValueError):
-            srr.release_reconciliation_payload([], now=NOW, offset=-1)
+            payload_for_records([], now=NOW, offset=-1)
 
     def test_loader_accepts_only_verified_envelope_contract(self):
         record = make_record()

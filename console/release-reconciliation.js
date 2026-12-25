@@ -91,6 +91,14 @@
       '<td>' + stageBadges(item) + '</td>' +
       '<td>' + link(item.evidence_link, 'registry evidence') + evidenceDetails(item) + '</td></tr>';
   }
+  function unresolvedFooter(payload) {
+    var graph = payload.graph || {};
+    var unresolved = Array.isArray(graph.unresolved_dependencies) ? graph.unresolved_dependencies : [];
+    if (!unresolved.length) return '';
+    return '<p class="mono dim" style="margin-top:.6rem">Unresolved or off-page dependencies: ' +
+      unresolved.map(function (entry) { return esc(entry.source) + ' → ' + esc(entry.target); }).join('; ') +
+      '. No placeholder nodes were created.</p>';
+  }
   function renderTable(payload) {
     var items = Array.isArray(payload.items) ? payload.items : [];
     var pagination = payload.pagination || {};
@@ -98,14 +106,14 @@
       return '<table class="dtbl"><caption>Accessible release evidence table — no verified rows on this page</caption>' +
         '<thead><tr><th scope="col">Service</th><th scope="col">Dependencies</th><th scope="col">State</th><th scope="col">Expected</th><th scope="col">Observed</th>' +
         '<th scope="col">Age</th><th scope="col">Last verification</th><th scope="col">Stages</th><th scope="col">Evidence</th></tr></thead>' +
-        '<tbody><tr><td colspan="9" role="status">' + esc(payload.reason_code || 'UNKNOWN') + ' — no verified registry rows</td></tr></tbody></table>';
+        '<tbody><tr><td colspan="9" role="status">' + esc(payload.reason_code || 'UNKNOWN') + ' — no verified registry rows</td></tr></tbody></table>' + unresolvedFooter(payload);
     }
     return '<table class="dtbl"><caption>Accessible release evidence table — ' +
       esc(pagination.count || items.length) + ' of ' + esc(pagination.total || items.length) + ' verified records</caption>' +
       '<thead><tr><th scope="col">Service</th><th scope="col">Dependencies</th><th scope="col">State / reason</th><th scope="col">EXPECTED revision</th>' +
       '<th scope="col">OBSERVED revision</th><th scope="col">Actual age / freshness</th><th scope="col">Last successful verification</th>' +
       '<th scope="col">BUILD · PUBLISH · DEPLOY · VERIFY</th><th scope="col">Evidence</th></tr></thead><tbody>' +
-      items.map(tableRow).join('') + '</tbody></table>';
+      items.map(tableRow).join('') + '</tbody></table>' + unresolvedFooter(payload);
   }
   function renderGraph(graph) {
     var nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
@@ -138,8 +146,8 @@
         '<text x="0" y="29" text-anchor="middle" fill="#9a9a9a" font-size="9">' + esc(node.reason_code) + '</text></g>';
     }).join('');
     return '<svg viewBox="0 0 760 ' + height + '" role="img" aria-labelledby="rr-graph-title rr-graph-desc" style="width:100%;max-width:760px;height:auto">' +
-      '<title id="rr-graph-title">Verified release dependency graph</title>' +
-      '<desc id="rr-graph-desc">' + esc(nodes.length) + ' graph nodes, all from verified registry records. Use the accessible table for the same information.</desc>' +
+      '<title id="rr-graph-title">Verified release dependency graph — current page</title>' +
+      '<desc id="rr-graph-desc">' + esc(nodes.length) + ' graph nodes on this page, all from verified registry records. The accessible table contains the same page rows and unresolved dependencies.</desc>' +
       lines + shapes + '</svg>' +
       (graph.unresolved_dependencies && graph.unresolved_dependencies.length ?
         '<p class="mono dim">Unresolved dependencies are listed in the table; no placeholder nodes were created.</p>' : '');
@@ -172,16 +180,17 @@
     html('rr-table', renderTable(payload));
     html('rr-pagination', renderPagination(payload));
   }
-  function renderUnavailable(message) {
+  function renderUnavailable(message, reasonCode) {
+    var reason = reasonCode || 'REGISTRY_UNAVAILABLE';
     text('rr-registry-state', 'UNKNOWN');
-    text('rr-registry-reason', 'REGISTRY_UNAVAILABLE');
+    text('rr-registry-reason', reason);
     text('rr-overall-state', 'UNKNOWN');
-    text('rr-overall-reason', 'REGISTRY_UNAVAILABLE');
+    text('rr-overall-reason', reason);
     text('rr-observed-at', 'UNKNOWN');
     text('rr-state-counts', 'UNKNOWN');
-    html('rr-summary', '<p role="alert">UNKNOWN — ' + esc(message) + '. No release badge or graph node was fabricated.</p>');
+    html('rr-summary', '<p role="alert">UNKNOWN — ' + esc(message) + ' · ' + esc(reason) + '. No release badge or graph node was fabricated.</p>');
     html('rr-graph', '<p role="status" class="mono dim">UNKNOWN — verified graph unavailable.</p>');
-    html('rr-table', renderTable({ items: [], reason_code: 'REGISTRY_UNAVAILABLE', pagination: {} }));
+    html('rr-table', renderTable({ items: [], reason_code: reason, pagination: {} }));
     html('rr-pagination', '<button class="btn" onclick="releaseReconciliationLoad(0)">Retry</button>');
   }
   async function load(offset) {
@@ -197,9 +206,13 @@
         cache: 'no-store'
       });
       var payload = await response.json();
-      // A labelled UNKNOWN/DENIED response is useful evidence; render it rather
-      // than hiding it behind a generic HTTP error.
-      if (!response.ok && !payload.state) throw new Error('HTTP ' + response.status);
+      // Only a successful HTTP response may render a positive readiness state.
+      // Error payloads are downgraded to UNKNOWN with their actual reason.
+      if (!response.ok) {
+        var reason = payload.reason_code || (response.status === 422 ? 'INVALID_PAGINATION' : 'HTTP_' + response.status);
+        renderUnavailable('HTTP ' + response.status, reason);
+        return;
+      }
       renderPayload(payload);
     } catch (error) {
       renderUnavailable(error && error.message ? error.message : 'endpoint unavailable');
