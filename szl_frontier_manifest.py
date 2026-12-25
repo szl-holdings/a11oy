@@ -291,10 +291,35 @@ def _non_negative_seconds(value: Any) -> float | None:
     return float(value)
 
 
+_ENERGY_PROBE_FAILURES = frozenset({
+    "access_configuration_error", "auth_refused", "connection_refused", "dns_failure",
+    "http_error", "network_error", "probe_error", "redirect_refused", "timeout", "tls_error",
+})
+
+
+def _last_energy_probe_failures(status: dict) -> list[str]:
+    """Project only bounded failure codes, never endpoint names or exception details.
+
+    These are last-observed diagnostics. They neither establish freshness nor
+    replace the sweep and counter evidence required for a ready operator.
+    """
+    rows = status.get("lung_probe")
+    if not isinstance(rows, dict):
+        return []
+    codes = set()
+    for row in rows.values():
+        if not isinstance(row, dict) or row.get("reachable") is not False:
+            continue
+        reason = row.get("reason")
+        if isinstance(reason, str) and reason in _ENERGY_PROBE_FAILURES:
+            codes.add("last_energy_probe_" + reason)
+    return sorted(codes)
+
+
 def _tile_energy_operator() -> dict:
     import szl_energy_operator as eo
     st = eo.handle_status()
-    running = bool(st.get("running"))
+    running = st.get("running") is True
     measured_total = st.get("joules_measured_total")
     measured_jobs = st.get("measured_jobs")
     # A GPU counts only when a configured node answered the operator's latest sweep
@@ -376,7 +401,7 @@ def _tile_energy_operator() -> dict:
                     (total_invalid, "invalid_window_joules_total"),
                     (stale, "measured_energy_window_stale"),
                 ) if failed
-            ],
+            ] + (_last_energy_probe_failures(st) if not gpu_reachable else []),
         },
     )
 
