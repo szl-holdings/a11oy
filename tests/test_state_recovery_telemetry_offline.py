@@ -133,6 +133,22 @@ class RecoveryTelemetryTests(unittest.TestCase):
         self.assertEqual(second.claim_kind, state_store.CLAIM_UNCLEAN)
         self.assertEqual(observed["last_snapshot_age_s"], 0)
 
+    def test_clean_restore_reports_verified_age_after_replica_clock_catches_up(self):
+        first = self.make_store("clock-ahead")
+        self.snapshot(first, "one")
+        first.close()
+        self.clock.advance(-5)
+        second = self.make_store("clock-behind")
+        self.assertEqual(second.claim_kind, state_store.CLAIM_CLEAN)
+        self.assertEqual(self.read_markers(second), ["one"])
+        observed = second.status()["stores"]["gdw"]
+        self.assertIsNone(observed["snapshot_object_age_s"])
+        self.assertIsNone(observed["restored_snapshot_object_age_s"])
+        self.clock.advance(10)
+        observed = second.status()["stores"]["gdw"]
+        self.assertEqual(observed["snapshot_object_age_s"], 5)
+        self.assertEqual(observed["restored_snapshot_object_age_s"], 5)
+
     def test_real_capture_with_failed_head_publish_cannot_advance_committed_time(self):
         store = self.make_store("local-1")
         self.snapshot(store, "one")

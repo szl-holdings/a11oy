@@ -1556,9 +1556,10 @@ class StateStore:
                 state.captured_at = self.clock()
                 # Restore evidence survives a history fallback clearing entry.
                 # Without an expected manifest the adopted timestamp is synthetic.
-                restored_at = _snapshot_taken_at(installed if expected is not None else None)
-                state.restored_object_taken_at = (
-                    restored_at if _telemetry_age(state.captured_at, restored_at) is not None else None)
+                # Preserve a valid manifest time across replica clock skew. Status
+                # suppresses a future observation until the local clock catches up.
+                state.restored_object_taken_at = _snapshot_taken_at(
+                    installed if expected is not None else None)
                 state.full_integrity_at = self.clock()
                 self._recovered(f"restore:{spec.label}")
                 if index:
