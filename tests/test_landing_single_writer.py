@@ -12,7 +12,7 @@ PAGES_LANDING = (ROOT / "pages" / "landing.html").read_text(encoding="utf-8")
 
 
 def test_packaged_binder_is_the_kernel_writer() -> None:
-    assert 'src="/static/landing-honest-bind.js"' in LANDING
+    assert 'src="/assets/landing-honest-bind.js"' in LANDING
     assert "var lockedN" not in LANDING
     assert 'txt("nv-kernel"' not in LANDING
     assert 'txt("nv-kernel", "locked-8")' not in LANDING

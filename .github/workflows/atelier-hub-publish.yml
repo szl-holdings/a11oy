@@ -176,27 +176,12 @@ jobs:
               api.upload_file(path_or_fileobj=str(card), path_in_repo="README.md", repo_id=repo, repo_type="model", commit_message="card(atelier): ROADMAP organ — not a checkpoint")
               print("published ROADMAP card", repo)
 
-          # Kernel pack — SOFTWARE, not SGD. Never clobber 1.5B safetensors/GGUF.
-          # Do not rewrite GitHub-canonical torch-ext READMEs (szl-formulas, szl-blocked).
+          # The historical model-type kernel pack is documentation-only.
+          # Do not create it, overwrite its card or resurrect executable files.
+          # Its writer remains unresolved; this workflow has no authority there.
+          # Preserve the separately scoped Nemo rules publication.
           kdir = root / "kit" / "kernels"
           if kdir.is_dir():
-              ensure_model("SZLHOLDINGS/szl-khipu-kernels")
-              kcard = root / "cards" / "szl-khipu-kernels.md"
-              if kcard.exists():
-                  api.upload_file(path_or_fileobj=str(kcard), path_in_repo="README.md", repo_id="SZLHOLDINGS/szl-khipu-kernels", repo_type="model", commit_message="card(atelier): kernel suite — SOFTWARE not SGD")
-              for pth in sorted(list(kdir.glob("*.py")) + list(kdir.glob("README.md"))):
-                  api.upload_file(path_or_fileobj=str(pth), path_in_repo=f"kernels/{pth.name}", repo_id="SZLHOLDINGS/szl-khipu-kernels", repo_type="model", commit_message=f"code(atelier): {pth.name} fail-closed organ")
-              print("published SZLHOLDINGS/szl-khipu-kernels pack")
-
-              # Converged kernels (YARQA-ATTN, szl-maskmod, szl-receipt-attn,
-              # szl-ouroboros, szl-block-kv, szl-lambda-gate, the governed-norm
-              # twin, ...) are written only by their owning repo's
-              # hf-kernel-publish.yml, which owns both kernels/SZLHOLDINGS/<n>
-              # and the pointer README on the model twin and prunes code files
-              # from it. Copying organ sources there from here would re-add what
-              # that publisher removed. Their code still ships in the
-              # szl-khipu-kernels pack above.
-
               api.upload_file(path_or_fileobj=str(kdir / "nemo_rules.py"), path_in_repo="szl_nemo/rules.py", repo_id="SZLHOLDINGS/szl-nemo", repo_type="model", commit_message="code(atelier): rule_check R1-R5 — joblib stays quarantined")
               print("published SZLHOLDINGS/szl-nemo szl_nemo/rules.py")
 

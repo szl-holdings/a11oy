@@ -16,12 +16,13 @@
   0 runtime CDN: system fonts only, no external scripts. Nothing is fabricated.
   Λ = Conjecture 1
   (never a theorem); this surface adds NOTHING to the locked-8 (749/14/163 @ c7c0ba17);
-  trust ceiling never 100%. Shareable links: /verify?receipt=<id> and
-  /verify?envelope=<base64url(JSON envelope)>.
+  trust ceiling never 100%. Receipt-bearing links are not generated. Legacy
+  receipt/envelope query URLs reach the host before this page can read them.
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
+<meta name="referrer" content="no-referrer"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <link rel="canonical" href="https://a-11-oy.com/verify"/>
 <title>a11oy · Verify a Receipt — don't trust us, verify it</title>
@@ -168,6 +169,8 @@
       and hash-chain checks; it does not validate the axes or a Λ claim. Λ remains Conjecture 1.</p>
     <p class="muted">Online verification sends the envelope and/or receipt id to this product host.
       It does not send the supplied public key. It uses runtime and retained organization keys;
+      avoid sharing receipts or identifiers in URLs. Opening a legacy receipt link sends its query
+      to the host before local code runs. A clean link to this page contains no receipt material.
       a missing chain remains UNAVAILABLE after a runtime restart.</p>
   </section>
 
@@ -177,13 +180,9 @@
     <div id="verdictNote" class="muted"></div>
     <div id="checks" class="checks"></div>
 
-    <div id="share" class="share hide">
-      <div class="muted"><b>Shareable verify links</b> — hand these to an investor/auditor to re-verify themselves:</div>
-      <div class="l"><span class="pill mut">by receipt id</span> <code id="shareId">—</code>
-        <button class="ghost" data-copy="shareId">copy</button></div>
-      <div class="l"><span class="pill mut">self-contained</span> <code id="shareEnv">—</code>
-        <button class="ghost" data-copy="shareEnv">copy</button></div>
-    </div>
+    <div class="share"><b>Share safely:</b> send the clean <a href="/verify">verifier page</a> and
+      supply any receipt and trusted public key through an appropriate separate channel.
+      This page does not generate links containing receipt data or identifiers.</div>
 
     <details style="margin-top:12px">
       <summary class="muted">Verification details and scope</summary>
@@ -312,8 +311,6 @@
       '<div class="detail">'+esc(c.detail||"")+'</div>'+extra+'</div>';
   }
 
-  function origin(){ return window.location.origin; }
-
   function renderResult(res){
     $("result").classList.remove("hide");
     var v = res.verdict || "INCONCLUSIVE";
@@ -327,17 +324,11 @@
     wrap.innerHTML = "";
     (res.checks||[]).forEach(function(c){ wrap.insertAdjacentHTML("beforeend", renderCheck(c)); });
 
-    // Shareable links
-    var sl = res.shareable_link || {};
-    var hasShare = sl.by_receipt_id || sl.by_envelope;
-    if(hasShare){
-      $("share").classList.remove("hide");
-      $("shareId").textContent  = sl.by_receipt_id ? (origin()+sl.by_receipt_id) : "(no receipt id in envelope)";
-      $("shareEnv").textContent = sl.by_envelope  ? (origin()+sl.by_envelope)  : "(envelope too large for a URL)";
-    } else {
-      $("share").classList.add("hide");
-    }
-    $("raw").textContent = JSON.stringify(res, null, 2);
+    // Older runtime deployments may still return receipt-bearing links.
+    // Do not render or expose those links through the raw-details panel.
+    var visible = Object.assign({}, res);
+    delete visible.shareable_link;
+    $("raw").textContent = JSON.stringify(visible, null, 2);
     $("result").scrollIntoView({behavior:"auto", block:"start"});
   }
 
@@ -347,10 +338,9 @@
   function invalidate(message){
     sequence += 1;
     if(pending){ pending.abort(); pending = null; }
-    $("result").classList.add("hide"); $("share").classList.add("hide");
+    $("result").classList.add("hide");
     $("raw").textContent = ""; $("checks").innerHTML = "";
     $("verdict").textContent = "—"; $("verdict").className = "verdict";
-    $("shareId").textContent = ""; $("shareEnv").textContent = "";
     $("status").textContent = message || "";
     $("go").disabled = false; $("goOnline").disabled = false;
     return sequence;
@@ -534,31 +524,30 @@
     }catch(error){$("status").textContent="UNAVAILABLE — "+error.message;}
   });
 
-  // copy buttons
-  document.addEventListener("click", function(e){
-    var t = e.target;
-    if(t && t.getAttribute && t.getAttribute("data-copy")){
-      var txt = $(t.getAttribute("data-copy")).textContent;
-      if(!navigator.clipboard){$("status").textContent="Clipboard unavailable; select and copy the link.";return;}
-      var copySequence=sequence;
-      navigator.clipboard.writeText(txt).then(function(){if(copySequence===sequence)$("status").textContent="Link copied.";},function(){if(copySequence===sequence)$("status").textContent="Clipboard unavailable; select and copy the link.";});
-    }
-  });
-
-  // Populate, without transmitting, a shareable link: /verify?receipt=<id> or /verify?envelope=<b64url>
+  // Legacy links have already reached the hosting edge. Scrub the address
+  // bar before deferred scripts, but do not claim to undo the initial request.
   (function fromQuery(){
     var q = new URLSearchParams(window.location.search);
-    var receipt = q.get("receipt");
-    var envelope = q.get("envelope");
+    if(!q.has("receipt") && !q.has("envelope")) return;
+    var receipt = q.getAll("receipt").length === 1 ? q.get("receipt") : null;
+    var envelope = q.getAll("envelope").length === 1 ? q.get("envelope") : null;
+    var legacyWarning = "Legacy URL data already reached the hosting edge. ";
+    try {
+      history.replaceState(null, "", window.location.pathname);
+    } catch(error) {
+      legacyWarning += "Could not clear the address bar; open a clean /verify page before sharing. ";
+    }
     // Bound URL input before showing it. Verification always requires an explicit action.
     var validEnvelope = typeof envelope === "string" && /^[A-Za-z0-9_\-]{1,8192}$/.test(envelope);
     var validReceipt  = typeof receipt  === "string" && /^[A-Za-z0-9._:\-]{1,256}$/.test(receipt);
     if(validEnvelope){
       $("env").value = envelope;
-      $("status").textContent="Envelope loaded. Choose offline or online verification; nothing submitted.";
+      $("status").textContent=legacyWarning+"Envelope loaded locally; no verification request sent. Choose offline or online.";
     } else if(validReceipt){
       $("rid").value = receipt;
-      $("status").textContent="Receipt id loaded. Online verification requires an explicit click.";
+      $("status").textContent=legacyWarning+"Receipt id loaded. Online verification requires an explicit click.";
+    } else {
+      $("status").textContent=legacyWarning+"Invalid or ambiguous legacy link; paste a receipt manually.";
     }
   })();
 })();

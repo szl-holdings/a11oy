@@ -39,6 +39,11 @@ jobs:
       SZL_SECURITY_TOKEN_3: ${{ secrets.SZL_GITHUB_TOKEN }}
       SZL_SECURITY_TOKEN_4: ${{ secrets.GH_PAT }}
       SZL_SECURITY_TOKEN_5: ${{ github.token }}
+      # Preserve the owner-provisioned credential as a late fallback. A
+      # status-only diagnostic on 2026-12-23 observed HTTP 200 for this
+      # repository's private-alert endpoints; current validity and scope must
+      # be established by a later owner-authorized observation, not this edit.
+      SZL_SECURITY_TOKEN_6: ${{ secrets.SZL_ORG_PAT }}
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0

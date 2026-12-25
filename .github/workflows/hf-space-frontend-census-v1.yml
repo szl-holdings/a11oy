@@ -86,7 +86,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install exact browser controller
-        run: python3 -m pip install --disable-pip-version-check 'playwright==1.55.0'
+        run: python3 -m pip install --disable-pip-version-check --require-hashes -r .github/requirements/browser-1-55.txt
 
       - name: Resolve system Chromium
         id: chrome

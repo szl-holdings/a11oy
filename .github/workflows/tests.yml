@@ -936,6 +936,7 @@ jobs:
           python3 tests/test_hf_automatic_release_freeze.py
           python3 tests/test_hf_configuration_handover.py
           python3 tests/test_hf_sync_no_exact_pins.py
+          python3 tests/test_advance_execution_pins.py
           python3 tests/test_resume_hf_space.py
 
   theorem-manifest-honesty-selftest:

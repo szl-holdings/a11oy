@@ -13,6 +13,8 @@ SZL-KIMI-LAP119-RUNNONCE-DEVIATION (ruling A).
 
 Fail-closed typed failure codes:
   PIN_CREDENTIAL_MISSING          the dedicated pin-writer identity is absent
+  PIN_HF_METADATA_DENIED          the Hub denied access to canonical metadata
+  PIN_HF_METADATA_REDIRECT        the canonical metadata endpoint redirected
   PIN_RUNTIME_NOT_RUNNING         the live Space never reached RUNNING
   PIN_BRACKET_UNSTABLE            bracketed reads disagreed within the budget
   PIN_ATTESTED_REVISION_MISMATCH  live runtime does not prove the deployed SHA
@@ -42,23 +44,32 @@ class PinRefreshFailure(Exception):
         self.rollback = rollback
 
 
-def fetch_json(url, timeout, token=None):
-    headers = {"User-Agent": "szl-estate-pin-refresh"}
-    if token:
-        headers["Authorization"] = "Bearer " + token
-    request = urllib.request.Request(url, headers=headers)
+HF_METADATA_URL = "https://huggingface.co/api/spaces/SZLHOLDINGS/a11oy"
+
+
+def fetch_json(url, timeout):
+    request = urllib.request.Request(url, headers={"User-Agent": "szl-estate-pin-refresh"})
+    # Public Spaces need no token. Never send the read credential to an
+    # application route, a caller-selected Space or a redirect target.
+    metadata = url == HF_METADATA_URL
+    if metadata:
+        token = os.environ.get("HF_SPACE_METADATA_TOKEN", "").strip()
+        if token:
+            request.add_unredirected_header("Authorization", "Bearer " + token)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
+            if metadata and response.geturl() != HF_METADATA_URL:
+                raise PinRefreshFailure("PIN_HF_METADATA_REDIRECT")
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
-        if error.code in (401, 403):
-            raise PinRefreshFailure("PIN_CREDENTIAL_MISSING") from error
+        if metadata and error.code in (401, 403):
+            raise PinRefreshFailure("PIN_HF_METADATA_DENIED") from None
         raise
 
 
-def measure(space, origin, timeout, hf_token=None):
+def measure(space, origin, timeout):
     """One governed GET pass over the live runtime identity."""
-    info = fetch_json("https://huggingface.co/api/spaces/" + space, timeout, hf_token)
+    info = fetch_json("https://huggingface.co/api/spaces/" + space, timeout)
     runtime = info.get("runtime") or {}
     build = fetch_json(origin + "/api/build-info", timeout)
     status = fetch_json(origin + "/api/a11oy/v1/series-a/status", timeout)
@@ -71,17 +82,13 @@ def measure(space, origin, timeout, hf_token=None):
     }
 
 
-def bracketed_measure(space, origin, timeout, delay, budget, measure_fn=None,
-                      hf_token=None):
+def bracketed_measure(space, origin, timeout, delay, budget, measure_fn=None):
     """Accept two stable observations only strictly inside the deadline.
 
     Clamp each read's timeout and sleep to remaining budget. Network socket
     timeouts are not total I/O deadlines, so reject any late returned evidence.
     """
-    read = measure_fn or (
-        lambda space_name, origin_url, request_timeout:
-        measure(space_name, origin_url, request_timeout, hf_token=hf_token)
-    )
+    read = measure_fn or measure
     deadline = time.monotonic() + budget
     last_code = "PIN_BRACKET_UNSTABLE"
 
@@ -250,20 +257,16 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     token = os.environ.get("GITHUB_TOKEN")
-    hf_token = (os.environ.get("HF_SPACE_METADATA_TOKEN")
-                or os.environ.get("HUGGING_FACE_HUB_TOKEN")
-                or os.environ.get("HUGGINGFACE_TOKEN"))
     receipt = {"schema": "szl.execution-pin-refresh/v1",
                "repository": args.repository,
                "expected_sha": args.expected_sha}
     try:
-        if not token or not hf_token:
+        if not token:
             raise PinRefreshFailure("PIN_CREDENTIAL_MISSING")
         if not HEX40.match(args.expected_sha):
             raise PinRefreshFailure("PIN_ATTESTED_REVISION_MISMATCH")
         measured = bracketed_measure(args.space, args.origin, args.request_timeout,
-                                     args.bracket_delay, args.budget_seconds,
-                                     hf_token=hf_token)
+                                     args.bracket_delay, args.budget_seconds)
         receipt["measured"] = measured
         pins = validate(measured, args.expected_sha)
         writes, prior = advance_pins(token, args.repository, pins)
