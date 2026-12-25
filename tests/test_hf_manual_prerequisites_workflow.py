@@ -306,7 +306,7 @@ RUN_VERDICT = "${{ needs.execution-readiness.outputs.verdict }}"
 # Reviewed publisher 12fd7665: isolated identity attestation and exact-main gates.
 REVIEWED_DEPLOY_JOB_SHA256 = "ff9ca6389900362189f44e2f1a3f76cf99b113ab3f5170ffa7ccf96a419dd32f"
 REVIEWED_RELOCK_JOB_SHA256 = "7ecd3eb7e956dc1d87af222b81841f600c0f058a69c8db1caf2584903d65c94b"
-REVIEWED_HANDOFF_JOB_SHA256 = "d33168923ae64f45b64b9c08e08587f6f3e1210a24f6dd8a149f01ab71e67baf"
+REVIEWED_HANDOFF_JOB_SHA256 = "47050a7683666de9caaedf6a8c724047082a28d07646ed3a3a9f03ad3e457ba2"
 
 
 def exact_job_digest(source: str, name: str) -> str:
@@ -1044,10 +1044,17 @@ class DeployPathWorkflowTests(unittest.TestCase):
         self.assertEqual(recorder.get("env"), {
             "HANDOFF_OWNER_BEFORE_OUTCOME": "${{ steps.owner_before.outcome }}",
             "HANDOFF_OWNER_BEFORE_STATUS": "${{ steps.owner_before.outputs.ownership_status }}",
+            "HANDOFF_PINS_OUTCOME": "${{ steps.fresh_pins.outcome }}",
             "HANDOFF_CONTEXT_OUTCOME": "${{ steps.context.outcome }}",
             "HANDOFF_OWNER_AFTER_OUTCOME": "${{ steps.owner_after.outcome }}",
             "HANDOFF_OWNER_AFTER_STATUS": "${{ steps.owner_after.outputs.ownership_status }}",
         })
+        fresh = named_step(handoff, "Fresh-read execution pins from repository configuration")
+        self.assertIn('set -euo pipefail', fresh["run"])
+        self.assertIn('| tee "$RUNNER_TEMP/execution-pin-result.txt"', fresh["run"])
+        self.assertIn('--pin-result "$RUNNER_TEMP/execution-pin-result.txt"', recorder["run"])
+        for retained in (succeeded, failed):
+            self.assertNotIn("execution-pin-result.txt", retained["with"]["path"])
         self.assertIn("--record-workflow-failure", recorder.get("run", ""))
         self.assertIn('--summary-output "$GITHUB_STEP_SUMMARY"', recorder.get("run", ""))
 

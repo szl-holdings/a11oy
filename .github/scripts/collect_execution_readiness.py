@@ -102,6 +102,9 @@ def fetch_json(client, url, *, authorization=None, tenant=None, hf_token=None):
         try:
             with client.stream("GET", url, headers=headers, follow_redirects=False) as response:
                 require(str(response.url) == url, "READ_RESPONSE_UNAVAILABLE")
+                if url == HF_INFO and response.status_code in (401, 403):
+                    raise CollectionBlocked("HF_METADATA_CREDENTIALS_REQUIRED" if hf_token is None
+                                            else "HF_METADATA_ACCESS_DENIED")
                 if export and authorization is not None:
                     require(response.status_code not in (401, 403), "EXPORT_ACCESS_DENIED")
                     require(response.status_code != 404, "EXPORT_NOT_FOUND")

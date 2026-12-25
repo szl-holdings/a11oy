@@ -730,7 +730,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -I -B .github/scripts/read_execution_pins.py --repository "$GITHUB_REPOSITORY" --names "A11OY_EXECUTION_HF_REVISION,A11OY_EXECUTION_BOOT_ID,A11OY_EXECUTION_RUN_NONCE" --github-env "$GITHUB_ENV"
+          python3 -I -B .github/scripts/read_execution_pins.py --repository "$GITHUB_REPOSITORY" --names "A11OY_EXECUTION_HF_REVISION,A11OY_EXECUTION_BOOT_ID,A11OY_EXECUTION_RUN_NONCE" --github-env "$GITHUB_ENV" \
+            | tee "$RUNNER_TEMP/execution-pin-result.txt"
       # Expected context is selected before this run. Neither live health nor
       # the export can select its own authority. No challenge or execution POST.
       - name: Admit exact current runtime with independent context
@@ -766,12 +767,14 @@ jobs:
         env:
           HANDOFF_OWNER_BEFORE_OUTCOME: ${{ steps.owner_before.outcome }}
           HANDOFF_OWNER_BEFORE_STATUS: ${{ steps.owner_before.outputs.ownership_status }}
+          HANDOFF_PINS_OUTCOME: ${{ steps.fresh_pins.outcome }}
           HANDOFF_CONTEXT_OUTCOME: ${{ steps.context.outcome }}
           HANDOFF_OWNER_AFTER_OUTCOME: ${{ steps.owner_after.outcome }}
           HANDOFF_OWNER_AFTER_STATUS: ${{ steps.owner_after.outputs.ownership_status }}
         run: >-
           python3 -I -B .github/scripts/admit_execution_handoff.py
           --record-workflow-failure
+          --pin-result "$RUNNER_TEMP/execution-pin-result.txt"
           --source-sha "$GITHUB_SHA"
           --failure-output "$RUNNER_TEMP/execution-handoff-failure.json"
           --summary-output "$GITHUB_STEP_SUMMARY"

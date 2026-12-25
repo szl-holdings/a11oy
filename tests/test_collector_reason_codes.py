@@ -113,6 +113,19 @@ class CollectorReasonCodes(unittest.TestCase):
         self.assertEqual(requests[0].headers["authorization"], "Bearer fixture-hf-read")
         self.assertNotIn("x-a11oy-tenant", requests[0].headers)
 
+    def test_metadata_denial_distinguishes_anonymous_and_authenticated_reads(self):
+        for status in (401, 403):
+            for token, expected in ((None, "HF_METADATA_CREDENTIALS_REQUIRED"),
+                                    ("fixture-read", "HF_METADATA_ACCESS_DENIED")):
+                with self.subTest(status=status, expected=expected):
+                    handler = mock.Mock(return_value=self.c.httpx.Response(status, text="private"))
+                    with self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler)) as client:
+                        with self.assertRaises(self.c.CollectionBlocked) as caught:
+                            self.c.fetch_json(client, self.c.HF_INFO, hf_token=token)
+                    self.assertEqual(str(caught.exception), expected)
+                    self.assertNotIn(expected, self.c.SERVING_RETRY_CODES)
+                    handler.assert_called_once()
+
     def test_metadata_reader_never_reaches_app_or_export_routes(self):
         requests = []
 
