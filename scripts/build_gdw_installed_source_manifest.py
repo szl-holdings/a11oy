@@ -84,14 +84,18 @@ _REVIEWED_RUNS = frozenset({
     "d81f48914c378947ed4284cb8d33454cc5552daff8a181f924aa775d5feee8d0",
     "dfdf191884b3aa09fb1cc6670fc54d449290d58d911806743c70cc2317b054e6",
     "2b8bd6242edf7388d66f7cd14f3cd6732cc2ee22df61021ff2eb2b7d7b5782b5",
-    # Reviewed private-model download: BuildKit read-only secret mount; token is never an Arg/ENV.
+    # Reviewed private-model download: BuildKit read-only secret mount; token is never an ARG/ENV.
     # The mount is optional so constrained HF builds remain honest; strict builds fail closed on 401.
     "9baab67957b2c7364fd17dd476be9418da019e8877feb1ab9b554ca2f768263b",
-    # Reviewed #4708 khipu wheel check (WHEELCHK heredoc): offline verification of
-    # the already-fetched owned llama-cpp-python 0.3.38 CPU wheel — exact size,
-    # sha256 pin, and glibc (not musl) linkage of libllama.so. No network, no
-    # remote script, no copied source file is read or rewritten.
-    "dd8c60d316964b4659edeb7754d27a754318c5f42914d6452813b2e071871c49",
+    # Reviewed (PR #4711, security/pin-hash-swaps-b6): runtime install now
+    # --require-hashes over the hashed requirements-runtime.txt closure
+    # (63-wheel sha256 set resolved from the same pins; no version drift).
+    "dd87dcfa73868fff34c183bb5f052b2f85389fbae9466bb089f15c161b7e789d",
+    # Reviewed (PR #4711, security/pin-hash-swaps-b6): szl-nemo archive
+    # install now --require-hashes over the sha256-pinned archive URL
+    # (.github/requirements/szl-nemo-pin.txt); the doctrine identity
+    # assertions after && are byte-identical to the previously reviewed block.
+    "f9ad4ec0d15c1c19cfb7a401faf420d216720f1950a1298b9139cf72a98dff22",
 })
 
 
