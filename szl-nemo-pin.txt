@@ -1,1 +1,0 @@
-szl-nemo @ https://github.com/szl-holdings/szl-nemo/archive/810231a531188bb569e3faa17396386eb0a5e260.tar.gz --hash=sha256:76861a732dd47a6344499aaca6e48852356510c65d245142934cefc1d50918d1
