@@ -97,22 +97,41 @@ def _http_json(url: str, *, method: str = "GET", body: Optional[bytes] = None, t
         return 0, None
 
 
+def _json_object(raw: Optional[bytes]) -> Dict[str, Any]:
+    try:
+        value = json.loads(raw or b"")
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
 def _model_digest(base_url: str, token: str, model: str, timeout_s: float) -> Optional[str]:
     status, raw = _http_json(base_url.rstrip("/") + "/api/tags", token=token, timeout_s=timeout_s)
     if status != 200 or not raw:
         return None
-    try:
-        tags = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    models = _json_object(raw).get("models")
+    if not isinstance(models, list):
         return None
-    for entry in tags.get("models", []) or []:
-        if entry.get("model") == model or entry.get("name") == model:
-            digest = str(entry.get("digest") or "")
-            if digest.startswith("sha256:"):
-                digest = digest[len("sha256:"):]
-            if len(digest) == 64 and all(c in "0123456789abcdef" for c in digest):
-                return digest
-    return None
+    resolved = None
+    for entry in models:
+        if not isinstance(entry, dict):
+            continue
+        identities = [entry[key] for key in ("model", "name") if key in entry]
+        if model not in identities:
+            continue
+        # Never choose between contradictory aliases or duplicate tag records.
+        if any(identity != model for identity in identities):
+            return None
+        digest = entry.get("digest")
+        if not isinstance(digest, str):
+            return None
+        digest = digest.removeprefix("sha256:")
+        if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+            return None
+        if resolved is not None and digest != resolved:
+            return None
+        resolved = digest
+    return resolved
 
 
 def verify_split_model(first: Path, expected: str) -> str:
@@ -147,11 +166,8 @@ def _valid_probe(raw: bytes, args: Any, duration_ms: float) -> bool:
     """A gateway error or truncated generation must never become signed success."""
     if not 0 < duration_ms <= args.timeout_ms:
         return False
-    try:
-        doc = json.loads(raw)
-    except (ValueError, RecursionError):
-        return False
-    if not isinstance(doc, dict) or doc.get("model") != args.model or doc.get("error"):
+    doc = _json_object(raw)
+    if doc.get("model") != args.model or doc.get("error") is not None:
         return False
     choices, usage = doc.get("choices"), doc.get("usage")
     if not isinstance(choices, list) or len(choices) != 1 or not isinstance(usage, dict):
@@ -195,6 +211,10 @@ def mint_once(args: Any, private_key: Any) -> bool:
     if status != 200 or not response_body or not _valid_probe(response_body, args, duration_ms):
         print(f"mint: bounded inference unverified (status={status})", file=sys.stderr)
         return False
+    # The registry tag may have changed while the completion was in flight.
+    if _model_digest(args.base_url, token, args.model, args.timeout_ms / 1000.0) != digest:
+        print("mint: model digest changed or became unavailable", file=sys.stderr)
+        return False
     observed_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     payload = {
         "schema_version": RECEIPT_SCHEMA,
@@ -235,10 +255,13 @@ def mint_once(args: Any, private_key: Any) -> bool:
         token=ingest_token,
         timeout_s=args.ingest_timeout_s,
     )
-    if status != 202:
-        print(f"mint: ingestion refused (status={status})", file=sys.stderr)
+    digest = hashlib.sha256(envelope).hexdigest()
+    ack = _json_object(raw)
+    if (status != 202 or ack.get("accepted") is not True or ack.get("receipt_sha256") != digest
+            or ack.get("node_id") != args.node_id or ack.get("observed_at") != observed_at):
+        print(f"mint: storage acknowledgement unconfirmed (status={status})", file=sys.stderr)
         return False
-    print("mint: accepted " + hashlib.sha256(envelope).hexdigest()[:16])
+    print("mint: accepted " + digest[:16])
     return True
 
 
