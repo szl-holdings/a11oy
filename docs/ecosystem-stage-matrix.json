@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-12-25T19:03:36Z",
+  "observedAt": "2026-12-25T23:12:14Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
@@ -27,8 +27,8 @@
     "githubReadinessEntries": 19,
     "huggingFacePublic": {
       "models": 161,
-      "datasets": 162,
-      "spaces": 84,
+      "datasets": 165,
+      "spaces": 85,
       "kernels": 14
     },
     "huggingFaceScope": {
@@ -3548,6 +3548,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/szl-energy-mcp",
+      "repoType": "dataset",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/datasets/SZLHOLDINGS/szl-energy-mcp"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/szl-estate-graph",
       "repoType": "dataset",
       "stage": "inventory",
@@ -3565,6 +3575,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/datasets/SZLHOLDINGS/szl-evidence"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/szl-formulas",
+      "repoType": "dataset",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/datasets/SZLHOLDINGS/szl-formulas"
       ]
     },
     {
@@ -3615,6 +3635,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/datasets/SZLHOLDINGS/szl-frontier-sft-mix-v4"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/szl-govsign",
+      "repoType": "dataset",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/datasets/SZLHOLDINGS/szl-govsign"
       ]
     },
     {
@@ -4487,6 +4517,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/spaces/SZLHOLDINGS/szl-cosmos"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/szl-cosmos-holo",
+      "repoType": "space",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/spaces/SZLHOLDINGS/szl-cosmos-holo"
       ]
     },
     {
