@@ -656,10 +656,15 @@
     {
       "repo_id": "SZLHOLDINGS/szl-khipu-kernels",
       "repo_type": "model",
-      "writer": {
-        "workflow": ".github/workflows/atelier-hub-publish.yml",
-        "note": "Kernel pack is SOFTWARE, not SGD. Converged kernels ride their own repos' hf-kernel-publish.yml and are excluded here by tests/test_atelier_hub_publish_contract.py."
-      }
+      "writer": "none",
+      "note": "CARD_ONLY / HOLD: model-type documentation record. No A11oy writer. The estate-wide source owner is unresolved; this removal does not transfer publication authority or qualify a native kernel release. No Hub mutation, deletion, or visibility change is implied.",
+      "retired_writers": [
+        {
+          "workflow": ".github/workflows/atelier-hub-publish.yml",
+          "retire": true,
+          "note": "Removed legacy card overwrite, repository creation and executable-file publication. Do not restore this route; any future publisher requires separate ownership review."
+        }
+      ]
     },
     {
       "repo_id": "SZLHOLDINGS/szl-nemo",
