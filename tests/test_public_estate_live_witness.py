@@ -787,3 +787,24 @@ def test_live_witness_isolates_provider_credentials(monkeypatch, reader):
     assert seen == [("github", "github-test-reader"), ("hf", reader)]
     assert receipt["surfaces"][0]["verified"] is True
     assert "test-reader" not in json.dumps(receipt)
+
+
+def test_provider_unauthorized_cannot_verify_or_fall_back_to_another_token(monkeypatch):
+    install_lyte_observations(monkeypatch, lyte_payload())
+    calls = []
+
+    def denied(_opener, repository, *, timeout, token):
+        calls.append(token)
+        raise witness.urllib.error.HTTPError(
+            "https://huggingface.co/api/spaces/SZLHOLDINGS/lyte",
+            401, "Unauthorized", {}, None,
+        )
+
+    monkeypatch.setattr(witness, "hf_space_revision", denied)
+    row = witness.observe_surface(
+        None, lyte_surface(), timeout=1, token="github-test-reader", hf_token="hf-test-reader"
+    )
+    assert calls == ["hf-test-reader"]
+    assert row["verified"] is False
+    assert any("Hugging Face proof" in msg and "401" in msg for msg in row["failures"])
+    assert "test-reader" not in json.dumps(row)
