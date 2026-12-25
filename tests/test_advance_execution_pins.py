@@ -233,6 +233,67 @@ class ReadExecutionPinsTests(unittest.TestCase):
             rc = reader.main(argv)
         return rc, captured.getvalue()
 
+    def test_temporary_failure_restarts_every_read_before_export(self):
+        steps = [
+            self.FakeResponse({"name": "ONE", "value": "old"}),
+            urllib.error.HTTPError("private", 503, "private", {}, None),
+            self.FakeResponse({"name": "ONE", "value": "new"}),
+            self.FakeResponse({"name": "TWO", "value": "boot"}),
+        ]
+        with mock.patch.object(reader.urllib.request, "urlopen", side_effect=steps) as opened, \
+                mock.patch.object(reader.time, "sleep") as sleep:
+            rc, _ = self.run_reader("ONE,TWO")
+        self.assertEqual(rc, 0)
+        self.assertEqual(opened.call_count, 4)
+        sleep.assert_called_once_with(0.5)
+        self.assertEqual(Path(self.envfile).read_text(), "ONE=new\nTWO=boot\n")
+
+    def test_denial_throttle_or_retry_after_never_retried(self):
+        for status in (401, 403, 409, 429, 503):
+            headers = {"Retry-After": "60"} if status == 503 else {}
+            failure = urllib.error.HTTPError("private", status, "private", headers, None)
+            with self.subTest(status=status), \
+                    mock.patch.object(reader.urllib.request, "urlopen", side_effect=failure) as opened:
+                rc, stdout = self.run_reader()
+                self.assertEqual(rc, 3)
+                self.assertEqual(stdout.strip(), f"PIN_VARIABLE_READ_FAILED HTTP_{status}")
+                opened.assert_called_once()
+                self.assertFalse(Path(self.envfile).exists())
+
+    def test_retries_exhausted_without_leaking_details_or_partial_output(self):
+        for failure in (TimeoutError("private"), urllib.error.URLError(ConnectionError("private")),
+                        urllib.error.HTTPError("private", 502, "private", {}, None)):
+            with self.subTest(kind=type(failure)), \
+                    mock.patch.object(reader.urllib.request, "urlopen", side_effect=failure) as opened, \
+                    mock.patch.object(reader.time, "sleep") as sleep, \
+                    mock.patch.object(reader.sys, "stderr", new_callable=io.StringIO) as err:
+                rc, stdout = self.run_reader()
+                self.assertEqual(rc, 3)
+                self.assertEqual(opened.call_count, 3)
+                self.assertEqual(sleep.call_count, 2)
+                self.assertNotIn("private", stdout + err.getvalue())
+                self.assertFalse(Path(self.envfile).exists())
+
+    def test_no_retry_past_original_budget(self):
+        with mock.patch.object(reader.urllib.request, "urlopen", side_effect=TimeoutError()) as opened, \
+                mock.patch.object(reader.time, "monotonic", side_effect=[0, 0, 29.9]), \
+                mock.patch.object(reader.time, "sleep") as sleep:
+            rc, _ = self.run_reader("ONE")
+        self.assertEqual(rc, 3)
+        opened.assert_called_once()
+        sleep.assert_not_called()
+        self.assertFalse(Path(self.envfile).exists())
+
+    def test_bad_or_misbound_payload_never_exported(self):
+        for data in ([], {"name": "OTHER", "value": "safe"}, {"name": "ONE", "value": "value\n"}):
+            with self.subTest(data=data), \
+                    mock.patch.object(reader.urllib.request, "urlopen", return_value=self.FakeResponse(data)) as opened:
+                rc, stdout = self.run_reader("ONE")
+                self.assertEqual(rc, 3)
+                self.assertIn("PIN_VARIABLE_INVALID", stdout)
+                opened.assert_called_once()
+                self.assertFalse(Path(self.envfile).exists())
+
     def test_green_read_writes_safe_assignments(self):
         variables = {"A11OY_EXECUTION_HF_REVISION": SHA,
                      "A11OY_EXECUTION_BOOT_ID": BOOT,

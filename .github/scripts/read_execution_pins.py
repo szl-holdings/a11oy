@@ -19,10 +19,13 @@ Fail-closed typed failure codes:
 """
 
 import argparse
+import http.client
 import json
+import math
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -30,9 +33,10 @@ SAFE_VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$")
 
 
 class PinReadFailure(Exception):
-    def __init__(self, code):
+    def __init__(self, code, transient=False):
         super().__init__(code)
         self.code = code
+        self.transient = transient
 
 
 def read_variable(token, repository, name, timeout):
@@ -47,15 +51,52 @@ def read_variable(token, repository, name, timeout):
         with urllib.request.urlopen(request, timeout=timeout) as response:
             body = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
-        if error.code == 404:
-            raise PinReadFailure("PIN_VARIABLE_MISSING")
-        raise PinReadFailure("PIN_VARIABLE_READ_FAILED")
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-        raise PinReadFailure("PIN_VARIABLE_READ_FAILED")
+        # Never echo response bodies, URLs, headers, variable values or credentials.
+        status = error.code
+        retry_after = (error.headers or {}).get("Retry-After")
+        error.close()
+        if status == 404:
+            raise PinReadFailure("PIN_VARIABLE_MISSING") from None
+        transient = status in (408, 500, 502, 503, 504) and retry_after is None
+        raise PinReadFailure(f"PIN_VARIABLE_READ_FAILED HTTP_{status}", transient) from None
+    except (TimeoutError, ConnectionError, http.client.IncompleteRead):
+        raise PinReadFailure("PIN_VARIABLE_READ_FAILED TRANSPORT", True) from None
+    except urllib.error.URLError as error:
+        transient = isinstance(error.reason, (TimeoutError, ConnectionError))
+        raise PinReadFailure("PIN_VARIABLE_READ_FAILED URL", transient) from None
+    except (OSError, ValueError, http.client.HTTPException):
+        raise PinReadFailure("PIN_VARIABLE_READ_FAILED RESPONSE") from None
+    if not isinstance(body, dict) or body.get("name") != name:
+        raise PinReadFailure("PIN_VARIABLE_INVALID")
     value = body.get("value", "")
-    if not isinstance(value, str) or not value or not SAFE_VALUE.match(value):
+    if not isinstance(value, str) or not SAFE_VALUE.fullmatch(value):
         raise PinReadFailure("PIN_VARIABLE_INVALID")
     return value
+
+
+def read_batch(token, repository, names, timeout):
+    # A retry starts again at the first pin. Never splice a previous attempt's
+    # revision into a later boot/nonce. Bound waits by the original batch budget.
+    if not math.isfinite(timeout) or timeout <= 0 or not names:
+        raise PinReadFailure("PIN_VARIABLE_INVALID")
+    deadline = time.monotonic() + len(names) * timeout
+    for attempt in range(3):
+        values = {}
+        try:
+            for name in names:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise PinReadFailure("PIN_VARIABLE_READ_FAILED DEADLINE")
+                values[name] = read_variable(token, repository, name, min(timeout, remaining))
+            if time.monotonic() >= deadline:
+                raise PinReadFailure("PIN_VARIABLE_READ_FAILED DEADLINE")
+            return values
+        except PinReadFailure as error:
+            delay = 0.5 * (attempt + 1)
+            if not error.transient or attempt == 2 or time.monotonic() + delay >= deadline:
+                raise
+            print(f"{error.code} RETRY_BATCH {attempt + 1}", file=sys.stderr)
+            time.sleep(delay)
 
 
 def main(argv=None):
@@ -71,10 +112,8 @@ def main(argv=None):
         print("PIN_CREDENTIAL_MISSING")
         return 3
     names = [item.strip() for item in args.names.split(",") if item.strip()]
-    values = {}
     try:
-        for name in names:
-            values[name] = read_variable(token, args.repository, name, args.request_timeout)
+        values = read_batch(token, args.repository, names, args.request_timeout)
     except PinReadFailure as error:
         print(error.code)
         return 3
