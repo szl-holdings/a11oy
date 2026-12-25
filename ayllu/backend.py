@@ -226,7 +226,10 @@ async def model_complete(
                 "honesty": "model backend returned a non-contract value; no answer was used",
             }
         answer = result.get("text", "")
-        if profile == "BrainNavigator-v1" and grounding is not None:
+        if profile == "BrainNavigator-v1" and grounding is not None and result.get("stub"):
+            # Preserve the refusal reason and never parse a stub as model output.
+            answer = None
+        elif profile == "BrainNavigator-v1" and grounding is not None:
             citation_state = "NOT_DECLARED_UNSTRUCTURED_OUTPUT"
             cited_node_ids: list[str] = []
             citation_error = None

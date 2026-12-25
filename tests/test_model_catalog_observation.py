@@ -2,6 +2,7 @@
 # (c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173
 """Synthetic catalog regressions: no credentials, provider requests, or inference."""
 
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -328,3 +329,159 @@ def test_second_brain_omits_untrusted_or_stale_denial(catalog_state, profile_sta
     assert binding["state"] == "UNAVAILABLE_MODEL_AND_INDEX"
     assert "catalog_denial_http_status" not in binding["profile"]
     assert "private.invalid" not in json.dumps(binding)
+
+
+@pytest.fixture
+def protected_gateway(monkeypatch):
+    monkeypatch.setenv("A11OY_BRAIN_URL", "https://provider.invalid")
+    monkeypatch.setenv("A11OY_MODEL_CF_ACCESS_ORIGIN", "https://provider.invalid")
+    monkeypatch.setenv("A11OY_MODEL_CF_ACCESS_CLIENT_ID", "synthetic-client")
+    monkeypatch.setenv("A11OY_MODEL_CF_ACCESS_CLIENT_SECRET", "synthetic-access")
+    monkeypatch.setenv("A11OY_MODEL_API_KEY", "synthetic-model")
+    monkeypatch.setenv("A11OY_GPU_TOKEN", "synthetic-gpu")
+    monkeypatch.setenv("HF_TOKEN", "synthetic-hf")
+    monkeypatch.setattr(orchestrator, "forge_profile_model_map",
+                        lambda: dict(orchestrator._FORGE_PROFILE_DEFAULTS))
+    state = SimpleNamespace(
+        calls=[], receipts=[], catalog={"data": [{"id": "khipu:latest"}]},
+        catalog_error=None, post_error=None,
+        answer={"model": "khipu:latest", "usage": {"completion_tokens": 3},
+                "choices": [{"finish_reason": "stop",
+                             "message": {"role": "assistant", "content": "fixture response"}}]})
+
+    def http_json(url, **kwargs):
+        state.calls.append((url, kwargs))
+        if url == BASE + "/models":
+            return state.catalog, state.catalog_error
+        if url == BASE + "/chat/completions":
+            return state.answer, state.post_error
+        pytest.fail("unexpected protected URL")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("protected turn entered legacy routing")
+
+    monkeypatch.setattr(provider_http, "http_json", http_json)
+    monkeypatch.setattr(orchestrator, "_emit_turn_receipt", lambda *args: state.receipts.append(args))
+    for name in ("_get_client", "_inference_headers", "_resolve_hf_token", "route"):
+        monkeypatch.setattr(orchestrator, name, forbidden)
+    return state
+
+
+def _forge_turn(profile="BrainNavigator-v1", limit=8):
+    return asyncio.run(orchestrator.agent_model_complete(
+        [{"role": "user", "content": "fixture"}], local_profile=profile, max_tokens=limit))
+
+
+@pytest.mark.parametrize("suffix", ["", "/", "/v1", "/v1/"])
+def test_protected_profile_one_origin_one_tag_no_native_or_legacy(monkeypatch, protected_gateway, suffix):
+    state = protected_gateway
+    monkeypatch.setenv("A11OY_BRAIN_URL", "https://provider.invalid" + suffix)
+    assert orchestrator._serving_base() == (orchestrator.HF_ROUTER_BASE, False)
+    status = orchestrator.forge_profile_runtime_status()
+    assert status["base_url"] is None
+    assert status["profiles"]["BrainNavigator-v1"]["available"] is True
+    assert len(state.calls) == 1 and not state.receipts
+    state.calls.clear()
+    result = _forge_turn()
+    assert result["stub"] is False and result["text"] == "fixture response"
+    assert result["model_identity_state"] == "EXACT_ATTESTED_TAG"
+    assert result["model_attestation"]["artifact_binding"] == "UNBOUND"
+    assert state.receipts == [("fixture response", "khipu:latest", False, False)]
+    assert [(url, req["method"]) for url, req in state.calls] == [
+        (BASE + "/models", "GET"), (BASE + "/chat/completions", "POST")]
+    for _, req in state.calls:
+        assert req["headers"] == {"CF-Access-Client-Id": "synthetic-client",
+                                  "CF-Access-Client-Secret": "synthetic-access",
+                                  "Authorization": "Bearer synthetic-model"}
+        assert req["max_redirects"] == 0 and req["allow_private"] is False
+    post = state.calls[-1][1]
+    assert post["timeout"] <= 30
+    assert json.loads(post["body"]) == {
+        "messages": [{"role": "user", "content": "fixture"}], "model": "khipu:latest",
+        "max_tokens": 8, "temperature": 0.4, "stream": False}
+    assert "synthetic-" not in json.dumps([result, status, state.receipts])
+
+
+@pytest.mark.parametrize("name,value", [
+    ("A11OY_MODEL_CF_ACCESS_CLIENT_ID", None), ("A11OY_MODEL_CF_ACCESS_CLIENT_SECRET", ""),
+    ("A11OY_MODEL_CF_ACCESS_ORIGIN", "https://other.invalid"),
+    ("A11OY_BRAIN_URL", "https://provider.invalid/v1//"),
+    ("A11OY_BRAIN_URL", "https://provider.invalid?x=1"),
+    ("A11OY_BRAIN_URL", " http://provider.invalid"), ("A11OY_BRAIN_URL", ""),
+    ("A11OY_MODEL_API_KEY", "bad header"),
+])
+def test_protected_configuration_refuses_without_network(monkeypatch, protected_gateway, name, value):
+    if value is None:
+        monkeypatch.delenv(name)
+    else:
+        monkeypatch.setenv(name, value)
+    assert orchestrator.forge_profile_runtime_status()["served_model_count"] is None
+    result = _forge_turn()
+    assert result["stub"] and result["text"] is None
+    assert not protected_gateway.calls and "synthetic-" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("error", ["HTTP_STATUS:401", "HTTP_STATUS:403", "REDIRECT_LIMIT_EXCEEDED",
+                                   "TIMEOUT", "private diagnostic"])
+def test_protected_denial_prevents_post_and_fallback(protected_gateway, error):
+    protected_gateway.catalog_error = error
+    result = _forge_turn()
+    assert result["stub"] and result["text"] is None
+    assert len(protected_gateway.calls) == 1 and error not in json.dumps(result)
+    att = result["model_attestation"]
+    assert att["served_model_count"] is None and att["base_url"] is None
+    if error.startswith("HTTP_STATUS"):
+        assert att["catalog_denial_http_status"] == int(error[-3:])
+
+
+@pytest.mark.parametrize("catalog", [
+    {"models": ["khipu:latest"]}, {"data": ["khipu:latest"]}, {"data": []},
+    {"data": [{"id": "Khipu:latest"}]}, {"data": [{"id": "khipu:latest"}, {"id": " bad"}]},
+])
+def test_protected_catalog_without_valid_exact_tag_refuses(protected_gateway, catalog):
+    protected_gateway.catalog = catalog
+    assert _forge_turn()["stub"] is True
+    assert len(protected_gateway.calls) == 1
+
+
+@pytest.mark.parametrize("bad", [
+    {"model": None}, {"model": "Khipu:latest"}, {"model": "khipu:latest "},
+    {"usage": None}, {"usage": {"completion_tokens": 9}}, {"usage": {"completion_tokens": True}},
+    {"usage": {"completion_tokens": 3, "prompt_tokens": 2, "total_tokens": 7}},
+    {"choices": []}, {"choices": [{"finish_reason": "length"}]}, {"error": "private diagnostic"},
+])
+def test_protected_invalid_completion_rejects_without_retry(protected_gateway, bad):
+    protected_gateway.answer.update(bad)
+    result = _forge_turn()
+    assert result["stub"] and result["text"] is None and len(protected_gateway.calls) == 2
+    assert "fixture response" not in json.dumps(result)
+    assert "private diagnostic" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("error", ["HTTP_STATUS:403", "REDIRECT_LIMIT_EXCEEDED", "TIMEOUT"])
+def test_protected_post_failure_does_not_retry(protected_gateway, error):
+    protected_gateway.post_error = error
+    result = _forge_turn()
+    assert result["stub"] and result["text"] is None and len(protected_gateway.calls) == 2
+    assert error not in json.dumps(result)
+
+
+@pytest.mark.parametrize("profile,limit", [(None, 8), ("unknown", 8), ("BrainNavigator-v1", 2049)])
+def test_invalid_protected_profile_or_budget_never_sends(protected_gateway, profile, limit):
+    assert _forge_turn(profile, limit)["stub"] is True
+    assert not protected_gateway.calls
+
+
+def test_protected_second_brain_surfaces_catalog_refusal(monkeypatch, protected_gateway):
+    from ayllu import backend, model_binding
+
+    protected_gateway.catalog_error = "HTTP_STATUS:401"
+    monkeypatch.setattr(model_binding, "persona_binding",
+                        lambda persona: {"primary_profile": "BrainNavigator-v1"})
+    monkeypatch.setattr(orchestrator, "agent_rag_context",
+                        lambda *args, **kwargs: {"ready": True, "handles": [], "evidence": []})
+    result = asyncio.run(backend.model_complete("system", "fixture"))
+    assert result["stub"] and result["text"] is None
+    assert result["model_attestation"]["catalog_denial_http_status"] == 401
+    assert "catalog" in result["honesty"] and "citation_validation" not in result["grounding"]
+    assert len(protected_gateway.calls) == 1
