@@ -537,3 +537,76 @@ def test_protected_status_distinguishes_generic_router_from_forge(monkeypatch, p
     assert status["forge_profiles"]["protected_catalog"] is True
     assert status["forge_profiles"]["catalog_state"] == "MODEL_CATALOG_UNAUTHORIZED"
     assert len(protected_gateway.calls) == 1 and not protected_gateway.receipts
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_cancelled_profile_turn_interrupts_active_transport(monkeypatch, protected_gateway, method):
+    import socket
+    import threading
+    import time
+
+    started = threading.Event()
+    stopped = threading.Event()
+    previous = provider_http.http_json
+
+    def stalled(url, **kwargs):
+        if kwargs["method"] != method:
+            return previous(url, **kwargs)
+        client, peer = socket.socketpair()
+        with client, peer:
+            guard = provider_http._SocketDeadline(client, time.monotonic() + 5)
+            try:
+                guard.refresh_timeout()
+                started.set()
+                client.recv(1)
+                return None, "TIMEOUT"
+            finally:
+                guard.cancel()
+                stopped.set()
+
+    async def cancel_turn():
+        task = asyncio.create_task(orchestrator.agent_model_complete(
+            [{"role": "user", "content": "fixture"}], local_profile="BrainNavigator-v1"))
+        assert await asyncio.to_thread(started.wait, 3)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert await asyncio.to_thread(stopped.wait, 1)
+
+    monkeypatch.setattr(provider_http, "http_json", stalled)
+    asyncio.run(cancel_turn())
+    assert len(protected_gateway.calls) == (0 if method == "GET" else 1)
+    assert not protected_gateway.receipts
+
+
+def test_cancellable_https_connect_uses_pinned_address_and_original_tls_name():
+    import socket
+    from contextlib import nullcontext
+    from unittest.mock import Mock, patch
+
+    raw = Mock(spec=socket.socket)
+    raw.connect.side_effect = BlockingIOError()
+    raw.getsockopt.return_value = 0
+    tls = Mock(spec=provider_http.ssl.SSLSocket)
+    context = Mock(spec=provider_http.ssl.SSLContext)
+    context.wrap_socket.return_value = tls
+    selector = Mock()
+    selector.select.return_value = [(None, 2)]
+    conn = provider_http._PinnedHTTPSConnection(
+        "provider.invalid", "93.184.216.34", 443, timeout=3, context=context)
+
+    def connect():
+        # Only stub socket creation in this worker after the event loop exists.
+        with patch.object(provider_http.socket, "socket", return_value=raw), patch.object(
+                provider_http.selectors, "DefaultSelector",
+                return_value=nullcontext(selector)):
+            conn.connect()
+
+    try:
+        asyncio.run(provider_http.cancellable_call(connect))
+        raw.connect.assert_called_once_with(("93.184.216.34", 443))
+        context.wrap_socket.assert_called_once_with(
+            raw, server_hostname="provider.invalid", do_handshake_on_connect=False)
+        tls.do_handshake.assert_called_once()
+    finally:
+        conn.close()

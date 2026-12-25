@@ -202,7 +202,7 @@ async def model_complete(
                 "timeout_s": bounded_timeout,
                 "honesty": (
                     f"model turn exceeded the {bounded_timeout:g}s deadline; "
-                    "the request was cancelled and no answer was fabricated"
+                    "the client stopped waiting and no answer was used"
                 ),
             }
         except Exception as exc:

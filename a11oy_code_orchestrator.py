@@ -1632,8 +1632,10 @@ async def _protected_forge_complete(messages: list[dict], profile: str,
         if (not tag or type(limit) is not int or not 1 <= limit <= 2048
                 or type(temperature) not in (int, float) or not 0 <= temperature <= 2):
             raise _ProviderDocumentError("MODEL_REQUEST_INVALID")
+        from szl_provider_http import cancellable_call
+
         url, headers = _protected_forge_request(_sovereign_base_url())
-        observation = await asyncio.to_thread(
+        observation = await cancellable_call(
             _observe_catalog, url, headers, 2.0, protected=True)
         att = _attest_catalog(profile, "", observation, 2.0, protected=True)
         out["model_attestation"] = att
@@ -1641,7 +1643,7 @@ async def _protected_forge_complete(messages: list[dict], profile: str,
             out["honesty"] = "Protected catalog did not confirm the exact Forge tag."
         else:
             out["honesty"] = "Protected Forge completion unavailable or invalid."
-            data = await asyncio.to_thread(
+            data = await cancellable_call(
                 _endpoint_json, url.removesuffix("/models") + "/chat/completions",
                 body={"model": tag, "messages": messages, "stream": False,
                       "max_tokens": limit, "temperature": temperature},
