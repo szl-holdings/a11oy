@@ -138,3 +138,33 @@ def test_response_after_the_advertised_deadline_cannot_qualify(monkeypatch):
     ok, sent = run_probe(monkeypatch, json.dumps(completion()).encode(), elapsed=5.1)
     assert not ok
     assert not sent
+
+
+@pytest.mark.parametrize(
+    "rows, expected",
+    [
+        ([{"model": MODEL, "digest": "a" * 64}], "a" * 64),
+        ([{"name": MODEL, "digest": "sha256:" + "a" * 64}], "a" * 64),
+        ([
+            {"model": "other", "digest": "b" * 64},
+            {"model": MODEL, "name": MODEL, "digest": "a" * 64},
+            {"name": MODEL, "digest": "sha256:" + "a" * 64},
+        ], "a" * 64),
+        ([{"name": MODEL, "model": "other", "digest": "a" * 64}], None),
+        ([{"model": MODEL, "name": "other", "digest": "a" * 64}], None),
+        ([{"model": MODEL, "name": None, "digest": "a" * 64}], None),
+        ([
+            {"model": MODEL, "digest": "a" * 64},
+            {"name": MODEL, "digest": "b" * 64},
+        ], None),
+        ([
+            {"name": MODEL, "digest": "a" * 64},
+            {"model": MODEL, "digest": "invalid"},
+        ], None),
+        ([{"name": MODEL, "digest": int("1" * 64)}], None),
+    ],
+)
+def test_tag_identity_requires_one_unambiguous_digest(monkeypatch, rows, expected):
+    raw = json.dumps({"models": rows}).encode()
+    monkeypatch.setattr(minter, "_http_json", lambda *args, **kwargs: (200, raw))
+    assert minter._model_digest("http://fixture", "test-only", MODEL, 5) == expected

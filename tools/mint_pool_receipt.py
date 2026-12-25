@@ -126,14 +126,26 @@ def _model_digest(base_url: str, token: str, model: str, timeout_s: float) -> Op
     models = _json_object(raw).get("models")
     if not isinstance(models, list):
         return None
+    resolved = None
     for entry in models:
-        if isinstance(entry, dict) and (entry.get("model") == model or entry.get("name") == model):
-            digest = str(entry.get("digest") or "")
-            if digest.startswith("sha256:"):
-                digest = digest[len("sha256:"):]
-            if len(digest) == 64 and all(c in "0123456789abcdef" for c in digest):
-                return digest
-    return None
+        if not isinstance(entry, dict):
+            continue
+        identities = [entry[key] for key in ("model", "name") if key in entry]
+        if model not in identities:
+            continue
+        # Never choose between contradictory aliases or duplicate tag records.
+        if any(identity != model for identity in identities):
+            return None
+        digest = entry.get("digest")
+        if not isinstance(digest, str):
+            return None
+        digest = digest.removeprefix("sha256:")
+        if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+            return None
+        if resolved is not None and digest != resolved:
+            return None
+        resolved = digest
+    return resolved
 
 
 def mint_once(args: Any, private_key: Any) -> bool:
