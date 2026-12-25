@@ -106,7 +106,7 @@ RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements-runtime.txt
 
 # Canonical non-generative Nemo witness: exact immutable source revision,
 # zero action authority, and import-time doctrine identity verification.
-COPY .github/requirements/szl-nemo-pin.txt /tmp/szl-nemo-pin.txt
+COPY szl-nemo-pin.txt /tmp/szl-nemo-pin.txt
 RUN pip install --no-cache-dir --require-hashes /tmp/szl-nemo-pin.txt && \
     python3 -c "import szl_nemo; assert szl_nemo.__version__ == '0.4.0'; assert tuple(szl_nemo.LOCKED_PROVEN_FORMULA_IDS) == ('F1','F4','F7','F11','F12','F18','F19','F22'); assert szl_nemo.ENVELOPE_RULE_VERSION == 'doctrine-v11/E1-E10'"
 
