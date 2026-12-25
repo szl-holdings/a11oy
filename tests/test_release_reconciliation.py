@@ -144,6 +144,11 @@ class QualificationMatrixTests(unittest.TestCase):
         self.assertEqual(result["reason_code"], "PUBLICATION_LAG")
         self.assertFalse(result["revision_match"])
 
+    def test_explicitly_newer_revision_is_not_mislabeled_as_lag(self):
+        result = self.reconcile(make_record(observed_revision=REV_B, revision_relation="newer"))
+        self.assertEqual(result["state"], "DENIED")
+        self.assertEqual(result["reason_code"], "RELEASE_CONFLICT")
+
     def test_correct_hf_revision_wrong_artifact_hash_is_integrity_failure(self):
         result = self.reconcile(make_record(observed_artifact_sha256=HASH_B))
         self.assertEqual(result["state"], "DEGRADED")
@@ -192,6 +197,8 @@ class QualificationMatrixTests(unittest.TestCase):
             "intended": REV_A,
         }
         result = self.reconcile(make_record(
+            release_id="release-1",
+            observed_release_id="release-1",
             publication_differences=[difference],
             release_identity_readback_verified=True,
             stable_content_match=True,

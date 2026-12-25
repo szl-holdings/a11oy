@@ -103,7 +103,7 @@ def register(app) -> dict[str, Any]:
                 offset=offset,
             )
             return JSONResponse(payload, headers={"Cache-Control": "no-store"})
-        except ValueError as exc:
+        except srr.PaginationError as exc:
             return JSONResponse(
                 {
                     "kind": srr.RECONCILIATION_KIND,
@@ -116,11 +116,12 @@ def register(app) -> dict[str, Any]:
                 headers={"Cache-Control": "no-store"},
             )
         except Exception as exc:  # fail closed without taking down the SPA
+            reason_code = "REGISTRY_INVALID" if isinstance(exc, ValueError) else "REGISTRY_UNAVAILABLE"
             return JSONResponse(
                 {
                     "kind": srr.RECONCILIATION_KIND,
                     "state": "UNKNOWN",
-                    "reason_code": "REGISTRY_UNAVAILABLE",
+                    "reason_code": reason_code,
                     "detail": type(exc).__name__,
                     "items": [],
                     "graph": {"nodes": [], "edges": [], "verified_only": True},

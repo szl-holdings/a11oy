@@ -60,6 +60,10 @@ REASON_CODES = frozenset({
     "RELEASE_IDENTITY_UNKNOWN",
     "PUBLICATION_DIFFERENCES_INVALID",
 })
+class PaginationError(ValueError):
+    """A caller-supplied pagination value is outside the bounded contract."""
+
+
 MAX_REGISTRY_BYTES = 2 * 1024 * 1024
 MAX_REGISTRY_RECORDS = 200
 _MAX_LINK_CHARS = 2048
@@ -399,6 +403,9 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
     expected_hash = _sha256(record.get("expected_artifact_sha256")) or "UNKNOWN"
     observed_hash_raw = record.get("observed_artifact_sha256")
     observed_hash = _sha256(observed_hash_raw) or "UNKNOWN"
+    revision_relation = record.get("revision_relation")
+    if not isinstance(revision_relation, str):
+        revision_relation = "UNKNOWN"
     expected_publisher = record.get("expected_publisher")
     observed_publisher = record.get("observed_publisher")
     expected_publisher = expected_publisher if isinstance(expected_publisher, str) and expected_publisher else "UNKNOWN"
@@ -433,6 +440,7 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
         "revision": observed,
         "expected_revision": expected,
         "observed_revision": observed,
+        "revision_relation": revision_relation,
         "revision_match": (
             True if expected != "UNKNOWN" and observed != "UNKNOWN" and expected == observed
             else False if expected != "UNKNOWN" and observed != "UNKNOWN" else None
@@ -518,6 +526,12 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
             return finish("DEGRADED", "INTEGRITY_FAILURE", "publication differences include stable release content")
         if publication["release_identity_readback_verified"] is not True:
             return finish("UNKNOWN", "RELEASE_IDENTITY_UNKNOWN", "release identity readback is not verified for volatile-only differences")
+        if (
+            publication["expected_release_id"] == "UNKNOWN"
+            or publication["observed_release_id"] == "UNKNOWN"
+            or publication["expected_release_id"] != publication["observed_release_id"]
+        ):
+            return finish("UNKNOWN", "RELEASE_IDENTITY_UNKNOWN", "volatile-only differences require a known matching release identity")
         return finish("DEGRADED", "PUBLICATION_LAG", "volatile-only publication differences require reconciliation; exact existing/intended fields are retained")
 
     if rollback_compatible is False:
@@ -533,6 +547,8 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
     if expected == "UNKNOWN" or observed == "UNKNOWN":
         return finish("UNKNOWN", "OBSERVED_REVISION_UNKNOWN", "expected or observed revision is missing or malformed")
     if build_green is True and observed != expected:
+        if revision_relation in {"newer", "diverged", "different", "same"}:
+            return finish("DENIED", "RELEASE_CONFLICT", "revision relationship is not an older/publication-lag relationship")
         return finish("DEGRADED", "PUBLICATION_LAG", "build is green but the observed Hugging Face revision is older than the approved revision")
     if expected_hash == "UNKNOWN" or observed_hash == "UNKNOWN":
         return finish("UNKNOWN", "ARTIFACT_HASH_UNKNOWN", "expected or observed artifact hash is missing or malformed")
@@ -761,9 +777,9 @@ def release_reconciliation_payload(
     """Build a paginated, read-only response and a verified-only graph."""
     current = _coerce_now(now)
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
-        raise ValueError("limit must be an integer from 1 to 100")
+        raise PaginationError("limit must be an integer from 1 to 100")
     if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
-        raise ValueError("offset must be a non-negative integer")
+        raise PaginationError("offset must be a non-negative integer")
 
     if records is not None:
         if not isinstance(records, list):
@@ -884,6 +900,7 @@ def release_reconciliation_payload(
 
 __all__ = [
     "DEFAULT_REGISTRY_NAME",
+    "PaginationError",
     "REASON_CODES",
     "RECONCILIATION_KIND",
     "REGISTRY_ENV",
