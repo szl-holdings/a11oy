@@ -23,6 +23,7 @@ def test_dashboard_uses_real_endpoint_and_accessible_fallback():
     assert "Accessible evidence table" in script
     assert "Evidence drill-down" in script
     assert "verified_only" in script
+    assert "graph.verified_only !== true" in script
     for stage in ("BUILD", "PUBLISH", "DEPLOY", "VERIFY"):
         assert stage in script
     for state in ("DEGRADED", "STALE", "UNKNOWN", "DENIED", "PRODUCTION_READY"):

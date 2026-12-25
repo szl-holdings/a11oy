@@ -110,6 +110,9 @@
   function renderGraph(graph) {
     var nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
     var edges = Array.isArray(graph.edges) ? graph.edges : [];
+    if (graph.verified_only !== true) {
+      return '<p role="status" class="mono dim">UNKNOWN — graph is not marked verified-only; no nodes were rendered.</p>';
+    }
     if (!nodes.length) {
       return '<p role="status" class="mono dim">UNKNOWN — no verified registry graph nodes. The accessible table remains available.</p>';
     }
