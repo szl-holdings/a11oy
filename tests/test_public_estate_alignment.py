@@ -199,11 +199,21 @@ class PublicEstateAlignmentTests(unittest.TestCase):
         )
         self.assertFalse(self.contract["authority"]["productionAuthorization"])
 
-    def test_immune_spaces_are_absent_from_public_inventory_and_not_keepers(self) -> None:
-        for space in ("SZLHOLDINGS/immune", "SZLHOLDINGS/immune-lattice"):
+    def test_observed_folded_spaces_remain_outside_governed_topology(self) -> None:
+        reviewed = {
+            row["id"]: row for row in self.contract["inventoryOnlyHuggingFaceRepositories"]
+        }
+        for space in ("SZLHOLDINGS/immune", "SZLHOLDINGS/immune-lattice",
+                      "SZLHOLDINGS/szl-constellation-staging"):
             with self.subTest(space=space):
-                self.assertNotIn(space, alignment.inventory_only_spaces(self.contract))
-                self.assertNotIn(space, alignment.measured_spaces(self.manifest))
+                self.assertIn(space, alignment.measured_spaces(self.manifest))
+                self.assertEqual(reviewed[space], {
+                    "id": space,
+                    "classification": "INVENTORY_ONLY",
+                    "governedKeep": False,
+                    "disposition": "FOLD",
+                    "policySource": "docs/series-a/hf-space-keep-list.yaml",
+                })
                 self.assertNotIn(space, alignment.topology_spaces(self.contract))
                 self.assertNotIn(space, alignment.governed_keep_spaces())
         self.assertIn(
@@ -453,22 +463,13 @@ class PublicEstateAlignmentTests(unittest.TestCase):
             self.assertEqual(content.count("END SZL PUBLIC ESTATE"), 1)
             self.assertIn(self.evidence["alignmentSha256"], content)
             self.assertIn("inventory is observational", content)
-            self.assertIn("Inventory-only / FOLD", content)
-            self.assertIn("`SZLHOLDINGS/ayllu`", content)
-            self.assertNotIn("`SZLHOLDINGS/immune`", content)
-            self.assertIn("`SZLHOLDINGS/szl-constellation`", content)
-            # anatomy is a governed org keeper (owner decision 2026-11-07), so it must
-            # NOT appear in the inventory-only list; it appears as a keeper instead.
-            self.assertNotIn("`SZLHOLDINGS/anatomy`", content.split("Inventory-only")[1].split("Canonical keep")[0]) if "Inventory-only" in content else None
-            self.assertIn("`SZLHOLDINGS/szl-bench-suite`", content)
-            self.assertNotIn("`SZLHOLDINGS/immune-lattice`", content)
+            heading = "Inventory-only / FOLD (not governed keepers): "
+            self.assertEqual(content.count(heading), 1)
+            public_inventory = content.split(heading, 1)[1].split(". Canonical keep policy: ", 1)[0]
+            expected = [repo for repo in alignment.inventory_only_spaces(self.contract)
+                        if repo != "SZLHOLDINGS/README"]
+            self.assertEqual(public_inventory, ", ".join(f"`{repo}`" for repo in expected))
             self.assertIn("Reserved organization card (not a governed keeper): `SZLHOLDINGS/README`.", content)
-            self.assertNotIn("`SZLHOLDINGS/README`", content.split("Inventory-only / FOLD")[1].split(" Reserved organization card")[0])
-            self.assertIn("`SZLHOLDINGS/szl-forge-lab`", content)
-            self.assertIn("`SZLHOLDINGS/llm-router-live`", content)
-            self.assertIn("`SZLHOLDINGS/szl-marketing`", content)
-            self.assertNotIn("SZLHOLDINGS/szl-constellation-staging", content)
-            self.assertIn("`SZLHOLDINGS/ayllu`", content)
 
     def test_product_front_door_names_canonical_origins(self) -> None:
         landing = (ROOT / "a11oy_landing.html").read_text(encoding="utf-8")
