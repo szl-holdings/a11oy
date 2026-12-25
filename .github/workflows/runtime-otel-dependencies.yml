@@ -62,16 +62,20 @@ jobs:
           import re
           import subprocess
           import sys
-          names = {'opentelemetry-sdk', 'opentelemetry-exporter-otlp'}
-          selected = []
-          for line in Path('requirements-runtime.txt').read_text().splitlines():
-              match = re.fullmatch(r'([A-Za-z0-9_.-]+)==([^\s]+)', line.strip())
-              if match and match.group(1) in names:
-                  selected.append(line.strip())
-          assert len(selected) == len(names)
-          assert {line.split('==', 1)[0] for line in selected} == names
+          # requirements-runtime.txt is the full hash-pinned runtime closure
+          # (64 wheels). The two telemetry pins this job proves live inside
+          # it; installing the full closure with --require-hashes keeps
+          # EVERY package in the job hash-verified (a partial file would
+          # leave grpcio/protobuf unpinned and fail closed anyway).
+          assert all(
+              re.match(r'^' + n + r'(\[[^\]]*\])?==', s)
+              for n in ('opentelemetry-sdk', 'opentelemetry-exporter-otlp')
+              for s in Path('requirements-runtime.txt').read_text().splitlines()
+              if s.strip().startswith(n)
+          ), 'telemetry pins missing from requirements-runtime.txt'
           subprocess.run([sys.executable, '-m', 'pip', 'install', '--only-binary=:all:',
-                          '--disable-pip-version-check', *selected], check=True)
+                          '--disable-pip-version-check', '--require-hashes',
+                          '-r', 'requirements-runtime.txt'], check=True)
           PY
       - name: Verify source closure and native loopback delivery
         shell: bash
