@@ -1317,9 +1317,9 @@
       "signature_verified": false
     },
     "freshness": {
-      "expires_at": "2026-12-24T16:54:39Z",
+      "expires_at": "2026-12-25T06:53:01Z",
       "max_age_seconds": 21600,
-      "observed_at": "2026-12-24T10:54:39Z"
+      "observed_at": "2026-12-25T00:53:01Z"
     },
     "observation": {
       "bounded": null,
@@ -1333,16 +1333,16 @@
       "terminated": null,
       "wall_ms": null
     },
-    "observation_sha256": "50f4149b4df50f604cb1d7dda4a3d76fe44432874002cf663432aede9aaebaf2",
-    "reason": "REVIEW_RECEIPT_REJECTED",
+    "observation_sha256": "695ff1748773d82f4ceaa2710f406860cfb7015b475efc634296fdb309fd93c5",
+    "reason": "LATEST_REVIEW_FAILED",
     "run": {
       "attempt": 1,
-      "conclusion": "success",
+      "conclusion": "failure",
       "head_sha": "2c2c1d1b3ccb7cad54ae08c6ab8b4e6784a16319",
-      "id": 51568935893,
+      "id": 51697214508,
       "status": "completed",
-      "updated_at": "2026-12-24T10:54:39Z",
-      "url": "https://github.com/szl-holdings/szl-ouroboros/actions/runs/51568935893"
+      "updated_at": "2026-12-25T00:53:01Z",
+      "url": "https://github.com/szl-holdings/szl-ouroboros/actions/runs/51697214508"
     },
     "schema": "szl.ouroboros.frontier-observation/v1",
     "source": {
@@ -1356,17 +1356,17 @@
       "state_file_sha256": "78fe862f3a0dd5826414a22e3f65f89ed04958431800388bc54c0a653781a9ed",
       "workflow": ".github/workflows/codex-continuous-frontier.yml"
     },
-    "state": "REJECTED"
+    "state": "FAILED"
   },
   "schema": "szl.a11oy.brain-frontier-holographic-v7/v1",
   "selected_handle_count": 72,
-  "snapshot_sha256": "711400036bcf4d6fab6ed87c5284c09ca26c79dd6e9d4da6848d6a900f070159",
+  "snapshot_sha256": "0c4a168f9987f165c2585d8888459b765540dfc53c83465918a5a31f69f1bd74",
   "sources": {
     "anatomy": {
       "holographic_v7_path": "/api/anatomy/v1/holographic-v7",
       "live_origin": "https://szlholdings-anatomy.hf.space",
       "repository": "szl-holdings/anatomy",
-      "revision": "1ff038bf4b9d116863803a4ff24dcc68633af9a9"
+      "revision": "be400834a40632c7e43d09f872415a66ab4db69b"
     },
     "formulas": {
       "repository": "szl-holdings/szl-formulas",
