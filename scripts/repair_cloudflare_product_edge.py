@@ -156,6 +156,16 @@ def immutable_script_name(worker: Path) -> str:
     return PROXIED_SCRIPT_PREFIX + hashlib.sha256(worker.read_bytes()).hexdigest()[:16]
 
 
+def _object_result(value: dict[str, Any], context: str) -> dict[str, Any]:
+    """Return a mutation result object or fail closed on malformed JSON."""
+    result = value.get("result")
+    if result is None:
+        return {}
+    if not isinstance(result, dict):
+        raise EdgeError(f"{context}: invalid result object", uncertain=True)
+    return result
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     """Expose 3xx responses instead of following them."""
 
@@ -656,7 +666,15 @@ def apply_route_plan(
             raise RouteMutationError(
                 str(exc), results=results, attempted=item
             ) from exc
-        result = value.get("result") or {}
+        try:
+            result = _object_result(value, "ROUTE_MUTATION")
+        except EdgeError as exc:
+            raise RouteMutationError(
+                str(exc),
+                results=results + [{**item, "state": "unknown"}],
+                attempted=item,
+                request_sent=True,
+            ) from exc
         if action.startswith("create-") and not result.get("id"):
             raise RouteMutationError(
                 "ROUTE_CREATE_ACK_WITHOUT_ID",
@@ -946,7 +964,7 @@ def apply_dns_proxy_plan(
                 bearer=bearer,
                 payload={"proxied": True},
             )
-            result = value.get("result") or {}
+            result = _object_result(value, "DNS_PROXY_ENABLE")
             if result.get("proxied") is not True:
                 raise EdgeError(
                     f"DNS_PROXY_ENABLE_NOT_CONFIRMED: {item['host']} {item['type']}",
@@ -967,23 +985,24 @@ def apply_dns_proxy_plan(
         uncertain = bool(getattr(exc, "uncertain", False))
         if attempted is not None and uncertain:
             # A lost acknowledgement may hide an applied PATCH. Read the exact
-            # records back; only a confirmed proxied row joins rollback results.
+            # unique record back, but never undo a concurrent writer merely
+            # because the current value is true. A true readback remains UNKNOWN;
+            # only a confirmed DNS-only value clears uncertainty for this item.
             try:
                 current = fetch_dns_records(zone_id, bearer)
-                row = next(
-                    (
-                        candidate
-                        for candidate in current
-                        if str(candidate.get("id") or "")
-                        == str(attempted.get("record_id") or "")
-                    ),
-                    None,
-                )
-                if row is not None and isinstance(row.get("proxied"), bool):
-                    if row["proxied"]:
-                        results.append(
-                            {**attempted, "state": "enabled", "confirmation": "readback"}
-                        )
+                matches = [
+                    candidate
+                    for candidate in current
+                    if str(candidate.get("id") or "")
+                    == str(attempted.get("record_id") or "")
+                    and _normalize_dns_name(candidate.get("name"))
+                    == attempted.get("host")
+                    and str(candidate.get("type") or "").upper()
+                    == str(attempted.get("type") or "").upper()
+                ]
+                if len(matches) != 1 or not isinstance(matches[0].get("proxied"), bool):
+                    uncertain = True
+                elif matches[0]["proxied"] is False:
                     uncertain = False
                 else:
                     uncertain = True
@@ -1018,7 +1037,7 @@ def rollback_dns_proxy_plan(
                 bearer=bearer,
                 payload={"proxied": False},
             )
-            result = value.get("result") or {}
+            result = _object_result(value, "DNS_PROXY_ROLLBACK")
             if result.get("proxied") is not False:
                 raise EdgeError(
                     f"DNS_PROXY_ROLLBACK_NOT_CONFIRMED: {item['host']} {item['type']}",
@@ -1030,18 +1049,21 @@ def rollback_dns_proxy_plan(
             if getattr(exc, "uncertain", False):
                 try:
                     current = fetch_dns_records(zone_id, bearer)
-                    row = next(
-                        (
-                            candidate
-                            for candidate in current
-                            if str(candidate.get("id") or "")
-                            == str(item.get("record_id") or "")
-                        ),
-                        None,
-                    )
-                    if row is not None and row.get("proxied") is False:
+                    matches = [
+                        candidate
+                        for candidate in current
+                        if str(candidate.get("id") or "")
+                        == str(item.get("record_id") or "")
+                        and _normalize_dns_name(candidate.get("name"))
+                        == item.get("host")
+                        and str(candidate.get("type") or "").upper()
+                        == str(item.get("type") or "").upper()
+                    ]
+                    if len(matches) != 1:
+                        state = "rollback-unknown"
+                    elif matches[0].get("proxied") is False:
                         state = "restored-dns-only"
-                    elif row is not None and row.get("proxied") is True:
+                    elif matches[0].get("proxied") is True:
                         state = "rollback-failed"
                     else:
                         state = "rollback-unknown"
@@ -1395,11 +1417,14 @@ def main() -> int:
     zone_id = ""
     dns_results: list[dict[str, Any]] = []
     try:
-        verify = request_json(
-            "GET",
-            "/user/tokens/verify",
-            bearer=bearer,
-        ).get("result") or {}
+        verify = _object_result(
+            request_json(
+                "GET",
+                "/user/tokens/verify",
+                bearer=bearer,
+            ),
+            "TOKEN_VERIFY",
+        )
         report["token_status"] = verify.get("status")
         if verify.get("status") != "active":
             raise EdgeError("Cloudflare API token is not active")
@@ -1552,6 +1577,10 @@ def main() -> int:
                 )
             except EdgeError as exc:
                 rollback = rollback_dns_proxy_plan(zone_id, bearer, dns_results)
+                dns_rollback_uncertain = any(
+                    row.get("state") == "rollback-unknown" for row in rollback
+                )
+                report["dns_uncertain"] = dns_rollback_uncertain
                 report["dns_rollback"] = _public_provider_items(rollback)
                 route_rollback: list[dict[str, Any]] = []
                 own_rollback_ok = True
@@ -1589,6 +1618,8 @@ def main() -> int:
                             if report["dns_rollback_succeeded"]
                             else "ROLLBACK_FAILED"
                         )
+                if dns_rollback_uncertain:
+                    report["status"] = "UNKNOWN"
                 report["error"] = _safe_error(exc, bearer)
                 write_report(args.report, report)
                 print(json.dumps(report, indent=2, sort_keys=True))
