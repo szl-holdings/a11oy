@@ -291,10 +291,35 @@ def _non_negative_seconds(value: Any) -> float | None:
     return float(value)
 
 
+_ENERGY_PROBE_FAILURES = frozenset({
+    "access_configuration_error", "auth_refused", "connection_refused", "dns_failure",
+    "http_error", "network_error", "probe_error", "redirect_refused", "timeout", "tls_error",
+})
+
+
+def _last_energy_probe_failures(status: dict) -> list[str]:
+    """Project only bounded failure codes, never endpoint names or exception details.
+
+    These are last-observed diagnostics. They neither establish freshness nor
+    replace the sweep and counter evidence required for a ready operator.
+    """
+    rows = status.get("lung_probe")
+    if not isinstance(rows, dict):
+        return []
+    codes = set()
+    for row in rows.values():
+        if not isinstance(row, dict) or row.get("reachable") is not False:
+            continue
+        reason = row.get("reason")
+        if isinstance(reason, str) and reason in _ENERGY_PROBE_FAILURES:
+            codes.add("last_energy_probe_" + reason)
+    return sorted(codes)
+
+
 def _tile_energy_operator() -> dict:
     import szl_energy_operator as eo
     st = eo.handle_status()
-    running = bool(st.get("running"))
+    running = st.get("running") is True
     measured_total = st.get("joules_measured_total")
     measured_jobs = st.get("measured_jobs")
     # A GPU counts only when a configured node answered the operator's latest sweep
@@ -376,7 +401,7 @@ def _tile_energy_operator() -> dict:
                     (total_invalid, "invalid_window_joules_total"),
                     (stale, "measured_energy_window_stale"),
                 ) if failed
-            ],
+            ] + (_last_energy_probe_failures(st) if not gpu_reachable else []),
         },
     )
 
@@ -621,14 +646,29 @@ def _tile_compute_fabric() -> dict:
     gpu_reachable = sum(1 for n in nodes
                         if n.get("reachable") is True and "gpu" in str(n.get("kind", "")))
     # Rented capacity is excluded from the sovereign count whatever its flags say.
-    sovereign_gpu_reachable = sum(
-        1 for n in nodes if n.get("reachable") is True and n.get("sovereign") is True
-        and n.get("rented") is not True and "gpu" in str(n.get("kind", ""))
-    )
+    sovereign_gpus = [
+        n for n in nodes if n.get("reachable") is True and n.get("sovereign") is True
+        and n.get("rented", False) is False and n.get("kind") in ("gpu", "sovereign-gpu")
+    ]
+    sovereign_gpu_reachable = len(sovereign_gpus)
     rented_gpu_reachable = sum(1 for n in nodes
                                if n.get("reachable") is True and n.get("rented") is True)
-    inference_evidence = _fabric_inference_evidence(pool)
+    # The pool contract keeps the first row per ID. Never join its receipt to
+    # another row with the same name, even if both transports are reachable.
+    node_ids = [n.get("name") for n in nodes]
+    identities_valid = (
+        all(isinstance(key, str) and 0 < len(key) <= 128 and key == key.strip()
+            for key in node_ids)
+        and len(set(node_ids)) == len(node_ids)
+    )
+    inference_evidence = _fabric_inference_evidence(pool) if identities_valid else []
     inference_verified = bool(inference_evidence)
+    # Keep valid rental inference visible, but a different machine's receipt
+    # cannot qualify the configured sovereign GPU.
+    verified_ids = {row["node"] for row in inference_evidence}
+    sovereign_inference_verified = identities_valid and any(
+        n["name"] in verified_ids for n in sovereign_gpus
+    )
     total = len(nodes)
     expected_counts = {
         "nodes_total": total,
@@ -653,8 +693,7 @@ def _tile_compute_fabric() -> dict:
         whole = bool(
             reachable_n == total
             and counts_consistent
-            and inference_verified
-            and sovereign_gpu_reachable >= 1
+            and sovereign_inference_verified
         )
         head = "OK" if whole else "DEGRADED"
         status = (f"{head} ({reachable_n}/{total} nodes transport reachable, "
@@ -685,27 +724,30 @@ def _tile_compute_fabric() -> dict:
                            "probe; rented nodes are never sovereign"),
         inference_verified=inference_verified,
         inference_verified_nodes=len(inference_evidence),
+        sovereign_inference_verified=sovereign_inference_verified,
         inference_evidence=inference_evidence,
         ownership_verified=False,
         operational_evidence={
             # Ownership is configured metadata a transport probe cannot verify, so it
             # stays documented (ownership_verified=False + sovereignty_scope) instead
             # of permanently blocking a predicate the runtime CAN satisfy (#3654).
-            "predicate": ("at least one configured sovereign GPU is transport-reachable, "
-                          "probe counts are consistent, and deployed-model inference "
-                          "is verified from a bound compute-pool/v1 receipt"),
-            "satisfied": bool(sovereign_gpu_reachable >= 1 and counts_consistent
-                              and inference_verified),
+            "predicate": ("probe counts and node identities are consistent and a reachable "
+                          "configured sovereign GPU has its own verified compute-pool/v1 "
+                          "inference receipt"),
+            "satisfied": counts_consistent and sovereign_inference_verified,
             "reasons": [
                 reason for failed, reason in (
+                    (not identities_valid, "fabric_node_identity_ambiguous"),
                     (sovereign_gpu_reachable < 1, "no_sovereign_gpu_reachable"),
+                    (sovereign_gpu_reachable > 0 and not sovereign_inference_verified,
+                     "sovereign_gpu_inference_not_verified"),
                     (not counts_consistent, "fabric_probe_counts_missing_or_inconsistent"),
                     (not inference_verified,
                      "model_inference_not_verified_by_transport_probe"),
                 ) if failed
             ],
             "verification_required": [
-                "execute a governed request against the exact deployed model",
+                "execute a governed request on the configured sovereign GPU and exact model",
                 "verify the resulting execution receipt and model identity",
                 "keep ownership documented; never infer it from a transport probe",
             ],

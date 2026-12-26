@@ -48,7 +48,7 @@ def test_landing_reader_uses_validated_finance_transport(projection):
     assert body['live_provider_verified'] is False and body['execution_enabled'] is False
     assert body['data'] == state['body']
     assert result.headers['cache-control'] == 'private, no-store'
-    assert state['calls'][0][0] == 'https://szlholdings-a11oy.hf.space/api/a11oy/v1/finance/overview'
+    assert state['calls'][0][0] == 'https://a-11-oy.com/api/a11oy/v1/finance/overview'
     assert not {'authorization','cookie'} & {key.lower() for key in state['calls'][0][1]}
 
 

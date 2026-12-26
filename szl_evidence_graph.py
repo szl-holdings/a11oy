@@ -611,6 +611,183 @@ def _load_receipt_bundle(path: Any) -> tuple[tuple[EvidenceEdge, ...], dict[str,
     }
 
 
+
+# ── Graph read model (payload 05): read-only GraphSnapshot projection ─────────
+# Projects the SAME captured Canonical Evidence Graph that /evidence/graph serves.
+# No second writer, no inferred edges: an edge exists only where a returned
+# evidence edge declares a parent receipt.
+GRAPH_READ_MODEL_SCHEMA = "szl.graph-snapshot/v1"
+GRAPH_READ_MODEL_REV = 1
+
+
+def _gm_text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def graph_read_model(current: Mapping[str, Any]) -> dict[str, Any]:
+    """Project one evidence-graph response into the GraphSnapshot contract."""
+    graph = current.get("graph") if isinstance(current.get("graph"), Mapping) else {}
+    edges_in = graph.get("edges") if isinstance(graph.get("edges"), list) else []
+    assessments = current.get("edge_assessments") if isinstance(current.get("edge_assessments"), Mapping) else {}
+    witness = current.get("provenance_witness") if isinstance(current.get("provenance_witness"), Mapping) else {}
+    returned_ids = {e.get("receipt_id") for e in edges_in if isinstance(e, Mapping) and isinstance(e.get("receipt_id"), str)}
+
+    nodes: list[dict[str, Any]] = []
+    links: list[dict[str, Any]] = []
+    unreturned: dict[str, dict[str, Any]] = {}
+
+    def classified_parent_ids(key: str) -> set[str]:
+        values = graph.get(key)
+        return {x for x in values if isinstance(x, str) and x} if isinstance(values, list) else set()
+
+    known_missing = classified_parent_ids("missing_parent_ids")
+    known_omitted = classified_parent_ids("omitted_parent_ids")
+    verdict_observed = 0
+    verdict_unknown = 0
+    for edge in edges_in:
+        if not isinstance(edge, Mapping) or not isinstance(edge.get("receipt_id"), str):
+            continue
+        rid = edge["receipt_id"]
+        subject = edge.get("subject") if isinstance(edge.get("subject"), Mapping) else {}
+        evidence = edge.get("evidence") if isinstance(edge.get("evidence"), Mapping) else {}
+        verdict = _gm_text(edge.get("verdict"))
+        if verdict is None or verdict == "UNKNOWN":
+            verdict_unknown += 1
+        else:
+            verdict_observed += 1
+        assessment = assessments.get(rid) if isinstance(assessments.get(rid), Mapping) else {}
+        nodes.append({
+            "stable_id": rid,
+            "type": _gm_text(subject.get("kind")) or "UNKNOWN",
+            "label": _gm_text(subject.get("id")) or "NOT_SUPPLIED",
+            "source_revision": _gm_text(edge.get("source_revision")),
+            "status": verdict or "UNKNOWN",
+            "observed_at": _gm_text(evidence.get("observed_at")),
+            "freshness": _gm_text(assessment.get("freshness")) or "UNKNOWN",
+            "proof_ref": _gm_text(evidence.get("artifact_uri")),
+            "artifact_sha256": _gm_text(edge.get("artifact_sha256")),
+            "provenance": _gm_text(evidence.get("kind")) or "UNKNOWN",
+            "signature_status": _gm_text(evidence.get("signature_status")) or "NOT_SUPPLIED",
+            "claims_verified": evidence.get("claims_verified") if isinstance(evidence.get("claims_verified"), bool) else None,
+            "reason": _gm_text(edge.get("reason")),
+        })
+        parents = edge.get("parents") if isinstance(edge.get("parents"), list) else []
+        for parent in parents:
+            if not isinstance(parent, str) or not parent:
+                continue
+            resolved = parent in returned_ids
+            if resolved:
+                resolution = "RETURNED"
+            elif parent in known_missing and parent not in known_omitted:
+                resolution = "MISSING"
+            elif parent in known_omitted and parent not in known_missing:
+                resolution = "OMITTED_IN_VIEW"
+            else:
+                # Absent or conflicting classification is not evidence of a
+                # nonexistent parent, even if this projection is unbounded.
+                resolution = "UNRESOLVED_IN_VIEW"
+            if not resolved and parent not in unreturned:
+                unreturned[parent] = {
+                    "stable_id": parent,
+                    "type": {
+                        "MISSING": "missing-parent",
+                        "OMITTED_IN_VIEW": "omitted-parent",
+                        "UNRESOLVED_IN_VIEW": "unresolved-parent",
+                    }[resolution],
+                    "label": parent,
+                    "source_revision": None,
+                    "status": resolution,
+                    "observed_at": None,
+                    "freshness": "UNKNOWN",
+                    "proof_ref": None,
+                    "artifact_sha256": None,
+                    "provenance": "DECLARED_PARENT_NOT_RETURNED",
+                    "signature_status": "NOT_SUPPLIED",
+                    "claims_verified": None,
+                    "reason": {
+                        "MISSING": "Declared parent absent from the source graph input.",
+                        "OMITTED_IN_VIEW": "Declared parent known to source but excluded from this returned view.",
+                        "UNRESOLVED_IN_VIEW": "Declared parent not returned; source classification unavailable or conflicting.",
+                    }[resolution],
+                }
+            links.append({
+                "stable_id": "link-" + sha256_hex({"from": parent, "to": rid, "type": "declared-parent"}),
+                "from": parent,
+                "to": rid,
+                "type": "declared-parent",
+                "relation": "observed",
+                "parent_returned": resolved,
+                "parent_resolution": resolution,
+                "source_ref": rid,
+                "scope": "RETURNED_EDGES",
+            })
+    nodes.extend(unreturned[k] for k in sorted(unreturned))
+    nodes.sort(key=lambda n: n["stable_id"])
+    links.sort(key=lambda l: l["stable_id"])
+
+    source_revision = _gm_text(witness.get("source_revision"))
+    if source_revision is None:
+        for edge in edges_in:
+            if isinstance(edge, Mapping) and isinstance(edge.get("subject"), Mapping) and edge["subject"].get("kind") == "runtime":
+                source_revision = _gm_text(edge.get("source_revision"))
+                break
+    snapshot_hash = sha256_hex({"schema": GRAPH_READ_MODEL_SCHEMA, "nodes": nodes, "edges": links})
+    bounded = bool(graph.get("bounded", False))
+    total = graph.get("total_input_edges")
+    state = _gm_text(current.get("state")) or "UNKNOWN"
+    return {
+        "schema": GRAPH_READ_MODEL_SCHEMA,
+        "schema_rev": GRAPH_READ_MODEL_REV,
+        "snapshot_id": "snap-" + snapshot_hash,
+        "snapshot_hash": snapshot_hash,
+        "snapshot_hash_scope": "PROJECTED_NODES_AND_EDGES",
+        "state": state,
+        "reason": _gm_text(current.get("reason")),
+        "state_meaning": "EVIDENCE_AVAILABILITY_ONLY",
+        "generated_at": _gm_text(current.get("retrieved_at")) or _utc_now(),
+        "observed_at": _gm_text(graph.get("observed_at")),
+        "observed_at_semantics": _gm_text(graph.get("observed_at_semantics")),
+        "scope": "RETURNED_EDGES",
+        "authority": "READ_ONLY_OBSERVATION",
+        "execution_authority": False,
+        "exact_source_ref": source_revision,
+        "source_tree_sha": None,
+        "source_tree_sha_reason": "NOT_SUPPLIED_BY_EVIDENCE_GRAPH",
+        "hf_revision": _gm_text(witness.get("hf_revision")),
+        "source_graph_digest_sha256": _gm_text(graph.get("digest_sha256")),
+        "coverage": {
+            "expected": total if type(total) is int else None,
+            "observed": len(returned_ids),
+            # These are distinct units: evidence-edge counts and unresolved
+            # declared parent references. Do not sum them as coverage parts.
+            "unknown": len(unreturned) if unreturned else (0 if returned_ids else None),
+            "partial": bounded,
+            "expected_scope": "INPUT_EVIDENCE_EDGES",
+            "observed_scope": "RETURNED_EVIDENCE_EDGES",
+            "unknown_scope": "DECLARED_PARENT_IDS_NOT_RETURNED",
+            "unreturned_parents": len(unreturned),
+            "missing_parents": sum(n["status"] == "MISSING" for n in unreturned.values()),
+            "omitted_parents": sum(n["status"] == "OMITTED_IN_VIEW" for n in unreturned.values()),
+            "unresolved_parents": sum(n["status"] == "UNRESOLVED_IN_VIEW" for n in unreturned.values()),
+            "verdict_known": verdict_observed,
+            "verdict_unknown": verdict_unknown,
+        },
+        "expiry": None,
+        "expiry_reason": "NO_EXPIRY_DECLARED_BY_SOURCE",
+        "bounded": bounded,
+        "blockers": list(current.get("blockers") or []) if isinstance(current.get("blockers"), list) else [],
+        "node_count": len(nodes),
+        "edge_count": len(links),
+        "nodes": nodes,
+        "edges": links,
+        "honesty": (
+            "Read-only projection of /api/a11oy/v1/evidence/graph. OBSERVED means evidence "
+            "availability only. Edges are declared parent links only; no derived edges are added. "
+            "Missing, omitted and unclassified parents are distinct source-view states. "
+            "Layout is not part of this snapshot. Unknown values are null or UNKNOWN, never zero."
+        ),
+    }
+
 def register(
     app: Any, *, ns: str = "a11oy", receipt_bundle_path: Any = None,
 ) -> tuple[str, str]:
@@ -742,6 +919,56 @@ def register(
             {**brief, "runtime_identity_state": current["runtime_identity_state"],
              "receipt_bundle_state": current["receipt_bundle"]["state"]},
             status_code=503 if brief["state"] == "UNAVAILABLE" else 200,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    # Graph read model: /api/{ns}/v1/graph/snapshot and /graph/nodes/{node_id}.
+    graph_base = f"/api/{ns}/v1/graph"
+
+    @app.get(graph_base + "/snapshot")
+    async def graph_snapshot_read_model(
+        limit: int = Query(_MAX_EDGES, ge=1, le=_MAX_EDGES),
+    ) -> JSONResponse:
+        return JSONResponse(graph_read_model(current_snapshot(limit)), headers={"Cache-Control": "no-store"})
+
+    @app.get(graph_base + "/nodes/{node_id}")
+    async def graph_node_read_model(
+        node_id: str,
+        limit: int = Query(_MAX_EDGES, ge=1, le=_MAX_EDGES),
+        snapshot_id: str | None = Query(None, max_length=69),
+    ) -> JSONResponse:
+        if snapshot_id is not None and not re.fullmatch(r"snap-[0-9a-f]{64}", snapshot_id):
+            return JSONResponse(
+                {"schema": GRAPH_READ_MODEL_SCHEMA, "state": "UNAVAILABLE",
+                 "reason": "INVALID_SNAPSHOT_ID", "execution_authority": False},
+                status_code=400, headers={"Cache-Control": "no-store"},
+            )
+        model = graph_read_model(current_snapshot(limit))
+        if snapshot_id is not None and model["snapshot_id"] != snapshot_id:
+            return JSONResponse(
+                {"schema": GRAPH_READ_MODEL_SCHEMA, "state": "UNAVAILABLE",
+                 "reason": "SNAPSHOT_CHANGED", "snapshot_id": model["snapshot_id"],
+                 "snapshot_hash": model["snapshot_hash"], "snapshot_limit": limit,
+                 "authority": model["authority"], "execution_authority": False},
+                status_code=409, headers={"Cache-Control": "no-store"},
+            )
+        node = next((n for n in model["nodes"] if n["stable_id"] == node_id), None)
+        if node is None:
+            return JSONResponse(
+                {"schema": GRAPH_READ_MODEL_SCHEMA, "state": "UNAVAILABLE", "reason": "NODE_NOT_IN_SNAPSHOT",
+                 "snapshot_id": model["snapshot_id"], "snapshot_hash": model["snapshot_hash"],
+                 "snapshot_limit": limit, "execution_authority": False},
+                status_code=404, headers={"Cache-Control": "no-store"},
+            )
+        incident = [e for e in model["edges"] if e["from"] == node_id or e["to"] == node_id]
+        return JSONResponse(
+            {"schema": GRAPH_READ_MODEL_SCHEMA, "snapshot_id": model["snapshot_id"],
+             "snapshot_hash": model["snapshot_hash"], "state": model["state"],
+             "authority": model["authority"], "execution_authority": False,
+             "snapshot_limit": limit, "snapshot_hash_scope": model["snapshot_hash_scope"],
+             "snapshot_binding": ("MATCHED_PROJECTED_CONTENT" if snapshot_id is not None
+                                  else "UNPINNED_CURRENT_PROJECTION"),
+             "node": node, "incident_edges": incident},
             headers={"Cache-Control": "no-store"},
         )
 
