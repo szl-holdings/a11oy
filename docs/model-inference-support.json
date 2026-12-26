@@ -6,9 +6,9 @@
     "qualification": false,
     "routing": false
   },
-  "generated_at": "2026-12-15T03:10:53.057964+00:00",
+  "generated_at": "2026-12-15T03:44:00+00:00",
   "inventory_source": {
-    "model_ids_sha256": "1b1f02e6bfb4f88fd3d84bbf14dc8e4d9b43370f5b94143863d6f189eb89e18d",
+    "model_ids_sha256": "82b87511a13e015170b52f5f6891d00c62204c663b7cedec524dfb0b28f271ab",
     "path": "docs/huggingface-ecosystem-manifest.json"
   },
   "max_observation_age_seconds": 86400,
@@ -1004,6 +1004,33 @@
       }
     },
     {
+      "id": "SZLHOLDINGS/SZLHOLDINGS",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "1d19eb3124f6ebcca633b67547c91ce96759c856",
+        "observed_at": "2026-12-15T00:33:05.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/SZLHOLDINGS/blob/1d19eb3124f6ebcca633b67547c91ce96759c856/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-15 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-15T00:33:05.000Z",
+        "hub_revision": "1d19eb3124f6ebcca633b67547c91ce96759c856",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/SZLHOLDINGS?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "cb634737406fb8d80ca6dca8f628a1923d4caed1f4341e22aa916e186a0e3b55",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
       "assessment": {
         "artifact_class": "numpy_model_bundle",
         "hub_revision": "2db2f729fcfa49948d4f21f35708cb8f17ed248b",
@@ -1580,6 +1607,33 @@
       }
     },
     {
+      "id": "SZLHOLDINGS/cosmos",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "d4f00c78b7d90efc4849232936f354f46b75f3df",
+        "observed_at": "2026-12-15T03:43:50.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/cosmos/blob/d4f00c78b7d90efc4849232936f354f46b75f3df/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-15 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-15T03:43:50.000Z",
+        "hub_revision": "d4f00c78b7d90efc4849232936f354f46b75f3df",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/cosmos?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "b7f1c2a2f3549a53e0a0d3f937b3192f25d6ca4a865567daeee627b8246f976e",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
       "assessment": {
         "artifact_class": "standalone_weight_bundle",
         "hub_revision": "f42b922302991efae5659abd23487912d8010e2c",
@@ -1661,6 +1715,60 @@
       }
     },
     {
+      "id": "SZLHOLDINGS/energy-attest-holo",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "b82be7eeed8ced84be681128b8ee706e99e5fbe5",
+        "observed_at": "2026-12-15T03:43:51.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/energy-attest-holo/blob/b82be7eeed8ced84be681128b8ee706e99e5fbe5/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-15 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-15T03:43:51.000Z",
+        "hub_revision": "b82be7eeed8ced84be681128b8ee706e99e5fbe5",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/energy-attest-holo?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "a2d1b9a0efb7c8506664337eb25f7d70e599da4896a852e52628a1d1f88fff51",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "id": "SZLHOLDINGS/evidence-studio",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "ebc60fe05feb06b8bcbe5426ec48c24bb3b30fca",
+        "observed_at": "2026-12-15T03:43:51.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/evidence-studio/blob/ebc60fe05feb06b8bcbe5426ec48c24bb3b30fca/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-15 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-15T03:43:51.000Z",
+        "hub_revision": "ebc60fe05feb06b8bcbe5426ec48c24bb3b30fca",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/evidence-studio?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "7722e812f459a662772efe6f7e6a9390941ddaa981d011902a0b741cd64125e4",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
       "assessment": {
         "artifact_class": "adapter_bundle",
         "hub_revision": "a0d2fadba969ce9ecd27a880e01aa85f7fd0e021",
@@ -1715,6 +1823,33 @@
       }
     },
     {
+      "id": "SZLHOLDINGS/frontier-bench",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "24604150f2c65728ba27c6a2aaff0fe40bd554b4",
+        "observed_at": "2026-12-15T03:43:52.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/frontier-bench/blob/24604150f2c65728ba27c6a2aaff0fe40bd554b4/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-15 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-15T03:43:52.000Z",
+        "hub_revision": "24604150f2c65728ba27c6a2aaff0fe40bd554b4",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/frontier-bench?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "44dead63ec1418c66cd96109a9342f58c1150948f94662feaad54629af1f0bcb",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
       "assessment": {
         "artifact_class": "non_provider_artifact",
         "hub_revision": "3faaf6bc9faa24b75791edc5d9ce1fc4585c5f7c",
@@ -1736,6 +1871,60 @@
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "id": "SZLHOLDINGS/governed-norm-holo",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "a65609c56f1903d0ab547c151a044808e896cc1e",
+        "observed_at": "2026-12-15T03:43:53.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/governed-norm-holo/blob/a65609c56f1903d0ab547c151a044808e896cc1e/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-15 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-15T03:43:53.000Z",
+        "hub_revision": "a65609c56f1903d0ab547c151a044808e896cc1e",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/governed-norm-holo?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "2fa2e2951faeedb3baa28bd8ed6ff1362dafd5d282b6a97cd876334f17d7d6cb",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "id": "SZLHOLDINGS/hatun-mcp",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "78257d40416b5df184bd8dfcaf72fe20e22f2ad6",
+        "observed_at": "2026-12-15T03:43:54.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/hatun-mcp/blob/78257d40416b5df184bd8dfcaf72fe20e22f2ad6/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-15 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-15T03:43:54.000Z",
+        "hub_revision": "78257d40416b5df184bd8dfcaf72fe20e22f2ad6",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/hatun-mcp?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "f80b6b3f1cac2cfbe907580c3048cbdb3a8b43a1e0a04dfd70d4efd929bc80f1",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
       "support": {
         "requests": [],
         "state": "NO_RECORDED_REQUEST"
@@ -1790,6 +1979,33 @@
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "id": "SZLHOLDINGS/khipu-lab",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "1e05ff26dd3f83b75add44e9f2b33b13b2552838",
+        "observed_at": "2026-12-15T03:43:54.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/khipu-lab/blob/1e05ff26dd3f83b75add44e9f2b33b13b2552838/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-15 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-15T03:43:54.000Z",
+        "hub_revision": "1e05ff26dd3f83b75add44e9f2b33b13b2552838",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/khipu-lab?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "f8b3ae814338d32178d4a0c0c150332c1eaac49d8bbd9f45c08f1be09213ccb6",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
       "support": {
         "requests": [],
         "state": "NO_RECORDED_REQUEST"
@@ -1946,6 +2162,60 @@
       }
     },
     {
+      "id": "SZLHOLDINGS/lambda-gate-holo",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "cfc39d06e36daca222c99e2a3f7362ddc0947080",
+        "observed_at": "2026-12-14T09:24:34.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/lambda-gate-holo/blob/cfc39d06e36daca222c99e2a3f7362ddc0947080/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-14 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-14T09:24:34.000Z",
+        "hub_revision": "cfc39d06e36daca222c99e2a3f7362ddc0947080",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/lambda-gate-holo?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "38e19706215215bd5843bfad895de00904845c3cf3bd7a03f5b252ba114ef3b7",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "id": "SZLHOLDINGS/lyte-lattice",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "3db0e5bb2e65e373735c115b3e94264d60c099a6",
+        "observed_at": "2026-12-14T09:24:40.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/lyte-lattice/blob/3db0e5bb2e65e373735c115b3e94264d60c099a6/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-14 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-14T09:24:40.000Z",
+        "hub_revision": "3db0e5bb2e65e373735c115b3e94264d60c099a6",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/lyte-lattice?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "f8b1a52b7ddc46de6cbf1dcf18e8aa46f8591f6784e28585345fc39dcd806fc6",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
       "assessment": {
         "artifact_class": "adapter_bundle",
         "hub_revision": "f74f1fdb14715469e0993bd58aff9db7c72fabe1",
@@ -1994,6 +2264,33 @@
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "id": "SZLHOLDINGS/lyte-services",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "354db5d8a80ca889787729a6c8c71c26edb74fca",
+        "observed_at": "2026-12-14T09:24:41.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/lyte-services/blob/354db5d8a80ca889787729a6c8c71c26edb74fca/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-14 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-14T09:24:41.000Z",
+        "hub_revision": "354db5d8a80ca889787729a6c8c71c26edb74fca",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/lyte-services?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "56c29bf7259a8f5fa3e0e1ea45f3e92575c4322f0d4e922649e5901f03940e3f",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
       "support": {
         "requests": [],
         "state": "NO_RECORDED_REQUEST"
@@ -2075,6 +2372,60 @@
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "id": "SZLHOLDINGS/receipt-chain-live",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "184b3bed9952cfe13a4b1029104ff9d644222ddd",
+        "observed_at": "2026-12-14T09:24:37.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/receipt-chain-live/blob/184b3bed9952cfe13a4b1029104ff9d644222ddd/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-14 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-14T09:24:37.000Z",
+        "hub_revision": "184b3bed9952cfe13a4b1029104ff9d644222ddd",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/receipt-chain-live?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "d723be206024a37c58d1d5902c289bf27e1f5765d2192e24d99ecf1d00eee4b5",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "id": "SZLHOLDINGS/retrieval-bench",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "0a93a2815af2fb6f115446bb2381da5958f93da0",
+        "observed_at": "2026-12-14T09:24:35.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/retrieval-bench/blob/0a93a2815af2fb6f115446bb2381da5958f93da0/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-14 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-14T09:24:35.000Z",
+        "hub_revision": "0a93a2815af2fb6f115446bb2381da5958f93da0",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/retrieval-bench?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "e00691e0e99372d0ec52e5af26e1a1fa9b4e0bbc1c4b45a623b783d43239c8e6",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
       "support": {
         "requests": [],
         "state": "NO_RECORDED_REQUEST"
@@ -2918,6 +3269,33 @@
       }
     },
     {
+      "id": "SZLHOLDINGS/sda",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "b6ce55ee2fe38344df4addb4737e282db4cb0dc1",
+        "observed_at": "2026-12-14T09:24:37.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/sda/blob/b6ce55ee2fe38344df4addb4737e282db4cb0dc1/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-14 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-14T09:24:37.000Z",
+        "hub_revision": "b6ce55ee2fe38344df4addb4737e282db4cb0dc1",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/sda?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "a668e882affa28ae202112f7c3f31e244bcdfae847cc410a0d9ccedce49ac07f",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
       "assessment": {
         "artifact_class": "adapter_bundle",
         "hub_revision": "0fa0028a9676f51d1cf3760bf1f48ede7df87ea1",
@@ -3053,6 +3431,33 @@
       }
     },
     {
+      "id": "SZLHOLDINGS/szl-cram",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "0b521d94c3a65733922cc38b896ea23c73698ecc",
+        "observed_at": "2026-12-14T09:24:40.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/szl-cram/blob/0b521d94c3a65733922cc38b896ea23c73698ecc/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-14 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-14T09:24:40.000Z",
+        "hub_revision": "0b521d94c3a65733922cc38b896ea23c73698ecc",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-cram?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "8857e617423c47956a79c9a6dc48a94bf186466e689c22341146504c111cd2e0",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
       "assessment": {
         "artifact_class": "non_provider_artifact",
         "hub_revision": "2ec0198f644eefb99c5b68809ca90d66ba26fb59",
@@ -3074,6 +3479,33 @@
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "id": "SZLHOLDINGS/szl-experiments",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "f8e8b24aa82a336b3694bf5703353fe1b77deda6",
+        "observed_at": "2026-12-14T09:24:33.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/szl-experiments/blob/f8e8b24aa82a336b3694bf5703353fe1b77deda6/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-14 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-14T09:24:33.000Z",
+        "hub_revision": "f8e8b24aa82a336b3694bf5703353fe1b77deda6",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-experiments?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "992dc9e7661b1964f166dcc0bda1d0572e79b717ba8cb00a80d74d702db0e6eb",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
       "support": {
         "requests": [],
         "state": "NO_RECORDED_REQUEST"
@@ -3269,6 +3701,33 @@
           }
         ],
         "state": "PRIOR_DISCUSSION_RECORDED"
+      }
+    },
+    {
+      "id": "SZLHOLDINGS/szl-kernels-live",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "9472616014f84ed04f0f9f066e695a66d34ee0c2",
+        "observed_at": "2026-12-14T09:24:36.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/szl-kernels-live/blob/9472616014f84ed04f0f9f066e695a66d34ee0c2/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-14 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-14T09:24:36.000Z",
+        "hub_revision": "9472616014f84ed04f0f9f066e695a66d34ee0c2",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-kernels-live?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "114d3f7416dfa9d189a4ca8b94ea283570a4b5d9444a118ba8dcd2b8b3b4f904",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
       }
     },
     {
@@ -3470,6 +3929,60 @@
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "id": "SZLHOLDINGS/szl-provctl-live",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "49e9c606bc24d79034524c2549e7e72840baad5c",
+        "observed_at": "2026-12-14T09:24:37.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/szl-provctl-live/blob/49e9c606bc24d79034524c2549e7e72840baad5c/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-14 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-14T09:24:37.000Z",
+        "hub_revision": "49e9c606bc24d79034524c2549e7e72840baad5c",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-provctl-live?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "57441b7fbf1734e384306f1b3e2ea3e4e23421027d170672aa25fb60a3fa0d37",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "id": "SZLHOLDINGS/szl-real-estate",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "f2a2cb6d4bdda5e469b226ca6b0d8fdcc5fc5bcc",
+        "observed_at": "2026-12-14T09:24:36.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/szl-real-estate/blob/f2a2cb6d4bdda5e469b226ca6b0d8fdcc5fc5bcc/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-14 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-14T09:24:36.000Z",
+        "hub_revision": "f2a2cb6d4bdda5e469b226ca6b0d8fdcc5fc5bcc",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-real-estate?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "9914c0c937ddc600d50720bcb64c18c247cf0a1e7037ddaee576612218920cc4",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
       "support": {
         "requests": [],
         "state": "NO_RECORDED_REQUEST"
@@ -3743,6 +4256,33 @@
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "id": "SZLHOLDINGS/szl-sovereign-os",
+      "repo_type": "model",
+      "assessment": {
+        "hub_revision": "5de78b08ab349252cffb69c567e7607f37628539",
+        "observed_at": "2026-12-14T09:24:35.000Z",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/szl-sovereign-os/blob/5de78b08ab349252cffb69c567e7607f37628539/README.md",
+        "artifact_class": "non_provider_artifact",
+        "qualification_note": "2026-12-14 public-inventory refresh source review: the repository is a public Hugging Face model namespace entry with no hosted provider mapping reported by the bounded metadata collector. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "suggested_route": "Consume the artifact per its own documentation; it is not a provider-servable model bundle."
+      },
+      "inference": {
+        "state": "NO_PROVIDER_MAPPING",
+        "providers": [],
+        "observed_at": "2026-12-14T09:24:35.000Z",
+        "hub_revision": "5de78b08ab349252cffb69c567e7607f37628539",
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/szl-sovereign-os?expand[]=inferenceProviderMapping&expand[]=sha",
+        "capture_sha256": "c2192e4ef5b698dc591d8bfb0c20abe5caab4d3f89821b95cde67cfc17a263cb",
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "error": null
+      },
       "support": {
         "requests": [],
         "state": "NO_RECORDED_REQUEST"

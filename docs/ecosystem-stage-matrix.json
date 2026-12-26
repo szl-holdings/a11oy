@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-12-12T17:30:11Z",
+  "observedAt": "2026-12-15T03:54:39Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
@@ -26,8 +26,8 @@
   "machineGeneratedCounts": {
     "githubReadinessEntries": 19,
     "huggingFacePublic": {
-      "models": 139,
-      "datasets": 178,
+      "models": 159,
+      "datasets": 177,
       "spaces": 86,
       "kernels": 14
     },
@@ -1120,6 +1120,18 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/SZLHOLDINGS",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [
+        "org-profile-duplicate-review"
+      ],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/SZLHOLDINGS"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/TinyKhipu-Nano",
       "repoType": "model",
       "stage": "inventory",
@@ -1300,6 +1312,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/cosmos",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/cosmos"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/cosmos3-nano-vlm-forge-run2",
       "repoType": "model",
       "stage": "inventory",
@@ -1330,6 +1352,26 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/energy-attest-holo",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/energy-attest-holo"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/evidence-studio",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/evidence-studio"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/finance-r1",
       "repoType": "model",
       "stage": "inventory",
@@ -1350,6 +1392,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/frontier-bench",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/frontier-bench"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/governed-inference-meter",
       "repoType": "model",
       "stage": "inventory",
@@ -1357,6 +1409,26 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/governed-inference-meter"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/governed-norm-holo",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/governed-norm-holo"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/hatun-mcp",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/hatun-mcp"
       ]
     },
     {
@@ -1377,6 +1449,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/khipu-abstain-retrain-1.5b-r2-GGUF"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/khipu-lab",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/khipu-lab"
       ]
     },
     {
@@ -1430,6 +1512,28 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/lambda-gate-holo",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/lambda-gate-holo"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/lyte-lattice",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [
+        "stale-product-name-review"
+      ],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/lyte-lattice"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/lyte-r1",
       "repoType": "model",
       "stage": "inventory",
@@ -1451,6 +1555,18 @@
       ],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/lyte-r2"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/lyte-services",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [
+        "stale-product-name-review"
+      ],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/lyte-services"
       ]
     },
     {
@@ -1481,6 +1597,26 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/oac-system-health-v1"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/receipt-chain-live",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/receipt-chain-live"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/retrieval-bench",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/retrieval-bench"
       ]
     },
     {
@@ -1794,6 +1930,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/sda",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/sda"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/sentra-r1",
       "repoType": "model",
       "stage": "inventory",
@@ -1844,6 +1990,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/szl-cram",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/szl-cram"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/szl-energy-attest",
       "repoType": "model",
       "stage": "inventory",
@@ -1851,6 +2007,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/szl-energy-attest"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/szl-experiments",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/szl-experiments"
       ]
     },
     {
@@ -1911,6 +2077,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/szl-kernels"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/szl-kernels-live",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/szl-kernels-live"
       ]
     },
     {
@@ -1981,6 +2157,26 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/szl-provctl"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/szl-provctl-live",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/szl-provctl-live"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/szl-real-estate",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/szl-real-estate"
       ]
     },
     {
@@ -2071,6 +2267,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3-nemo-candidate"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/szl-sovereign-os",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/szl-sovereign-os"
       ]
     },
     {
@@ -3703,16 +3909,6 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/datasets/SZLHOLDINGS/szl-x402-seller-card"
-      ]
-    },
-    {
-      "id": "SZLHOLDINGS/test-results",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/test-results"
       ]
     },
     {
