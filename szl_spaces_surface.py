@@ -1219,16 +1219,29 @@ def _make_injector():
                 if _NAV_MARKER not in body:
                     if _FOOT_ANCHOR in body:
                         body = body.replace(_FOOT_ANCHOR, nav_item + _FOOT_ANCHOR, 1)
-                    elif _NAVITEM_ANCHOR in body:
+                    else:
                         # No footer found, but a nav exists -> place after the first
-                        # nav-item div so 'Spaces' still lands in the nav.
-                        start = body.find(_NAVITEM_ANCHOR)
-                        end = body.find(b"</div>", start)
-                        if end != -1:
-                            end += len(b"</div>")
-                            body = body[:end] + nav_item + body[end:]
-                    elif _GROUP_ANCHOR in body:
-                        body = body.replace(_GROUP_ANCHOR, _GROUP_ANCHOR + nav_item, 1)
+                        # nav-item so 'Spaces' still lands in the nav.
+                        # Console items are <div class="nav-item">. The GRC injector
+                        # now emits <a class="nav-item" href="/grc">, which is the only
+                        # nav item on pages that have no sidebar. Recognize that anchor
+                        # and close on </a>, otherwise Spaces disappears from those pages.
+                        candidates = []
+                        for marker, closer in (
+                            (_NAVITEM_ANCHOR, b"</div>"),
+                            (b'<a class="nav-item"', b"</a>"),
+                        ):
+                            start = body.find(marker)
+                            if start == -1:
+                                continue
+                            end = body.find(closer, start)
+                            if end != -1:
+                                candidates.append((start, end + len(closer)))
+                        if candidates:
+                            cut = min(candidates)[1]
+                            body = body[:cut] + nav_item + body[cut:]
+                        elif _GROUP_ANCHOR in body:
+                            body = body.replace(_GROUP_ANCHOR, _GROUP_ANCHOR + nav_item, 1)
 
                 # body_iterator is consumed — MUST rebuild the Response even if unchanged,
                 # else downstream sees an empty body (white screen).
