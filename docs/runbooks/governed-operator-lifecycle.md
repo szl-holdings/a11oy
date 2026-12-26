@@ -42,22 +42,44 @@ and does not let CI admit its own execution.
    out-of-range bounds with `QUALIFICATION_FRESHNESS_BOUND_INVALID`.
    Nonce ledger: the in-memory `NonceLedger` is for unit tests and
    `SYNTHETIC_FIXTURE` only. `PRODUCTION` admission, stage-6 verification and
-   re-admission require the durable `SqliteNonceLedger(path)`
-   (`DURABLE_NONCE_LEDGER_REQUIRED` otherwise). It uses stdlib `sqlite3` with
+   re-admission require the durable `SqliteNonceLedger(path, production=True)`
+   (`DURABLE_NONCE_LEDGER_REQUIRED` / `PRODUCTION_NONCE_LEDGER_REQUIRED`
+   otherwise). The PRODUCTION path must be created with
+   `init_production_ledger` (mode `0600`) and pinned with
+   `set_production_ledger_path`. An arbitrary caller-supplied path is not
+   auto-created. Uninitialized, unpinned, path-mismatched, or group- or
+   world-readable ledger files refuse. Synthetic and unit-test ledgers may still
+   auto-create. The ledger uses stdlib `sqlite3` with
    `PRIMARY KEY (tenant_id, nonce)`, an atomic `BEGIN IMMEDIATE` insert, WAL
    journaling and `synchronous=FULL`, so a burned nonce stays burned across
    process restarts and concurrent processes (`NONCE_REPLAYED`). Rows are only
    inserted; storage errors refuse with `NONCE_LEDGER_UNAVAILABLE`. Point every
-   production process at the same ledger file on local durable storage.
+   production process at the same pinned ledger file on local durable storage.
+   Approved PRODUCTION infrastructure is `hf-space:SZLHOLDINGS/a11oy` and
+   `tailscale:forever-home/100.113.110.60`. Any other target, including Salad
+   or Brev, refuses with `INFRASTRUCTURE_NOT_APPROVED`. A qualification record
+   may optionally carry `hardware_id` and `driver_version`.
 4. **Immutable completed export** — `szl.governed-operator-export/v1` binds the
    request, authorization, execution contract (`execution_contract_sha256`), native
    `szl.execution-observation-export/v1` and storage bracket by SHA-256. The signed
    authorization also carries `execution_contract_binding_sha256`, the SHA-256 of
    the canonical contract identity (schema, nonce, candidate SHA, runtime revision,
-   boot ID, tenant, target, budget, expiry, mode, dispatch flag).
+   boot ID, tenant, target, budget, expiry, mode, dispatch flag). The outer
+   export is a DSSE envelope
+   `application/vnd.szl.governed-operator-export.v1+json` signed by the pinned
+   runtime (executor) key. That key ID must be distinct from `approval_key_id`
+   (`SEPARATE_APPROVAL_AUTHORITY_REQUIRED`). An unsigned outer export, a
+   signature under the approval key, or a tampered outer field refuses. The
+   signed payload includes `completed_at` and the native
+   `storage_acknowledgment`. Native export flags `publication_eligible` and
+   `execution_authorized` must be false; a native bundle that injects either
+   claim as true, or that carries unexpected bundle fields, is refused.
 5. **GET-only collection** — delegated unchanged to the existing collector, which
    keeps `OPERATOR_REQUIRED` distinct from `EXPORT_ACCESS_DENIED` (401/403) and
-   checks source, runtime, boot, nonce and the storage bracket.
+   checks source, runtime, boot, nonce and the storage bracket. The governed
+   helper `collect_get_only` also requires `A11OY_CODE_TENANT`, the collector
+   tenant and the request tenant to be the same value before collection and
+   again when it returns (`TENANT_MISMATCH` otherwise).
 6. **Independent verification** — re-checks every digest, the authorization,
    revocation, contract, equality of the collected bundle with the sealed export,
    native signatures, and storage drift. A nonce ledger is required
