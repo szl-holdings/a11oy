@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-12-25T23:50:59Z",
+  "observedAt": "2026-12-26T18:35:22Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
@@ -26,9 +26,9 @@
   "machineGeneratedCounts": {
     "githubReadinessEntries": 19,
     "huggingFacePublic": {
-      "models": 161,
+      "models": 162,
       "datasets": 165,
-      "spaces": 85,
+      "spaces": 93,
       "kernels": 14
     },
     "huggingFaceScope": {
@@ -927,6 +927,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/SZLHOLDINGS/ReceiptAgent-Qwen35-0.8B-v3"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/ReceiptAgent-Qwen35-0.8B-v3-GGUF",
+      "repoType": "model",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/SZLHOLDINGS/ReceiptAgent-Qwen35-0.8B-v3-GGUF"
       ]
     },
     {
@@ -4088,6 +4098,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/amaru",
+      "repoType": "space",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/spaces/SZLHOLDINGS/amaru"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/anatomy",
       "repoType": "space",
       "stage": "inventory",
@@ -4105,6 +4125,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/spaces/SZLHOLDINGS/ayllu"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/commander-bridge",
+      "repoType": "space",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/spaces/SZLHOLDINGS/commander-bridge"
       ]
     },
     {
@@ -4165,6 +4195,26 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/spaces/SZLHOLDINGS/estate-holo"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/estate-ops-dashboard",
+      "repoType": "space",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/spaces/SZLHOLDINGS/estate-ops-dashboard"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/estate-release-heatmap",
+      "repoType": "space",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/spaces/SZLHOLDINGS/estate-release-heatmap"
       ]
     },
     {
@@ -4328,6 +4378,16 @@
       ]
     },
     {
+      "id": "SZLHOLDINGS/leanproof-heatmap",
+      "repoType": "space",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/spaces/SZLHOLDINGS/leanproof-heatmap"
+      ]
+    },
+    {
       "id": "SZLHOLDINGS/living-anatomy",
       "repoType": "space",
       "stage": "inventory",
@@ -4417,6 +4477,26 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/spaces/SZLHOLDINGS/puriq-markets"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/receiptagent-v3-gguf-demo",
+      "repoType": "space",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/spaces/SZLHOLDINGS/receiptagent-v3-gguf-demo"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/rosie",
+      "repoType": "space",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/spaces/SZLHOLDINGS/rosie"
       ]
     },
     {
@@ -4827,6 +4907,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/spaces/SZLHOLDINGS/the-grid"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/trace-receipts",
+      "repoType": "space",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/spaces/SZLHOLDINGS/trace-receipts"
       ]
     },
     {
