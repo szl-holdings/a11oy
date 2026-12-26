@@ -741,11 +741,21 @@ def _unique_trailer(body: str, key: str, expected: str) -> bool:
     return entries == [f"{key}: {expected}"]
 
 
+def _audit_pin(value: Any, pattern: re.Pattern[str]) -> bool:
+    return type(value) is str and pattern.fullmatch(value) is not None and bool(value.strip("0"))
+
+
+def _archive_identity_matches(proposal: Mapping[str, Any]) -> bool:
+    old = proposal.get("old_archive_sha256")
+    new = proposal.get("new_archive_sha256")
+    return _audit_pin(old, HEX64) and old == new
+
+
 def _bound_review(number: Any, url: Any, branch: Any, digest: Any) -> bool:
     return (
         type(number) is int and number > 0
         and url == f"https://github.com/{REPOSITORY}/pull/{number}"
-        and isinstance(digest, str) and HEX64.fullmatch(digest) is not None
+        and _audit_pin(digest, HEX64)
         and branch == expected_branch(digest)
     )
 
@@ -973,7 +983,7 @@ def evaluate_audit_only(
         number = str(review.get("number") or "")
         url = str(review.get("url") or "")
         if (
-            HEX40.fullmatch(head) is None
+            not _audit_pin(review.get("headRefOid"), HEX40)
             or review.get("isCrossRepository") is not False
             or type(review.get("number")) is not int or review["number"] < 1
             or url != f"https://github.com/{REPOSITORY}/pull/{number}"
@@ -1066,7 +1076,7 @@ def evaluate_audit_only(
             or viewed["number"] != review["number"]
             or viewed.get("baseRefName") != BASE_BRANCH
             or viewed.get("headRefName") != branch
-            or str(viewed.get("headRefOid") or "").lower() != head
+            or viewed.get("headRefOid") != head
             or viewed.get("url") != url
             or reread_head != head
             or current_main_sha(runner, BASE_BRANCH) != source_sha
@@ -1324,11 +1334,9 @@ def build_receipt(args: argparse.Namespace) -> dict[str, Any]:
             failures.append("audit_only_claimed_approval_or_no_change")
         if proposal.get("input_snapshot_sha256") != snapshot_digest:
             failures.append("audit_only_input_digest_mismatch")
-        old_archive = str(proposal.get("old_archive_sha256") or "")
-        new_archive = str(proposal.get("new_archive_sha256") or "")
-        if HEX64.fullmatch(old_archive) is None or old_archive != new_archive:
+        if not _archive_identity_matches(proposal):
             failures.append("audit_only_archive_digest_invalid")
-        if HEX64.fullmatch(str(proposal.get("old_snapshot_sha256") or "")) is None:
+        if not _audit_pin(proposal.get("old_snapshot_sha256"), HEX64):
             failures.append("audit_only_old_snapshot_invalid")
         if proposal.get("old_snapshot_sha256") == snapshot_digest:
             failures.append("audit_only_snapshot_not_rolled")
@@ -1337,7 +1345,7 @@ def build_receipt(args: argparse.Namespace) -> dict[str, Any]:
             proposal.get("branch"), proposal.get("old_snapshot_sha256"),
         ):
             failures.append("audit_only_preserved_pr_invalid")
-        if HEX40.fullmatch(str(proposal_record["head_sha"] or "")) is None:
+        if not _audit_pin(proposal_record["head_sha"], HEX40):
             failures.append("audit_only_preserved_head_invalid")
         if proposal_record["branch"] == expected_branch(snapshot_digest):
             failures.append("audit_only_opened_new_content_branch")
@@ -1545,8 +1553,6 @@ def verify_receipt(path: Path, require_terminal: bool = True) -> dict[str, Any]:
             raise RefreshError("refresh receipt authority boundary is invalid")
         changed = materialization.get("changed")
         if changed is True and receipt.get("outcome") == "AUDIT_ONLY":
-            old_archive = str(proposal.get("old_archive_sha256") or "")
-            new_archive = str(proposal.get("new_archive_sha256") or "")
             if (
                 receipt.get("proposal_job_result") != "success"
                 or proposal.get("state") != "AUDIT_ONLY"
@@ -1556,15 +1562,13 @@ def verify_receipt(path: Path, require_terminal: bool = True) -> dict[str, Any]:
                 or proposal.get("ci_approval") is not False
                 or proposal.get("no_change") is not False
                 or proposal.get("input_snapshot_sha256") != materialization.get("snapshot_sha256")
-                or HEX64.fullmatch(old_archive) is None
-                or old_archive != new_archive
-                or HEX64.fullmatch(str(proposal.get("old_snapshot_sha256") or "")) is None
+                or not _archive_identity_matches(proposal)
                 or proposal.get("old_snapshot_sha256") == materialization.get("snapshot_sha256")
                 or not _bound_review(
                     proposal.get("old_pr_number"), proposal.get("url"),
                     proposal.get("branch"), proposal.get("old_snapshot_sha256"),
                 )
-                or HEX40.fullmatch(str(proposal.get("head_sha") or "")) is None
+                or not _audit_pin(proposal.get("head_sha"), HEX40)
                 or proposal.get("branch") == expected_branch(materialization["snapshot_sha256"])
                 or proposal.get("source_sha") != source.get("revision")
                 or proposal.get("snapshot_sha256") != materialization.get("snapshot_sha256")

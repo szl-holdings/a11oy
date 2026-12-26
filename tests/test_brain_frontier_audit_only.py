@@ -107,6 +107,7 @@ def _world(*, drift=False, old_base=SOURCE, missing_artifact=False, expired=Fals
                 return 0, {"total_count": 0, "artifacts": []}
             run_id = int(argv[-1].split("/runs/")[1].split("/")[0])
             artifact = metadata(archive, run if run_id == run["id"] else second)
+            artifact["id"] = 1000 + run_id
             if expired:
                 artifact["expired"] = True
             return 0, {"total_count": 1, "artifacts": [artifact]}
@@ -215,7 +216,7 @@ def test_differing_archive_digest_stays_review(tmp_path, monkeypatch):
             return None
         archive, run, artifact = evidence
         if snapshot["snapshot_sha256"] == world["new"]["snapshot_sha256"]:
-            artifact = metadata(changed, run)
+            artifact = dict(metadata(changed, run), id=1000 + run["id"])
             return changed, run, artifact
         return evidence
 
@@ -363,6 +364,7 @@ def test_changed_base_stays_normal_review(tmp_path, monkeypatch):
     ("url", "https://github.com/szl-holdings/a11oy/pull/4778"),
     ("branch", refresh.expected_branch("f" * 64)),
     ("old_snapshot_sha256", "d" * 64),
+    ("head_sha", "0" * 40), ("head_sha", int("1" * 40)),
 ])
 def test_audit_receipt_binds_exact_preserved_review(tmp_path, field, value):
     args = _audit_receipt_args(tmp_path)
@@ -463,5 +465,38 @@ def test_readback_replays_both_inputs_without_private_artifact_transfer(monkeypa
         private_dir=None, now=NOW, expected_loader=expected,
     )
     assert evidence["state"] == "AUDIT_ONLY"
-    assert len(downloaded) == 2
+    assert downloaded == [1000 + world["run"]["id"], 1000 + world["second"]["id"]]
     assert _writes(runner) == []
+
+
+@pytest.mark.parametrize("digest", ["0" * 64, int("1" * 64), None])
+def test_audit_only_requires_typed_nonzero_archive_identity(tmp_path, digest):
+    args = _audit_receipt_args(tmp_path)
+    receipt = refresh.build_receipt(args)
+    update = dict(old_archive_sha256=digest, new_archive_sha256=digest)
+    proposal = json.loads(Path(args.proposal).read_text())
+    refresh.write_json(Path(args.proposal), proposal | update)
+    assert refresh.build_receipt(args)["outcome"] == "FAILED_CLOSED"
+    receipt["proposal"].update(update)
+    del receipt["receipt_sha256"]
+    receipt["receipt_sha256"] = refresh.sha256(refresh.canonical_bytes(receipt))
+    path = tmp_path / "receipt.json"
+    refresh.write_json(path, receipt)
+    with pytest.raises(refresh.RefreshError, match="audit-only"):
+        refresh.verify_receipt(path)
+
+
+def test_audit_only_rejects_reused_artifact_identity(tmp_path, monkeypatch):
+    world = _world()
+    world["download"] = world["archive"]
+    original = world["runner"].state
+
+    def reused(argv, n):
+        code, payload = original(argv, n)
+        if argv[:2] == ("gh", "api") and "/artifacts?" in argv[-1]:
+            payload["artifacts"][0]["id"] = 999
+        return code, payload
+
+    world["runner"].state = reused
+    assert _evaluate(world, tmp_path, monkeypatch=monkeypatch) is None
+    assert _writes(world["runner"]) == []
