@@ -55,7 +55,8 @@ def _sha(v: Any) -> bool:
     return isinstance(v, str) and bool(SHA_RE.match(v))
 
 
-def evaluate_checks(checks: Any, head_sha: str, required: dict[str, str] | None = None) -> list[dict[str, Any]]:
+def evaluate_checks(checks: Any, head_sha: str, required: dict[str, str] | None = None,
+                    *, merge_group: bool = False) -> list[dict[str, Any]]:
     """Return one row per required check, keeping each workflow's result separate."""
     required = REQUIRED_CHECKS if required is None else required
     rows: list[dict[str, Any]] = []
@@ -76,13 +77,22 @@ def evaluate_checks(checks: Any, head_sha: str, required: dict[str, str] | None 
                        observed_heads=sorted({str(c.get("head_sha")) for c in found}))
             rows.append(row)
             continue
-        exact.sort(key=lambda c: str(c.get("completed_at") or c.get("started_at") or ""))
+        # Queued jobs may have neither timestamp. A completed sibling cannot clear them.
+        if any(c.get("status") != "completed" or not c.get("conclusion") for c in exact):
+            row.update(result="PENDING", green=False)
+            rows.append(row)
+            continue
+        exact.sort(key=lambda c: (str(c.get("completed_at") or c.get("started_at") or ""),
+                                  c["conclusion"] not in PASSING))
         latest = exact[-1]
-        concl = latest.get("conclusion") if latest.get("status", "completed") == "completed" else None
+        if merge_group:
+            # Native and companion workflows can emit the same context on the queue SHA.
+            # Allow a rerun within a suite, but require each suite's latest result to pass.
+            suites = {c.get("suite_id") or ("unknown", i): c for i, c in enumerate(exact)}
+            latest = next((c for c in suites.values() if c["conclusion"] not in PASSING), latest)
+        concl = latest["conclusion"]
         if concl in PASSING:
             row.update(result="GREEN", green=True)
-        elif concl is None:
-            row.update(result="PENDING", green=False)
         else:
             row.update(result=NOT_GREEN.get(str(concl), "NOT_GREEN"), green=False, conclusion=concl)
         rows.append(row)
@@ -174,7 +184,7 @@ def evaluate_merge_group(payload: dict[str, Any], required: dict[str, str] | Non
             if pr.get("base_ref") not in (target, f"refs/heads/{target}"):
                 reasons.append(f"PR_{res['number']}_TARGETS_OTHER_BRANCH")
 
-    mg_rows = evaluate_checks(payload.get("merge_group_checks"), head_sha, required)
+    mg_rows = evaluate_checks(payload.get("merge_group_checks"), head_sha, required, merge_group=True)
     if not all(r["green"] for r in mg_rows):
         reasons.append("MERGE_GROUP_REQUIRED_CHECKS_NOT_GREEN")
 
