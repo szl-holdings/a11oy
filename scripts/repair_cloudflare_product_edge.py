@@ -8,7 +8,7 @@ The controller has authority over exactly two Worker routes:
 * ``www.a-11-oy.com/*`` returns a path/query-preserving 301 to the apex.
 
 Worker Routes receive traffic only through Cloudflare-proxied DNS records. This
-controller may therefore change one field—``proxied``—on the existing exact
+controller may therefore change one fieldâ€”``proxied``â€”on the existing exact
 A/AAAA/CNAME records for the apex and www hosts. It never creates or deletes DNS
 records, never changes record names, types, content, TTLs, comments, tags, or
 settings, and rolls back every proxy-state change if public proof fails.
@@ -16,9 +16,14 @@ settings, and rolls back every proxy-state change if public proof fails.
 When the web records are already proxied, a missing exact route may be created
 only with a content-addressed Worker script whose account-wide name is absent
 or has exact source bytes. A new upload uses a create-only precondition, and
-the source is read back before any route write. Existing routes are not changed.
-Failed public proof rolls
-back only newly created routes; an uncertain provider outcome is reported as
+the source is read back before any route write. Existing routes are not
+changed, with one bounded exception: a route owned by this controller's own
+prior content-addressed generation (same account-wide name prefix) is
+takeover-eligible, is re-pointed to the new content-addressed script only
+after that script is uploaded and read back, and is restored to the prior
+generation when public proof fails. Failed public proof rolls
+back only newly created routes and newly re-pointed prior generations; an
+uncertain provider outcome is reported as
 UNKNOWN. Foreign or ambiguous provider state fails closed. Credentials and
 full provider IDs are never written to the receipt.
 
@@ -140,6 +145,17 @@ class RouteMutationError(EdgeError):
 def immutable_script_name(worker: Path) -> str:
     """Never replace a script that may already serve live traffic."""
     return PROXIED_SCRIPT_PREFIX + hashlib.sha256(worker.read_bytes()).hexdigest()[:16]
+
+
+def is_prior_generation_script(script: str, script_name: str) -> bool:
+    """Takeover-eligible: this controller's own earlier immutable generation.
+
+    The account-wide name is content addressed, so any other
+    ``PROXIED_SCRIPT_PREFIX`` script that is not the target generation can
+    only be an earlier generation of this same controller; every other owner
+    fails closed regardless of name.
+    """
+    return script.startswith(PROXIED_SCRIPT_PREFIX) and script != script_name
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -398,10 +414,12 @@ def route_plan(
             if overlapping:
                 raise EdgeError("OVERLAPPING_LIVE_ROUTE: " + ", ".join(sorted(overlapping)))
             for row in desired:
-                if row is not None and row.get("script") not in {
-                    script_name,
-                    SCRIPT_NAME,
-                }:
+                if row is not None and not (
+                    row.get("script") in {script_name, SCRIPT_NAME}
+                    or is_prior_generation_script(
+                        str(row.get("script") or ""), script_name
+                    )
+                ):
                     raise EdgeError("MIXED_LIVE_ROUTE_OWNERSHIP")
         elif all(row is not None and row.get("script") == SCRIPT_NAME for row in desired):
             # An already working v3 installation is a strict no-op.
@@ -449,7 +467,13 @@ def route_plan(
 
         script = existing.get("script")
         route_id = existing.get("id")
-        if script not in KNOWN_SCRIPT_NAMES | {script_name} or not route_id:
+        prior_generation = is_prior_generation_script(
+            str(script or ""), script_name
+        )
+        if (
+            script not in KNOWN_SCRIPT_NAMES | {script_name}
+            and not prior_generation
+        ) or not route_id:
             raise EdgeError(
                 f"{role.upper()}_ROUTE_CONFLICT: {pattern} is owned by {script!r}"
             )
@@ -465,7 +489,7 @@ def route_plan(
                 }
             )
             continue
-        if dns_is_proxied:
+        if dns_is_proxied and not (allow_proxied_create and prior_generation):
             raise EdgeError(
                 f"LIVE_ROUTE_MUTATION_BLOCKED: {pattern} is owned by the "
                 f"different {script!r} script while DNS is already proxied"
@@ -681,6 +705,176 @@ def rollback_created_routes(
         except EdgeError:
             rollback.append({**item, "state": "rollback-unknown"})
     return rollback
+
+
+def rollback_updated_routes(
+    zone_id: str, bearer: str, results: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Restore only routes this cutover re-pointed, and only to their exact
+    prior generation, with readback. A route that changed under us is never
+    blind-overwritten: it is reported as rollback-unknown."""
+    rollback: list[dict[str, Any]] = []
+    for item in reversed(results):
+        if item.get("state") != "updated":
+            continue
+        route_id = str(item.get("provider_route_id") or "")
+        from_script = str(item.get("from_script") or "")
+        pattern = item.get("pattern")
+        if pattern not in DESIRED_ROUTES or not route_id or not from_script:
+            rollback.append({**item, "state": "rollback-unknown"})
+            continue
+        try:
+            matches = [
+                row
+                for row in fetch_routes(zone_id, bearer)
+                if row.get("pattern") == pattern
+            ]
+            if not matches:
+                rollback.append({**item, "state": "rollback-unknown"})
+                continue
+            if (
+                len(matches) != 1
+                or str(matches[0].get("id") or "") != route_id
+                or matches[0].get("script") != item.get("script")
+            ):
+                rollback.append({**item, "state": "rollback-unknown"})
+                continue
+            try:
+                request_json(
+                    "PUT",
+                    f"/zones/{zone_id}/workers/routes/{route_id}",
+                    bearer=bearer,
+                    payload={"pattern": str(pattern), "script": from_script},
+                )
+            except EdgeError:
+                # A lost PUT acknowledgement is resolved by fresh readback.
+                pass
+            restored = [
+                row
+                for row in fetch_routes(zone_id, bearer)
+                if row.get("pattern") == pattern
+            ]
+            rollback.append(
+                {
+                    **item,
+                    "state": (
+                        "restored-prior-generation"
+                        if len(restored) == 1
+                        and restored[0].get("script") == from_script
+                        and str(restored[0].get("id") or "") == route_id
+                        else "rollback-failed"
+                    ),
+                }
+            )
+        except EdgeError:
+            rollback.append({**item, "state": "rollback-failed"})
+    return rollback
+
+
+def _script_listing_names(value: dict[str, Any]) -> list[str] | None:
+    """Fail-closed account script-listing readback, or None when ambiguous."""
+    info = value.get("result_info") or {}
+    try:
+        pages = int(info.get("total_pages") or 1)
+    except (TypeError, ValueError):
+        return None
+    if pages != 1:
+        return None
+    rows = value.get("result")
+    if not isinstance(rows, list) or any(
+        not isinstance(row, dict) for row in rows
+    ):
+        return None
+    return [str(row.get("id") or "") for row in rows]
+
+
+def retire_superseded_scripts(
+    zone_id: str,
+    account_id: str,
+    bearer: str,
+    superseded: list[str],
+    *,
+    target_script: str,
+    dry_run: bool,
+) -> list[dict[str, Any]]:
+    """Delete a superseded prior generation only when nothing references it.
+
+    A script is retired only when it is this controller's own prior
+    content-addressed generation, is not the target generation, and no route
+    anywhere in the zone still references it. The account listing is read
+    back after deletion; anything ambiguous is reported, never assumed.
+    """
+    if not superseded:
+        return []
+    results: list[dict[str, Any]] = []
+    try:
+        routes = fetch_routes(zone_id, bearer)
+    except EdgeError:
+        return [{"script": name, "state": "retire-unknown"} for name in superseded]
+    for name in superseded:
+        if name == target_script or not is_prior_generation_script(
+            name, target_script
+        ):
+            results.append(
+                {"script": name, "state": "skipped-not-prior-generation"}
+            )
+            continue
+        referencing = sorted(
+            str(row.get("pattern") or "")
+            for row in routes
+            if row.get("script") == name
+        )
+        if referencing:
+            results.append(
+                {
+                    "script": name,
+                    "state": "skipped-still-referenced",
+                    "referencing_patterns": referencing,
+                }
+            )
+            continue
+        if dry_run:
+            results.append({"script": name, "state": "would-retire"})
+            continue
+        try:
+            request_json(
+                "DELETE",
+                f"/accounts/{account_id}/workers/scripts/{name}",
+                bearer=bearer,
+            )
+            listing = _script_listing_names(
+                request_json(
+                    "GET",
+                    f"/accounts/{account_id}/workers/scripts",
+                    bearer=bearer,
+                )
+            )
+        except EdgeError:
+            results.append({"script": name, "state": "retire-unknown"})
+            continue
+        if listing is None or name in listing:
+            results.append({"script": name, "state": "retire-unknown"})
+            continue
+        results.append({"script": name, "state": "retired"})
+    return results
+
+
+def _record_superseded_scripts(
+    report: dict[str, Any],
+    route_actions: list[dict[str, Any]],
+    target_script: str,
+) -> None:
+    """Record the prior generations this cutover re-pointed away from."""
+    report["superseded_scripts"] = sorted(
+        {
+            str(item.get("from_script") or "")
+            for item in route_actions
+            if item.get("action", "").startswith("update-")
+            and is_prior_generation_script(
+                str(item.get("from_script") or ""), target_script
+            )
+        }
+    )
 
 
 def _normalize_dns_name(value: Any) -> str:
@@ -1168,6 +1362,15 @@ def main() -> int:
     parser.add_argument("--worker", type=Path, default=DEFAULT_WORKER)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--retire-superseded-script",
+        action="store_true",
+        help=(
+            "After a proved takeover (or in a dry run, alongside its plan), "
+            "delete the superseded prior-generation worker script only when "
+            "no route in the zone still references it"
+        ),
+    )
     args = parser.parse_args()
 
     report: dict[str, Any] = {
@@ -1243,12 +1446,16 @@ def main() -> int:
         live_creates = dns_is_proxied and any(
             item["action"].startswith("create-") for item in route_actions
         )
+        live_takeovers = dns_is_proxied and any(
+            item["action"].startswith("update-") for item in route_actions
+        )
+        live_route_writes = live_creates or live_takeovers
         if dns_is_proxied and any(
             item["script"] == proxied_script for item in route_actions
         ):
             report["script"] = proxied_script
-        upload_needed = live_creates or not dns_is_proxied
-        upload_script = proxied_script if live_creates else SCRIPT_NAME
+        upload_needed = live_route_writes or not dns_is_proxied
+        upload_script = proxied_script if live_route_writes else SCRIPT_NAME
         script_state = None
         if upload_needed:
             script_state = inspect_worker_script(
@@ -1257,7 +1464,7 @@ def main() -> int:
             report["worker_script_preflight"] = script_state
 
         if not args.dry_run:
-            if live_creates:
+            if live_route_writes:
                 # Re-read both provider surfaces before the first live write.
                 current_dns_plan, still_proxied = dns_proxy_plan(
                     fetch_dns_records(zone_id, bearer)
@@ -1293,7 +1500,7 @@ def main() -> int:
                 if verified_script != "identical":
                     report["status"] = "UNKNOWN"
                     raise EdgeError("WORKER_SCRIPT_READBACK_NOT_IDENTICAL")
-            if live_creates:
+            if live_route_writes:
                 if route_snapshot(fetch_routes(zone_id, bearer)) != route_snapshot(
                     routes_current
                 ):
@@ -1314,6 +1521,9 @@ def main() -> int:
             # Never infer authorship from pattern/script or delete it on rollback.
             route_results = list(exc.results)
             rollback = rollback_created_routes(zone_id, bearer, route_results)
+            rollback.extend(
+                rollback_updated_routes(zone_id, bearer, route_results)
+            )
             report["route_results"] = _public_provider_items(route_results)
             report["route_attempted"] = _public_provider_item(exc.attempted)
             report["route_write_request_sent"] = exc.request_sent
@@ -1336,6 +1546,16 @@ def main() -> int:
         if args.dry_run:
             report["probe"] = {"status": "SKIPPED_DRY_RUN"}
             report["status"] = "VALIDATED"
+            _record_superseded_scripts(report, route_actions, target_script)
+            if args.retire_superseded_script and report["superseded_scripts"]:
+                report["script_retirement"] = retire_superseded_scripts(
+                    zone_id,
+                    account_id,
+                    bearer,
+                    report["superseded_scripts"],
+                    target_script=target_script,
+                    dry_run=True,
+                )
         else:
             try:
                 report["probe"] = public_probe()
@@ -1347,12 +1567,20 @@ def main() -> int:
                     route_rollback = rollback_created_routes(
                         zone_id, bearer, route_results
                     )
+                    route_rollback.extend(
+                        rollback_updated_routes(zone_id, bearer, route_results)
+                    )
                     report["route_rollback"] = _public_provider_items(route_rollback)
                     if route_rollback:
                         report["status"] = (
                             "ROLLED_BACK"
                             if all(
-                                row["state"] in {"restored-absent", "already-absent"}
+                                row["state"]
+                                in {
+                                    "restored-absent",
+                                    "already-absent",
+                                    "restored-prior-generation",
+                                }
                                 for row in route_rollback
                             )
                             else "ROLLBACK_FAILED"
@@ -1372,6 +1600,16 @@ def main() -> int:
                 print(json.dumps(report, indent=2, sort_keys=True))
                 return 1
             report["status"] = "LIVE"
+            _record_superseded_scripts(report, route_actions, target_script)
+            if args.retire_superseded_script and report["superseded_scripts"]:
+                report["script_retirement"] = retire_superseded_scripts(
+                    zone_id,
+                    account_id,
+                    bearer,
+                    report["superseded_scripts"],
+                    target_script=target_script,
+                    dry_run=False,
+                )
     except DnsMutationError as exc:
         report["dns_results"] = _public_provider_items(exc.results)
         report["dns_mutated"] = any(
