@@ -371,6 +371,41 @@ def home_pin(monkeypatch):
     return bh
 
 
+@pytest.mark.parametrize("custom_cache", [True, False])
+def test_breaker_fallback_only_reads_current_home_inventory(home_pin, monkeypatch, custom_cache):
+    import szl_resilience as resilience
+
+    bh = home_pin
+    breaker = resilience.CircuitBreaker("test_pool", failure_threshold=1, cooldown=60)
+    monkeypatch.setattr(resilience, "FABRIC_BREAKER", breaker)
+    monkeypatch.setattr(bh, "_FABRIC_CACHE", bh.TTLCache())
+    cache = bh.TTLCache() if custom_cache else bh._FABRIC_CACHE
+    kwargs = {"cache": cache} if custom_cache else {}
+    # A default-key snapshot must never leak into a pinned lookup.
+    cache.get_or_compute(lambda: {"nodes": ["other"]})
+    monkeypatch.setattr(bh, "_probe_fabric_uncached",
+                        lambda *args: {"nodes": ["fixture"], "cached_at": "prior"})
+    prior = bh.probe_fabric_pool(**kwargs)
+    breaker.record_failure()
+    monkeypatch.setattr(bh, "probe_fabric_pool", lambda **kw: pytest.fail("re-probed"))
+    fallback = resilience.protected_probe_fabric_pool(**kwargs)
+    assert fallback["breaker_open"] is True
+    assert fallback["nodes"] == ["fixture"] and fallback["cached_at"] == "prior"
+    assert "breaker_open" not in prior
+
+    for name, value in [(bh.BLACKWELL_DIGEST_ENV, "b" * 64),
+                        (bh.BLACKWELL_MODEL_ENV, "changed"),
+                        (bh.BLACKWELL_PORT_ENV, "19766")]:
+        with monkeypatch.context() as pin_change:
+            pin_change.setenv(name, value)
+            missing = resilience.protected_probe_fabric_pool(**kwargs)
+            assert missing["breaker_open"] and missing["status"] == "degraded"
+            assert "nodes" not in missing
+
+    monkeypatch.delenv(bh.BLACKWELL_PORT_ENV)
+    assert resilience.protected_probe_fabric_pool(**kwargs)["nodes"] == ["other"]
+
+
 def test_home_disabled_without_both_valid_pins(home_pin, monkeypatch):
     bh = home_pin
     monkeypatch.setenv(bh.BLACKWELL_DIGEST_ENV, "invalid")

@@ -750,6 +750,11 @@ def _scrub_detail(detail: Any) -> Any:
 _FABRIC_CACHE = TTLCache(ttl=DEFAULT_CACHE_TTL)
 
 
+def fabric_cache_key(pin: Optional[Tuple[str, str, int]]) -> Any:
+    """Scope inventory and breaker fallback to the same model, digest and forward."""
+    return (BLACKWELL_ID, pin) if pin else "_"
+
+
 def _build_node_probe(
     node: Dict[str, Any],
     timeout: float,
@@ -923,7 +928,7 @@ def probe_fabric_pool(
     if ttl is not None:
         use_cache.ttl = float(ttl)
     pin = blackwell_pin()
-    cache_key = (BLACKWELL_ID, pin) if pin else "_"
+    cache_key = fabric_cache_key(pin)
     if force:
         use_cache.invalidate(cache_key)
 
