@@ -8,7 +8,7 @@ if (( EUID == 0 )); then
     echo "Run lifecycle tests as an unprivileged user." >&2
     exit 2
 fi
-if [[ -v A11OY_P4_DATABASE_URL || -v A11OY_P4_TEST_DATABASE_URL || -v DATABASE_URL ]]; then
+if [[ -v A11OY_P4_DATABASE_URL || -v A11OY_P4_TEST_DATABASE_URL || -v P4_PREFLIGHT_DSN || -v P4_PREFLIGHT_FIXTURE_DSN || -v DATABASE_URL ]]; then
     echo "Unset database URLs before starting the disposable lifecycle suite." >&2
     exit 2
 fi
@@ -17,7 +17,7 @@ for var in ${!PG@}; do
     unset "$var"
 done
 pgbin=$(pg_config --bindir)
-for tool in initdb pg_ctl; do
+for tool in initdb pg_ctl createdb; do
     test -x "$pgbin/$tool" || { echo "PostgreSQL server binaries required." >&2; exit 2; }
 done
 work=$(mktemp -d /tmp/a11oy-p4.XXXXXXXXXX)
@@ -38,7 +38,9 @@ trap cleanup EXIT
     -o "-c listen_addresses='' -c unix_socket_permissions=0700 -k $work -p 55471"
 dsn="postgresql://p4@/postgres?host=$work&port=55471"
 export A11OY_P4_TEST_DATABASE_URL=$dsn
-suites=(tests/test_p4_release_lifecycle.py)
+"$pgbin/createdb" -h "$work" -U p4 -p 55471 p4_preflight_fixture
+export P4_PREFLIGHT_FIXTURE_DSN="postgresql://p4@/p4_preflight_fixture?host=$work&port=55471"
+suites=(tests/test_p4_release_lifecycle.py tests/test_p4_upgrade_preflight.py)
 if [[ -f routers/p4_outbox_dispatcher.py || -f tests/test_p4_runtime_gaps.py ]]; then
     suites+=(tests/test_p4_runtime_gaps.py)
 else
