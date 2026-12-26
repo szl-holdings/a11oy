@@ -819,3 +819,118 @@ test("each model receives its documented token-bound field and no unsupported al
     }
   }
 });
+
+function proposalRequest() {
+  return request("/api/v2/governed-infer", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "Check deadlines", effort: "fast" }),
+  });
+}
+
+test("stalled request body returns 408 before reading evidence", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const req = proposalRequest();
+  req.text = () => new Promise(() => {});
+  let reads = 0;
+  const response = handleRequest(req, {}, () => { reads++; });
+  t.mock.timers.tick(4000);
+  assert.equal((await response).status, 408);
+  assert.equal((await (await response).json()).error, "request_body_timeout");
+  assert.equal(reads, 0);
+});
+
+test("a stalled doctrine body aborts the fetch and denies inference", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let calls = 0;
+  const started = Promise.withResolvers();
+  const pending = handleRequest(proposalRequest(), {
+    SZL_SOURCE_REVISION: REVISION,
+    AI: { run: () => { calls++; } },
+  }, (_url, { signal }) => ({
+    status: 200,
+    json() {
+      started.resolve(signal);
+      return new Promise(() => {});
+    },
+  }));
+  const signal = await started.promise;
+  t.mock.timers.tick(5000);
+  const response = await pending;
+  assert.equal(signal.aborted, true);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, "governance_evidence_timeout");
+  assert.equal(calls, 0);
+});
+
+test("slow optional memory degrades without blocking health", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const started = Promise.withResolvers();
+  const pending = handleRequest(request("/api/v2/governed-health"), {
+    SZL_SOURCE_REVISION: REVISION,
+    AI: { run() {} },
+  }, (url, { signal }) => {
+    if (url.endsWith("/honest")) return evidenceFetch(url);
+    started.resolve(signal);
+    return new Promise(() => {});
+  });
+  const signal = await started.promise;
+  t.mock.timers.tick(2000);
+  const response = await pending;
+  assert.equal(response.status, 200);
+  assert.equal(signal.aborted, true);
+  const body = await response.json();
+  assert.equal(body.doctrine.state, "LOCKED");
+  assert.equal(body.second_brain.state, "UNAVAILABLE");
+  assert.equal(body.second_brain.ready_for_grounded_navigation, false);
+});
+
+test("model timeout returns a safe error and blocks late fallback", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const started = Promise.withResolvers();
+  const stalled = Promise.withResolvers();
+  let calls = 0;
+  const pending = handleRequest(proposalRequest(), {
+    SZL_SOURCE_REVISION: REVISION,
+    AI: { run() {
+      calls++;
+      started.resolve();
+      return stalled.promise;
+    } },
+  }, evidenceFetch);
+  await started.promise;
+  t.mock.timers.tick(75000);
+  const response = await pending;
+  assert.equal(response.status, 504);
+  const body = await response.json();
+  assert.equal(body.error, "model_timeout");
+  assert.ok(body.attempt_id);
+  assert.equal(body.attempt_id, response.headers.get("x-szl-attempt-id"));
+  assert.equal(body.executed, false);
+  assert.equal(body.authority_state, "NO_ACTION_AUTHORITY");
+  assert.equal("receipt" in body, false);
+  stalled.reject(new Error("provider late failure"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 1);
+});
+
+test("fallback inherits only the remaining model time", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const fallback = Promise.withResolvers();
+  let calls = 0;
+  const pending = handleRequest(proposalRequest(), {
+    SZL_SOURCE_REVISION: REVISION,
+    AI: { run() {
+      if (++calls === 1) {
+        t.mock.timers.tick(74000);
+        throw new Error("candidate failed");
+      }
+      fallback.resolve();
+      return new Promise(() => {});
+    } },
+  }, evidenceFetch);
+  await fallback.promise;
+  t.mock.timers.tick(1000);
+  assert.equal((await pending).status, 504);
+  assert.equal(calls, 2);
+});
