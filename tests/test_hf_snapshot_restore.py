@@ -71,5 +71,13 @@ def test_workflow_pins_compatible_snapshot_progress_runtime() -> None:
         / "hf-backup-restore.yml"
     ).read_text(encoding="utf-8")
 
-    assert '"huggingface_hub==1.29.0"' in workflow
-    assert '"tqdm==4.69.0"' in workflow
+    assert "--require-hashes -r .github/requirements/hf-hub-1.29.0.txt" in workflow
+    closure = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "requirements"
+        / "hf-hub-1.29.0.txt"
+    ).read_text(encoding="utf-8")
+    assert "huggingface-hub==1.29.0" in closure
+    assert "tqdm==4.70.2" in closure
+    assert "pytest==9.0.3" in closure

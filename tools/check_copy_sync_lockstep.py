@@ -849,8 +849,12 @@ REVIEWED_SOURCE_ADMISSION_HELPER_SHA256 = "9184aea135b776023f73f7615cc77a44c1aee
 # wins, live source binding), never an exact run, artifact or parent identity.
 # These exact job bodies and their complete local helper closure establish
 # reviewed source coverage only; they never establish provider success.
-REVIEWED_PREFLIGHT_JOB_SHA256 = "c09cb55e5db36900072aeb12a8db02b5f6ff089a5dd2f5db7e39cf151e44cdd6"
-REVIEWED_RUNTIME_CONFIG_JOB_SHA256 = "97e8984ca6c46878b548d7815c52ea5b3048a81d5639964cc9e9729815653d28"
+# Preflight/runtime-config/execution-handoff job bodies re-registered for the
+# hash-pin install swap (PRs #4684/#4696): the three "Install exact ... client"
+# steps now install --require-hashes closure files instead of inline pins;
+# job identity, helper closure, and deploy semantics unchanged.
+REVIEWED_PREFLIGHT_JOB_SHA256 = "2a948d02ab8bd73021a2bcd553c6be1daa36d07952248d242dafb2e144b6f951"
+REVIEWED_RUNTIME_CONFIG_JOB_SHA256 = "02f4214a65a72e09531e5a9d1fe5e2dab1c09b46f0e04f8acf736281916f523b"
 # This exact post-deploy readiness job has no provider credential, verifies the
 # candidate at both literal reviewed origins, witnesses both routes in the
 # package-bound Chromium revision, and gates relock on success.
@@ -860,12 +864,12 @@ REVIEWED_READINESS_VERDICT_JOB_SHA256 = "eade691f88a879ed6586d54669df40d990d0bc7
 # The relock job holds the provider read credential and consumes the readiness
 # verdict.  Bind its complete job body so an extra step, secret, permission, or
 # failure bypass cannot inherit that authority unnoticed.
-REVIEWED_RELOCK_JOB_SHA256 = "7ecd3eb7e956dc1d87af222b81841f600c0f058a69c8db1caf2584903d65c94b"
+REVIEWED_RELOCK_JOB_SHA256 = "f1f54e013a40ec2f4c4bafe1e0e42fd0894846defc3acfc836577188713691f6"
 # The separate collection job is authenticated only for the fixed GET export.
-REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "e011ef01c90c2d8981dad3e77744f6a5fdaa5d3a69671c5b28af92f242d8e44b"
+REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "2fe01d967efe3ded9f8f63c363202efacb4f2fe0117cee9e7ac23b879e9e56ff"
 # The GET-only handoff freezes independent expected context and authority pins.
 # Its manual verification branch excludes every provider configuration/deploy job.
-REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "47050a7683666de9caaedf6a8c724047082a28d07646ed3a3a9f03ad3e457ba2"
+REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "d73b689d74f7deafdcd6a34a9d5aafd0d29ca7420d3784f20af5f6d3164531e1"
 REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # Reviewed GET-only handoff, collection, public authority materialization and crypto closure.
     ".github/scripts/admit_execution_handoff.py": "89d9ef5f7b20a12edfb0a86851b78c58fdeffde1e91af2799fe4858ffedd0825",

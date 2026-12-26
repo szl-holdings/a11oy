@@ -55,8 +55,7 @@ jobs:
       - name: Install exact Hugging Face client
         shell: bash
         run: >-
-          python -m pip install --disable-pip-version-check --no-cache-dir
-          "huggingface_hub==1.10.1"
+          python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r .github/requirements/hf-hub-1.10.1.txt
 
       - name: Validate retirement controller before provider access
         shell: bash

@@ -77,7 +77,7 @@ jobs:
         run: pnpm payload:huggingface
 
       - name: Install Hugging Face client
-        run: python -m pip install --upgrade huggingface_hub
+        run: python -m pip install --require-hashes -r .github/requirements/hf-hub-1.31.0.txt
 
       - name: Prove additive publisher controls offline
         run: python3 -m unittest discover -s tests -p test_publish_huggingface_payload.py

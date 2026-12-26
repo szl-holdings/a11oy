@@ -565,7 +565,9 @@ def test_workflow_only_manual_triage_with_fixed_artifact_and_no_publish_path():
         triggers["pull_request"]["paths"])
     contract_steps = jobs["contract"]["steps"]
     install = next(i for i, step in enumerate(contract_steps)
-                   if "huggingface_hub==1.31.0" in step.get("run", ""))
+                   if ".github/requirements/hf-hub-1.31.0.txt" in step.get("run", ""))
+    closure = (triage.ROOT / ".github" / "requirements" / "hf-hub-1.31.0.txt").read_text(encoding="utf-8")
+    assert "huggingface-hub==1.31.0" in closure
     pause_cases = "tests/test_gdw_durable_acquisition.py::test_official_hf_131_pause_response_never_retries_and_requires_readback"
     cancellation = "tests/test_gdw_diagnostic_continuation.py::test_pause_process_control_stops_diagnostic_continuation"
     assert any(pause_cases in step.get("run", "") and cancellation in step["run"]

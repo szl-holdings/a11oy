@@ -42,7 +42,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install pinned operator dependencies
-        run: python -m pip install --disable-pip-version-check --no-cache-dir 'huggingface_hub==1.10.1' 'PyYAML==6.0.3'
+        run: python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r .github/requirements/hf-hub-1.10.1.txt
       - name: Apply nine flagship keep policy
         run: python scripts/hf_consolidate_fleet.py --policy docs/estate/hf-nine-flagship-keep.yaml --out hf-nine-flagship-consolidation-receipt.json
       - name: Upload immutable receipt
