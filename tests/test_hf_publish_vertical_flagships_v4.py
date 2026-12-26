@@ -143,7 +143,7 @@ def test_overlay_changes_only_declared_sentra_and_finance_contracts() -> None:
     assert overlay_rows["finance"] == {
         **base_rows["finance"],
         "source": "https://github.com/szl-holdings/a11oy/tree/main/verticals/puriq-markets",
-        "upstream": "https://szlholdings-a11oy.hf.space/api/a11oy/v1/finance/overview",
+        "upstream": "https://a-11-oy.com/api/a11oy/v1/finance/overview",
     }
     # Shared livebar probe is REACHABLE on HTTP success. Restore the historical
     # LIVE mapper to prove only the declared finance and Sentra suffixes are added.
