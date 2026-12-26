@@ -3,6 +3,12 @@
 Route group (all GET, read-only; no signer, credential, store, or effector):
     GET /api/build                 (+ /api/a11oy/v1/build)
     GET /api/a11oy/v1/release/gate
+    GET /api/a11oy/v1/release/reconciliation?limit=50&offset=0
+    GET /api/build/reconciliation  (alias)
+
+The reconciliation route reads only a verified registry snapshot configured by
+SZL_RELEASE_REGISTRY_PATH. Missing or unverified evidence remains UNKNOWN/DENIED;
+it never creates a graph node, signature, publication, or other side effect.
 
 The build receipt binds source identity (git commit) to runtime build
 evidence (served frontend hash, API contract hash, model identity,
@@ -83,6 +89,47 @@ def register(app) -> dict[str, Any]:
                 status_code=503,
             )
 
+    @app.get("/api/a11oy/v1/release/reconciliation")
+    @app.get("/api/build/reconciliation")
+    async def a11oy_release_reconciliation(limit: int = 50, offset: int = 0) -> JSONResponse:
+        """Read-only paginated release evidence; never signs or mutates."""
+        import szl_release_reconciliation as srr
+
+        try:
+            payload = srr.release_reconciliation_payload(
+                limit=limit,
+                offset=offset,
+                _runtime_verify_fn=getattr(app.state, "szl_verify_receipt", None),
+            )
+            return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+        except srr.PaginationError as exc:
+            return JSONResponse(
+                {
+                    "kind": srr.RECONCILIATION_KIND,
+                    "state": "UNKNOWN",
+                    "reason_code": "INVALID_PAGINATION",
+                    "detail": str(exc),
+                    "honesty": {"read_only": True, "placeholder_data": False},
+                },
+                status_code=400,
+                headers={"Cache-Control": "no-store"},
+            )
+        except Exception as exc:  # fail closed without taking down the SPA
+            reason_code = "REGISTRY_INVALID" if isinstance(exc, ValueError) else "REGISTRY_UNAVAILABLE"
+            return JSONResponse(
+                {
+                    "kind": srr.RECONCILIATION_KIND,
+                    "state": "UNKNOWN",
+                    "reason_code": reason_code,
+                    "detail": type(exc).__name__,
+                    "items": [],
+                    "graph": {"nodes": [], "edges": [], "verified_only": True},
+                    "honesty": {"read_only": True, "placeholder_data": False},
+                },
+                status_code=503,
+                headers={"Cache-Control": "no-store"},
+            )
+
     return {
         "ok": True,
         "group": "build-receipt",
@@ -91,6 +138,8 @@ def register(app) -> dict[str, Any]:
             "/api/build",
             "/api/a11oy/v1/build",
             "/api/a11oy/v1/release/gate",
+            "/api/a11oy/v1/release/reconciliation",
+            "/api/build/reconciliation",
         ],
         "honesty": "read-only; UNKNOWN never passes the gate; no fabricated values",
     }
