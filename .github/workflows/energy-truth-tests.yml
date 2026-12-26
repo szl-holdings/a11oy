@@ -32,6 +32,7 @@ jobs:
           test_energy_projection.py
           test_energy_wire_operator_ledger.py
           test_szl_energy_operator.py
+          tests/test_energy_sovereign_access_headers.py
           test_energy_ops_dashboard.py
           test_energy_surface.py
           test_szl3d_fabric.py
