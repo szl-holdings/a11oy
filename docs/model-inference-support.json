@@ -6,9 +6,9 @@
     "qualification": false,
     "routing": false
   },
-  "generated_at": "2026-12-25T23:18:28.492868+00:00",
+  "generated_at": "2026-12-26T18:34:34.063869+00:00",
   "inventory_source": {
-    "model_ids_sha256": "2c975cbacf926afaf2a50052dfce24bc72b68d6d2c15d2139a4cb140a31d5ffd",
+    "model_ids_sha256": "2e0115c55703bc3c58d182b6ed9a873515df909f9f0a3b006b429da5252bf957",
     "path": "docs/huggingface-ecosystem-manifest.json"
   },
   "max_observation_age_seconds": 86400,
@@ -452,6 +452,33 @@
         "observed_at": "2026-12-25T23:15:21.537998+00:00",
         "providers": [],
         "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/ReceiptAgent-Qwen35-0.8B-v3?expand[]=inferenceProviderMapping&expand[]=sha",
+        "state": "NO_PROVIDER_MAPPING"
+      },
+      "repo_type": "model",
+      "support": {
+        "requests": [],
+        "state": "NO_RECORDED_REQUEST"
+      }
+    },
+    {
+      "assessment": {
+        "artifact_class": "gguf_bundle",
+        "hub_revision": "9d94558edd9befd4895a50425caa94150374aee9",
+        "observed_at": "2026-12-26T18:34:33.918746+00:00",
+        "qualification_note": "2026-12-26 public-inventory refresh source review: the repository lists .gitattributes, README.md, ReceiptAgent-Qwen35-0.8B-v3-Q4_K_M.gguf, ReceiptAgent-Qwen35-0.8B-v3-f16.gguf, eval/ppl-results-20261226.json at its observed revision. Assessed from public metadata only; no hosted neural-model qualification, routing, promotion, or deployment authority is inferred; research artifact as published.",
+        "request_disposition": "No support discussion for this repository is recorded in this catalog.",
+        "source_url": "https://huggingface.co/SZLHOLDINGS/ReceiptAgent-Qwen35-0.8B-v3-GGUF/blob/9d94558edd9befd4895a50425caa94150374aee9/README.md",
+        "suggested_route": "Load the GGUF file directly with llama.cpp-compatible runtimes; not a hosted Transformers model."
+      },
+      "id": "SZLHOLDINGS/ReceiptAgent-Qwen35-0.8B-v3-GGUF",
+      "inference": {
+        "capture_kind": "NORMALIZED_PUBLIC_API_FIELDS_NOT_INDEPENDENT_ATTESTATION",
+        "capture_sha256": "f08787d494fd12468be7d2352c12e2aeb69a4245ac9ae9cc14f2289df2fcf44f",
+        "error": null,
+        "hub_revision": "9d94558edd9befd4895a50425caa94150374aee9",
+        "observed_at": "2026-12-26T18:34:33.918746+00:00",
+        "providers": [],
+        "source_url": "https://huggingface.co/api/models/SZLHOLDINGS/ReceiptAgent-Qwen35-0.8B-v3-GGUF?expand[]=inferenceProviderMapping&expand[]=sha",
         "state": "NO_PROVIDER_MAPPING"
       },
       "repo_type": "model",
