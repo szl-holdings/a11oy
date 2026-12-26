@@ -275,7 +275,9 @@
       "Merge group on real target base"
     ],
     "required_workflows": [
-      "release-admission-contract.yml"
+      "ci.yml",
+      "release-admission-contract.yml",
+      "tests.yml"
     ]
   },
   "schema": "szl.release-admission.status.v1",
