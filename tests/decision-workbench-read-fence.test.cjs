@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const {test} = require('node:test');
 
 const html = fs.readFileSync(path.resolve(__dirname, '../pages/decision-workbench.html'), 'utf8');
-const script = html.match(/<script>\s*([\s\S]*?)<\/script>/)[1];
+const script = html.match(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/i)[1];
 
 class Element {
   constructor() { this.textContent = ''; this.dataset = {}; this.children = []; this.handlers = {}; }
