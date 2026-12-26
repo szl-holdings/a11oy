@@ -1,1 +1,62 @@
-<<WORKFLOW>>
+name: Edge route-policy check
+
+# EVOLVE US adoption #5 - consolidated edge route-policy table.
+# Fail-closed and network-free: no Cloudflare access, no deployment,
+# inference cache off by default. Configuration and tests only.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/edge-route-policy-check.yml"
+      - "cloudflare/edge_route_policy.json"
+      - "scripts/check_edge_route_policy.py"
+      - "tests/test_edge_route_policy.py"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/edge-route-policy-check.yml"
+      - "cloudflare/edge_route_policy.json"
+      - "scripts/check_edge_route_policy.py"
+      - "tests/test_edge_route_policy.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  route-policy:
+    name: Validate consolidated edge route-policy table (stdlib, network-free)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Validate the route-policy table (fail-closed)
+        run: python scripts/check_edge_route_policy.py
+
+      - name: Run network-free route-policy tests
+        run: python tests/test_edge_route_policy.py -v
+
+      - name: Check syntax and diff hygiene
+        run: |
+          python -m py_compile scripts/check_edge_route_policy.py
+          git diff --check
