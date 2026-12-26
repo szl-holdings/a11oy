@@ -49,6 +49,7 @@ def redact(value: Any, *, key: str = "") -> Any:
             r"\1=[REDACTED]",
             value,
         )
+        scrubbed = re.sub(r"(?i)\b(bearer)\s+[^\s,;]+", r"\1 [REDACTED]", scrubbed)
         return scrubbed[:1024]
     return value
 
@@ -63,8 +64,8 @@ def _token_count(value: Any, name: str) -> None:
 def _optional_text(value: Any, name: str) -> None:
     if value is None:
         return
-    if not isinstance(value, str) or not value.strip() or value != value.strip():
-        raise ValueError(f"{name} must be a non-empty string")
+    if not isinstance(value, str) or not value or value != value.strip() or not value.isprintable():
+        raise ValueError(f"{name} must be a non-empty, trimmed, printable string")
 
 
 def _validate_genai_extensions(**kw: Any) -> None:
@@ -76,7 +77,7 @@ def _validate_genai_extensions(**kw: Any) -> None:
     breakdowns cannot exceed their totals and are never added again.
     When gen_ai.response.cached is true, usage token attributes are omitted.
     """
-    for name in ("input_tokens", "output_tokens", "cache_read_input_tokens",
+    for name in ("input_tokens", "output_tokens", "max_tokens", "cache_read_input_tokens",
                  "cache_write_input_tokens", "reasoning_output_tokens"):
         if kw[name] is not None:
             _token_count(kw[name], name)
@@ -90,18 +91,17 @@ def _validate_genai_extensions(**kw: Any) -> None:
         if isinstance(reasons, (str, bytes)) or not isinstance(reasons, Sequence) or not reasons:
             raise ValueError("finish_reasons must be a non-empty sequence of strings")
         for reason in reasons:
-            if not isinstance(reason, str) or not reason:
+            if reason is None:
                 raise ValueError("finish_reasons must be a non-empty sequence of strings")
+            _optional_text(reason, "finish_reasons")
     usage_present = any(kw[n] is not None for n in (
         "input_tokens", "output_tokens", "cache_read_input_tokens",
         "cache_write_input_tokens", "reasoning_output_tokens"))
     if kw["response_cached"] is True and usage_present:
         raise ValueError("cached responses must not carry gen_ai.usage token attributes")
-    if kw["cache_read_input_tokens"] is not None:
-        if kw["input_tokens"] is None:
-            raise ValueError("cache_read_input_tokens requires input_tokens")
-        if kw["cache_read_input_tokens"] > kw["input_tokens"]:
-            raise ValueError("cache_read_input_tokens cannot exceed input_tokens")
+    cached_input = (kw["cache_read_input_tokens"] or 0) + (kw["cache_write_input_tokens"] or 0)
+    if kw["input_tokens"] is not None and cached_input > kw["input_tokens"]:
+        raise ValueError("cache reads and writes together cannot exceed input_tokens")
     if kw["reasoning_output_tokens"] is not None:
         if kw["output_tokens"] is None:
             raise ValueError("reasoning_output_tokens requires output_tokens")
@@ -114,8 +114,8 @@ def model_attributes(
     operation: str,
     provider: str,
     model: str,
-    input_tokens: int,
-    output_tokens: int,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
     max_tokens: int | None = None,
     temperature: float | None = None,
     output_type: str | None = None,
@@ -141,14 +141,12 @@ def model_attributes(
         "generate_content",
     }:
         raise ValueError("unsupported gen_ai operation")
-    if input_tokens is not None and output_tokens is not None:
-        if input_tokens < 0 or output_tokens < 0:
-            raise ValueError("token counts cannot be negative")
-    elif response_cached is not True:
+    if response_cached is not True and (input_tokens is None or output_tokens is None):
         raise ValueError("token counts are required unless response_cached is true")
     _validate_genai_extensions(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
+        max_tokens=max_tokens,
         cache_read_input_tokens=cache_read_input_tokens,
         cache_write_input_tokens=cache_write_input_tokens,
         reasoning_output_tokens=reasoning_output_tokens,
@@ -178,10 +176,10 @@ def model_attributes(
         "gen_ai.usage.cache_read.input_tokens": cache_read_input_tokens,
         "gen_ai.usage.cache_write.input_tokens": cache_write_input_tokens,
         "gen_ai.usage.reasoning.output_tokens": reasoning_output_tokens,
-        "gen_ai.response.finish_reasons": list(finish_reasons) if finish_reasons is not None else None,
-        "gen_ai.response.model": response_model,
-        "gen_ai.response.id": response_id,
-        "gen_ai.conversation.id": conversation_id,
+        "gen_ai.response.finish_reasons": redact(finish_reasons),
+        "gen_ai.response.model": redact(response_model),
+        "gen_ai.response.id": redact(response_id),
+        "gen_ai.conversation.id": redact(conversation_id),
         "gen_ai.request.stream": stream,
         "gen_ai.response.cached": response_cached,
     }
