@@ -133,7 +133,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install pinned publisher
-        run: python -m pip install --disable-pip-version-check --no-cache-dir 'huggingface_hub==1.31.0'
+        run: python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r .github/requirements/hf-hub-1.31.0.txt
 
       - name: Plan only the targets whose served bytes differ from main
         id: plan
@@ -202,7 +202,7 @@ jobs:
 
       - name: Install pinned publisher
         if: ${{ steps.current.outputs.superseded == 'false' }}
-        run: python -m pip install --disable-pip-version-check --no-cache-dir 'huggingface_hub==1.31.0'
+        run: python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r .github/requirements/hf-hub-1.31.0.txt
 
       # The plan ran before this job acquired the writer lock; another writer
       # may have converged (or a cancelled run may have planned) other targets
@@ -352,7 +352,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install pinned publisher
-        run: python -m pip install --disable-pip-version-check --no-cache-dir 'huggingface_hub==1.31.0'
+        run: python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r .github/requirements/hf-hub-1.31.0.txt
 
       - name: Publish and live-verify the explicitly selected scope
         env:

@@ -38,7 +38,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install the existing model projection import closure
-        run: python -m pip install 'fastapi==0.141.1' 'starlette==1.6.0'
+        run: python -m pip install --require-hashes -r .github/requirements/webapi-1411.txt
       - name: Bind exact source and preserve previous observation
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}

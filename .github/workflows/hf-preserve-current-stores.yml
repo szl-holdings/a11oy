@@ -52,7 +52,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/branches/main" |
             python3 -c 'import json, os, sys; b=json.load(sys.stdin); sys.exit(0 if b.get("name")=="main" and b.get("protected") is True and b.get("commit",{}).get("sha")==os.environ["GITHUB_SHA"] else 1)'
       - name: Install exact reviewed private bucket SDK
-        run: python3 -m pip install --disable-pip-version-check --no-cache-dir 'huggingface_hub==1.23.0'
+        run: python3 -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r .github/requirements/hf-hub-1.23.0.txt
       - name: Capture stopped originals into private bucket only
         id: capture
         env:
@@ -79,7 +79,7 @@ jobs:
           --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
           --preservation-exit-code "$PRESERVATION_EXIT_CODE"
       - name: Install exact historical signature verifier
-        run: python3 -m pip install --disable-pip-version-check --no-cache-dir 'cryptography==50.0.1'
+        run: python3 -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r .github/requirements/crypto-50-0-1.txt
       - name: Qualify this run's private capture without provider mutation
         env:
           HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}

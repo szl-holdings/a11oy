@@ -78,10 +78,8 @@ jobs:
       - name: Install pinned runtime-test dependencies
         run: >-
           python -m pip install --disable-pip-version-check --no-cache-dir
-          fastapi==0.141.1
-          httpx==0.28.1
-          starlette==1.6.0
-          pytest==9.0.3
+          --require-hashes -r .github/requirements/webapi-1411.txt
+          -r .github/requirements/pytest-903.txt
 
       - name: Verify runtime publication and deny-by-default routes
         run: python -m pytest -q tests/test_puriq_receipt_runtime.py

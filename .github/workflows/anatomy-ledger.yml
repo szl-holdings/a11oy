@@ -28,7 +28,7 @@ jobs:
       - name: Verify policies, ledger, JSON, and HTTP behavior
         run: python3 anatomy-ledger/tools/verify.py --opa opa
       - name: Install route test dependencies
-        run: python3 -m pip install fastapi==0.141.1 httpx==0.28.1
+        run: python3 -m pip install --require-hashes -r .github/requirements/webapi-1411.txt
       - name: Verify canonical application integration
         run: python3 -m unittest discover -s tests -p test_anatomy_ledger_surface.py -v
       - name: Package Anatomy Ledger
