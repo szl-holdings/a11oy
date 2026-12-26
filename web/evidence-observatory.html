@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>A11oy Evidence Observatory</title>
+<meta name="description" content="Accessible 2D evidence graph of the observed a11oy evidence snapshot, with an optional 3D presentation. Facts come from the read-only evidence API."/>
+<style>
+:root { color-scheme: dark; --bg:#0c1118; --panel:#141c27; --raised:#1b2634; --line:#2c3b4e; --text:#e7eef6; --muted:#b7c4d4; --teal:#3dcdc0; --amber:#e0b15a; --red:#ef7d7d; --gray:#9aa8b8; --focus:#f4d27a; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
+a { color: var(--teal); }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 12px; top: 12px; background: var(--panel); padding: 8px 12px; z-index: 5; }
+header { border-bottom: 1px solid var(--line); padding: 16px 20px; display: flex; gap: 16px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+header nav { display: flex; gap: 12px; flex-wrap: wrap; }
+header nav a { min-height: 44px; display: inline-flex; align-items: center; }
+.wrap { padding: 20px; max-width: 1440px; margin: 0 auto; }
+h1 { font-size: clamp(1.6rem, 3vw, 2.4rem); margin: 0 0 8px; letter-spacing: -0.02em; }
+.lede { color: var(--muted); max-width: 72ch; }
+.cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0; }
+.cta-row a, button.primary, button { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; padding: 10px 16px; border-radius: 10px; text-decoration: none; border: 1px solid var(--line); background: var(--raised); color: var(--text); font: inherit; cursor: pointer; }
+.cta-row a.primary, button.primary { background: var(--teal); color: #06221f; border-color: var(--teal); font-weight: 650; }
+.status-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 18px; }
+.chip { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 6px 12px; font-size: 0.92rem; }
+.chip[data-tone="ok"] { border-color: var(--teal); }
+.chip[data-tone="warn"] { border-color: var(--amber); }
+.chip[data-tone="bad"] { border-color: var(--red); }
+.layout { display: grid; grid-template-columns: 240px minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.panel h2 { font-size: 1rem; margin: 0 0 10px; }
+label { display: block; margin: 10px 0 4px; color: var(--muted); font-size: 0.92rem; }
+input, select { width: 100%; min-height: 44px; border-radius: 8px; border: 1px solid var(--line); background: #0e1620; color: var(--text); padding: 8px 10px; font: inherit; }
+.toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.graph-stage { min-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: #0a1017; }
+svg.dag { display: block; }
+.node-btn { cursor: pointer; }
+.list { list-style: none; padding: 0; margin: 12px 0 0; }
+.list li { margin: 0 0 8px; }
+.list button { width: 100%; text-align: left; justify-content: flex-start; }
+.list button[aria-pressed="true"] { border-color: var(--teal); }
+.meta { color: var(--muted); font-size: 0.9rem; }
+dl { margin: 0; }
+dt { color: var(--muted); font-size: 0.82rem; margin-top: 8px; }
+dd { margin: 0; overflow-wrap: anywhere; }
+table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+th, td { border-bottom: 1px solid var(--line); text-align: left; padding: 8px 6px; vertical-align: top; }
+.table-wrap { overflow: auto; margin-top: 16px; }
+#view3d { display: none; width: 100%; height: 420px; background: #0a1017; border: 1px solid var(--line); border-radius: 12px; }
+#view3d.on { display: block; }
+.hidden2d { display: none; }
+footer { color: var(--muted); padding: 18px 20px 32px; }
+@media (max-width: 1024px) { .layout { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
+</style>
+  <link rel="stylesheet" href="/assets/szl-flow.css" data-szl-flow-asset="style" />
+  <link rel="stylesheet" href="/assets/szl-holo-v2.css" data-szl-holo-asset="style-v2" />
+</head>
+<body>
+<a class="skip" href="#main">Skip to observatory</a>
+<header>
+  <strong>A11oy · Evidence Observatory</strong>
+  <nav aria-label="Product">
+    <a href="/">Product home</a>
+    <a href="/verify">Verify a receipt</a>
+    <a href="https://a11oy.net/record/">Proof registry</a>
+  </nav>
+</header>
+<main id="main" class="wrap" tabindex="-1">
+  <p class="meta">Read-only evidence view · no execution authority</p>
+  <h1>Inspect the evidence graph</h1>
+  <p class="lede">This page draws the returned evidence edges and their declared parent links from <code>/api/a11oy/v1/evidence/graph</code>. A layout position is not a fact. Missing and unavailable states stay labeled. The proof registry on a11oy.net is a separate index.</p>
+  <div class="cta-row">
+    <a class="primary" id="inspect-decision" href="#graph-heading">Inspect a decision</a>
+    <a href="/verify">Verify a receipt</a>
+    <a href="https://a11oy.net/record.json">Open record.json</a>
+  </div>
+  <div class="status-row" id="status-row" aria-live="polite">
+    <span class="chip" data-tone="unknown" id="graph-state">Graph: loading</span>
+    <span class="chip" data-tone="unknown" id="build-state">Build: loading</span>
+    <span class="chip" data-tone="unknown" id="record-state">Proof index: loading</span>
+  </div>
+  <div class="layout">
+    <aside class="panel" aria-labelledby="filter-heading">
+      <h2 id="filter-heading">Filters</h2>
+      <label for="q">Find an edge</label>
+      <input id="q" type="search" autocomplete="off" placeholder="Receipt, subject, or verdict"/>
+      <label for="scope">Subject kind</label>
+      <select id="scope"><option value="all">All returned kinds</option></select>
+      <label for="verdict">Verdict</label>
+      <select id="verdict"><option value="all">All returned verdicts</option></select>
+      <p class="meta" id="filter-count">No snapshot loaded.</p>
+      <button type="button" id="refresh">Refresh snapshot</button>
+    </aside>
+    <section class="panel" aria-labelledby="graph-heading">
+      <h2 id="graph-heading" tabindex="-1">Evidence graph</h2>
+      <div class="toolbar">
+        <button type="button" class="primary" id="mode2d" aria-pressed="true">2D graph</button>
+        <button type="button" id="mode3d" aria-pressed="false">Optional 3D view</button>
+      </div>
+      <p class="meta" id="graph-caption">2D is the canonical view. 3D is an optional presentation of the same returned edges.</p>
+      <div class="graph-stage" id="stage2d">
+        <svg class="dag" id="dag" role="img" aria-labelledby="dag-title dag-desc"></svg>
+      </div>
+      <canvas id="view3d" width="900" height="420" aria-label="Optional 3D presentation of the same evidence graph"></canvas>
+      <p class="meta" id="view-note"></p>
+      <div class="table-wrap">
+        <table>
+          <caption>Returned evidence edges</caption>
+          <thead><tr><th scope="col">Receipt</th><th scope="col">Subject</th><th scope="col">Verdict</th><th scope="col">Parents</th></tr></thead>
+          <tbody id="edge-table"><tr><td colspan="4">Loading the evidence snapshot.</td></tr></tbody>
+        </table>
+      </div>
+      <ul class="list" id="edge-list" aria-label="Evidence edges"></ul>
+    </section>
+    <aside class="panel" id="drawer" aria-labelledby="drawer-heading">
+      <h2 id="drawer-heading">Proof drawer</h2>
+      <p id="drawer-empty" class="meta">Select a returned edge to inspect its fields.</p>
+      <dl id="drawer-fields" hidden></dl>
+    </aside>
+  </div>
+  <noscript>
+    <p>JavaScript is required to draw the graph. The same observation is available as JSON at <a href="/api/a11oy/v1/evidence/graph">/api/a11oy/v1/evidence/graph</a>.</p>
+  </noscript>
+</main>
+<footer>
+  Product origin a-11-oy.com. Proof index <a href="https://a11oy.net/record.json">a11oy.net/record.json</a>. Empty receipt IDs on that index mean UNAVAILABLE, not zero.
+</footer>
+<script>
+(() => {
+  'use strict';
+  const GRAPH = '/api/a11oy/v1/evidence/graph?limit=256';
+  const BUILD = '/api/build-info';
+  const RECORD = 'https://a11oy.net/record.json';
+  const RECEIPT = /^edge-[a-f0-9]{64}$/;
+  const state = { payload: null, nodes: [], links: [], selected: null, mode: '2d', yaw: 0.6 };
+  const $ = (id) => document.getElementById(id);
+  function setChip(el, textValue, tone) { el.textContent = textValue; el.dataset.tone = tone; }
+  function obj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+  function text(v, fallback) {
+    if (typeof v === 'string' && v.length) return v;
+    if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+    return fallback;
+  }
+  function validate(payload) {
+    if (!obj(payload) || payload.schema !== 'szl.evidence-graph/v1' || !obj(payload.graph)) throw new Error('Unexpected evidence response schema');
+    const g = payload.graph;
+    if (g.schema !== 'szl.evidence-graph/v1' || !Array.isArray(g.edges)) throw new Error('Evidence graph is missing returned edges');
+    if (typeof g.edge_count === 'number' && g.edge_count !== g.edges.length) throw new Error('Returned edge count does not match the edge list');
+    const ids = new Set();
+    for (const edge of g.edges) {
+      if (!obj(edge) || typeof edge.receipt_id !== 'string' || !RECEIPT.test(edge.receipt_id) || ids.has(edge.receipt_id)) throw new Error('Evidence edge identity is invalid or duplicated');
+      ids.add(edge.receipt_id);
+      if (!Array.isArray(edge.parents)) throw new Error('Evidence edge parents are missing');
+    }
+    return g;
+  }
+  function buildModel(graph) {
+    const nodes = graph.edges.map((edge) => ({
+      id: edge.receipt_id,
+      kind: text(edge.subject && edge.subject.kind, 'UNKNOWN'),
+      subject: text(edge.subject && edge.subject.id, 'NOT SUPPLIED'),
+      verdict: text(edge.verdict, 'UNKNOWN'),
+      parents: edge.parents.filter((p) => typeof p === 'string'),
+      edge, missing: false,
+    }));
+    const known = new Set(nodes.map((n) => n.id));
+    const missing = [];
+    const links = [];
+    for (const node of nodes) {
+      for (const parent of node.parents) {
+        if (!known.has(parent)) {
+          if (!missing.some((m) => m.id === parent)) missing.push({ id: parent, kind: 'missing-parent', subject: parent, verdict: 'MISSING', parents: [], edge: null, missing: true });
+          links.push({ from: parent, to: node.id, resolved: false });
+        } else links.push({ from: parent, to: node.id, resolved: true });
+      }
+    }
+    return { nodes: nodes.concat(missing), links };
+  }
+  function filtered() {
+    const q = $('q').value.trim().toLowerCase();
+    const kind = $('scope').value;
+    const verdict = $('verdict').value;
+    return state.nodes.filter((n) => {
+      if (n.missing) return kind === 'all' && verdict === 'all' && (!q || n.id.toLowerCase().includes(q));
+      if (kind !== 'all' && n.kind !== kind) return false;
+      if (verdict !== 'all' && n.verdict !== verdict) return false;
+      if (!q) return true;
+      return [n.id, n.kind, n.subject, n.verdict, n.edge && n.edge.reason].join(' ').toLowerCase().includes(q);
+    });
+  }
+  function depthOf(id, nodesById, memo, stack) {
+    if (memo.has(id)) return memo.get(id);
+    if (stack.has(id)) return 0;
+    stack.add(id);
+    const node = nodesById.get(id);
+    let depth = 0;
+    if (node) for (const p of node.parents) depth = Math.max(depth, depthOf(p, nodesById, memo, stack) + 1);
+    stack.delete(id);
+    memo.set(id, depth);
+    return depth;
+  }
+  function layout(nodes) {
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const memo = new Map();
+    const columns = new Map();
+    for (const n of nodes) {
+      const d = depthOf(n.id, byId, memo, new Set());
+      if (!columns.has(d)) columns.set(d, []);
+      columns.get(d).push(n);
+    }
+    const placed = new Map();
+    const depths = [...columns.keys()].sort((a, b) => a - b);
+    let maxRows = 1;
+    depths.forEach((d) => {
+      const col = columns.get(d).slice().sort((a, b) => a.id.localeCompare(b.id));
+      maxRows = Math.max(maxRows, col.length);
+      col.forEach((n, i) => placed.set(n.id, { x: 40 + d * 220, y: 36 + i * 78, depth: d }));
+    });
+    return { placed, width: Math.max(640, 80 + Math.max(depths.length, 1) * 220), height: Math.max(320, 70 + maxRows * 78) };
+  }
+  function tone(verdict) {
+    if (verdict === 'VERIFIED') return '#3dcdc0';
+    if (verdict === 'DEGRADED' || verdict === 'HOLD') return '#e0b15a';
+    if (verdict === 'MISSING' || verdict === 'UNAVAILABLE') return '#9aa8b8';
+    if (verdict === 'MISMATCH') return '#ef7d7d';
+    return '#8eb4d8';
+  }
+  function render2d(nodes) {
+    const svg = $('dag');
+    const ids = new Set(nodes.map((n) => n.id));
+    const placedInfo = layout(nodes);
+    const placed = placedInfo.placed;
+    svg.setAttribute('viewBox', '0 0 ' + placedInfo.width + ' ' + placedInfo.height);
+    svg.setAttribute('width', String(placedInfo.width));
+    svg.setAttribute('height', String(placedInfo.height));
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+    title.id = 'dag-title';
+    title.textContent = 'Two-dimensional evidence graph';
+    const desc = document.createElementNS('http://www.w3.org/2000/svg', 'desc');
+    desc.id = 'dag-desc';
+    desc.textContent = nodes.length ? (nodes.length + ' nodes drawn from the returned snapshot.') : 'No nodes to draw.';
+    svg.append(title, desc);
+    for (const link of state.links) {
+      if (!ids.has(link.from) || !ids.has(link.to)) continue;
+      const a = placed.get(link.from);
+      const b = placed.get(link.to);
+      if (!a || !b) continue;
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      line.setAttribute('x1', String(a.x + 150));
+      line.setAttribute('y1', String(a.y + 22));
+      line.setAttribute('x2', String(b.x));
+      line.setAttribute('y2', String(b.y + 22));
+      line.setAttribute('stroke', link.resolved ? '#3dcdc0' : '#9aa8b8');
+      line.setAttribute('stroke-width', '1.5');
+      if (!link.resolved) line.setAttribute('stroke-dasharray', '4 4');
+      svg.append(line);
+    }
+    for (const n of nodes) {
+      const p = placed.get(n.id);
+      const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      g.setAttribute('tabindex', '0');
+      g.setAttribute('role', 'button');
+      g.setAttribute('aria-pressed', state.selected === n.id ? 'true' : 'false');
+      g.setAttribute('aria-label', (n.missing ? 'Missing parent' : n.kind) + ' ' + n.verdict + ' ' + n.id);
+      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      rect.setAttribute('x', String(p.x));
+      rect.setAttribute('y', String(p.y));
+      rect.setAttribute('width', '168');
+      rect.setAttribute('height', '52');
+      rect.setAttribute('rx', '8');
+      rect.setAttribute('fill', '#141c27');
+      rect.setAttribute('stroke', state.selected === n.id ? '#f4d27a' : tone(n.verdict));
+      rect.setAttribute('stroke-width', state.selected === n.id ? '3' : '1.5');
+      const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      label.setAttribute('x', String(p.x + 10));
+      label.setAttribute('y', String(p.y + 22));
+      label.setAttribute('fill', '#e7eef6');
+      label.setAttribute('font-size', '12');
+      label.textContent = (n.missing ? 'MISSING parent' : n.kind).slice(0, 22);
+      const sub = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      sub.setAttribute('x', String(p.x + 10));
+      sub.setAttribute('y', String(p.y + 40));
+      sub.setAttribute('fill', '#b7c4d4');
+      sub.setAttribute('font-size', '11');
+      sub.textContent = n.verdict + ' · ' + n.id.slice(5, 13);
+      g.append(rect, label, sub);
+      const choose = () => select(n.id);
+      g.addEventListener('click', choose);
+      g.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); choose(); } });
+      svg.append(g);
+    }
+  }
+  function render3d(nodes) {
+    const canvas = $('view3d');
+    const ctx = canvas.getContext && canvas.getContext('2d');
+    if (!ctx) {
+      $('view-note').textContent = '3D presentation unavailable. The 2D graph remains the canonical view.';
+      setMode('2d');
+      return;
+    }
+    const ids = new Set(nodes.map((n) => n.id));
+    const placed = layout(nodes).placed;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#0a1017';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const yaw = state.yaw;
+    const project = (x, y, z) => {
+      const cx = x - 280;
+      const rx = cx * Math.cos(yaw) - z * Math.sin(yaw);
+      const rz = cx * Math.sin(yaw) + z * Math.cos(yaw);
+      const scale = 520 / (520 + rz + 180);
+      return { x: canvas.width / 2 + rx * scale, y: 70 + y * scale, scale };
+    };
+    const pos = new Map();
+    for (const n of nodes) {
+      const p = placed.get(n.id);
+      pos.set(n.id, project(p.x, p.y, p.depth * 70));
+    }
+    for (const link of state.links) {
+      if (!ids.has(link.from) || !ids.has(link.to)) continue;
+      const a = pos.get(link.from);
+      const b = pos.get(link.to);
+      if (!a || !b) continue;
+      ctx.strokeStyle = link.resolved ? '#3dcdc0' : '#9aa8b8';
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+    for (const n of nodes) {
+      const p = pos.get(n.id);
+      ctx.fillStyle = tone(n.verdict);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(6, 9 * p.scale), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#e7eef6';
+      ctx.font = '12px Segoe UI, sans-serif';
+      ctx.fillText(n.kind + ' · ' + n.verdict, p.x + 12, p.y + 4);
+    }
+    $('view-note').textContent = 'Optional 3D presentation. Positions are layout only. Use the list or table for the same facts.';
+  }
+  function renderLists(nodes) {
+    const body = $('edge-table');
+    const list = $('edge-list');
+    body.replaceChildren();
+    list.replaceChildren();
+    if (!nodes.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 4;
+      td.textContent = state.payload ? 'No returned edges match this filter.' : 'No evidence snapshot is available.';
+      tr.append(td);
+      body.append(tr);
+      $('filter-count').textContent = td.textContent;
+      return;
+    }
+    $('filter-count').textContent = nodes.length + ' shown of ' + state.nodes.length + ' graph nodes.';
+    for (const n of nodes) {
+      const tr = document.createElement('tr');
+      const values = [n.id, n.missing ? 'MISSING parent' : (n.kind + ' · ' + n.subject), n.verdict, n.parents.length ? n.parents.join(', ') : 'none declared'];
+      for (const value of values) {
+        const td = document.createElement('td');
+        td.textContent = value;
+        tr.append(td);
+      }
+      body.append(tr);
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed', state.selected === n.id ? 'true' : 'false');
+      btn.textContent = (n.missing ? 'MISSING parent' : n.kind) + ' · ' + n.verdict + ' · ' + n.id;
+      btn.addEventListener('click', () => select(n.id));
+      li.append(btn);
+      list.append(li);
+    }
+  }
+  function select(id) {
+    state.selected = id;
+    const node = state.nodes.find((n) => n.id === id);
+    const dl = $('drawer-fields');
+    const empty = $('drawer-empty');
+    dl.replaceChildren();
+    if (!node) { dl.hidden = true; empty.hidden = false; render(); return; }
+    empty.hidden = true;
+    dl.hidden = false;
+    const rows = [['Receipt', node.id], ['Node state', node.missing ? 'MISSING — declared parent was not in the returned snapshot' : 'RETURNED']];
+    if (!node.missing && node.edge) {
+      const e = node.edge;
+      rows.push(['Subject kind', text(e.subject && e.subject.kind, 'NOT SUPPLIED')]);
+      rows.push(['Subject id', text(e.subject && e.subject.id, 'NOT SUPPLIED')]);
+      rows.push(['Verdict', text(e.verdict, 'UNKNOWN')]);
+      rows.push(['Reason', text(e.reason, 'NOT SUPPLIED')]);
+      rows.push(['Source revision', text(e.source_revision, 'NOT SUPPLIED')]);
+      rows.push(['Artifact SHA-256', text(e.artifact_sha256, 'NOT SUPPLIED')]);
+      rows.push(['Signature status', text(e.evidence && e.evidence.signature_status, 'NOT SUPPLIED')]);
+      rows.push(['Claims verified', e.evidence && typeof e.evidence.claims_verified === 'boolean' ? String(e.evidence.claims_verified) : 'NOT SUPPLIED']);
+      rows.push(['Observed at', text(e.evidence && e.evidence.observed_at, 'NOT SUPPLIED')]);
+      rows.push(['Declared parents', node.parents.length ? node.parents.join(', ') : 'none declared']);
+      const assessment = state.payload && state.payload.edge_assessments && state.payload.edge_assessments[node.id];
+      if (obj(assessment)) {
+        rows.push(['Assessment scope', text(assessment.scope, 'UNKNOWN')]);
+        rows.push(['Freshness', text(assessment.freshness, 'UNKNOWN')]);
+        rows.push(['Source relation', text(assessment.source_relation, 'UNKNOWN')]);
+      }
+    }
+    for (const row of rows) {
+      const dt = document.createElement('dt'); dt.textContent = row[0];
+      const dd = document.createElement('dd'); dd.textContent = row[1];
+      dl.append(dt, dd);
+    }
+    render();
+  }
+  function render() {
+    const nodes = filtered();
+    renderLists(nodes);
+    if (state.mode === '3d') render3d(nodes); else render2d(nodes);
+  }
+  function setMode(mode) {
+    state.mode = mode;
+    const three = mode === '3d';
+    $('mode3d').setAttribute('aria-pressed', three ? 'true' : 'false');
+    $('mode2d').setAttribute('aria-pressed', three ? 'false' : 'true');
+    $('view3d').classList.toggle('on', three);
+    $('stage2d').classList.toggle('hidden2d', three);
+    render();
+  }
+  function fillFilters() {
+    const kinds = [...new Set(state.nodes.filter((n) => !n.missing).map((n) => n.kind))].sort();
+    const verdicts = [...new Set(state.nodes.filter((n) => !n.missing).map((n) => n.verdict))].sort();
+    const scope = $('scope');
+    const verdict = $('verdict');
+    scope.replaceChildren(new Option('All returned kinds', 'all'));
+    verdict.replaceChildren(new Option('All returned verdicts', 'all'));
+    kinds.forEach((k) => scope.append(new Option(k, k)));
+    verdicts.forEach((k) => verdict.append(new Option(k, k)));
+  }
+  async function readJson(url) {
+    const res = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.json();
+  }
+  async function loadGraph() {
+    setChip($('graph-state'), 'Graph: loading', 'unknown');
+    try {
+      const payload = await readJson(GRAPH);
+      const graph = validate(payload);
+      state.payload = payload;
+      const model = buildModel(graph);
+      state.nodes = model.nodes;
+      state.links = model.links;
+      const label = text(payload.state, 'UNKNOWN');
+      setChip($('graph-state'), 'Graph: ' + label + ' · ' + graph.edges.length + ' returned edges · observed ' + text(graph.observed_at, 'time not supplied'), label === 'OBSERVED' ? 'ok' : 'warn');
+      fillFilters();
+      if (!state.selected && graph.edges.length) state.selected = graph.edges[0].receipt_id;
+      if (state.selected) select(state.selected); else render();
+    } catch (err) {
+      state.payload = null; state.nodes = []; state.links = [];
+      setChip($('graph-state'), 'Graph: UNAVAILABLE · ' + (err && err.message ? err.message : 'request failed'), 'bad');
+      render();
+    }
+  }
+  async function loadBuild() {
+    try {
+      const info = await readJson(BUILD);
+      const rev = info && info.build && info.build.revision;
+      const st = text(info && info.build && info.build.state, text(info && info.status, 'UNKNOWN'));
+      setChip($('build-state'), 'Build: ' + st + ' · ' + (typeof rev === 'string' ? rev.slice(0, 12) : 'revision not supplied'), st === 'OBSERVED' ? 'ok' : 'unknown');
+    } catch (err) { setChip($('build-state'), 'Build: UNAVAILABLE', 'bad'); }
+  }
+  async function loadRecord() {
+    try {
+      const rec = await readJson(RECORD);
+      const status = obj(rec.status) ? rec.status : {};
+      const ids = Array.isArray(status.receipt_ids) ? status.receipt_ids : null;
+      const idsClass = text(status.receipt_ids_class, 'UNKNOWN');
+      const stateLabel = text(status.state, 'UNKNOWN');
+      if (ids && ids.length === 0) setChip($('record-state'), 'Proof index: ' + stateLabel + ' · receipt IDs ' + idsClass + ' (empty listing is UNAVAILABLE, not zero)', 'warn');
+      else if (ids) setChip($('record-state'), 'Proof index: ' + stateLabel + ' · ' + ids.length + ' listed receipt IDs · ' + idsClass, 'unknown');
+      else setChip($('record-state'), 'Proof index: ' + stateLabel + ' · receipt ID listing not supplied', 'unknown');
+    } catch (err) { setChip($('record-state'), 'Proof index: UNAVAILABLE · record.json could not be read', 'bad'); }
+  }
+  $('refresh').addEventListener('click', () => { loadGraph(); loadBuild(); loadRecord(); });
+  $('q').addEventListener('input', render);
+  $('scope').addEventListener('change', render);
+  $('verdict').addEventListener('change', render);
+  $('mode2d').addEventListener('click', () => setMode('2d'));
+  $('mode3d').addEventListener('click', () => setMode('3d'));
+  $('inspect-decision').addEventListener('click', (ev) => {
+    ev.preventDefault();
+    const heading = $('graph-heading');
+    heading.focus();
+    heading.scrollIntoView({ block: 'start' });
+    if (!state.selected && state.nodes.length) select(state.nodes[0].id);
+  });
+  loadGraph(); loadBuild(); loadRecord();
+})();
+</script>
+  <script src="/assets/szl-flow.js" defer data-szl-flow-asset="script"></script>
+  <script src="/assets/szl-holo-v2.js" defer data-szl-holo-asset="script-v2"></script>
+</body>
+</html>
