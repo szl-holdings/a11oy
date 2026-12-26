@@ -8,6 +8,11 @@ import hashlib
 import json
 from pathlib import Path
 
+from tests.test_replication_shared_payload import (
+    VENDOR_SOURCE_FIXTURES,
+    _retained_vendor_bytes,
+)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE = ROOT / ".github/shared-source-payloads/code-engine-attested-sandbox-20261013-v1.json"
@@ -129,7 +134,10 @@ def test_archived_replication_origin_payload_binds_current_source_and_predecesso
     for relative, expected in manifest["files"].items():
         if relative == "szl_unay_routes.py":
             continue  # Historical route is pinned in the immutable archive.
-        assert hashlib.sha256((ROOT / relative).read_bytes()).hexdigest() == expected
+        if relative in VENDOR_SOURCE_FIXTURES:
+            _retained_vendor_bytes(ROOT, relative, expected)
+        else:
+            assert hashlib.sha256((ROOT / relative).read_bytes()).hexdigest() == expected
 
 
 def test_archived_bonsai_payload_binds_predecessors():
@@ -156,7 +164,10 @@ def test_archived_bonsai_payload_binds_predecessors():
     for relative, expected in manifest["files"].items():
         if relative in ("a11oy_code_engine.py", "szl_unay_routes.py"):
             continue  # Historical source stays pinned in the immutable archive.
-        assert hashlib.sha256((ROOT / relative).read_bytes()).hexdigest() == expected
+        if relative in VENDOR_SOURCE_FIXTURES:
+            _retained_vendor_bytes(ROOT, relative, expected)
+        else:
+            assert hashlib.sha256((ROOT / relative).read_bytes()).hexdigest() == expected
 
 
 def test_meter_selector_is_inactive_without_importing_the_runtime():
