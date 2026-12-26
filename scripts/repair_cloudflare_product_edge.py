@@ -587,6 +587,7 @@ def apply_route_plan(
                     f"/zones/{zone_id}/workers/routes/{item['route_id']}",
                     bearer=bearer,
                 )
+                deleted_result = _object_result(value, "ROUTE_DELETE")
                 remaining = []
                 if expected_routes is not None:
                     remaining = [
@@ -610,7 +611,7 @@ def apply_route_plan(
                     request_sent=True,
                 )
             results.append(
-                {**item, "state": "deleted", "provider_result": value.get("result")}
+                {**item, "state": "deleted", "provider_result": deleted_result}
             )
             if expected_routes is not None:
                 expected_routes[:] = [

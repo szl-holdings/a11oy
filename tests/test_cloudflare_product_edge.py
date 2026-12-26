@@ -2224,6 +2224,21 @@ class ProductEdgeContract(unittest.TestCase):
         self.assertEqual(report["status"], "UNKNOWN")
         self.assertTrue(report["dns_uncertain"])
 
+    def test_nested_delete_result_is_mutation_error(self) -> None:
+        item = {
+            "action": "delete-known-legacy-apex-root",
+            "pattern": edge.LEGACY_APEX_ROOT_ROUTE,
+            "route_id": "legacy",
+            "script": edge.RETIRED_ROOT_SCRIPT,
+        }
+        with mock.patch.object(
+            edge, "request_json", return_value={"success": True, "result": []}
+        ):
+            with self.assertRaises(edge.RouteMutationError) as raised:
+                edge.apply_route_plan("zone", "secret", [item], dry_run=False)
+        self.assertTrue(raised.exception.request_sent)
+        self.assertEqual(raised.exception.results, [])
+
     def test_controller_source_has_no_utf8_mojibake(self) -> None:
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("field—``proxied``—", text)
