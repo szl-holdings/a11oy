@@ -56,6 +56,6 @@ def test_injected_grc_nav_is_an_anchor_not_an_onclick_div():
 
     html = TestClient(app).get("/console").text
     assert html.count('data-view-grc="grc"') == 1
-    assert '<a class="nav-item" data-view-grc="grc" href="/grc">' in html
+    assert '<div class="nav-item" data-view-grc="grc"><a href="/grc"' in html
     assert "onclick=\"location.href='/grc'\"" not in html
     assert "Compliance / GRC</a>" in html

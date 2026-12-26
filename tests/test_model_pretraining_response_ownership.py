@@ -102,7 +102,7 @@ class ResponseOwnershipTests(unittest.TestCase):
             self.assertIn(b'a11oy-operator-widget.js',body)
             self.assertIn(b'data-view-grc="grc"',body)
             self.assertIn(b'data-nav-spaces="hf1"',body)
-            self.assertEqual(len(body)-len(self.raw),417)  # GRC nav is an <a>, 46 bytes shorter than the onclick <div>
+            self.assertEqual(len(body)-len(self.raw),471)  # GRC nav is a link inside the existing div marker
 
     def test_request_cache_directive_cannot_opt_out_for_the_response_owner(self):
         with client_for(self.classes,self.raw,{'Cache-Control':'no-store'}) as client:

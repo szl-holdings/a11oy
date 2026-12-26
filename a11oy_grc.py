@@ -419,8 +419,8 @@ _NAV_MARKER = b'data-view-grc="grc"'
 # inject a nav-item linking to the standalone /grc page; placed right AFTER the existing
 # "Readiness & Compliance" (govern) nav-item if present, else before the first nav-group,
 # else just before </body>. NEVER edits other devs' nav items.
-_NAV_LINK = (b'<a class="nav-item" data-view-grc="grc" href="/grc">'
-             b'<span class="ico">\xe2\x9a\x96</span>Compliance / GRC</a>')
+_NAV_LINK = (b'<div class="nav-item" data-view-grc="grc"><a href="/grc" style="color:inherit;text-decoration:none">'
+             b'<span class="ico">\xe2\x9a\x96</span>Compliance / GRC</a></div>')
 _GOVERN_ANCHOR = b'Readiness &amp; Compliance</div>'
 _GROUP_ANCHOR = b'<div class="nav-group">'
 
@@ -551,9 +551,9 @@ def _selftest() -> None:
     h2 = c.get("/console").text
     assert h1.count('data-view-grc="grc"') == 1, "nav must inject exactly once"
     assert h2.count('data-view-grc="grc"') == 1, "nav must be idempotent"
-    assert "Readiness &amp; Compliance</div><a class=\"nav-item\" data-view-grc=\"grc\" href=\"/grc\"" in h1, "must place after govern"
+    assert "Readiness &amp; Compliance</div><div class=\"nav-item\" data-view-grc=\"grc\"><a href=\"/grc\"" in h1, "must place after govern"
     assert 'data-view-grc="grc" onclick=' not in h1, "GRC nav must be a keyboard-reachable link, not an onclick div"
-    assert '<a class="nav-item" data-view-grc="grc" href="/grc">' in h1
+    assert '<div class="nav-item" data-view-grc="grc"><a href="/grc" style="color:inherit;text-decoration:none">' in h1
     assert "Compliance / GRC</a>" in h1
     # OSCAL endpoint must be valid OSCAL component-definition
     o = c.get("/api/a11oy/v1/grc/oscal").json()
