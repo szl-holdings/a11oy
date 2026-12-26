@@ -1,5 +1,5 @@
 {
-  "examined_documents": 118,
+  "examined_documents": 119,
   "injected_documents": [
     "a11oy_landing.html",
     "cathedral_genius.html",
@@ -60,6 +60,7 @@
     "pages/pinn.html",
     "pages/pnt.html",
     "pages/pricing.html",
+    "pages/release-lifecycle.html",
     "pages/run-all.html",
     "pages/sdk.html",
     "pages/second-brain.html",

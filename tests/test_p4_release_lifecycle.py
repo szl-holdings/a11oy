@@ -89,6 +89,24 @@ def post(client, asset_id, action, body, token="token-a", key=None):
         json=body,
     )
 
+def finish_run(client, run_response, worker="worker-finish"):
+    """Claim and complete a queued run with the current fence."""
+    assert run_response.status_code == 202, run_response.text
+    job = run_response.json()["job_id"]
+    claimed = client.post(
+        f"/api/a11oy/v1/release-lifecycle/jobs/{job}/claim",
+        headers=auth(key=new_key()),
+        json={"worker_id": worker},
+    )
+    assert claimed.status_code == 200, claimed.text
+    done = client.post(
+        f"/api/a11oy/v1/release-lifecycle/jobs/{job}/complete",
+        headers=auth(key=new_key()),
+        json={"worker_id": worker, "fence": claimed.json()["fence"], "outcome": "COMPLETED"},
+    )
+    assert done.status_code == 200, done.text
+    return done
+
 
 def test_schema_verified_on_boot(client):
     r = client.get("/api/a11oy/v1/release-lifecycle/schema")
@@ -96,7 +114,7 @@ def test_schema_verified_on_boot(client):
     body = r.json()
     assert body["ok"] is True
     assert body["state"] == "SCHEMA_CURRENT"
-    assert body["applied_versions"] == ["0001_release_lifecycle"]
+    assert body["applied_versions"] == ["0001_release_lifecycle", "0002_queued_run_state"]
 
 
 def test_happy_path_real_api_keeps_states_distinct(client):
@@ -130,8 +148,16 @@ def test_happy_path_real_api_keeps_states_distinct(client):
 
     run = post(client, asset, "runs", {"source_revision": "rev-1", "gpu_required": True, "gpu_units": 1})
     assert run.status_code == 202, run.text
-    assert states(run.json())["RUNNING"] == "RUNNING"
+    # A queued run is not a running runtime.
+    assert run.json()["job_state"] == "QUEUED"
+    assert states(run.json())["RUNNING"] == "QUEUED"
     assert states(run.json())["VERIFIED"] == "NOT_VERIFIED"
+    early = post(client, asset, "verify", {"source_revision": "rev-1", "artifact_sha256": SHA_A})
+    assert early.status_code == 409
+    assert "NOT_RUNNING" in early.json()["reasons"]
+    done = finish_run(client, run)
+    assert states(done.json())["RUNNING"] == "RUNNING"
+    assert states(done.json())["VERIFIED"] == "NOT_VERIFIED"
 
     ev = post(
         client,
@@ -223,7 +249,7 @@ def test_stale_asset_detected_not_verified(client):
     asset = "stale-" + uuid.uuid4().hex[:8]
     assert create(client, asset).status_code == 201
     assert post(client, asset, "publish", {"source_revision": "rev-1", "artifact_sha256": SHA_A}).status_code == 200
-    assert post(client, asset, "runs", {"source_revision": "rev-1"}).status_code == 202
+    finish_run(client, post(client, asset, "runs", {"source_revision": "rev-1"}))
     assert post(
         client,
         asset,
@@ -489,7 +515,8 @@ def test_ui_page_and_distinct_renderer(client):
 
 def test_console_includes_lifecycle_script():
     html = (ROOT / "pages" / "console.html").read_text(errors="replace")
-    assert "/szl-release-lifecycle.js" in html
+    assert "/assets/szl-release-lifecycle.js" in html
+    assert (ROOT / "console" / "assets" / "szl-release-lifecycle.js").is_file()
 
 
 def test_strict_schema_rejects_extra_fields(client):
@@ -506,3 +533,75 @@ def test_strict_schema_rejects_extra_fields(client):
     )
     assert r.status_code == 422
     assert r.json()["error"] == "SCHEMA_INVALID"
+
+
+def test_anonymous_lifecycle_writes_are_refused(client):
+    asset = "anon-" + uuid.uuid4().hex[:8]
+    assert create(client, asset).status_code == 201
+    exp = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    for action, body in (
+        ("authorize-execution", {"source_revision": "rev-1", "key_id": "key-1", "expires_at": exp}),
+        (
+            "execution-proof",
+            {
+                "source_revision": "rev-1",
+                "artifact_sha256": SHA_A,
+                "evidence_class": "REAL_EXECUTION",
+                "proof_sha256": SHA_P,
+            },
+        ),
+    ):
+        anon = client.post(
+            f"/api/a11oy/v1/release-lifecycle/assets/{asset}/{action}",
+            headers={"Idempotency-Key": new_key()},
+            json=body,
+        )
+        assert anon.status_code == 401, anon.text
+        assert anon.json()["error"] == "TENANT_AUTH_REQUIRED"
+        foreign = post(client, asset, action, body, token="token-b")
+        assert foreign.status_code == 403, foreign.text
+        assert foreign.json()["error"] == "WRONG_TENANT"
+    got = client.get(f"/api/a11oy/v1/release-lifecycle/assets/{asset}", headers=auth())
+    s = states(got.json())
+    assert s["EXECUTION_AUTHORIZED"] == "NOT_AUTHORIZED"
+    assert s["VERIFIED"] == "NOT_VERIFIED"
+
+
+def test_failed_or_moved_run_does_not_report_running(client):
+    asset = "failrun-" + uuid.uuid4().hex[:8]
+    assert create(client, asset).status_code == 201
+    run = post(client, asset, "runs", {"source_revision": "rev-1"})
+    job = run.json()["job_id"]
+    claimed = client.post(
+        f"/api/a11oy/v1/release-lifecycle/jobs/{job}/claim",
+        headers=auth(key=new_key()),
+        json={"worker_id": "worker-f"},
+    )
+    failed = client.post(
+        f"/api/a11oy/v1/release-lifecycle/jobs/{job}/complete",
+        headers=auth(key=new_key()),
+        json={"worker_id": "worker-f", "fence": claimed.json()["fence"], "outcome": "FAILED"},
+    )
+    assert failed.status_code == 200, failed.text
+    assert states(failed.json())["RUNNING"] == "STOPPED"
+
+    asset2 = "movedrun-" + uuid.uuid4().hex[:8]
+    assert create(client, asset2).status_code == 201
+    run2 = post(client, asset2, "runs", {"source_revision": "rev-1"})
+    assert states(run2.json())["RUNNING"] == "QUEUED"
+    moved = post(client, asset2, "source", {"source_revision": "rev-2", "artifact_sha256": SHA_B})
+    assert states(moved.json())["RUNNING"] == "STALE"
+    job2 = run2.json()["job_id"]
+    claimed2 = client.post(
+        f"/api/a11oy/v1/release-lifecycle/jobs/{job2}/claim",
+        headers=auth(key=new_key()),
+        json={"worker_id": "worker-m"},
+    )
+    done2 = client.post(
+        f"/api/a11oy/v1/release-lifecycle/jobs/{job2}/complete",
+        headers=auth(key=new_key()),
+        json={"worker_id": "worker-m", "fence": claimed2.json()["fence"], "outcome": "COMPLETED"},
+    )
+    assert done2.status_code == 200, done2.text
+    # The completed job was bound to rev-1; the source is now rev-2.
+    assert states(done2.json())["RUNNING"] != "RUNNING"

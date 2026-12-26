@@ -51,7 +51,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "p4_release_migrations"
-EXPECTED_VERSIONS = ("0001_release_lifecycle",)
+EXPECTED_VERSIONS = ("0001_release_lifecycle", "0002_queued_run_state")
 UI_PATH = Path(__file__).resolve().parent.parent / "pages" / "release-lifecycle.html"
 
 LifecycleName = Literal[
@@ -469,6 +469,10 @@ def project(row: dict[str, Any]) -> AssetView:
         running = ("ROLLED_BACK", "attention", "runtime was rolled back")
     elif running_state == "GPU_UNAVAILABLE":
         running = ("GPU_UNAVAILABLE", "negative", "GPU was unavailable; run did not succeed")
+    elif running_state == "QUEUED" and row["runtime_revision"] == current_rev:
+        running = ("QUEUED", "neutral", "run is queued; no worker has completed it")
+    elif running_state == "QUEUED":
+        running = ("STALE", "attention", "queued run was for a different source revision")
     elif running_state == "RUNNING" and row["runtime_revision"] == current_rev and not rolled:
         running = ("RUNNING", "neutral", "runtime revision matches current source")
     elif running_state == "RUNNING":
@@ -688,8 +692,21 @@ def register(app: FastAPI) -> dict[str, Any]:
 
     @app.get("/szl-release-lifecycle.js")
     async def release_lifecycle_script():
-        script = Path(__file__).resolve().parent.parent / "console" / "szl-release-lifecycle.js"
-        if script.is_file():
+        # The production image copies console/ to static/, and /assets/* is served
+        # from there. Keep this legacy alias working in both layouts.
+        root = Path(__file__).resolve().parent.parent
+        script = next(
+            (
+                candidate
+                for candidate in (
+                    root / "console" / "assets" / "szl-release-lifecycle.js",
+                    root / "static" / "assets" / "szl-release-lifecycle.js",
+                )
+                if candidate.is_file()
+            ),
+            None,
+        )
+        if script is not None:
             return FileResponse(script, media_type="application/javascript")
         return _err(503, "UI_UNAVAILABLE", "release lifecycle script is not installed")
 
@@ -948,13 +965,14 @@ def register(app: FastAPI) -> dict[str, Any]:
             job_id = str(uuid.uuid4())
             conn.execute(
                 """INSERT INTO p4_release.jobs
-                   (job_id, tenant_id, asset_id, idempotency_key, job_kind, state, gpu_units)
-                   VALUES (%s, %s, %s, %s, 'RUN', 'QUEUED', %s)""",
-                (job_id, tenant, asset_id, key, gpu_units),
+                   (job_id, tenant_id, asset_id, idempotency_key, job_kind, state, gpu_units, source_revision)
+                   VALUES (%s, %s, %s, %s, 'RUN', 'QUEUED', %s, %s)""",
+                (job_id, tenant, asset_id, key, gpu_units, body.source_revision),
             )
             conn.execute(
                 """UPDATE p4_release.assets
-                   SET running_state = 'RUNNING', runtime_revision = %s, rolled_back = false, updated_at = now()
+                   SET running_state = 'QUEUED', runtime_revision = %s, rolled_back = false,
+                       verified = false, updated_at = now()
                    WHERE tenant_id = %s AND asset_id = %s""",
                 (body.source_revision, tenant, asset_id),
             )
@@ -1267,11 +1285,44 @@ def register(app: FastAPI) -> dict[str, Any]:
                 return 409, {"ok": False, "error": "FENCE_REJECTED", "detail": "stale or foreign fence cannot complete the job"}
             if row[1] != "LEASED":
                 return 409, {"ok": False, "error": "JOB_NOT_LEASED", "detail": f"job state {row[1]}"}
+            job = conn.execute(
+                "SELECT asset_id, source_revision FROM p4_release.jobs WHERE job_id = %s",
+                (job_id,),
+            ).fetchone()
             conn.execute(
                 "UPDATE p4_release.jobs SET state = %s, updated_at = now() WHERE job_id = %s",
                 (body.outcome, job_id),
             )
-            return 200, {"ok": True, "job_id": job_id, "state": body.outcome, "fence": body.fence}
+            asset_id, job_revision = job[0], job[1]
+            asset = _load_asset(conn, tenant, asset_id, for_update=True)
+            if asset is not None and not asset["rolled_back"]:
+                if (
+                    body.outcome == "COMPLETED"
+                    and job_revision is not None
+                    and job_revision == asset["source_revision"]
+                ):
+                    conn.execute(
+                        """UPDATE p4_release.assets
+                           SET running_state = 'RUNNING', runtime_revision = %s, updated_at = now()
+                           WHERE tenant_id = %s AND asset_id = %s""",
+                        (job_revision, tenant, asset_id),
+                    )
+                elif asset["running_state"] == "QUEUED":
+                    conn.execute(
+                        """UPDATE p4_release.assets
+                           SET running_state = 'STOPPED', verified = false, updated_at = now()
+                           WHERE tenant_id = %s AND asset_id = %s""",
+                        (tenant, asset_id),
+                    )
+            _enqueue(conn, tenant, asset_id, "RUN_" + body.outcome, key, {"job_id": job_id})
+            view = project(_load_asset(conn, tenant, asset_id)) if asset is not None else None
+            return 200, {
+                "ok": True,
+                "job_id": job_id,
+                "state": body.outcome,
+                "fence": body.fence,
+                "asset": _view_payload(view) if view is not None else None,
+            }
 
         return mutate(tenant, key, {"op": "complete", "job_id": job_id, **body.model_dump()}, fn)
 

@@ -732,6 +732,14 @@ class GateMiddleware(unittest.TestCase):
 # persistence, or their own credential registry. A NEW route caught by the keyword
 # net must be gated in PROTECTED_ROUTES or reviewed here; the test fails otherwise.
 REVIEWED_PUBLIC_WRITE_ROUTES = {
+    # P4 release lifecycle: the operator gate reads the same Authorization
+    # bearer, so gating these would lock out the per-tenant bearer that the
+    # handler requires. Each refuses a missing/unknown tenant bearer (401) and
+    # a foreign tenant (403) before any write; see tests/test_p4_release_lifecycle.py.
+    "/api/a11oy/v1/release-lifecycle/assets/{asset_id}/authorize-execution":
+        "own tenant bearer registry (A11OY_P4_TENANT_TOKENS); anonymous 401 and wrong-tenant 403 tested in test_p4_release_lifecycle.py",
+    "/api/a11oy/v1/release-lifecycle/assets/{asset_id}/execution-proof":
+        "own tenant bearer registry (A11OY_P4_TENANT_TOKENS); anonymous 401 and wrong-tenant 403 tested in test_p4_release_lifecycle.py",
     "/api/a11oy/v2/khipu/replicate/batch/{peer_id}":
         "own fixed peer bearer before body/write; exact durable snapshot before ACK; test_khipu_delivery_routes.py",
     "/api/a11oy/v1/atelier/turn":

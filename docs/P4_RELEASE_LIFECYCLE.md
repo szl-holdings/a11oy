@@ -54,7 +54,7 @@ An unavailable GPU returns 503 `GPU_UNAVAILABLE` and records that state.
 ## UI
 
 - `/release-lifecycle` (`pages/release-lifecycle.html`)
-- `/szl-release-lifecycle.js` (`console/szl-release-lifecycle.js`)
+- `/assets/szl-release-lifecycle.js` (`console/assets/szl-release-lifecycle.js`, served by the `/assets` static mount in the image). `/szl-release-lifecycle.js` remains a compatibility alias.
 - `pages/console.html` loads the script, which adds a link and shows the
   five states as UNKNOWN until a tenant loads them.
 
@@ -88,3 +88,19 @@ until the database lane adds the driver.
 Money stages are separate fields: `price_quote`, `payment_request`,
 `delivery_receipt`, `settlement_record`, each `UNKNOWN`, and
 `settled_amount` null. This surface does not read a settlement ledger.
+
+## Follow-up fixes (same draft PR)
+
+- `pages/release-lifecycle.html` is bound by the holographic v2 and frontend flow
+  shell rollouts, so both contract checks pass.
+- The console loads the lifecycle script from `/assets/`, which the shared shell
+  source qualification and the production image both serve.
+- `authorize-execution` and `execution-proof` are recorded in
+  `REVIEWED_PUBLIC_WRITE_ROUTES`: the operator gate reads the same
+  `Authorization` bearer, so gating them would lock out the tenant bearer the
+  handler requires. Anonymous callers get 401 and foreign tenants get 403.
+- Migration `0002_queued_run_state` adds `QUEUED` to `running_state` and
+  `source_revision` to jobs. A run request shows `RUNNING: QUEUED`. Only a
+  fenced completion with outcome `COMPLETED`, bound to the current source
+  revision, sets `RUNNING`. A failed completion of a queued run sets `STOPPED`.
+  Verification refuses a merely queued run.

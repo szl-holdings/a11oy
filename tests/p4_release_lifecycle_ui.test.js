@@ -1,5 +1,5 @@
 const assert = require('assert');
-const api = require('../console/szl-release-lifecycle.js');
+const api = require('../console/assets/szl-release-lifecycle.js');
 
 const ORDER = ['PUBLISHED', 'RUNNING', 'EVALUATED', 'EXECUTION_AUTHORIZED', 'VERIFIED'];
 assert.deepStrictEqual(api.ORDER, ORDER);
