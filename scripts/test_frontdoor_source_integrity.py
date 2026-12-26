@@ -30,6 +30,11 @@ on:
     - cron: '37 6 * * 1'
   workflow_dispatch:
   workflow_call:
+    secrets:
+      HF_INVENTORY_READ_TOKEN:
+        required: false
+      HF_READ_TOKEN:
+        required: false
 permissions:
   contents: read
   attestations: read
@@ -74,6 +79,7 @@ jobs:
             --report-out hf-current-base-parity.out.json
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          HF_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN }}
           SOURCE_REF: ${{ github.event.pull_request.base.sha }}
       - name: Upload immutable deployed-base proof
         if: always()
@@ -134,6 +140,7 @@ jobs:
             --report-out hf-repository-parity.out.json
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          HF_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN }}
           BASE_REF: ${{ github.event.pull_request.base.sha }}
           SOURCE_REF: ${{ github.event.pull_request.head.sha }}
       - name: Upload immutable candidate repository parity report

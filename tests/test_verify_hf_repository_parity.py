@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import os
 import json
 import tempfile
 import unittest
@@ -26,6 +27,16 @@ class QueueOpener:
         if timeout != 30 or not self.payloads:
             raise AssertionError("unexpected HTTP request")
         return io.BytesIO(self.payloads.pop(0))
+
+
+class CapturingOpener(QueueOpener):
+    def __init__(self, payloads: list[bytes]) -> None:
+        super().__init__(payloads)
+        self.requests = []
+
+    def __call__(self, request, timeout: int):
+        self.requests.append(request)
+        return super().__call__(request, timeout)
 
 
 class ImmutableRepositoryParityTests(unittest.TestCase):
@@ -63,6 +74,26 @@ class ImmutableRepositoryParityTests(unittest.TestCase):
             ),
             revision,
         )
+
+    def test_huggingface_requests_use_bound_read_token(self) -> None:
+        revision = "1" * 40
+        opener = CapturingOpener([json.dumps({"sha": revision}).encode()] * 2)
+        with mock.patch.dict(
+            os.environ, {"HF_TOKEN": "hf_test_read_token"}, clear=False
+        ):
+            self.assertEqual(
+                MODULE.resolve_stable_revision(
+                    "SZLHOLDINGS/a11oy", opener=opener, pause=lambda _: None
+                ),
+                revision,
+            )
+        self.assertEqual(len(opener.requests), 2)
+        for request in opener.requests:
+            self.assertEqual(
+                request.get_header("Authorization"),
+                "Bearer hf_test_read_token",
+            )
+
 
     def test_revision_movement_fails_closed(self) -> None:
         opener = QueueOpener(

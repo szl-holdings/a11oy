@@ -1191,6 +1191,8 @@ jobs:
       contents: read
       attestations: read
     uses: ./.github/workflows/hf-module-drift.yml
+    secrets:
+      HF_INVENTORY_READ_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN }}
 
   terminal-source-authorization:
     name: Re-authorize exact protected main after all publication proofs

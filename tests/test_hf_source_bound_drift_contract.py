@@ -121,6 +121,10 @@ class RepositoryBoundDriftWorkflowTests(unittest.TestCase):
             self.sync[awaited:],
         )
         self.assertIn(
+            "HF_INVENTORY_READ_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN }}",
+            self.sync[awaited:],
+        )
+        self.assertIn(
             "needs: [relock, post-deployment-parity, publish-vertical-flagships]",
             self.sync[terminal:],
         )
@@ -146,11 +150,15 @@ class RepositoryBoundDriftWorkflowTests(unittest.TestCase):
         drift_trigger, _ = self.drift.split("\npermissions:", 1)
         self.assertNotIn("\n  push:", drift_trigger)
 
-    def test_no_custom_credential_enters_the_pr_drift_guard(self) -> None:
+    def test_pr_drift_guard_uses_only_a_read_only_hf_credential(self) -> None:
         self.assertIn("permissions:\n  contents: read", self.drift)
-        self.assertNotIn("secrets.", self.drift)
+        self.assertIn(
+            "HF_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN }}",
+            self.pr_job,
+        )
+        self.assertNotIn("secrets.HF_ORG_TOKEN", self.pr_job)
+        self.assertNotIn("secrets.HF_WRITE_TOKEN", self.pr_job)
         self.assertNotIn("GH_TOKEN", self.drift)
-        self.assertNotIn("HF_TOKEN", self.drift)
 
     def test_dedicated_lifecycle_validator_is_committed(self) -> None:
         self.assertTrue(LIFECYCLE_VALIDATOR.is_file())

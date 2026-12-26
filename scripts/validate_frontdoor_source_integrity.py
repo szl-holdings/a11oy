@@ -576,6 +576,11 @@ def _validate_trigger_and_runtime(workflow: str) -> list[str]:
         "- cron: '37 6 * * 1'",
         "workflow_dispatch:",
         "workflow_call:",
+        "secrets:",
+        "HF_INVENTORY_READ_TOKEN:",
+        "required: false",
+        "HF_READ_TOKEN:",
+        "required: false",
     ]:
         errors.append("HF drift workflow trigger set and schedule must be canonical")
 
@@ -780,6 +785,7 @@ def _validate_checkout_steps(
     else:
         expected_env = {
             "GITHUB_TOKEN": "${{ github.token }}",
+            "HF_TOKEN": "${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN }}",
             "SOURCE_REF": source_ref,
         }
         if label == "candidate":
@@ -833,11 +839,13 @@ def _validate_checkout_steps(
     artifact_name = "hf-current-base-parity" if label == "protected-base" else "hf-repository-parity"
     expected_env = {
         "GITHUB_TOKEN": "${{ github.token }}",
+        "HF_TOKEN": "${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN }}",
         "SOURCE_REF": source_ref,
     }
     if label == "candidate":
         expected_env = {
             "GITHUB_TOKEN": "${{ github.token }}",
+            "HF_TOKEN": "${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN }}",
             "BASE_REF": "${{ github.event.pull_request.base.sha }}",
             "SOURCE_REF": "${{ github.event.pull_request.head.sha }}",
         }

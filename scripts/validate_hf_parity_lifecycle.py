@@ -144,6 +144,18 @@ def validate_text(workflow: str, sync_workflow: str) -> list[str]:
         "hf-sync must await the local parity workflow after publication",
         errors,
     )
+    require(
+        awaited,
+        "HF_INVENTORY_READ_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN }}",
+        "hf-sync must pass the read-only HF credential into the reusable parity workflow",
+        errors,
+    )
+    require(
+        workflow,
+        "HF_INVENTORY_READ_TOKEN:\n        required: false",
+        "hf-module-drift must declare the read-only workflow-call credential",
+        errors,
+    )
 
     terminal = job_block(sync_workflow, TERMINAL_AUTHORIZATION_JOB)
     if not terminal:

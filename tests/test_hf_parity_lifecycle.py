@@ -155,17 +155,19 @@ class HFParityLifecycleTests(unittest.TestCase):
             any("marker must appear exactly once" in error for error in errors_for(duplicate))
         )
 
-    def test_custom_provider_credentials_are_not_admitted(self) -> None:
-        mutated = WORKFLOW.replace(
-            "permissions:\n  contents: read",
-            "permissions:\n  contents: read\nenv:\n  HF_TOKEN: ${{ secrets.HF_TOKEN }}",
-            1,
+    def test_read_only_provider_credential_is_admitted_but_write_tokens_are_not(self) -> None:
+        expected = "HF_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN }}"
+        executable = validator.active_source(WORKFLOW)
+        self.assertIn(expected, executable)
+        self.assertNotIn("HF_ORG_TOKEN", executable)
+        self.assertNotIn("HF_WRITE_TOKEN", executable)
+        self.assertIn(
+            "HF_INVENTORY_READ_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN }}",
+            SYNC,
         )
-        # The dedicated lifecycle validator is temporal; the existing source-integrity
-        # validator separately rejects provider secrets. This assertion locks that the
-        # lifecycle validator does not mistake credential presence for parity proof.
-        self.assertEqual(errors_for(mutated), [])
-        self.assertNotIn("HF_TOKEN", validator.active_source(WORKFLOW))
+        terminal = validator.job_block(SYNC, "terminal-source-authorization")
+        self.assertNotIn("HF_TOKEN", validator.active_source(terminal))
+        self.assertEqual(errors_for(), [])
 
 
 if __name__ == "__main__":
