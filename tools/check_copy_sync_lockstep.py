@@ -466,7 +466,11 @@ REVIEWED_TOP_LEVEL_ENV = {
 }
 REVIEWED_TOP_LEVEL_PERMISSIONS = {"contents": "read"}
 REVIEWED_TOP_LEVEL_CONCURRENCY = {
-    "group": "sync-relock-canonical-a11oy",
+    # All admitted events still serialize with recovery and maintenance.
+    "group": (
+        "${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') "
+        "&& 'sync-relock-canonical-a11oy' || 'sync-relock-inactive-a11oy' }}"
+    ),
     "cancel-in-progress": "false",
 }
 

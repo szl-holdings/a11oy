@@ -346,7 +346,11 @@ def test_both_actual_vertical_jobs_share_one_non_cancelling_writer_lifecycle():
         assert group in block, job
     assert "hf-vertical-target-" not in manual
     assert "\nconcurrency:" not in manual  # planning is read-only; writers hold the group
-    assert "  group: sync-relock-canonical-a11oy\n" in canonical
+    assert (
+        '  group: "${{ (github.event_name != \'workflow_run\' || '
+        "github.event.workflow_run.conclusion == 'success') && "
+        "'sync-relock-canonical-a11oy' || 'sync-relock-inactive-a11oy' }}\"\n"
+    ) in canonical
     assert "github.event_name == 'workflow_dispatch' && inputs.publish_vertical_flagships" in canonical
     assert "options: [finance, lyte, terra, sentra, counsel, estate]" in manual
     assert "SZL_FLAGSHIP_SCOPE" not in canonical
