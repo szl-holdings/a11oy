@@ -34,7 +34,7 @@ jobs:
       artifact_id: ${{ steps.snapshot_artifact.outputs.artifact-id }}
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - name: Checkout protected main
@@ -108,7 +108,7 @@ jobs:
       CANDIDATE_SET: ${{ needs.materialize.outputs.candidate_set }}
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - name: Checkout the validated source revision
