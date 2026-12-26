@@ -63,7 +63,7 @@ def clean_public_probe_observations() -> list[dict[str, object]]:
             "edge": edge.EDGE_MARKER,
             "content_type": "text/html",
             "final_url": "https://a-11-oy.com/",
-            "body": "<title>a11oy Â· SZL</title>",
+            "body": "<title>a11oy · SZL</title>",
             "canonical_links": [edge.ROOT_CANONICAL_LINK],
             "canonical_link_count": 1,
             "blocked_response_headers": [],
@@ -258,11 +258,6 @@ class ProductEdgeContract(unittest.TestCase):
                 "pattern": "atlas.a-11-oy.com/*",
                 "script": "curation-atlas",
             },
-            {
-                "id": "gateway",
-                "pattern": "a-11-oy.com/api/v2/*",
-                "script": "szl-a11oy-governed-inference-f9bd7a86f72e2d8c",
-            },
         ]
         plan = edge.route_plan(
             foreign_routes,
@@ -283,12 +278,6 @@ class ProductEdgeContract(unittest.TestCase):
                     self.assertTrue(
                         edge.foreign_route_is_expected(pattern, owner)
                     )
-        for pattern, prefixes in edge.EXPECTED_FOREIGN_ROUTE_SCRIPT_PREFIXES.items():
-            with self.subTest(prefix_pattern=pattern):
-                self.assertTrue(
-                    edge.foreign_route_is_expected(pattern, prefixes[0] + "abcdef")
-                )
-
         # An expected pattern under an unexpected owner still fails closed.
         with self.assertRaisesRegex(edge.EdgeError, "OVERLAPPING_LIVE_ROUTE"):
             edge.route_plan(
@@ -317,408 +306,6 @@ class ProductEdgeContract(unittest.TestCase):
                 script_name=script,
                 allow_proxied_create=True,
             )
-
-    def test_generation_2_takeover_repoints_prior_content_addressed_generation(
-        self,
-    ) -> None:
-        script = edge.immutable_script_name(WORKER)
-        prior = edge.PROXIED_SCRIPT_PREFIX + "2dde88b4595bd0e1"
-        routes = [
-            {"id": "apex-route", "pattern": edge.APEX_ROUTE, "script": prior},
-            {"id": "www-route", "pattern": edge.WWW_ROUTE, "script": prior},
-        ]
-        plan = edge.route_plan(
-            routes,
-            dns_is_proxied=True,
-            script_name=script,
-            allow_proxied_create=True,
-        )
-        self.assertEqual(
-            [
-                (
-                    item["action"],
-                    item["pattern"],
-                    item["route_id"],
-                    item["from_script"],
-                    item["script"],
-                )
-                for item in plan
-            ],
-            [
-                (
-                    "update-apex-route",
-                    edge.APEX_ROUTE,
-                    "apex-route",
-                    prior,
-                    script,
-                ),
-                (
-                    "update-www-route",
-                    edge.WWW_ROUTE,
-                    "www-route",
-                    prior,
-                    script,
-                ),
-            ],
-        )
-
-    def test_generation_2_takeover_allows_partial_prior_generation_state(
-        self,
-    ) -> None:
-        script = edge.immutable_script_name(WORKER)
-        prior = edge.PROXIED_SCRIPT_PREFIX + "2dde88b4595bd0e1"
-        routes = [
-            {"id": "apex-route", "pattern": edge.APEX_ROUTE, "script": prior},
-        ]
-        plan = edge.route_plan(
-            routes,
-            dns_is_proxied=True,
-            script_name=script,
-            allow_proxied_create=True,
-        )
-        self.assertEqual(
-            [(item["action"], item["pattern"], item["script"]) for item in plan],
-            [
-                ("update-apex-route", edge.APEX_ROUTE, script),
-                ("create-www-route", edge.WWW_ROUTE, script),
-            ],
-        )
-
-    def test_generation_2_takeover_still_fails_closed_for_foreign_owners(
-        self,
-    ) -> None:
-        script = edge.immutable_script_name(WORKER)
-        prior = edge.PROXIED_SCRIPT_PREFIX + "2dde88b4595bd0e1"
-        # A foreign owner of an existing desired route still conflicts.
-        with self.assertRaisesRegex(edge.EdgeError, "APEX_ROUTE_CONFLICT"):
-            edge.route_plan(
-                [
-                    {
-                        "id": "foreign",
-                        "pattern": edge.APEX_ROUTE,
-                        "script": "foreign",
-                    },
-                    {
-                        "id": "www-route",
-                        "pattern": edge.WWW_ROUTE,
-                        "script": prior,
-                    },
-                ],
-                dns_is_proxied=True,
-                script_name=script,
-                allow_proxied_create=True,
-            )
-        # A foreign owner of a present desired route with a missing route
-        # still reports mixed ownership.
-        with self.assertRaisesRegex(edge.EdgeError, "MIXED_LIVE_ROUTE_OWNERSHIP"):
-            edge.route_plan(
-                [
-                    {
-                        "id": "foreign",
-                        "pattern": edge.WWW_ROUTE,
-                        "script": "foreign",
-                    },
-                ],
-                dns_is_proxied=True,
-                script_name=script,
-                allow_proxied_create=True,
-            )
-        # A prior generation is NOT eligible when live takeover is not
-        # authorized: the conservative block stays.
-        with self.assertRaisesRegex(
-            edge.EdgeError, "LIVE_ROUTE_MUTATION_BLOCKED"
-        ):
-            edge.route_plan(
-                [
-                    {
-                        "id": "apex-route",
-                        "pattern": edge.APEX_ROUTE,
-                        "script": prior,
-                    },
-                ],
-                dns_is_proxied=True,
-                script_name=script,
-                allow_proxied_create=False,
-            )
-
-    def test_failed_takeover_proof_restores_prior_generation_routes(self) -> None:
-        script = edge.immutable_script_name(WORKER)
-        prior = edge.PROXIED_SCRIPT_PREFIX + "2dde88b4595bd0e1"
-        results = [
-            {
-                "action": "update-apex-route",
-                "pattern": edge.APEX_ROUTE,
-                "route_id": "apex-route",
-                "provider_route_id": "apex-route",
-                "from_script": prior,
-                "script": script,
-                "state": "updated",
-            },
-            {
-                "action": "update-www-route",
-                "pattern": edge.WWW_ROUTE,
-                "route_id": "www-route",
-                "provider_route_id": "www-route",
-                "from_script": prior,
-                "script": script,
-                "state": "updated",
-            },
-        ]
-        with mock.patch.object(
-            edge,
-            "fetch_routes",
-            side_effect=[
-                # rollback walks results in reverse: www first, then apex.
-                [{"id": "www-route", "pattern": edge.WWW_ROUTE, "script": script}],
-                [{"id": "www-route", "pattern": edge.WWW_ROUTE, "script": prior}],
-                [{"id": "apex-route", "pattern": edge.APEX_ROUTE, "script": script}],
-                [{"id": "apex-route", "pattern": edge.APEX_ROUTE, "script": prior}],
-            ],
-        ), mock.patch.object(
-            edge,
-            "request_json",
-            return_value={"success": True, "result": {"id": "restored"}},
-        ) as request:
-            rollback = edge.rollback_updated_routes("zone", "secret", results)
-        self.assertEqual(
-            [(row["pattern"], row["state"]) for row in rollback],
-            [
-                (edge.WWW_ROUTE, "restored-prior-generation"),
-                (edge.APEX_ROUTE, "restored-prior-generation"),
-            ],
-        )
-        self.assertEqual(request.call_count, 2)
-        self.assertEqual(
-            request.call_args_list[0],
-            mock.call(
-                "PUT",
-                "/zones/zone/workers/routes/www-route",
-                bearer="secret",
-                payload={"pattern": edge.WWW_ROUTE, "script": prior},
-            ),
-        )
-
-    def test_takeover_rollback_never_blind_overwrites_a_changed_route(
-        self,
-    ) -> None:
-        script = edge.immutable_script_name(WORKER)
-        prior = edge.PROXIED_SCRIPT_PREFIX + "2dde88b4595bd0e1"
-        results = [
-            {
-                "action": "update-apex-route",
-                "pattern": edge.APEX_ROUTE,
-                "route_id": "apex-route",
-                "provider_route_id": "apex-route",
-                "from_script": prior,
-                "script": script,
-                "state": "updated",
-            },
-        ]
-        with mock.patch.object(
-            edge,
-            "fetch_routes",
-            return_value=[
-                {
-                    "id": "apex-route",
-                    "pattern": edge.APEX_ROUTE,
-                    "script": "concurrent-writer",
-                }
-            ],
-        ), mock.patch.object(edge, "request_json") as request:
-            rollback = edge.rollback_updated_routes("zone", "secret", results)
-        self.assertEqual(
-            [(row["pattern"], row["state"]) for row in rollback],
-            [(edge.APEX_ROUTE, "rollback-unknown")],
-        )
-        request.assert_not_called()
-
-    def test_retire_superseded_script_only_when_unreferenced(self) -> None:
-        script = edge.immutable_script_name(WORKER)
-        prior = edge.PROXIED_SCRIPT_PREFIX + "2dde88b4595bd0e1"
-        with mock.patch.object(
-            edge,
-            "fetch_routes",
-            return_value=[
-                {"id": "r", "pattern": edge.APEX_ROUTE, "script": script}
-            ],
-        ), mock.patch.object(
-            edge,
-            "request_json",
-            side_effect=[
-                {"success": True, "result": {}},
-                {
-                    "success": True,
-                    "result": [{"id": script}],
-                    "result_info": {"total_pages": 1},
-                },
-            ],
-        ) as request:
-            results = edge.retire_superseded_scripts(
-                "zone",
-                "acct",
-                "secret",
-                [prior],
-                target_script=script,
-                dry_run=False,
-            )
-        self.assertEqual(results, [{"script": prior, "state": "retired"}])
-        self.assertEqual(request.call_count, 2)
-        self.assertEqual(
-            request.call_args_list[0],
-            mock.call(
-                "DELETE",
-                f"/accounts/acct/workers/scripts/{prior}",
-                bearer="secret",
-            ),
-        )
-
-    def test_retire_superseded_script_skips_referenced_dry_run_and_ambiguous(
-        self,
-    ) -> None:
-        script = edge.immutable_script_name(WORKER)
-        prior = edge.PROXIED_SCRIPT_PREFIX + "2dde88b4595bd0e1"
-        # Still referenced by any zone route: skipped, no provider write.
-        with mock.patch.object(
-            edge,
-            "fetch_routes",
-            return_value=[
-                {"id": "r", "pattern": edge.APEX_ROUTE, "script": prior}
-            ],
-        ), mock.patch.object(edge, "request_json") as request:
-            results = edge.retire_superseded_scripts(
-                "zone",
-                "acct",
-                "secret",
-                [prior],
-                target_script=script,
-                dry_run=False,
-            )
-        self.assertEqual(
-            results,
-            [
-                {
-                    "script": prior,
-                    "state": "skipped-still-referenced",
-                    "referencing_patterns": [edge.APEX_ROUTE],
-                }
-            ],
-        )
-        request.assert_not_called()
-        # Dry run reports intent without any provider write.
-        with mock.patch.object(
-            edge,
-            "fetch_routes",
-            return_value=[
-                {"id": "r", "pattern": edge.APEX_ROUTE, "script": script}
-            ],
-        ), mock.patch.object(edge, "request_json") as request:
-            results = edge.retire_superseded_scripts(
-                "zone",
-                "acct",
-                "secret",
-                [prior],
-                target_script=script,
-                dry_run=True,
-            )
-        self.assertEqual(results, [{"script": prior, "state": "would-retire"}])
-        request.assert_not_called()
-        # An ambiguous readback after deletion is never claimed as retired.
-        with mock.patch.object(
-            edge,
-            "fetch_routes",
-            return_value=[
-                {"id": "r", "pattern": edge.APEX_ROUTE, "script": script}
-            ],
-        ), mock.patch.object(
-            edge,
-            "request_json",
-            side_effect=[
-                {"success": True, "result": {}},
-                {
-                    "success": True,
-                    "result": [{"id": prior}],
-                    "result_info": {"total_pages": 1},
-                },
-            ],
-        ) as request:
-            results = edge.retire_superseded_scripts(
-                "zone",
-                "acct",
-                "secret",
-                [prior],
-                target_script=script,
-                dry_run=False,
-            )
-        self.assertEqual(results, [{"script": prior, "state": "retire-unknown"}])
-
-    def test_generation_2_dry_run_main_plans_takeover_and_superseded_scripts(
-        self,
-    ) -> None:
-        script = edge.immutable_script_name(WORKER)
-        prior = edge.PROXIED_SCRIPT_PREFIX + "2dde88b4595bd0e1"
-        records = [
-            dns_record("apex", edge.ZONE_NAME, "CNAME", proxied=True),
-            dns_record("www", f"www.{edge.ZONE_NAME}", "CNAME", proxied=True),
-        ]
-        routes = [
-            {"id": "apex-route", "pattern": edge.APEX_ROUTE, "script": prior},
-            {"id": "www-route", "pattern": edge.WWW_ROUTE, "script": prior},
-        ]
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            mock.patch.dict(
-                os.environ, {"CLOUDFLARE_API_TOKEN": "secret"}, clear=True
-            ),
-            mock.patch(
-                "sys.argv",
-                [
-                    str(SCRIPT),
-                    "--report",
-                    str(Path(tmp) / "report.json"),
-                    "--dry-run",
-                ],
-            ),
-            mock.patch.object(
-                edge,
-                "request_json",
-                side_effect=[
-                    {"success": True, "result": {"status": "active"}},
-                    {
-                        "success": True,
-                        "result": [
-                            {"id": "zone-id", "account": {"id": "account-id"}}
-                        ],
-                    },
-                ],
-            ) as request,
-            mock.patch.object(
-                edge, "fetch_dns_records", return_value=records
-            ),
-            mock.patch.object(edge, "fetch_routes", return_value=routes),
-            mock.patch.object(
-                edge, "inspect_worker_script", return_value="absent"
-            ),
-            mock.patch.object(edge, "upload_worker") as upload,
-            mock.patch("builtins.print"),
-        ):
-            self.assertEqual(edge.main(), 0)
-            report = json.loads(
-                (Path(tmp) / "report.json").read_text(encoding="utf-8")
-            )
-        self.assertEqual(report["status"], "VALIDATED")
-        self.assertFalse(report["dns_mutated"])
-        self.assertEqual(report["script"], script)
-        self.assertEqual(report["worker_script_preflight"], "absent")
-        self.assertEqual(
-            [row["action"] for row in report["route_plan"]],
-            ["update-apex-route", "update-www-route"],
-        )
-        self.assertEqual(report["superseded_scripts"], [prior])
-        self.assertNotIn("script_retirement", report)
-        self.assertTrue(
-            all(call.args[0] == "GET" for call in request.call_args_list)
-        )
-        upload.assert_not_called()
 
     def test_incomplete_route_listing_fails_closed(self) -> None:
         with mock.patch.object(
@@ -1191,7 +778,7 @@ class ProductEdgeContract(unittest.TestCase):
             mock.patch.object(edge, "fetch_dns_records", return_value=records),
             mock.patch.object(
                 edge, "fetch_routes",
-                side_effect=[[], [], [], [], [apex], [apex, www], [apex], [apex], []],
+                side_effect=[[], [], [], [], [apex], [apex, www], [apex], [apex], [], []],
             ),
             mock.patch.object(
                 edge, "inspect_worker_script", side_effect=["absent", "identical"]
@@ -2040,6 +1627,327 @@ class ProductEdgeContract(unittest.TestCase):
         self.assertNotIn("eval(", text)
         self.assertNotIn("new Function", text)
         self.assertNotIn("Response.redirect(upstream", text)
+
+
+    def test_prior_generation_prefix_is_not_an_ownership_grant(self) -> None:
+        target = edge.immutable_script_name(WORKER)
+        for prior in (
+            edge.PROXIED_SCRIPT_PREFIX + "foreign",
+            edge.PROXIED_SCRIPT_PREFIX + "2dde88b4595bd0e1",
+        ):
+            with self.subTest(prior=prior):
+                routes = [
+                    {"id": "apex", "pattern": edge.APEX_ROUTE, "script": prior},
+                    {"id": "www", "pattern": edge.WWW_ROUTE, "script": prior},
+                ]
+                with self.assertRaises(edge.EdgeError):
+                    edge.route_plan(
+                        routes,
+                        dns_is_proxied=True,
+                        script_name=target,
+                        allow_proxied_create=True,
+                    )
+
+    def test_dns_only_prior_generation_is_not_downgraded(self) -> None:
+        prior = edge.PROXIED_SCRIPT_PREFIX + "2dde88b4595bd0e1"
+        routes = [
+            {"id": "apex", "pattern": edge.APEX_ROUTE, "script": prior},
+            {"id": "www", "pattern": edge.WWW_ROUTE, "script": prior},
+        ]
+        with self.assertRaisesRegex(edge.EdgeError, "ROUTE_CONFLICT"):
+            edge.route_plan(
+                routes,
+                dns_is_proxied=False,
+                script_name=edge.SCRIPT_NAME,
+                allow_proxied_create=True,
+            )
+
+    def test_proxied_noop_preserves_unrelated_existing_route(self) -> None:
+        target = edge.immutable_script_name(WORKER)
+        routes = [
+            {"id": "apex", "pattern": edge.APEX_ROUTE, "script": edge.SCRIPT_NAME},
+            {"id": "www", "pattern": edge.WWW_ROUTE, "script": edge.SCRIPT_NAME},
+            {
+                "id": "other",
+                "pattern": "other.a-11-oy.com/*",
+                "script": "other-worker",
+            },
+        ]
+        plan = edge.route_plan(
+            routes,
+            dns_is_proxied=True,
+            script_name=target,
+            allow_proxied_create=True,
+        )
+        self.assertEqual(
+            [item["action"] for item in plan],
+            ["verify-apex-route", "verify-www-route"],
+        )
+
+    def test_proxied_noop_rejects_unexpected_same_host_overlap(self) -> None:
+        routes = [
+            {"id": "apex", "pattern": edge.APEX_ROUTE, "script": edge.SCRIPT_NAME},
+            {"id": "www", "pattern": edge.WWW_ROUTE, "script": edge.SCRIPT_NAME},
+            {
+                "id": "unlisted",
+                "pattern": "a-11-oy.com/unlisted/*",
+                "script": "foreign",
+            },
+        ]
+        with self.assertRaisesRegex(edge.EdgeError, "OVERLAPPING_LIVE_ROUTE"):
+            edge.route_plan(
+                routes,
+                dns_is_proxied=True,
+                script_name=edge.immutable_script_name(WORKER),
+                allow_proxied_create=True,
+            )
+
+    def test_proxied_plan_preserves_enumerated_foreign_routes(self) -> None:
+        routes = [
+            {"id": "apex", "pattern": edge.APEX_ROUTE, "script": edge.SCRIPT_NAME},
+            {"id": "www", "pattern": edge.WWW_ROUTE, "script": edge.SCRIPT_NAME},
+            {
+                "id": "revenue",
+                "pattern": "a-11-oy.com/api/a11oy/v1/*",
+                "script": "szl-revenue-tracker",
+            },
+        ]
+        plan = edge.route_plan(
+            routes,
+            dns_is_proxied=True,
+            script_name=edge.SCRIPT_NAME,
+            allow_proxied_create=True,
+        )
+        self.assertEqual(
+            [item["action"] for item in plan],
+            ["verify-apex-route", "verify-www-route"],
+        )
+
+    def test_update_then_create_advances_expected_route_baseline(self) -> None:
+        prior = edge.RETIRED_ROOT_SCRIPT
+        target = edge.SCRIPT_NAME
+        plan = [
+            {
+                "action": "update-apex-route",
+                "pattern": edge.APEX_ROUTE,
+                "route_id": "apex",
+                "from_script": prior,
+                "script": target,
+            },
+            {
+                "action": "create-www-route",
+                "pattern": edge.WWW_ROUTE,
+                "script": target,
+            },
+        ]
+        expected = [{"id": "apex", "pattern": edge.APEX_ROUTE, "script": prior}]
+        observed = [{"id": "apex", "pattern": edge.APEX_ROUTE, "script": target}]
+
+        def request(method: str, path: str, **kwargs: object) -> dict[str, object]:
+            if method == "PUT":
+                return {"success": True, "result": {"id": "apex", "script": target}}
+            if method == "POST":
+                return {"success": True, "result": {"id": "www", "script": target}}
+            raise AssertionError(method)
+
+        with (
+            mock.patch.object(edge, "fetch_routes", return_value=observed),
+            mock.patch.object(edge, "request_json", side_effect=request) as send,
+        ):
+            results = edge.apply_route_plan(
+                "zone",
+                "secret",
+                plan,
+                dry_run=False,
+                expected_routes=expected,
+                guard_live_create=True,
+            )
+        self.assertEqual([row["state"] for row in results], ["updated", "created"])
+        self.assertEqual([call.args[0] for call in send.call_args_list], ["PUT", "POST"])
+        self.assertEqual(
+            edge.route_snapshot(expected),
+            edge.route_snapshot(
+                [
+                    {"id": "apex", "pattern": edge.APEX_ROUTE, "script": target},
+                    {"id": "www", "pattern": edge.WWW_ROUTE, "script": target},
+                ]
+            ),
+        )
+
+    def test_lost_update_ack_is_attempted_and_not_silent_success(self) -> None:
+        plan = [
+            {
+                "action": "update-apex-route",
+                "pattern": edge.APEX_ROUTE,
+                "route_id": "apex",
+                "from_script": edge.RETIRED_ROOT_SCRIPT,
+                "script": edge.SCRIPT_NAME,
+            }
+        ]
+        with mock.patch.object(
+            edge, "request_json", side_effect=edge.EdgeError("lost ack")
+        ):
+            with self.assertRaises(edge.RouteMutationError) as raised:
+                edge.apply_route_plan("zone", "secret", plan, dry_run=False)
+        self.assertEqual(raised.exception.results, [])
+        self.assertEqual(raised.exception.attempted["action"], "update-apex-route")
+        self.assertTrue(raised.exception.request_sent)
+
+    def test_prefix_only_foreign_owner_is_rejected(self) -> None:
+        with self.assertRaisesRegex(edge.EdgeError, "OVERLAPPING_LIVE_ROUTE"):
+            edge.route_plan(
+                [
+                    {
+                        "id": "gateway",
+                        "pattern": "a-11-oy.com/api/v2/*",
+                        "script": "szl-a11oy-governed-inference-foreign",
+                    }
+                ],
+                dns_is_proxied=True,
+                script_name=edge.immutable_script_name(WORKER),
+                allow_proxied_create=True,
+            )
+
+    def test_final_snapshot_rejects_concurrent_route_addition(self) -> None:
+        plan = [
+            {
+                "action": "verify-apex-route",
+                "pattern": edge.APEX_ROUTE,
+                "script": edge.SCRIPT_NAME,
+            },
+            {
+                "action": "verify-www-route",
+                "pattern": edge.WWW_ROUTE,
+                "script": edge.SCRIPT_NAME,
+            },
+        ]
+        expected = [
+            {"id": "apex", "pattern": edge.APEX_ROUTE, "script": edge.SCRIPT_NAME},
+            {"id": "www", "pattern": edge.WWW_ROUTE, "script": edge.SCRIPT_NAME},
+        ]
+        observed = expected + [
+            {
+                "id": "new",
+                "pattern": "other.a-11-oy.com/*",
+                "script": "other-worker",
+            }
+        ]
+        with mock.patch.object(edge, "fetch_routes", return_value=observed):
+            with self.assertRaisesRegex(
+                edge.EdgeError, "ROUTE_STATE_DRIFT_AFTER_CUTOVER"
+            ):
+                edge.verify_desired_routes(
+                    "zone", "secret", plan, expected_routes=expected
+                )
+        # An unrelated route already in the baseline is not a drift event.
+        with mock.patch.object(edge, "fetch_routes", return_value=observed):
+            edge.verify_desired_routes(
+                "zone", "secret", plan, expected_routes=observed
+            )
+
+    def test_guarded_update_requires_baseline_before_write(self) -> None:
+        plan = [
+            {
+                "action": "update-apex-route",
+                "pattern": edge.APEX_ROUTE,
+                "route_id": "apex",
+                "from_script": edge.RETIRED_ROOT_SCRIPT,
+                "script": edge.SCRIPT_NAME,
+            }
+        ]
+        with mock.patch.object(edge, "request_json") as send:
+            with self.assertRaises(edge.RouteMutationError) as raised:
+                edge.apply_route_plan(
+                    "zone",
+                    "secret",
+                    plan,
+                    dry_run=False,
+                    expected_routes=[],
+                    guard_live_create=True,
+                )
+        self.assertFalse(raised.exception.request_sent)
+        send.assert_not_called()
+
+    def test_guarded_update_readback_mismatch_is_unknown(self) -> None:
+        plan = [
+            {
+                "action": "update-apex-route",
+                "pattern": edge.APEX_ROUTE,
+                "route_id": "apex",
+                "from_script": edge.RETIRED_ROOT_SCRIPT,
+                "script": edge.SCRIPT_NAME,
+            }
+        ]
+        expected = [
+            {
+                "id": "apex",
+                "pattern": edge.APEX_ROUTE,
+                "script": edge.RETIRED_ROOT_SCRIPT,
+            }
+        ]
+        observed = [
+            {"id": "apex", "pattern": edge.APEX_ROUTE, "script": "foreign"}
+        ]
+        with (
+            mock.patch.object(
+                edge,
+                "request_json",
+                return_value={
+                    "success": True,
+                    "result": {"id": "apex", "script": edge.SCRIPT_NAME},
+                },
+            ),
+            mock.patch.object(edge, "fetch_routes", return_value=observed),
+        ):
+            with self.assertRaises(edge.RouteMutationError) as raised:
+                edge.apply_route_plan(
+                    "zone",
+                    "secret",
+                    plan,
+                    dry_run=False,
+                    expected_routes=expected,
+                    guard_live_create=True,
+                )
+        self.assertTrue(raised.exception.request_sent)
+        self.assertEqual(raised.exception.results[-1]["state"], "unknown")
+
+    def test_guarded_delete_readback_prevents_false_baseline(self) -> None:
+        item = {
+            "action": "delete-known-legacy-apex-root",
+            "pattern": edge.LEGACY_APEX_ROOT_ROUTE,
+            "route_id": "legacy",
+            "script": edge.RETIRED_ROOT_SCRIPT,
+        }
+        expected = [
+            {
+                "id": "legacy",
+                "pattern": edge.LEGACY_APEX_ROOT_ROUTE,
+                "script": edge.RETIRED_ROOT_SCRIPT,
+            }
+        ]
+        with (
+            mock.patch.object(
+                edge, "request_json", return_value={"success": True, "result": {}}
+            ),
+            mock.patch.object(edge, "fetch_routes", return_value=expected),
+        ):
+            with self.assertRaises(edge.RouteMutationError) as raised:
+                edge.apply_route_plan(
+                    "zone",
+                    "secret",
+                    [item],
+                    dry_run=False,
+                    expected_routes=expected,
+                    guard_live_create=True,
+                )
+        self.assertTrue(raised.exception.request_sent)
+        self.assertEqual(raised.exception.results, [])
+        self.assertEqual(len(expected), 1)
+
+    def test_controller_source_has_no_utf8_mojibake(self) -> None:
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("field—``proxied``—", text)
+        self.assertNotIn("fieldâ", text)
 
 
 if __name__ == "__main__":
