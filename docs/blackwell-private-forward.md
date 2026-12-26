@@ -1,0 +1,58 @@
+<!-- SPDX-License-Identifier: Apache-2.0
+(c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173 -->
+
+# Private Blackwell inventory and inference evidence
+
+The logical node ID is `blackwell-primary`. Registration is off by default.
+Use it only in a process with a dedicated, authenticated private forward to
+the approved chat server. The forward must exist in that process's network
+namespace. A forward on a separate control host is insufficient.
+
+## Enrollment
+
+1. Verify the SSH peer against the operator's host key and confirm which
+   model service owns the GPU process. Keep listeners on loopback. Leave the
+   node disabled on a deployment that cannot reach that forward.
+2. Set all three process inputs through the deployment's reviewed configuration.
+   `A11OY_BLACKWELL_FORWARD_PORT` is the unprivileged loopback port.
+   `A11OY_BLACKWELL_MODEL_ID` is the exact single model ID from
+   `GET /v1/models`. `A11OY_BLACKWELL_MODEL_SHA256` is the approved lowercase
+   SHA-256 digest used by the attester. The inventory checks the model ID.
+   It cannot verify the weights, ownership or execution.
+3. For a split GGUF, verify all shards on the serving host before admitting
+   the model. With Python 3.11 or newer, run
+   `python3 tools/mint_pool_receipt.py verify-split-model --first "$FIRST_SHARD" --expected "$APPROVED_MANIFEST_SHA256"`.
+   The manifest digest is SHA-256 of ordered ASCII lines, each containing
+   the lowercase shard SHA-256, two spaces, the basename and LF. Source the
+   expected digest independently from an approved artifact manifest.
+   The file check is unsigned and makes no inference claim.
+4. Configure an independent P-256 attester through the existing
+   `A11OY_POOL_RECEIPT_TRUST_ROOTS` contract. Restrict its node list to
+   `["blackwell-primary"]`. Keep the private key with the attester.
+   The generic legacy key and shared node keys cannot qualify this node.
+   Review the public pin and the model digest through the existing trust process.
+5. Verify the bounded probe over the actual authenticated serving route.
+   The built-in Ollama minter requires `/api/tags` with the exact served
+   digest. A llama.cpp-only endpoint needs a serving-path attester with
+   verified model evidence. An operator pin alone cannot substitute for
+   reading the served artifact. Never send a gateway bearer to a bare model
+   listener. Only set `serving` for a probe through the deployed serving path.
+
+## Verification and rollback
+
+Inspect `/api/a11oy/v1/compute-pool/v1` after the cache refresh.
+A reachable model inventory without an accepted receipt must remain
+`REACHABLE` with `ready=false`. A mismatched inventory must be unreachable.
+A valid receipt must match the model ID, digest, node and execution bounds
+within the freshness window. Verify the sovereign inference join in #4738
+before relying on the aggregate tile. Check the separate energy, storage,
+source and release gates before promotion.
+
+The generic minter now requires a single complete assistant answer of
+`READY`, reported prompt and completion token counts inside the configured
+bounds, the exact requested model and a latency within the timeout.
+Treat an incompatible gateway as a failed check. No receipt is sent on failure.
+
+To withdraw this inventory entry, remove the three process inputs through
+the deployment's configuration workflow and verify its absence after refresh.
+Do not delete old receipts or stop existing model owners.

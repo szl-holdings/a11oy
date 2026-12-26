@@ -391,6 +391,15 @@ def _verify_pool_envelope(envelope: object, roots: _TrustRoots) -> Optional[Dict
         return None
     if bound is not None and payload["node_id"] not in bound:
         return None
+    if payload["node_id"] == szl_backend_hardening.BLACKWELL_ID:
+        # This node requires its own attester. A legacy or shared root cannot
+        # attribute another machine's inference to the private forward.
+        if (bound != frozenset({payload["node_id"]})
+                or payload["duration_ms"] > payload["bounds"]["timeout_ms"]):
+            return None
+        pin = szl_backend_hardening.blackwell_pin()
+        if pin is None or pin[:2] != (payload["model_id"], payload["model_digest_sha256"]):
+            return None
     return payload
 
 
