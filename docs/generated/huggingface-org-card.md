@@ -19,5 +19,5 @@ Measured Hub inventory is observational and is not the governed keep-list. Inven
 
 A repository card is not a production certificate. Runtime, source revision, evidence freshness, and receipt state are verified separately. Λ remains Conjecture 1 and advisory only. No public model or formula may authorize consequential action.
 
-Alignment receipt: `46a02f04dde94b071f7602c67c15fc501d0cc4772d42e64af4368e96f857ec2d`.
+Alignment receipt: `297a466efa89f6d436bfaec9d832be3409cc942fb814a0c88a81e083632fec9a`.
 <!-- END SZL PUBLIC ESTATE — GENERATED -->

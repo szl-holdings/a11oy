@@ -55,7 +55,7 @@ class PublicEstateAlignmentTests(unittest.TestCase):
             ["killinchu", "lyte", "terra", "counsel", "finance"],
         )
 
-    def test_declared_hub_classifications_equal_measured_public_inventory(self) -> None:
+    def test_declared_hub_classifications_cover_public_inventory(self) -> None:
         topology = alignment.topology_spaces(self.contract)
         inventory_only = alignment.inventory_only_spaces(self.contract)
         observed = alignment.measured_spaces(self.manifest)
@@ -141,9 +141,10 @@ class PublicEstateAlignmentTests(unittest.TestCase):
                 "SZLHOLDINGS/yarqa",
             ],
         )
+        self.assertTrue(set(observed).issubset(set(topology + inventory_only)))
         self.assertEqual(
-            sorted(topology + inventory_only, key=str.casefold),
-            observed,
+            self.evidence["huggingFaceUnobservedDeclared"],
+            sorted(set(topology + inventory_only) - set(observed), key=str.casefold),
         )
 
     def test_new_public_inventory_is_not_a_keeper_or_runtime_promotion(self) -> None:
@@ -159,10 +160,10 @@ class PublicEstateAlignmentTests(unittest.TestCase):
                 })
                 self.assertNotIn(repo_id, alignment.topology_spaces(self.contract))
                 self.assertNotIn(repo_id, alignment.governed_keep_spaces())
-                missing = copy.deepcopy(self.contract)
-                missing['inventoryOnlyHuggingFaceRepositories'] = [r for r in missing['inventoryOnlyHuggingFaceRepositories'] if r['id'] != repo_id]
-                with self.assertRaisesRegex(alignment.ContractError, 'undeclared='):
-                    alignment.validate(missing, self.manifest)
+                self.assertEqual(
+                    repo_id in self.evidence['huggingFaceUnobservedDeclared'],
+                    repo_id not in alignment.measured_spaces(self.manifest),
+                )
                 promoted = copy.deepcopy(self.contract)
                 next(r for r in promoted['inventoryOnlyHuggingFaceRepositories'] if r['id'] == repo_id)['governedKeep'] = True
                 with self.assertRaisesRegex(alignment.ContractError, 'cannot be a governed keeper'):
@@ -258,8 +259,15 @@ class PublicEstateAlignmentTests(unittest.TestCase):
         self.assertNotIn(probe["id"], alignment.governed_keep_spaces())
         self.assertNotIn(probe["id"], alignment.topology_spaces(self.contract))
         removed = copy.deepcopy(self.contract)
-        removed["inventoryOnlyHuggingFaceRepositories"] = [row for row in rows if row["id"] != probe["id"]]
-        with self.assertRaisesRegex(alignment.ContractError, "undeclared=.*llm-router-live"):
+        removed["inventoryOnlyHuggingFaceRepositories"] = [
+            row for row in rows if row["id"] != probe["id"]
+        ]
+        if probe["id"] in alignment.measured_spaces(self.manifest):
+            with self.assertRaisesRegex(
+                alignment.ContractError, "undeclared=.*llm-router-live"
+            ):
+                alignment.validate(removed, self.manifest)
+        else:
             alignment.validate(removed, self.manifest)
         promoted = copy.deepcopy(self.contract)
         promoted_probe = next(
@@ -291,8 +299,12 @@ class PublicEstateAlignmentTests(unittest.TestCase):
 
     def test_reserved_org_card_is_observed_inventory_only_and_not_a_keeper(self) -> None:
         import re
-        self.assertIn('SZLHOLDINGS/README', alignment.measured_spaces(self.manifest))
+        observed = alignment.measured_spaces(self.manifest)
         self.assertIn('SZLHOLDINGS/README', alignment.inventory_only_spaces(self.contract))
+        self.assertEqual(
+            'SZLHOLDINGS/README' in observed,
+            'SZLHOLDINGS/README' not in self.evidence['huggingFaceUnobservedDeclared'],
+        )
         self.assertEqual(self.evidence['huggingFaceOrgCard'], 'SZLHOLDINGS/README')
         self.assertNotIn('SZLHOLDINGS/README', alignment.governed_keep_spaces())
         self.assertNotIn('SZLHOLDINGS/README', alignment.topology_spaces(self.contract))
@@ -324,18 +336,15 @@ class PublicEstateAlignmentTests(unittest.TestCase):
             alignment.validate(promoted, self.manifest)
 
     def test_new_observed_spaces_remain_inventory_only_and_fail_closed_if_undeclared(self) -> None:
-        # SZLHOLDINGS/anatomy is a governed org keeper (owner decision 2026-11-07),
-        # not inventory-only; szl-forge-lab remains the inventory-only probe.
-        for repo_id in ('SZLHOLDINGS/szl-forge-lab',):
-            row = next(r for r in self.contract['inventoryOnlyHuggingFaceRepositories'] if r['id'] == repo_id)
-            self.assertEqual(row['classification'], 'INVENTORY_ONLY')
-            self.assertEqual(row['disposition'], 'FOLD')
-            self.assertIs(row['governedKeep'], False)
-            self.assertNotIn(repo_id, alignment.governed_keep_spaces())
-            missing = copy.deepcopy(self.contract)
-            missing['inventoryOnlyHuggingFaceRepositories'].remove(row)
-            with self.assertRaisesRegex(alignment.ContractError, 'undeclared='):
-                alignment.validate(missing, self.manifest)
+        # An anonymous public observation may omit private declared Spaces, but
+        # a newly observed public Space must be declared before rendering.
+        manifest = copy.deepcopy(self.manifest)
+        manifest['inventory']['spaces'].append({'id': 'SZLHOLDINGS/undeclared'})
+        manifest['counts']['spaces'] += 1
+        with self.assertRaisesRegex(
+            alignment.ContractError, 'undeclared=.*SZLHOLDINGS/undeclared'
+        ):
+            alignment.validate(self.contract, manifest)
 
     def test_quoted_keeper_ids_are_normalized_before_overlap_checks(self) -> None:
         policy = alignment.KEEP_POLICY.read_text(encoding="utf-8").replace(
@@ -507,6 +516,23 @@ class PublicEstateAlignmentTests(unittest.TestCase):
         decoded = json.loads(source)
         self.assertEqual(decoded, self.contract)
         self.assertTrue(source.endswith("\n"))
+
+    def test_public_only_scope_is_required(self) -> None:
+        manifest = copy.deepcopy(self.manifest)
+        manifest["inventoryScope"]["authenticated"] = True
+        with self.assertRaisesRegex(
+            alignment.ContractError, "anonymous public-only"
+        ):
+            alignment.validate(self.contract, manifest)
+
+    def test_declared_but_unobserved_space_is_retained_in_evidence(self) -> None:
+        manifest = copy.deepcopy(self.manifest)
+        removed = manifest["inventory"]["spaces"].pop()
+        manifest["counts"]["spaces"] -= 1
+        evidence = alignment.validate(self.contract, manifest)
+        self.assertIn(
+            removed["id"], evidence["huggingFaceUnobservedDeclared"]
+        )
 
 
 if __name__ == "__main__":

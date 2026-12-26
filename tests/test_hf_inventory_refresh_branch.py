@@ -169,6 +169,28 @@ class PublicRowLossTests(unittest.TestCase):
             candidate['inventory'][plural]=candidate['inventory'][plural]+[row]
         M.require_no_public_row_loss(self.manifest,candidate)
 
+    def test_reviewed_public_to_private_space_is_allowed(self):
+        candidate=copy.deepcopy(self.manifest)
+        removed=candidate['inventory']['spaces'].pop()
+        M.require_no_public_row_loss(
+            self.manifest,
+            candidate,
+            reviewed_public_to_private={removed['id']},
+        )
+
+    def test_review_only_exempts_spaces(self):
+        candidate=copy.deepcopy(self.manifest)
+        candidate['inventory']['models']=candidate['inventory']['models'][:-1]
+        with self.assertRaisesRegex(
+            M.PreparationError,
+            '1 tracked models left the anonymous public observation',
+        ):
+            M.require_no_public_row_loss(
+                self.manifest,
+                candidate,
+                reviewed_public_to_private={'SZLHOLDINGS/item'},
+            )
+
 
 class PublicEstatePreflightTests(unittest.TestCase):
     def setUp(self):
@@ -198,10 +220,15 @@ class PublicEstatePreflightTests(unittest.TestCase):
     def test_disappeared_public_space_is_not_silently_removed_from_contract(self):
         removed=self.manifest['inventory']['spaces'].pop()
         self.manifest['counts']['spaces']-=1
-        with self.assertRaises(M.PreparationError):
-            M.validate_public_estate_candidate(self.manifest,self.report)
-        self.assertEqual(self.report['publicSpaceClassification']['unobserved'],[removed['id']])
-        self.assertEqual(self.report['publicSpaceClassification']['state'],'SOURCE_REVIEW_REQUIRED')
+        M.validate_public_estate_candidate(self.manifest,self.report)
+        self.assertEqual(
+            self.report['publicSpaceClassification'],
+            {
+                'state':'VALIDATED',
+                'unclassified':[],
+                'unobserved':[removed['id']],
+            },
+        )
 
     def test_policy_mismatch_never_becomes_validated_or_discloses_raw_exception(self):
         with patch.object(self.alignment,'validate',side_effect=self.alignment.ContractError('private diagnostic value')):
