@@ -53,6 +53,62 @@ def redact(value: Any, *, key: str = "") -> Any:
     return value
 
 
+def _token_count(value: Any, name: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be a non-negative integer")
+    if value < 0:
+        raise ValueError(f"{name} must be a non-negative integer")
+
+
+def _optional_text(value: Any, name: str) -> None:
+    if value is None:
+        return
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        raise ValueError(f"{name} must be a non-empty string")
+
+
+def _validate_genai_extensions(**kw: Any) -> None:
+    """Fail-closed checks for OpenTelemetry GenAI usage and response attributes.
+
+    Spec (open-telemetry/semantic-conventions-genai, client inference span):
+    gen_ai.usage.input_tokens SHOULD include cached tokens, and
+    gen_ai.usage.output_tokens SHOULD include reasoning tokens, so the
+    breakdowns cannot exceed their totals and are never added again.
+    When gen_ai.response.cached is true, usage token attributes are omitted.
+    """
+    for name in ("input_tokens", "output_tokens", "cache_read_input_tokens",
+                 "cache_write_input_tokens", "reasoning_output_tokens"):
+        if kw[name] is not None:
+            _token_count(kw[name], name)
+    for name in ("stream", "response_cached"):
+        if kw[name] is not None and not isinstance(kw[name], bool):
+            raise ValueError(f"{name} must be a boolean")
+    for name in ("response_model", "response_id", "conversation_id"):
+        _optional_text(kw[name], name)
+    reasons = kw["finish_reasons"]
+    if reasons is not None:
+        if isinstance(reasons, (str, bytes)) or not isinstance(reasons, Sequence) or not reasons:
+            raise ValueError("finish_reasons must be a non-empty sequence of strings")
+        for reason in reasons:
+            if not isinstance(reason, str) or not reason:
+                raise ValueError("finish_reasons must be a non-empty sequence of strings")
+    usage_present = any(kw[n] is not None for n in (
+        "input_tokens", "output_tokens", "cache_read_input_tokens",
+        "cache_write_input_tokens", "reasoning_output_tokens"))
+    if kw["response_cached"] is True and usage_present:
+        raise ValueError("cached responses must not carry gen_ai.usage token attributes")
+    if kw["cache_read_input_tokens"] is not None:
+        if kw["input_tokens"] is None:
+            raise ValueError("cache_read_input_tokens requires input_tokens")
+        if kw["cache_read_input_tokens"] > kw["input_tokens"]:
+            raise ValueError("cache_read_input_tokens cannot exceed input_tokens")
+    if kw["reasoning_output_tokens"] is not None:
+        if kw["output_tokens"] is None:
+            raise ValueError("reasoning_output_tokens requires output_tokens")
+        if kw["reasoning_output_tokens"] > kw["output_tokens"]:
+            raise ValueError("reasoning_output_tokens cannot exceed output_tokens")
+
+
 def model_attributes(
     *,
     operation: str,
@@ -64,6 +120,15 @@ def model_attributes(
     temperature: float | None = None,
     output_type: str | None = None,
     correlation: Mapping[str, Any] | None = None,
+    cache_read_input_tokens: int | None = None,
+    cache_write_input_tokens: int | None = None,
+    reasoning_output_tokens: int | None = None,
+    finish_reasons: Sequence[str] | None = None,
+    response_model: str | None = None,
+    response_id: str | None = None,
+    conversation_id: str | None = None,
+    stream: bool | None = None,
+    response_cached: bool | None = None,
 ) -> dict[str, Any]:
     """Return only semconv-safe model-call attributes; no message content."""
     if operation not in {
@@ -76,21 +141,51 @@ def model_attributes(
         "generate_content",
     }:
         raise ValueError("unsupported gen_ai operation")
-    if input_tokens < 0 or output_tokens < 0:
-        raise ValueError("token counts cannot be negative")
+    if input_tokens is not None and output_tokens is not None:
+        if input_tokens < 0 or output_tokens < 0:
+            raise ValueError("token counts cannot be negative")
+    elif response_cached is not True:
+        raise ValueError("token counts are required unless response_cached is true")
+    _validate_genai_extensions(
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cache_read_input_tokens=cache_read_input_tokens,
+        cache_write_input_tokens=cache_write_input_tokens,
+        reasoning_output_tokens=reasoning_output_tokens,
+        finish_reasons=finish_reasons,
+        response_model=response_model,
+        response_id=response_id,
+        conversation_id=conversation_id,
+        stream=stream,
+        response_cached=response_cached,
+    )
     attrs: dict[str, Any] = {
         "gen_ai.operation.name": operation,
         "gen_ai.provider.name": provider,
         "gen_ai.request.model": model,
-        "gen_ai.usage.input_tokens": input_tokens,
-        "gen_ai.usage.output_tokens": output_tokens,
     }
+    # A full response-cache hit omits gen_ai.usage.* (semconv client inference span).
+    if response_cached is not True:
+        attrs["gen_ai.usage.input_tokens"] = input_tokens
+        attrs["gen_ai.usage.output_tokens"] = output_tokens
     optional = {
         "gen_ai.request.max_tokens": max_tokens,
         "gen_ai.request.temperature": temperature,
         "gen_ai.output.type": output_type,
     }
     attrs.update({key: value for key, value in optional.items() if value is not None})
+    extensions = {
+        "gen_ai.usage.cache_read.input_tokens": cache_read_input_tokens,
+        "gen_ai.usage.cache_write.input_tokens": cache_write_input_tokens,
+        "gen_ai.usage.reasoning.output_tokens": reasoning_output_tokens,
+        "gen_ai.response.finish_reasons": list(finish_reasons) if finish_reasons is not None else None,
+        "gen_ai.response.model": response_model,
+        "gen_ai.response.id": response_id,
+        "gen_ai.conversation.id": conversation_id,
+        "gen_ai.request.stream": stream,
+        "gen_ai.response.cached": response_cached,
+    }
+    attrs.update({key: value for key, value in extensions.items() if value is not None})
     for key, value in (correlation or {}).items():
         if key.startswith(("run.", "agent.", "action.", "policy.", "formal.", "artifact.", "attestation.", "model.", "serving.", "benchmark.", "deployment.")):
             attrs[key] = redact(value, key=key)
