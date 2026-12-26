@@ -61,7 +61,7 @@ jobs:
         run: python -m pip install --disable-pip-version-check PyYAML==6.0.3
 
       - name: Run release barrier and release train tests
-        run: python -B -m pytest -q -p no:cacheprovider tests/test_p1_release_barrier.py
+        run: python -B -m unittest -v tests.test_p1_release_barrier
 
       - name: Audit concurrency queue policy for delayed authorization jobs
         run: python -B -m release_barrier audit-concurrency --workflows .github/workflows
