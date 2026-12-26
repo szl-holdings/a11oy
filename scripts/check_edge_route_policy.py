@@ -781,7 +781,7 @@ def validate_policy(data: dict[str, Any]) -> list[str]:
                     f"zone {name!r}: declares no routes and no routes_none_reason "
                     "(silent zone)"
                 )
-    violations.extend(_credential_scan(routes, "routes"))
+    violations.extend(_credential_scan(routes, "routes", []))
     return violations
 
 
