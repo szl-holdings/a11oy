@@ -37,6 +37,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,6 +64,14 @@ INFRA = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._/-]{0,127}\Z")
 APPROVED_INFRASTRUCTURE = frozenset({"hf-space:SZLHOLDINGS/a11oy"})
 SYNTHETIC_INFRASTRUCTURE = "synthetic-fixture:local"
 MODES = ("PRODUCTION", "SYNTHETIC_FIXTURE")
+# Qualification freshness: a signed qualification older than the max age, or dated
+# further ahead than the allowed clock skew, is refused. Both bounds are fixed by
+# reviewed source defaults and may only be narrowed or widened by the caller that
+# holds the pins, never by the qualification itself.
+DEFAULT_MAX_QUALIFICATION_AGE_SECONDS = 24 * 60 * 60
+DEFAULT_MAX_QUALIFICATION_CLOCK_SKEW_SECONDS = 5 * 60
+MAX_QUALIFICATION_AGE_LIMIT_SECONDS = 30 * 24 * 60 * 60
+MAX_QUALIFICATION_CLOCK_SKEW_LIMIT_SECONDS = 15 * 60
 BRACKET_FIELDS = frozenset({
     "source_revision", "runtime_revision", "runtime_boot_id", "storage_epoch", "storage_sequence",
     "store_snapshots", "series_store_id", "series_chain_head", "series_receipt_count", "series_last_sequence"})
@@ -344,26 +353,149 @@ def check_revocation(authorization_id, revocations, *, approval_public_pem, appr
 # ------------------------------------------------- 3. bounded execution contract
 
 class NonceLedger:
-    """Single-use nonce record. Production use needs durable shared storage."""
+    """In-memory single-use nonce record for fast unit tests and synthetic fixtures.
+
+    Not durable: a new instance forgets every consumed nonce. PRODUCTION
+    admission, verification and re-admission refuse it
+    (DURABLE_NONCE_LEDGER_REQUIRED) and need ``SqliteNonceLedger``.
+    """
+
+    durable = False
 
     def __init__(self):
         self._used = set()
 
-    def consume(self, nonce):
+    def consume(self, nonce, tenant_id=None):
         _hex64(nonce, "RUN_NONCE_REQUIRED")
+        if tenant_id is not None:
+            _tenant(tenant_id)
         require(nonce not in self._used, "NONCE_REPLAYED")
         self._used.add(nonce)
 
-    def used(self, nonce):
+    def used(self, nonce, tenant_id=None):
         return nonce in self._used
+
+
+class SqliteNonceLedger(NonceLedger):
+    """Durable single-use nonce record shared across processes and restarts.
+
+    Stdlib sqlite3 only. Consumed nonces are keyed by PRIMARY KEY (tenant_id,
+    nonce) and inserted inside BEGIN IMMEDIATE, so two processes racing on the
+    same nonce serialize and exactly one insert wins; the loser is refused with
+    NONCE_REPLAYED. WAL journaling with synchronous=FULL commits each burn to
+    disk before admission returns. Rows are only ever inserted: there is no API
+    to release, delete or reset a consumed nonce. Any storage error fails closed
+    with a typed refusal instead of admitting.
+    """
+
+    durable = True
+    _SCHEMA = ("CREATE TABLE IF NOT EXISTS consumed_nonces ("
+               "tenant_id TEXT NOT NULL, nonce TEXT NOT NULL, consumed_at TEXT NOT NULL, "
+               "PRIMARY KEY (tenant_id, nonce)) WITHOUT ROWID")
+
+    def __init__(self, path, *, timeout_seconds=30):
+        require(isinstance(path, (str, Path)) and str(path) not in ("", ":memory:"),
+                "DURABLE_NONCE_LEDGER_PATH_REQUIRED")
+        require(type(timeout_seconds) in (int, float) and 0 < timeout_seconds <= 600,
+                "NONCE_LEDGER_TIMEOUT_INVALID")
+        self.path = str(path)
+        self._timeout = float(timeout_seconds)
+        connection = self._connect()
+        try:
+            mode = connection.execute("PRAGMA journal_mode=WAL").fetchone()
+            require(mode is not None and str(mode[0]).lower() == "wal", "NONCE_LEDGER_WAL_REQUIRED")
+            connection.execute("PRAGMA synchronous=FULL")
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(self._SCHEMA)
+            connection.execute("COMMIT")
+        except sqlite3.Error:
+            raise LifecycleBlocked("NONCE_LEDGER_UNAVAILABLE") from None
+        finally:
+            connection.close()
+
+    def _connect(self):
+        try:
+            connection = sqlite3.connect(self.path, timeout=self._timeout, isolation_level=None)
+            connection.execute("PRAGMA synchronous=FULL")
+            return connection
+        except sqlite3.Error:
+            raise LifecycleBlocked("NONCE_LEDGER_UNAVAILABLE") from None
+
+    def consume(self, nonce, tenant_id=None):
+        _hex64(nonce, "RUN_NONCE_REQUIRED")
+        _tenant(tenant_id)
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute(
+                    "INSERT INTO consumed_nonces (tenant_id, nonce, consumed_at) VALUES (?, ?, ?)",
+                    (tenant_id, nonce, stamp(datetime.now(timezone.utc))))
+            except sqlite3.IntegrityError:
+                connection.execute("ROLLBACK")
+                raise LifecycleBlocked("NONCE_REPLAYED") from None
+            connection.execute("COMMIT")
+        except sqlite3.Error:
+            try:
+                connection.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise LifecycleBlocked("NONCE_LEDGER_UNAVAILABLE") from None
+        finally:
+            connection.close()
+
+    def used(self, nonce, tenant_id=None):
+        _hex64(nonce, "RUN_NONCE_REQUIRED")
+        connection = self._connect()
+        try:
+            if tenant_id is None:
+                row = connection.execute(
+                    "SELECT 1 FROM consumed_nonces WHERE nonce = ?", (nonce,)).fetchone()
+            else:
+                _tenant(tenant_id)
+                row = connection.execute(
+                    "SELECT 1 FROM consumed_nonces WHERE tenant_id = ? AND nonce = ?",
+                    (tenant_id, nonce)).fetchone()
+        except sqlite3.Error:
+            raise LifecycleBlocked("NONCE_LEDGER_UNAVAILABLE") from None
+        finally:
+            connection.close()
+        return row is not None
+
+
+def _require_ledger(ledger, execution_mode):
+    """A ledger is always required; PRODUCTION additionally requires a durable one."""
+    require(isinstance(ledger, NonceLedger), "NONCE_LEDGER_REQUIRED")
+    if execution_mode == "PRODUCTION":
+        require(isinstance(ledger, SqliteNonceLedger) and ledger.durable is True,
+                "DURABLE_NONCE_LEDGER_REQUIRED")
+    return ledger
 
 
 QUALIFICATION_FIELDS = ("schema infrastructure_target source_revision runtime_revision qualified "
                         "qualified_at approval_key_id")
 
 
-def verify_qualification(qualification, request, *, approval_public_pem, approval_key_id):
-    """PRODUCTION infrastructure qualification must be signed by the pinned approval key."""
+def _freshness_bound(value, limit, code):
+    require(type(value) is int and 0 <= value <= limit, code)
+    return timedelta(seconds=value)
+
+
+def verify_qualification(qualification, request, *, approval_public_pem, approval_key_id, now=None,
+                         max_qualification_age_seconds=DEFAULT_MAX_QUALIFICATION_AGE_SECONDS,
+                         max_qualification_clock_skew_seconds=DEFAULT_MAX_QUALIFICATION_CLOCK_SKEW_SECONDS):
+    """PRODUCTION infrastructure qualification must be signed by the pinned approval key.
+
+    ``qualified_at`` must also be fresh: not older than
+    ``max_qualification_age_seconds`` before ``now`` and not further ahead than
+    ``max_qualification_clock_skew_seconds``. Bounds are plain ints within fixed
+    limits (age at most 30 days, skew at most 15 minutes).
+    """
+    now = _utc(now)
+    max_age = _freshness_bound(max_qualification_age_seconds, MAX_QUALIFICATION_AGE_LIMIT_SECONDS,
+                               "QUALIFICATION_FRESHNESS_BOUND_INVALID")
+    max_skew = _freshness_bound(max_qualification_clock_skew_seconds, MAX_QUALIFICATION_CLOCK_SKEW_LIMIT_SECONDS,
+                                "QUALIFICATION_FRESHNESS_BOUND_INVALID")
     require(qualification is not None, "QUALIFIED_INFRASTRUCTURE_REQUIRED")
     _hex64(approval_key_id, "APPROVAL_KEY_ID_REQUIRED")
     try:
@@ -379,13 +511,17 @@ def verify_qualification(qualification, request, *, approval_public_pem, approva
             and payload["source_revision"] == request["candidate_sha"]
             and payload["runtime_revision"] == request["runtime_revision"],
             "QUALIFIED_INFRASTRUCTURE_REQUIRED")
-    _moment(payload["qualified_at"])
+    qualified_at = _moment(payload["qualified_at"])
+    require(qualified_at <= now + max_skew, "QUALIFICATION_FROM_FUTURE")
+    require(now - qualified_at <= max_age, "QUALIFICATION_STALE")
     return payload
 
 
 def admit_bounded_execution(request, authorization_envelope, *, infrastructure_target, qualification=None,
                             ledger, approval_public_pem, approval_key_id, tenant_id, current_source_sha,
-                            current_runtime_revision, revocations=(), now=None):
+                            current_runtime_revision, revocations=(), now=None,
+                            max_qualification_age_seconds=DEFAULT_MAX_QUALIFICATION_AGE_SECONDS,
+                            max_qualification_clock_skew_seconds=DEFAULT_MAX_QUALIFICATION_CLOCK_SKEW_SECONDS):
     """Admit exactly one bounded execution on the approved infrastructure.
 
     ``authorization_envelope`` is the signed DSSE authorization envelope, never a
@@ -411,7 +547,9 @@ def admit_bounded_execution(request, authorization_envelope, *, infrastructure_t
     if request["execution_mode"] == "PRODUCTION":
         require(infrastructure_target in APPROVED_INFRASTRUCTURE, "INFRASTRUCTURE_NOT_APPROVED")
         verify_qualification(qualification, request, approval_public_pem=approval_public_pem,
-                             approval_key_id=approval_key_id)
+                             approval_key_id=approval_key_id, now=now,
+                             max_qualification_age_seconds=max_qualification_age_seconds,
+                             max_qualification_clock_skew_seconds=max_qualification_clock_skew_seconds)
     else:
         require(infrastructure_target == SYNTHETIC_INFRASTRUCTURE, "SYNTHETIC_TARGET_REQUIRED")
         require(qualification is None, "SYNTHETIC_QUALIFICATION_FORBIDDEN")
@@ -420,8 +558,8 @@ def admit_bounded_execution(request, authorization_envelope, *, infrastructure_t
                                         qualification=qualification)
     require(contract_binding_sha256(contract) == authorization["execution_contract_binding_sha256"],
             "EXECUTION_CONTRACT_BINDING_MISMATCH")
-    require(isinstance(ledger, NonceLedger), "NONCE_LEDGER_REQUIRED")
-    ledger.consume(request["run_nonce"])
+    _require_ledger(ledger, request["execution_mode"])
+    ledger.consume(request["run_nonce"], request["tenant_id"])
     return contract
 
 
@@ -495,9 +633,17 @@ def collect_get_only(client, context, *, operator_token, tenant, hf_token=None, 
 
 def verify_lifecycle(export_record, *, collected_bundle, collection_report, approval_public_pem,
                      approval_key_id, tenant_id, current_source_sha, current_runtime_revision,
-                     current_storage_bracket, revocations=(), ledger=None, now=None):
-    """Independently re-verify every binding from request through collection."""
+                     current_storage_bracket, revocations=(), ledger=None, now=None,
+                     max_qualification_age_seconds=DEFAULT_MAX_QUALIFICATION_AGE_SECONDS,
+                     max_qualification_clock_skew_seconds=DEFAULT_MAX_QUALIFICATION_CLOCK_SKEW_SECONDS):
+    """Independently re-verify every binding from request through collection.
+
+    ``ledger`` is required: the nonce must be recorded as admitted in it, so a
+    stage-6 result can never omit proof of admission. PRODUCTION requires the
+    durable ``SqliteNonceLedger``.
+    """
     now = _utc(now)
+    require(ledger is not None, "NONCE_LEDGER_REQUIRED")
     record = export_record
     require(type(record) is dict and set(record) == set(EXPORT_FIELDS.split())
             and record["schema"] == EXPORT_SCHEMA, "MALFORMED_EXPORT")
@@ -526,7 +672,9 @@ def verify_lifecycle(export_record, *, collected_bundle, collection_report, appr
                 and sha256(contract["qualification"]) == contract["qualification_sha256"],
                 "QUALIFICATION_DIGEST_MISMATCH")
         verify_qualification(contract["qualification"], request, approval_public_pem=approval_public_pem,
-                             approval_key_id=approval_key_id)
+                             approval_key_id=approval_key_id, now=now,
+                             max_qualification_age_seconds=max_qualification_age_seconds,
+                             max_qualification_clock_skew_seconds=max_qualification_clock_skew_seconds)
     else:
         require(contract["qualification"] is None and contract["qualification_sha256"] is None
                 and contract["infrastructure_qualified"] is False, "EXECUTION_CONTRACT_MISMATCH")
@@ -541,9 +689,8 @@ def verify_lifecycle(export_record, *, collected_bundle, collection_report, appr
     require(contract_binding_sha256(contract) == authorization["execution_contract_binding_sha256"],
             "EXECUTION_CONTRACT_BINDING_MISMATCH")
     require(record["execution_contract_sha256"] == sha256(expected), "EXECUTION_CONTRACT_DIGEST_MISMATCH")
-    if ledger is not None:
-        require(isinstance(ledger, NonceLedger) and ledger.used(request["run_nonce"]),
-                "EXECUTION_NOT_ADMITTED")
+    _require_ledger(ledger, request["execution_mode"])
+    require(ledger.used(request["run_nonce"], request["tenant_id"]) is True, "EXECUTION_NOT_ADMITTED")
     completed = _moment(record["completed_at"])
     require(_moment(authorization["issued_at"]) <= completed <= _moment(authorization["expires_at"]),
             "COMPLETION_OUTSIDE_APPROVAL_VALIDITY")
@@ -618,7 +765,9 @@ def _gate():
 def readmit_protected_main(export_record, *, collected_bundle, collection_report, protected_main_sha,
                            approval_public_pem, approval_key_id, tenant_id, current_source_sha,
                            current_runtime_revision, current_storage_bracket, ledger, revocations=(),
-                           now=None):
+                           now=None,
+                           max_qualification_age_seconds=DEFAULT_MAX_QUALIFICATION_AGE_SECONDS,
+                           max_qualification_clock_skew_seconds=DEFAULT_MAX_QUALIFICATION_CLOCK_SKEW_SECONDS):
     """Decide re-admission of exact protected main. Never merges or writes.
 
     Takes the sealed export record and the collection evidence, never a
@@ -635,7 +784,9 @@ def readmit_protected_main(export_record, *, collected_bundle, collection_report
         export_record, collected_bundle=collected_bundle, collection_report=collection_report,
         approval_public_pem=approval_public_pem, approval_key_id=approval_key_id, tenant_id=tenant_id,
         current_source_sha=current_source_sha, current_runtime_revision=current_runtime_revision,
-        current_storage_bracket=current_storage_bracket, revocations=revocations, ledger=ledger, now=now)
+        current_storage_bracket=current_storage_bracket, revocations=revocations, ledger=ledger, now=now,
+        max_qualification_age_seconds=max_qualification_age_seconds,
+        max_qualification_clock_skew_seconds=max_qualification_clock_skew_seconds)
     require(verification.get("schema") == VERIFICATION_SCHEMA and verification.get("verified") is True,
             "INDEPENDENT_VERIFICATION_REQUIRED")
     _sha40(protected_main_sha, "EXACT_PROTECTED_MAIN_REQUIRED")

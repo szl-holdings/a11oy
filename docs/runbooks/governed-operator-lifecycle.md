@@ -34,6 +34,21 @@ and does not let CI admit its own execution.
    `max_requests: 5`, `retries: 0`, only on the request's infrastructure target.
    `PRODUCTION` additionally requires a qualification envelope signed by the pinned
    approval key for that exact target and revisions. This module never dispatches.
+   The qualification must also be fresh: `qualified_at` may not be older than
+   `max_qualification_age_seconds` (default 24 h, limit 30 days) before the
+   checking clock, nor further ahead than `max_qualification_clock_skew_seconds`
+   (default 5 min, limit 15 min). Stale qualifications are refused with
+   `QUALIFICATION_STALE`, future-dated ones with `QUALIFICATION_FROM_FUTURE`, and
+   out-of-range bounds with `QUALIFICATION_FRESHNESS_BOUND_INVALID`.
+   Nonce ledger: the in-memory `NonceLedger` is for unit tests and
+   `SYNTHETIC_FIXTURE` only. `PRODUCTION` admission, stage-6 verification and
+   re-admission require the durable `SqliteNonceLedger(path)`
+   (`DURABLE_NONCE_LEDGER_REQUIRED` otherwise). It uses stdlib `sqlite3` with
+   `PRIMARY KEY (tenant_id, nonce)`, an atomic `BEGIN IMMEDIATE` insert, WAL
+   journaling and `synchronous=FULL`, so a burned nonce stays burned across
+   process restarts and concurrent processes (`NONCE_REPLAYED`). Rows are only
+   inserted; storage errors refuse with `NONCE_LEDGER_UNAVAILABLE`. Point every
+   production process at the same ledger file on local durable storage.
 4. **Immutable completed export** — `szl.governed-operator-export/v1` binds the
    request, authorization, execution contract (`execution_contract_sha256`), native
    `szl.execution-observation-export/v1` and storage bracket by SHA-256. The signed
@@ -45,7 +60,9 @@ and does not let CI admit its own execution.
    checks source, runtime, boot, nonce and the storage bracket.
 6. **Independent verification** — re-checks every digest, the authorization,
    revocation, contract, equality of the collected bundle with the sealed export,
-   native signatures, and storage drift. The contract must have exactly the closed
+   native signatures, and storage drift. A nonce ledger is required
+   (`NONCE_LEDGER_REQUIRED` for `None` or a non-ledger), and the request nonce
+   must be recorded as admitted in it (`EXECUTION_NOT_ADMITTED`). The contract must have exactly the closed
    field set and equal, byte for byte after canonicalization, the contract rebuilt
    from the verified request, the signed authorization and the verified
    qualification; its identity digest must equal the signed

@@ -8,8 +8,12 @@ proof of the lifecycle's refusals, not production execution evidence.
 """
 import base64
 import copy
+import multiprocessing
+import sqlite3
+import tempfile
 from datetime import timedelta
 import json
+from pathlib import Path
 
 import httpx
 from httpx import Client as FixtureHTTPClient  # bound before the world fixture patches httpx.Client
@@ -41,7 +45,11 @@ class World:
             candidate_sha=ctx.source_revision, runtime_revision=ctx.runtime_revision,
             runtime_boot_id=ctx.runtime_boot_id, tenant_id=TENANT, infrastructure_target=target,
             run_nonce=ctx.run_nonce, ttl_seconds=600, execution_mode=mode, now=self.now - timedelta(minutes=3))
-        self.ledger = gol.NonceLedger()
+        # PRODUCTION admission requires the durable ledger; fixtures stay in memory.
+        if mode == "PRODUCTION":
+            self.ledger = gol.SqliteNonceLedger(Path(tempfile.mkdtemp(prefix="gol-nonce-")) / "nonces.sqlite")
+        else:
+            self.ledger = gol.NonceLedger()
 
     def authorization(self, mutate=None, key=None, key_id=None, expires=None):
         payload = gol.authorization_payload(
@@ -492,7 +500,9 @@ def test_readmit_reverifies_evidence_instead_of_trusting_caller(combined):
     other_bundle = copy.deepcopy(bundle)
     other_bundle["observations"] = list(reversed(other_bundle["observations"]))
     blocked("COLLECTED_EXPORT_MISMATCH", w.readmit, record, other_bundle, report)
-    blocked("EXECUTION_NOT_ADMITTED", w.readmit, record, bundle, report, ledger=gol.NonceLedger())
+    blocked("DURABLE_NONCE_LEDGER_REQUIRED", w.readmit, record, bundle, report, ledger=gol.NonceLedger())
+    fresh = gol.SqliteNonceLedger(Path(tempfile.mkdtemp(prefix="gol-nonce-fresh-")) / "nonces.sqlite")
+    blocked("EXECUTION_NOT_ADMITTED", w.readmit, record, bundle, report, ledger=fresh)
     blocked("NONCE_LEDGER_REQUIRED", w.readmit, record, bundle, report, ledger=None)
     blocked("TENANT_MISMATCH", w.readmit, record, bundle, report, tenant_id="other-tenant")
     tampered = copy.deepcopy(record)
@@ -569,3 +579,185 @@ def test_signed_authorization_commits_to_execution_contract_binding(w):
     blocked("EXECUTION_CONTRACT_BINDING_MISMATCH", w.verify, wrong)
     blocked("EXECUTION_CONTRACT_BINDING_MISMATCH", w.admit, wrong)
     assert not w.ledger.used(w.request["run_nonce"])
+
+
+# ------------------------------------------- durable nonce ledger (condition C1)
+
+def _sqlite_ledger(tmp_path, name="nonces.sqlite"):
+    return gol.SqliteNonceLedger(tmp_path / name)
+
+
+def _race_consume(path, tenant, nonce, start, results):
+    ledger = gol.SqliteNonceLedger(path)
+    start.wait(30)
+    try:
+        ledger.consume(nonce, tenant)
+        results.put("ADMITTED")
+    except gol.LifecycleBlocked as exc:
+        results.put(str(exc))
+
+
+def test_sqlite_nonce_ledger_uses_wal_full_sync_and_tenant_nonce_primary_key(tmp_path):
+    ledger = _sqlite_ledger(tmp_path)
+    with sqlite3.connect(ledger.path) as connection:
+        assert connection.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+        columns = connection.execute("PRAGMA table_info(consumed_nonces)").fetchall()
+    primary_key = [row[1] for row in sorted((c for c in columns if c[5]), key=lambda c: c[5])]
+    assert primary_key == ["tenant_id", "nonce"]
+    connection = ledger._connect()
+    try:
+        assert connection.execute("PRAGMA synchronous").fetchone()[0] == 2  # FULL
+    finally:
+        connection.close()
+    for bad in ("", ":memory:"):
+        blocked("DURABLE_NONCE_LEDGER_PATH_REQUIRED", gol.SqliteNonceLedger, bad)
+
+
+def test_sqlite_nonce_ledger_rejects_replay_across_connections_and_restart(combined, tmp_path):
+    w = World(combined, mode="PRODUCTION")
+    path = tmp_path / "nonces.sqlite"
+    first = gol.SqliteNonceLedger(path)
+    envelope = w.authorization()
+    qualification = w.qualification()
+    contract = w.admit(envelope, qualification=qualification, ledger=first)
+    assert contract["execution_mode"] == "PRODUCTION"
+    nonce, tenant = w.request["run_nonce"], w.request["tenant_id"]
+    # A second, independent connection to the same file sees the burn.
+    second = gol.SqliteNonceLedger(path)
+    assert second.used(nonce, tenant) is True
+    blocked("NONCE_REPLAYED", w.admit, envelope, qualification=qualification, ledger=second)
+    # Simulated restart: drop every reference, reopen from disk only.
+    first = second = None  # drop every reference before reopening from disk
+    reopened = gol.SqliteNonceLedger(path)
+    assert reopened.used(nonce, tenant) is True
+    blocked("NONCE_REPLAYED", w.admit, envelope, qualification=qualification, ledger=reopened)
+    blocked("NONCE_REPLAYED", reopened.consume, nonce, tenant)
+    # The same nonce under a different tenant is a distinct primary key.
+    reopened.consume(nonce, "other-fixture-tenant")
+    assert reopened.used(nonce, "other-fixture-tenant") is True
+    blocked("TENANT_ID_REQUIRED", reopened.consume, nonce)
+
+
+def test_sqlite_nonce_ledger_replay_is_refused_at_verification_after_restart(combined, tmp_path):
+    w = World(combined, mode="PRODUCTION")
+    path = tmp_path / "nonces.sqlite"
+    w.ledger = gol.SqliteNonceLedger(path)
+    _, _, _, bundle, report, record = w.full(qualification=w.qualification())
+    assert w.readmit(record, bundle, report)["decision"] == "READMIT"
+    w.ledger = None  # drop the admitting instance; only the file remains
+    reopened = gol.SqliteNonceLedger(path)
+    assert w.verify_lifecycle(record, bundle, report, ledger=reopened)["verified"] is True
+    assert w.readmit(record, bundle, report, ledger=reopened)["decision"] == "READMIT"
+    blocked("NONCE_REPLAYED", w.admit, w.authorization(), qualification=w.qualification(), ledger=reopened)
+
+
+def test_sqlite_nonce_ledger_concurrent_processes_admit_exactly_once(tmp_path):
+    path = str(tmp_path / "nonces.sqlite")
+    gol.SqliteNonceLedger(path)
+    context = multiprocessing.get_context("spawn")
+    start, results = context.Event(), context.Queue()
+    nonce, tenant = "a" * 64, TENANT
+    workers = [context.Process(target=_race_consume, args=(path, tenant, nonce, start, results)) for _ in range(6)]
+    for worker in workers:
+        worker.start()
+    start.set()
+    outcomes = sorted(results.get(timeout=60) for _ in workers)
+    for worker in workers:
+        worker.join(60)
+        assert worker.exitcode == 0
+    assert outcomes == ["ADMITTED"] + ["NONCE_REPLAYED"] * 5
+    assert gol.SqliteNonceLedger(path).used(nonce, tenant) is True
+
+
+def test_production_refuses_in_memory_nonce_ledger(combined):
+    w = World(combined, mode="PRODUCTION")
+    envelope = w.authorization()
+    qualification = w.qualification()
+    memory = gol.NonceLedger()
+    blocked("DURABLE_NONCE_LEDGER_REQUIRED", w.admit, envelope, qualification=qualification, ledger=memory)
+    assert not memory.used(w.request["run_nonce"])
+    _, _, _, bundle, report, record = w.full(qualification=qualification)
+    blocked("DURABLE_NONCE_LEDGER_REQUIRED", w.verify_lifecycle, record, bundle, report, ledger=memory)
+    blocked("DURABLE_NONCE_LEDGER_REQUIRED", w.readmit, record, bundle, report, ledger=memory)
+    # Synthetic fixtures may still use the fast in-memory ledger.
+    fixture = World(combined)
+    fixture.admit(fixture.authorization())
+    assert fixture.ledger.used(fixture.request["run_nonce"]) is True
+
+
+def test_sqlite_nonce_ledger_storage_failure_fails_closed(combined, tmp_path):
+    w = World(combined, mode="PRODUCTION")
+    ledger = _sqlite_ledger(tmp_path)
+    with sqlite3.connect(ledger.path) as connection:
+        connection.execute("DROP TABLE consumed_nonces")
+    blocked("NONCE_LEDGER_UNAVAILABLE", w.admit, w.authorization(), qualification=w.qualification(), ledger=ledger)
+
+
+# ------------------------------------- verify_lifecycle requires a ledger (C2)
+
+def test_verify_lifecycle_requires_nonce_ledger(w):
+    _, _, _, bundle, report, record = w.full()
+    assert w.verify_lifecycle(record, bundle, report)["verified"] is True
+    blocked("NONCE_LEDGER_REQUIRED", w.verify_lifecycle, record, bundle, report, ledger=None)
+    blocked("NONCE_LEDGER_REQUIRED", w.verify_lifecycle, record, bundle, report, ledger=object())
+    blocked("EXECUTION_NOT_ADMITTED", w.verify_lifecycle, record, bundle, report, ledger=gol.NonceLedger())
+
+
+def test_production_verify_lifecycle_requires_nonce_ledger(combined):
+    w, bundle, report, record = _production_lifecycle(combined)
+    blocked("NONCE_LEDGER_REQUIRED", w.verify_lifecycle, record, bundle, report, ledger=None)
+
+
+# --------------------------------------- qualification freshness window (C3)
+
+def test_qualification_freshness_window_is_enforced_at_production_admission(combined):
+    w = World(combined, mode="PRODUCTION")
+    envelope = w.authorization()
+    day = timedelta(days=400)
+    blocked("QUALIFICATION_STALE", w.admit, envelope, qualification=w.qualification(qualified_at=stamp(w.now - day)))
+    blocked("QUALIFICATION_FROM_FUTURE", w.admit, envelope,
+            qualification=w.qualification(qualified_at=stamp(w.now + day)))
+    blocked("QUALIFICATION_STALE", w.admit, envelope,
+            qualification=w.qualification(
+                qualified_at=stamp(w.now - timedelta(seconds=gol.DEFAULT_MAX_QUALIFICATION_AGE_SECONDS + 1))))
+    blocked("QUALIFICATION_FROM_FUTURE", w.admit, envelope,
+            qualification=w.qualification(
+                qualified_at=stamp(w.now + timedelta(seconds=gol.DEFAULT_MAX_QUALIFICATION_CLOCK_SKEW_SECONDS + 1))))
+    for bad in (-1, True, "3600", 1.5, gol.MAX_QUALIFICATION_AGE_LIMIT_SECONDS + 1):
+        blocked("QUALIFICATION_FRESHNESS_BOUND_INVALID", w.admit, envelope, qualification=w.qualification(),
+                max_qualification_age_seconds=bad)
+    blocked("QUALIFICATION_FRESHNESS_BOUND_INVALID", w.admit, envelope, qualification=w.qualification(),
+            max_qualification_clock_skew_seconds=gol.MAX_QUALIFICATION_CLOCK_SKEW_LIMIT_SECONDS + 1)
+    blocked("INVALID_TIME", w.admit, envelope, qualification=w.qualification(qualified_at="yesterday"))
+    assert not w.ledger.used(w.request["run_nonce"])
+    # Inside the window, including a small future skew and a caller-narrowed bound.
+    w.admit(envelope, qualification=w.qualification(qualified_at=stamp(w.now + timedelta(seconds=60))))
+    narrow = World(combined, mode="PRODUCTION")
+    blocked("QUALIFICATION_STALE", narrow.admit, narrow.authorization(),
+            qualification=narrow.qualification(qualified_at=stamp(narrow.now - timedelta(hours=2))),
+            max_qualification_age_seconds=3600)
+
+
+def test_qualification_freshness_window_is_enforced_at_verification_and_readmission(combined):
+    w = World(combined, mode="PRODUCTION")
+    qualification = w.qualification()
+    _, _, _, bundle, report, record = w.full(qualification=qualification)
+    assert w.verify_lifecycle(record, bundle, report)["verified"] is True
+    day = timedelta(days=400)
+    for stale_or_future in ({"qualified_at": stamp(w.now - day)}, {"qualified_at": stamp(w.now + day)}):
+        altered = copy.deepcopy(record)
+        altered_qualification = w.qualification(**stale_or_future)
+        altered["execution_contract"]["qualification"] = altered_qualification
+        altered["execution_contract"]["qualification_sha256"] = gol.sha256(altered_qualification)
+        altered["execution_contract_sha256"] = gol.sha256(altered["execution_contract"])
+        code = "QUALIFICATION_STALE" if stale_or_future["qualified_at"] == stamp(w.now - day) \
+            else "QUALIFICATION_FROM_FUTURE"
+        blocked(code, w.verify_lifecycle, altered, bundle, report)
+        blocked(code, w.readmit, altered, bundle, report)
+    # The genuine qualification ages out under a caller-narrowed bound while the
+    # request and approval are still valid.
+    one_second_later = w.now + timedelta(seconds=1)
+    blocked("QUALIFICATION_STALE", w.verify_lifecycle, record, bundle, report,
+            max_qualification_age_seconds=0, now=one_second_later)
+    blocked("QUALIFICATION_STALE", w.readmit, record, bundle, report,
+            max_qualification_age_seconds=0, now=one_second_later)
