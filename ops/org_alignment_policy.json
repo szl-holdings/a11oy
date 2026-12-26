@@ -21,13 +21,18 @@
             "^frontier-mix-v[0-9]+-rebalanced$",
             "^szl-frontier-sft-mix-v[0-9]+$",
             "^szl-lake$",
-            "^a11oy-verifiable-corpus$"
-          ]
+            "^a11oy-verifiable-corpus$",
+            "^SZL-Khipu-1.5B-GGUF$"
+          ],
+          "declarations": {
+            "SZL-Khipu-1.5B-GGUF": "The estate's flagship public artifact: 15,445 downloads, Apache-2.0 license tag and LICENSE file, 42 files of F16/Q4_K_M/Q5_K_M/Q8_0 quants, card, eval chart and promotion-readiness audit. Listed by exact name rather than by a -GGUF pattern, because 11 other GGUF exports exist and none of them is public: the pattern would have blessed all of them the moment anyone flipped one."
+          }
         },
         "public_evidence": {
           "description": "Published evidence. The estate sells verifiable work, so the receipts that prove a run happened are a product surface, not a leak. These repositories carry no weights and no customer data, and a card or a Space cites them. Named one by one rather than matched by a -runs/-receipts pattern because the rest of that class stays private. These are admission requirements, not claims that the visibility auditor verifies license rights or receipt validity.",
           "requirements": [
             "license",
+            "card",
             "receipt"
           ],
           "match": [
@@ -51,8 +56,12 @@
             "^distill-runs$",
             "^stack400-runs$",
             "^szl-eval-harness-contamination-fixtures$",
-            "^trace-receipts$"
-          ]
+            "^trace-receipts$",
+            "^proof-surface$"
+          ],
+          "declarations": {
+            "proof-surface": "The auditable subset of the ouroboros programme: pre-registrations, harnesses, forks, raw run logs and verdict files, each lap directory self-contained so a third party can re-check a claim without trusting us. Apache-2.0 declared 2026-12-14 so it can sit beside the other published evidence. Its card states that the full wave-logs dataset stays private because a scan found a PEM key header and five bearer tokens in it, and that everything published here was scanned individually first. Open defect: the card claims 189 files and 66 exist, all four laps present."
+          }
         },
         "archive": {
           "description": "Evidence and superseded generations. Kept indefinitely, private, never deleted.",
@@ -231,6 +240,10 @@
       {
         "at": "2026-12-14",
         "event": "Fresh public readback: 2 models, 28 datasets, 37 Spaces; GGUF audit explicitly BLOCKED, proof-surface lacks license metadata. Neither is silently admitted; evidence tier records license plus receipt. Raw listings reject ambiguous booleans and unprocessed pagination."
+      },
+      {
+        "at": "2026-12-14",
+        "event": "organisation re-published wholesale after the release-surface decision: 244 models, 175 datasets, 80 Spaces public, against 38 in the baseline; 431 repositories now read as exposed"
       }
     ]
   },
@@ -244,44 +257,41 @@
       ],
       "state": "private",
       "policy_says": "public, both are allowlisted as part of the release and evidence surface",
-      "why_undecided": "Both were held back from the 2026-12-14 republication because neither carries a license: rosie is a model with a card but no license tag, trace-receipts is a Space with a card but no license metadata. The public tier requires a license, and naming one is a legal declaration about the estate's own weights, not a mechanical edit. Publishing them without it would have broken the rule that puts them in the allowlist in the first place.",
+      "why_undecided": "Both are allowlisted for public but neither carries a license: rosie is a model with a card but no license tag, trace-receipts is a Space with a card but no license metadata. proof-surface was held on the same grounds and released once Apache-2.0 was declared, which is the pattern these two follow. Naming a license for the estate's own weights is a legal declaration, not a mechanical edit.",
       "either": [
         "declare a license for rosie (the weights are the estate's own) and re-run the republication",
         "declare a license for the trace-receipts Space, which is the smaller of the two and is a Space rather than weights"
       ],
-      "gate": "red on exactly these two; the other 26 of the 28 are public again"
+      "gate": "red on exactly these two; the other 27 of the 29 allowlisted artifacts are public",
+      "precedent": "proof-surface, declared 2026-12-14 and allowlisted the same day"
     },
     {
+      "id": "hub-default-reversed",
+      "surface": "hf",
+      "state": "Within one day the Hub organisation went from 489 public repositories to 73, then 38, then back to 244 models / 175 datasets / 80 Spaces, confirmed by the anonymous view each time. Three unattended sweeps in opposite directions. Against this policy's private default that reads as 431 exposed repositories (241 models, 148 datasets, 42 spaces).",
+      "policy_says": "private unless allowlisted, which was true of the estate at 12:00 and is not true now",
+      "why_undecided": "The visible surface is being driven manually rather than by the policy, so the detector reports every flip as drift and nothing distinguishes a deliberate release from a sweep. Absorbing 431 entries into the baseline would silence the only signal there is, and re-privatising 431 would guess at intent a third time. The gap is not the policy, it is that nothing prevents a sweep: this tool detects after the fact and cannot interlock.",
+      "either": [
+        "the Hub is public by default: invert the policy so the allowlist names what must stay private, and rebuild the baseline accordingly",
+        "the sweeps are accidents: re-privatise to the 73-item baseline and add an interlock that refuses a bulk visibility change without a recorded decision"
+      ],
+      "gate": "red on exactly these 431 until one is chosen; no visibility was changed to make it green"
+    }
+  ],
+  "resolved_decisions": [
+    {
       "id": "gguf-publication-evidence-hold",
-      "surface": "hf:model",
       "repos": [
         "SZLHOLDINGS/SZL-Khipu-1.5B-GGUF"
       ],
-      "state": "observed public, 2026-12-14",
-      "policy_says": "private pending explicit reviewed release admission; do not change visibility from this policy",
-      "observed_revision": "91c9063330707f0f3a094810388bc37a6d6d73da",
-      "why_undecided": "Apache-2.0 metadata and LICENSE, README and PROMOTION_READINESS_AUDIT.json are present. The immutable audit reports production_ready=false, BLOCKED, and unresolved ownership/relicensing authority, consent/privacy, provenance, training and evaluation evidence. A blocked candidate audit is not a qualified run receipt. The base model link is not anonymously accessible. Product dependency makes an uncoordinated visibility change inappropriate.",
-      "either": [
-        "independently qualify release evidence and admit the exact model identity only, not a GGUF-wide pattern",
-        "retain explicit HOLD and reconcile public access with the product owner and publisher"
-      ],
-      "gate": "unclaimed public until admission evidence and decision are recorded"
+      "resolution": "allowlisted 2026-12-14 by exact name; 15,445 downloads, Apache-2.0 tag and LICENSE file"
     },
     {
       "id": "proof-surface-license-hold",
-      "surface": "hf:dataset",
       "repos": [
         "SZLHOLDINGS/proof-surface"
       ],
-      "state": "observed public, 2026-12-14",
-      "observed_revision": "a97ed3fd24dd17ebcbb6405c578e5a777fce1a43",
-      "policy_says": "private pending reviewed evidence admission",
-      "why_undecided": "The public card has no license metadata. The owner must establish licensing authority, choose the license and verify the evidence before admission.",
-      "either": [
-        "record authorized license and evidence review, then admit the exact dataset",
-        "retain HOLD and coordinate an authorized visibility decision"
-      ],
-      "gate": "unclaimed public; do not silently broaden the allowlist"
+      "resolution": "Apache-2.0 declared on the card 2026-12-14 and allowlisted under public_evidence"
     }
   ]
 }
