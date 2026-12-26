@@ -1,0 +1,10 @@
+{
+  "name": "@szl-holdings/a11oy-readiness-harness",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Readiness harness toolchain: pinned Playwright for the readiness-harness workflow. Installed in CI with npm ci (hash-verified lockfile).",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@playwright/test": "1.62.0"
+  }
+}
