@@ -97,9 +97,22 @@ def _http_json(url: str, *, method: str = "GET", body: Optional[bytes] = None, t
         return 0, None
 
 
+# This producer is shipped standalone, without the backend package.
+def _unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("ambiguous JSON object")
+    return result
+
+
+def _reject_constant(_value):
+    raise ValueError("non-standard JSON constant")
+
+
 def _json_object(raw: Optional[bytes]) -> Dict[str, Any]:
     try:
-        value = json.loads(raw or b"")
+        value = json.loads((raw or b"").decode("utf-8"), object_pairs_hook=_unique_fields,
+                           parse_constant=_reject_constant)
     except (UnicodeDecodeError, ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
@@ -164,7 +177,7 @@ def verify_split_model(first: Path, expected: str) -> str:
 
 def _valid_probe(raw: bytes, args: Any, duration_ms: float) -> bool:
     """A gateway error or truncated generation must never become signed success."""
-    if not 0 < duration_ms <= args.timeout_ms:
+    if not 0 < duration_ms <= args.timeout_ms or round(duration_ms, 3) <= 0:
         return False
     doc = _json_object(raw)
     if doc.get("model") != args.model or doc.get("error") is not None:

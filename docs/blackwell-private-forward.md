@@ -50,7 +50,9 @@ source and release gates before promotion.
 
 The generic minter now requires a single complete assistant answer of
 `READY`, reported prompt and completion token counts inside the configured
-bounds, the exact requested model and a latency within the timeout.
+bounds, the exact requested model and a positive latency within the timeout.
+The inventory and receipt parsers reject duplicate JSON names, non-standard
+constants and non-UTF-8 wire data.
 Treat an incompatible gateway as a failed check. No receipt is sent on failure.
 
 To withdraw this inventory entry, remove the three process inputs through

@@ -701,6 +701,23 @@ def blackwell_pin() -> Optional[Tuple[str, str, int]]:
     return model, digest, int(port)
 
 
+def _unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("ambiguous JSON object")
+    return result
+
+
+def _reject_constant(_value):
+    raise ValueError("non-standard JSON constant")
+
+
+def parse_pool_json(raw: bytes | str) -> Any:
+    """Decode inventory and receipt evidence without last-key-wins ambiguity."""
+    text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+    return json.loads(text, object_pairs_hook=_unique_fields, parse_constant=_reject_constant)
+
+
 def _blackwell_probe(model: str, port: int, timeout: float) -> Dict[str, Any]:
     # A local SSH listener can accept TCP even when its upstream has gone away.
     # Operator-configured loopback port, no redirects, credentials or proxy traversal.
@@ -714,7 +731,7 @@ def _blackwell_probe(model: str, port: int, timeout: float) -> Dict[str, Any]:
             raw = response.read(65537)
             if len(raw) > 65536:
                 return unavailable
-            doc = json.loads(raw)
+            doc = parse_pool_json(raw)
         rows = doc.get("data") if isinstance(doc, dict) else None
         if (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
                 and rows[0].get("id") == model):

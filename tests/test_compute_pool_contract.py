@@ -211,9 +211,11 @@ def _root_entry(private, keyid: str = _KEY_B, node_ids=("node-b",)) -> dict:
     return {"keyid": keyid, "public_key_pem": pem, "sha256": pin, "node_ids": list(node_ids)}
 
 
-def _place(tmp_path, private, keyid: str, node_id: str, now: datetime, filename: str) -> None:
+def _place(tmp_path, private, keyid: str, node_id: str, now: datetime, filename: str,
+           *, duration_ms=41.5) -> None:
     payload = _payload(now, serving=True)
     payload["node_id"] = node_id
+    payload["duration_ms"] = duration_ms
     body = szl_dsse.canonical_json(payload)
     signature = private.sign(szl_dsse.pae(contract.RECEIPT_PAYLOAD_TYPE, body), ec.ECDSA(hashes.SHA256()))
     envelope = {
@@ -431,6 +433,11 @@ def test_rental_cannot_claim_home_identity(home_pin, monkeypatch, name):
     (200, b'{"data":[{"id":"wrong"}]}', False),
     (200, b'{"data":[{"id":"szl-test:exact"},{"id":"wrong"}]}', False),
     (200, b'{"data":[]}', False),
+    (200, b'{"data":[{"id":"wrong","id":"szl-test:exact"}]}', False),
+    (200, b'{"data":[],"data":[{"id":"szl-test:exact"}]}', False),
+    (200, b'{"data":[{"id":"szl-test:exact","note":"\xff"}]}', False),
+    (200, b'{"data":[{"id":"szl-test:exact","note":NaN}]}', False),
+    (200, '{"data":[{"id":"szl-test:exact"}]}'.encode("utf-16"), False),
     (200, b"bad json", False),
     (200, b'{"data":[{"id":"szl-test:exact"}]}' + b" " * 65536, False),
     (302, b'{"data":[{"id":"szl-test:exact"}]}', False),
@@ -655,3 +662,35 @@ def test_rotated_pin_cannot_probe_a_new_forward_under_an_old_cache_key(home_pin,
     monkeypatch.setenv(bh.BLACKWELL_PORT_ENV, "19766")
     monkeypatch.setattr(bh, "_blackwell_probe", lambda *args: pytest.fail("probe after rotation"))
     assert bh._build_node_probe(pinned, 0.1)()["reachable"] is False
+
+
+@pytest.mark.parametrize("duration,accepted", [
+    (0, False), (2.5, True), (5000, True), (5000.1, False), (True, False), (10**400, False),
+])
+def test_signed_home_duration_respects_probe_budget(
+    home_pin, tmp_path, monkeypatch, two_keys, duration, accepted,
+):
+    node = home_pin.BLACKWELL_ID
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    key = two_keys[1]
+    monkeypatch.setenv("A11OY_POOL_RECEIPT_TRUST_ROOTS", json.dumps([
+        _root_entry(key, node_ids=[node]),
+    ]))
+    _place(tmp_path, key, _KEY_B, node, now, "home.dsse.json", duration_ms=duration)
+    pool = _pool()
+    pool["nodes"][0]["name"] = node
+    assert contract.build_compute_pool_contract(pool, now)["nodes"][0]["ready"] is accepted
+
+
+def test_duplicate_trust_binding_cannot_narrow_a_shared_key(home_pin, two_keys, monkeypatch):
+    entry = _root_entry(two_keys[1], node_ids=[home_pin.BLACKWELL_ID])
+    raw = json.dumps([entry]).replace('"node_ids":', '"node_ids":["other"],"node_ids":')
+    monkeypatch.setenv("A11OY_POOL_RECEIPT_TRUST_ROOTS", raw)
+    assert contract._pool_trust_roots() is None
+
+
+@pytest.mark.parametrize("field", ["model_digest_sha256", "request_sha256", "response_sha256"])
+def test_digest_must_be_a_string(field):
+    payload = _payload(datetime.now(timezone.utc))
+    payload[field] = int("1" * 64)
+    assert not contract._valid_receipt_payload(payload)

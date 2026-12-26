@@ -171,3 +171,21 @@ def test_tag_identity_requires_one_unambiguous_digest(monkeypatch, rows, expecte
     raw = json.dumps({"models": rows}).encode()
     monkeypatch.setattr(minter, "_http_json", lambda *args, **kwargs: (200, raw))
     assert minter._model_digest("http://fixture", "test-only", MODEL, 5) == expected
+
+
+@pytest.mark.parametrize("raw", [
+    b'{"models":[],"models":[{"name":"fixture:1"}]}',
+    b'{"choices":[{"message":{"content":"wrong","content":"READY"}}]}',
+    b'{"accepted":false,"accepted":true}',
+    b'{"accepted":true,"extra":NaN}',
+    '{"accepted":true}'.encode("utf-16"),
+])
+def test_producer_rejects_ambiguous_json(raw):
+    assert minter._json_object(raw) == {}
+
+
+def test_probe_must_stay_positive_after_receipt_rounding():
+    args = SimpleNamespace(timeout_ms=1000, model=MODEL, max_input_tokens=64, max_output_tokens=8)
+    raw = json.dumps(completion()).encode()
+    assert minter._valid_probe(raw, args, 0.001)
+    assert not minter._valid_probe(raw, args, 0.0001)
