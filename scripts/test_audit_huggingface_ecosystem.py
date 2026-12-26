@@ -39,6 +39,23 @@ def item(item_id: str) -> dict:
         "lastModified": "2026-07-26T00:00:00Z",
         "cardSemanticSha256": "c" * 64,
         "tags": ["license:apache-2.0"],
+        "claimStatus": "inventory",
+        "sourceBinding": {
+            "state": "UNBOUND",
+            "reason": "no reviewed GitHub source binding is declared for this item yet",
+        },
+        "limitations": "Inventory-only membership record; no GitHub source claim is made.",
+    }
+
+
+def empty_bindings() -> dict:
+    """The reviewed binding document used by offline fixture tests: no entries,
+    so every fixture item is UNBOUND and no required id is enforced."""
+    return {
+        "schema": "szl.hf-github-source-bindings/v1",
+        "entries": [],
+        "required_ids": [],
+        "governanceExceptions": [],
     }
 
 
@@ -49,9 +66,12 @@ class HuggingFaceEcosystemAuditTests(unittest.TestCase):
         self.original_public_get = audit.public_get
         self.original_fetch_revision = audit.fetch_revision
         self.original_fetch_card_markdown = audit.fetch_card_markdown
+        self.original_load_source_bindings = audit.load_source_bindings
+        self.original_probe_build_info = audit.probe_build_info
         audit.fetch_card_markdown = (
             lambda item_id, repo_type, revision: f"# {item_id}\n"
         )
+        audit.load_source_bindings = empty_bindings
 
     def tearDown(self) -> None:
         audit.fetch_page = self.original_fetch_page
@@ -800,11 +820,12 @@ class GovernedRevisionAndLabelledResultTests(unittest.TestCase):
     """Golden cases for GOVERNED_EXACT rows and labelled check results; no network."""
 
     def setUp(self) -> None:
-        self.saved = {name: getattr(audit, name) for name in ("api_items", "fetch_revision", "fetch_card_markdown")}
+        self.saved = {name: getattr(audit, name) for name in ("api_items", "fetch_revision", "fetch_card_markdown", "load_source_bindings", "probe_build_info")}
         audit.fetch_card_markdown = lambda item_id, repo_type, revision: f"# {item_id}\n"
         audit.fetch_revision = lambda item_id, repo_type, revision: {
             "id": item_id, "sha": revision, "lastModified": "2026-07-26T00:00:00Z",
         }
+        audit.load_source_bindings = empty_bindings
         self.folder = tempfile.TemporaryDirectory()
         self.output = Path(self.folder.name) / "manifest.json"
         self.report = Path(self.folder.name) / "report.json"
@@ -1124,6 +1145,194 @@ class GovernedRevisionAndLabelledResultTests(unittest.TestCase):
             result, message = self.check()
         self.assertEqual(result, 0, message)
         self.assertEqual(self.report_result()["result"], "CURRENT")
+
+
+def space_row(item_id: str, sha: str) -> dict:
+    return {
+        "id": item_id,
+        "private": False,
+        "sha": sha,
+        "lastModified": "2026-07-26T00:00:00Z",
+        "cardData": {},
+        "tags": [],
+        "sdk": "docker",
+    }
+
+
+class SourceBindingTests(unittest.TestCase):
+    """Reviewed GitHub source bindings: attachment, staleness, fail-closed."""
+
+    def setUp(self) -> None:
+        self.saved = {name: getattr(audit, name) for name in (
+            "api_items", "fetch_revision", "fetch_card_markdown",
+            "load_source_bindings", "probe_build_info",
+        )}
+        audit.fetch_card_markdown = lambda item_id, repo_type, revision: f"# {item_id}\n"
+        audit.fetch_revision = lambda item_id, repo_type, revision: {
+            "id": item_id, "sha": revision, "lastModified": "2026-07-26T00:00:00Z",
+        }
+
+    def tearDown(self) -> None:
+        for name, value in self.saved.items():
+            setattr(audit, name, value)
+
+    def bindings(self, entries=(), required_ids=(), governance=()):
+        return {
+            "schema": "szl.hf-github-source-bindings/v1",
+            "entries": list(entries),
+            "required_ids": list(required_ids),
+            "governanceExceptions": list(governance),
+        }
+
+    def tracking_entry(self, item_id="SZLHOLDINGS/a11oy", required=True):
+        return {
+            "repoType": "space",
+            "id": item_id,
+            "required": required,
+            "claimStatus": "source-mirror",
+            "github": {
+                "repository": "szl-holdings/a11oy",
+                "tracking": "protected-main",
+                "commit": None,
+                "unboundReason": None,
+                "backlinkUrl": "https://github.com/szl-holdings/a11oy",
+            },
+            "runtimeProbe": {"kind": "build-info", "url": "https://space.test/api/build-info"},
+            "limitations": "Mirror; liveness is not readiness.",
+        }
+
+    def setUpOutput(self) -> None:
+        self.folder = tempfile.TemporaryDirectory()
+        self.output = Path(self.folder.name) / "manifest.json"
+        self.report = Path(self.folder.name) / "report.json"
+
+    def snapshot(self, spaces) -> dict:
+        audit.api_items = lambda kind: {"models": [], "datasets": [], "spaces": spaces, "kernels": []}[kind]
+        audit.probe_build_info = lambda url: {
+            "state": "OBSERVED", "revision": "a" * 40, "buildState": "OBSERVED"}
+        audit.load_source_bindings = lambda: self.bindings(
+            entries=[self.tracking_entry()],
+            required_ids=[{"repoType": "space", "id": "SZLHOLDINGS/a11oy"}],
+        )
+        manifest = audit.build_manifest(observed_at="2026-07-26T00:00:00Z")
+        self.output.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        return manifest
+
+    def run_check(self) -> tuple[int, str]:
+        stdout = io.StringIO()
+        with patch.object(os.sys, "argv", ["audit", "--check", "--output", str(self.output)]), \
+                redirect_stdout(stdout):
+            result = audit.main()
+        return result, stdout.getvalue()
+
+    def test_generation_binds_the_tracked_space_with_observed_commit(self) -> None:
+        self.setUpOutput()
+        manifest = self.snapshot([space_row("SZLHOLDINGS/a11oy", "a" * 40)])
+        binding = manifest["inventory"]["spaces"][0]["sourceBinding"]
+        self.assertEqual(binding["state"], "BOUND")
+        self.assertEqual(binding["repository"], "szl-holdings/a11oy")
+        self.assertEqual(binding["probeObservation"], {
+            "state": "OBSERVED", "observedCommit": "a" * 40,
+        })
+        self.assertEqual(manifest["bindingCoverage"]["bound"], 1)
+        self.assertEqual(manifest["bindingCoverage"]["requiredMissing"], [])
+
+    def test_generation_fails_closed_when_the_tracking_probe_is_unobservable(self) -> None:
+        audit.api_items = lambda kind: [space_row("SZLHOLDINGS/a11oy", "a" * 40)] \
+            if kind == "spaces" else []
+        audit.load_source_bindings = lambda: self.bindings(entries=[self.tracking_entry()])
+        audit.probe_build_info = lambda url: {"state": "UNAVAILABLE", "revision": None, "buildState": None}
+        with self.assertRaises(audit.HubUnavailable):
+            audit.build_manifest(observed_at="2026-07-26T00:00:00Z")
+
+    def test_check_drifts_on_an_intentionally_stale_binding(self) -> None:
+        self.setUpOutput()
+        self.snapshot([space_row("SZLHOLDINGS/a11oy", "a" * 40)])
+        # The tracked manifest recorded commit a...; the runtime has since
+        # been redeployed from a newer protected main (b...). The drift test
+        # asserts the stale binding is caught, never labeled current.
+        audit.probe_build_info = lambda url: {
+            "state": "OBSERVED", "revision": "b" * 40, "buildState": "OBSERVED"}
+        result, message = self.run_check()
+        self.assertEqual(result, 1)
+        self.assertIn("stale source binding", message)
+        self.assertIn("no longer matches the live deployed revision", message)
+
+    def test_check_stays_current_while_the_binding_probe_matches(self) -> None:
+        self.setUpOutput()
+        self.snapshot([space_row("SZLHOLDINGS/a11oy", "a" * 40)])
+        audit.probe_build_info = lambda url: {
+            "state": "OBSERVED", "revision": "a" * 40, "buildState": "OBSERVED"}
+        result, message = self.run_check()
+        self.assertEqual(result, 0, message)
+        self.assertIn("CURRENT", message)
+
+    def test_check_is_unavailable_when_the_probe_cannot_be_reobserved(self) -> None:
+        self.setUpOutput()
+        self.snapshot([space_row("SZLHOLDINGS/a11oy", "a" * 40)])
+        audit.probe_build_info = lambda url: {"state": "UNAVAILABLE", "revision": None, "buildState": None}
+        result, message = self.run_check()
+        self.assertEqual(result, 1)
+        self.assertIn("UNAVAILABLE", message)
+
+    def test_required_binding_absent_from_the_manifest_is_invalid(self) -> None:
+        self.setUpOutput()
+        self.snapshot([])
+        audit.probe_build_info = lambda url: {
+            "state": "OBSERVED", "revision": "a" * 40, "buildState": "OBSERVED"}
+        result, message = self.run_check()
+        self.assertEqual(result, 1)
+        self.assertIn("required source bindings are missing", message)
+
+    def test_extra_item_field_cannot_smuggle_a_readiness_claim(self) -> None:
+        self.setUpOutput()
+        manifest = self.snapshot([space_row("SZLHOLDINGS/a11oy", "a" * 40)])
+        row = manifest["inventory"]["spaces"][0]
+        tampered = dict(row)
+        tampered["production_ready"] = True
+        with self.assertRaises(ValueError):
+            audit.validate_item_binding_shape(tampered, "spaces")
+
+    def test_unauthorized_claim_status_is_rejected(self) -> None:
+        row = item("SZLHOLDINGS/model")
+        row["claimStatus"] = "production-ready"
+        with self.assertRaises(ValueError):
+            audit.validate_item_binding_shape(row, "models")
+
+    def test_governance_exceptions_carry_the_reviewed_record(self) -> None:
+        self.setUpOutput()
+        manifest = self.snapshot([space_row("SZLHOLDINGS/a11oy", "a" * 40)])
+        self.assertEqual([e["id"] for e in manifest["governanceExceptions"]], [])
+        audit.load_source_bindings = lambda: self.bindings(
+            entries=[self.tracking_entry()],
+            required_ids=[{"repoType": "space", "id": "SZLHOLDINGS/a11oy"}],
+            governance=[{
+                "id": "SZLHOLDINGS/yarqa",
+                "repoType": "space",
+                "historicalDisposition": {
+                    "action": "FOLD",
+                    "registry": "publishing/space-fold-registry.json",
+                    "declared": "2026-10-03",
+                    "statusInRegistry": "pending",
+                },
+                "currentState": "PUBLIC_AND_LIVE_BY_OWNER_DIRECTION",
+                "review": {
+                    "record": "https://github.com/szl-holdings/a11oy/issues/4619",
+                    "decision": "REVIVED_PUBLIC_EXCEPTION",
+                    "note": "History preserved; registry not overwritten.",
+                },
+                "limitations": "Not production-authorized.",
+            }],
+        )
+        rebuilt = audit.build_manifest(observed_at="2026-07-26T00:00:00Z")
+        self.assertEqual(
+            [e["id"] for e in rebuilt["governanceExceptions"]],
+            ["SZLHOLDINGS/yarqa"],
+        )
+        self.assertEqual(
+            rebuilt["governanceExceptions"][0]["historicalDisposition"]["action"],
+            "FOLD",
+        )
 
 
 if __name__ == "__main__":
