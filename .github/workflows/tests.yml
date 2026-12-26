@@ -1202,6 +1202,10 @@ jobs:
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
         run: python -B -m pytest tests/test_operator_acceptance_run.py tests/test_operator_acceptance_verify.py -q -p no:cacheprovider
+      - name: Verify governed operator lifecycle request, authorization and admission
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+        run: python -B -m pytest tests/test_execution_operator_lifecycle.py -q -p no:cacheprovider
 
   python-sign-cert-dsse-parity:
     name: DSSE PAE parity — sign_cert_dsse Ed25519 cosign-family, diverges from szl-receipt (offline)

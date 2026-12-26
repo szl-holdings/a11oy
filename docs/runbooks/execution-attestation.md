@@ -60,6 +60,15 @@ rebuild fails on the read, not on policy.
 
 3. **Challenge.** With the admin key:
 
+   Steps 3–5 have a reviewed driver, `tools/execution_operator_lifecycle.py`,
+   which performs the preflight, challenge request, offline plan-template
+   emission, client-side re-verification of the signed approval and the bounded
+   run admission, refuses a replayed nonce, an expired or foreign authorization,
+   a wrong tenant and source movement before any POST, and writes the step-6
+   context publication. It never holds or discovers the approval private key and
+   never prints a credential; the runtime re-verifies everything server-side
+   regardless. The curl commands below remain the honest manual fallback.
+
    ```bash
    curl -sS -X POST https://szlholdings-a11oy.hf.space/api/a11oy/v1/series-a/execution-observations/challenge \
      -H "Authorization: Bearer $A11OY_CODE_ADMIN_KEY" \
