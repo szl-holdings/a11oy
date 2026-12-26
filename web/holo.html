@@ -155,11 +155,6 @@
       });
   }
 
-  function shortId(id) {
-    id = String(id == null ? "" : id);
-    return id.length > 22 ? id.slice(0, 10) + "…" + id.slice(-6) : id;
-  }
-
   function clearMount(el) { while (el.firstChild) el.removeChild(el.firstChild); }
 
   function note(el, text) {
