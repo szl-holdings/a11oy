@@ -11347,6 +11347,18 @@ except Exception as _gvk_e:  # pragma: no cover - additive, defensive
     print(f"[a11oy] Verifying-key metadata NOT registered ({_gvk_e!r}); existing routes unaffected", file=sys.stderr)
 
 
+# ---- /api/a11oy/v1/release-admission/status + /release-admission ----------
+# Release Admission & Evidence Factory vNext (P0-P6). Read-only GET status and
+# the console panel. No write routes; missing ledger/registry -> NOT_RUN.
+try:
+    import a11oy_release_admission as _ra
+
+    _ra_info = _ra.register(app)
+    print(f"[a11oy] Release admission registered: {_ra_info['route']} {_ra_info['page']}", file=sys.stderr)
+except Exception as _ra_e:  # pragma: no cover - additive, defensive
+    print(f"[a11oy] Release admission NOT registered ({_ra_e!r}); existing routes unaffected", file=sys.stderr)
+
+
 # ---- /demo-cosign.pub — DEMO-ONLY public key (PEM, text/plain) -------------
 # Serves the PUBLIC half of the clearly-labelled demo-signing-key (Option B).
 # The /verify JS fetches this ONLY when a receipt's keyid == "demo-signing-key",
