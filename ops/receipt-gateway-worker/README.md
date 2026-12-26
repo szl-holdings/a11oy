@@ -42,6 +42,47 @@ percent-encoding rejected, path traversal rejected, redirect host allowlist
 (huggingface.co / *.huggingface.co / *.hf.co), 256 KiB response cap,
 10s upstream timeout, 5-minute public cache.
 
+## Check the public receipt paths
+
+A successful `/api/estate/healthz` response means the Worker can report its
+configuration. The `auth_binding` flag checks only whether a value is present.
+On December 25, 2026, both domains reported HTTP 200 with the binding present,
+while both flat and nested receipt requests returned HTTP 502 with
+`upstream_401`. The health endpoint does not test upstream access.
+
+Run from this directory with Node 22 or later. The first command runs offline
+tests with the real Worker handler and a simulated upstream. The second is an
+explicit, read-only live check.
+
+```sh
+node --test check-readiness.test.mjs
+node check-readiness.mjs
+```
+
+The live check issues six anonymous GETs, one per route and host, without
+redirects, retries or user-supplied paths. Both sample files were read directly from the
+[pinned Hub revision](https://huggingface.co/datasets/SZLHOLDINGS/wave-logs/tree/8ea87d8cf7a8205c73e10dabfa5b43fe8313758b/mesh)
+on December 25. The flat sample is an existing JSON coverage proposal used only
+to test transport. The nested sample is the lap214 receipt. The older lap118
+flat example returned 404 at that revision. Expect 2,306 and 5,465 bytes
+respectively. The live check reads the gateway only. It compares both hosts
+against the two independently recorded SHA-256 digests and each other.
+A legitimate source update requires a new review of the pinned samples.
+
+Exit 0 means both health contracts passed and both sampled JSON objects
+were retrievable with the expected source header and identical bytes across
+hosts. Other outcomes return 1 and report HOLD. A successful read may come
+from cache. It cannot establish upstream freshness, signature validity,
+chain integrity, completeness or readiness of any other service. This follows
+[Google SRE's guidance on monitoring user-visible symptoms](https://sre.google/sre-book/monitoring-distributed-systems/).
+
+For `upstream_401`, check that the deployed secret still grants read access
+to the intended dataset. The December 25 Hub read showed a public, ungated
+repository, while the Worker still requires a credential. The earlier private
+state above is historical. Confirm any recovery through the existing
+owner-controlled release process. Re-run after the five-minute cache window.
+Do not print credentials or broaden dataset visibility for a passing check.
+
 ## Deploy
 
 ```bash
@@ -55,7 +96,6 @@ Route (already live, points at the script name):
 ## Credential note (owner decision)
 
 The v1 design intended receipts to be publicly readable via this gateway.
-That requires EITHER a read-capable `HF_TOKEN` secret binding (current
-design) OR making the dataset public. A dedicated read-only token is
-recommended over broad write-capable tokens; rotate when the owner's token
-rotation program runs.
+The deployed Worker requires a read-capable credential regardless of the
+current dataset visibility. Use a dedicated read-only binding through the
+owner-managed rotation process.
