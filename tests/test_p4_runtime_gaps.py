@@ -884,3 +884,27 @@ def test_outbox_crash_loop_stops_before_over_budget_delivery(client):
     assert not sent
     assert counts["dead_lettered"] == 1
     assert _outbox_rows(asset)[0][1] == "DEAD_LETTER"
+
+
+@pytest.mark.parametrize(
+    "ack",
+    [
+        {},
+        {"snapshot_confirmed": None},
+        {"snapshot_confirmed": False},
+        {"snapshot_confirmed": 0},
+        {"snapshot_confirmed": 1},
+        {"snapshot_confirmed": ""},
+        {"snapshot_confirmed": "true"},
+        [],
+        None,
+        True,
+    ],
+)
+def test_native_bundle_requires_positive_storage_confirmation(client, ack):
+    """A correctly signed export cannot substitute missing/truthy storage evidence."""
+    asset = "gp-" + uuid.uuid4().hex[:8]
+    _ready_for_proof(client, asset)
+    inner = unwrap_governed_export(signed_live_export(tenant="tenant-a", source_revision="rev-1"))
+    inner["native_export"]["storage_acknowledgment"] = ack
+    _assert_rejected(_proof(client, asset, _rebind_native(inner)), "NATIVE_EXPORT_CLAIMS_INVALID")
