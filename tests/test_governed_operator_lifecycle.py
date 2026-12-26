@@ -9,7 +9,9 @@ proof of the lifecycle's refusals, not production execution evidence.
 import base64
 import copy
 import multiprocessing
+import os
 import sqlite3
+import stat
 import tempfile
 from datetime import timedelta
 import json
@@ -32,23 +34,42 @@ def dsse(payload, kind, key, key_id):
     return sign(payload, kind, key, key_id)
 
 
+def production_ledger(path):
+    gol.init_production_ledger(path)
+    gol.set_production_ledger_path(path)
+    return gol.SqliteNonceLedger(path, production=True)
+
+
+def open_production_ledger(path):
+    gol.set_production_ledger_path(path)
+    return gol.SqliteNonceLedger(path, production=True)
+
+
 class World:
-    def __init__(self, c, mode="SYNTHETIC_FIXTURE"):
+    def __init__(self, c, mode="SYNTHETIC_FIXTURE", infrastructure_target=None):
         self.c = c
         self.now = c["now"]
         ctx = c["context"]
         self.approval_pem = ctx.authority_public_key
         self.approval_id = ctx.authority_key_id
+        self.runtime_key = c["world"].key
+        self.runtime_id = ctx.runtime_key_id
+        self.runtime_pem = ctx.runtime_public_key
         gol.set_runtime_pin(ctx.runtime_public_key, ctx.runtime_key_id)
-        target = gol.SYNTHETIC_INFRASTRUCTURE if mode == "SYNTHETIC_FIXTURE" else "hf-space:SZLHOLDINGS/a11oy"
+        if infrastructure_target is None:
+            target = gol.SYNTHETIC_INFRASTRUCTURE if mode == "SYNTHETIC_FIXTURE" else "hf-space:SZLHOLDINGS/a11oy"
+        else:
+            target = infrastructure_target
         self.request = gol.create_request(
             candidate_sha=ctx.source_revision, runtime_revision=ctx.runtime_revision,
             runtime_boot_id=ctx.runtime_boot_id, tenant_id=TENANT, infrastructure_target=target,
             run_nonce=ctx.run_nonce, ttl_seconds=600, execution_mode=mode, now=self.now - timedelta(minutes=3))
         # PRODUCTION admission requires the durable ledger; fixtures stay in memory.
         if mode == "PRODUCTION":
-            self.ledger = gol.SqliteNonceLedger(Path(tempfile.mkdtemp(prefix="gol-nonce-")) / "nonces.sqlite")
+            self.ledger_path = Path(tempfile.mkdtemp(prefix="gol-nonce-")) / "nonces.sqlite"
+            self.ledger = production_ledger(self.ledger_path)
         else:
+            self.ledger_path = None
             self.ledger = gol.NonceLedger()
 
     def authorization(self, mutate=None, key=None, key_id=None, expires=None):
@@ -100,9 +121,17 @@ class World:
                 mutate_after(value)
             return httpx.Response(200, json=value, headers={"content-type": "application/json"})
 
-        with FixtureHTTPClient(transport=httpx.MockTransport(handler)) as client:
-            result = gol.collect_get_only(client, self.c["context"], operator_token="fixture-only-operator",
-                                          tenant=TENANT, now=self.now)
+        previous = os.environ.get("A11OY_CODE_TENANT")
+        os.environ["A11OY_CODE_TENANT"] = TENANT
+        try:
+            with FixtureHTTPClient(transport=httpx.MockTransport(handler)) as client:
+                result = gol.collect_get_only(client, self.c["context"], operator_token="fixture-only-operator",
+                                              tenant=TENANT, request_tenant=self.request["tenant_id"], now=self.now)
+        finally:
+            if previous is None:
+                os.environ.pop("A11OY_CODE_TENANT", None)
+            else:
+                os.environ["A11OY_CODE_TENANT"] = previous
         assert set(methods) == {"GET"}
         return result
 
@@ -125,9 +154,25 @@ class World:
         args.update(kw)
         return gol.readmit_protected_main(record, **args)
 
+    def export_payload(self, record):
+        return json.loads(base64.b64decode(record["payload"]))
+
+    def sign_export(self, payload, key=None, key_id=None):
+        return dsse(payload, gol.EXPORT_TYPE, key or self.runtime_key, key_id or self.runtime_id)
+
+    def reseal(self, record, mutate):
+        payload = copy.deepcopy(self.export_payload(record))
+        mutate(payload)
+        return self.sign_export(payload)
+
     def sealed(self, envelope, contract, bracket):
+        now = self.now - timedelta(seconds=5)
+        payload = gol.completed_export_payload(self.request, envelope, contract, self.native_export(), bracket,
+                                               now=now)
+        runtime_envelope = self.sign_export(payload)
         return gol.seal_completed_export(self.request, envelope, contract, self.native_export(), bracket,
-                                         now=self.now - timedelta(seconds=5))
+                                         runtime_envelope=runtime_envelope, approval_key_id=self.approval_id,
+                                         now=now)
 
     def full(self, mode="SYNTHETIC_FIXTURE", qualification=None):
         envelope = self.authorization()
@@ -184,9 +229,17 @@ def test_production_request_requires_approved_infrastructure(combined):
     blocked("INFRASTRUCTURE_NOT_APPROVED", gol.create_request, candidate_sha=ctx.source_revision,
             runtime_revision=ctx.runtime_revision, runtime_boot_id=ctx.runtime_boot_id, tenant_id=TENANT,
             infrastructure_target="brev:blackwell", run_nonce=ctx.run_nonce, ttl_seconds=600)
+    blocked("INFRASTRUCTURE_NOT_APPROVED", gol.create_request, candidate_sha=ctx.source_revision,
+            runtime_revision=ctx.runtime_revision, runtime_boot_id=ctx.runtime_boot_id, tenant_id=TENANT,
+            infrastructure_target="salad:gpu-node", run_nonce=ctx.run_nonce, ttl_seconds=600)
     blocked("TTL_INVALID", gol.create_request, candidate_sha=ctx.source_revision,
             runtime_revision=ctx.runtime_revision, runtime_boot_id=ctx.runtime_boot_id, tenant_id=TENANT,
             infrastructure_target="hf-space:SZLHOLDINGS/a11oy", run_nonce=ctx.run_nonce, ttl_seconds=3600)
+    allowed = gol.create_request(
+        candidate_sha=ctx.source_revision, runtime_revision=ctx.runtime_revision,
+        runtime_boot_id=ctx.runtime_boot_id, tenant_id=TENANT,
+        infrastructure_target=gol.FOREVER_HOME_INFRASTRUCTURE, run_nonce=ctx.run_nonce, ttl_seconds=600)
+    assert allowed["infrastructure_target"] == "tailscale:forever-home/100.113.110.60"
 
 
 # ------------------------------------------------------------ refusals
@@ -259,21 +312,22 @@ def test_malformed_export_is_refused(w):
     blocked("MALFORMED_EXPORT", gol.load_export, b'{"schema": "szl.governed-operator-export/v1"}')
     blocked("MALFORMED_EXPORT", gol.load_export, b'{"schema":"x","schema":"y"}')
     _, _, _, bundle, report, record = w.full()
-    broken = dict(record)
-    broken["native_export"] = dict(record["native_export"], archive_only=True)
-    broken["native_export_sha256"] = gol.sha256(broken["native_export"])
-    blocked("CURRENT_BOOT_EXPORT_REQUIRED", w.verify_lifecycle, broken, bundle, report)
+    def archive_only(payload):
+        payload["native_export"] = dict(payload["native_export"], archive_only=True)
+        payload["native_export_sha256"] = gol.sha256(payload["native_export"])
+    blocked("CURRENT_BOOT_EXPORT_REQUIRED", w.verify_lifecycle, w.reseal(record, archive_only), bundle, report)
 
 
 def test_tampered_export_digest_is_refused(w):
     _, _, _, bundle, report, record = w.full()
     tampered = copy.deepcopy(record)
-    tampered["completed_at"] = stamp(w.now)
-    blocked("EXPORT_DIGEST_MISMATCH", w.verify_lifecycle, tampered, bundle, report) if \
-        tampered["native_export_sha256"] != record["native_export_sha256"] else None
-    tampered = copy.deepcopy(record)
-    tampered["native_export"]["storage_acknowledgment"] = {"snapshot_confirmed": False}
-    blocked("EXPORT_DIGEST_MISMATCH", w.verify_lifecycle, tampered, bundle, report)
+    payload = w.export_payload(record)
+    payload["completed_at"] = stamp(w.now)
+    tampered["payload"] = base64.b64encode(gol.canonical(payload)).decode("ascii")
+    blocked("SIGNATURE_INVALID", w.verify_lifecycle, tampered, bundle, report)
+    def mutate_ack(body):
+        body["native_export"]["storage_acknowledgment"] = {"snapshot_confirmed": False}
+    blocked("EXPORT_DIGEST_MISMATCH", w.verify_lifecycle, w.reseal(record, mutate_ack), bundle, report)
 
 
 def test_collected_bundle_must_equal_sealed_export(w):
@@ -347,11 +401,11 @@ def test_production_lifecycle_with_signed_qualification_is_readmission_eligible_
     # Fixture keys only: this exercises the gate logic and is not production evidence.
     assert decision["decision"] == "READMIT"
     assert decision["protected_main_readmitted"] is True and decision["merge_performed"] is False
-    tampered = copy.deepcopy(record)
-    tampered["execution_contract"]["qualification"] = w.qualification(qualified=False)
+    def drop_qualification(payload):
+        payload["execution_contract"]["qualification"] = w.qualification(qualified=False)
     tampered_verification_blocked = False
     try:
-        w.verify_lifecycle(tampered, bundle, report)
+        w.verify_lifecycle(w.reseal(record, drop_qualification), bundle, report)
     except gol.LifecycleBlocked:
         tampered_verification_blocked = True
     assert tampered_verification_blocked
@@ -488,11 +542,11 @@ def test_readmit_rejects_synthetic_fixture_relabelled_as_production(w):
     decision = w.readmit(record, bundle, report)
     assert decision["decision"] == "SYNTHETIC_FIXTURE_NOT_PRODUCTION"
     assert decision["protected_main_readmitted"] is False
-    relabelled = copy.deepcopy(record)
-    relabelled["synthetic"] = False
-    relabelled["execution_mode"] = "PRODUCTION"
+    def relabel(payload):
+        payload["synthetic"] = False
+        payload["execution_mode"] = "PRODUCTION"
     with pytest.raises(gol.LifecycleBlocked):
-        w.readmit(relabelled, bundle, report)
+        w.readmit(w.reseal(record, relabel), bundle, report)
 
 
 def test_readmit_reverifies_evidence_instead_of_trusting_caller(combined):
@@ -501,13 +555,15 @@ def test_readmit_reverifies_evidence_instead_of_trusting_caller(combined):
     other_bundle["observations"] = list(reversed(other_bundle["observations"]))
     blocked("COLLECTED_EXPORT_MISMATCH", w.readmit, record, other_bundle, report)
     blocked("DURABLE_NONCE_LEDGER_REQUIRED", w.readmit, record, bundle, report, ledger=gol.NonceLedger())
-    fresh = gol.SqliteNonceLedger(Path(tempfile.mkdtemp(prefix="gol-nonce-fresh-")) / "nonces.sqlite")
+    fresh_path = Path(tempfile.mkdtemp(prefix="gol-nonce-fresh-")) / "nonces.sqlite"
+    fresh = production_ledger(fresh_path)
     blocked("EXECUTION_NOT_ADMITTED", w.readmit, record, bundle, report, ledger=fresh)
+    gol.set_production_ledger_path(w.ledger_path)
     blocked("NONCE_LEDGER_REQUIRED", w.readmit, record, bundle, report, ledger=None)
     blocked("TENANT_MISMATCH", w.readmit, record, bundle, report, tenant_id="other-tenant")
-    tampered = copy.deepcopy(record)
-    tampered["native_export"]["storage_acknowledgment"] = {"snapshot_confirmed": False}
-    blocked("EXPORT_DIGEST_MISMATCH", w.readmit, record=tampered, bundle=bundle, report=report)
+    def mutate_ack(payload):
+        payload["native_export"]["storage_acknowledgment"] = {"snapshot_confirmed": False}
+    blocked("EXPORT_DIGEST_MISMATCH", w.readmit, record=w.reseal(record, mutate_ack), bundle=bundle, report=report)
 
 
 CONTRACT_MUTATIONS = {
@@ -518,12 +574,12 @@ CONTRACT_MUTATIONS = {
 }
 
 
-def _mutate_contract(record, field, value, refresh_digest):
-    altered = copy.deepcopy(record)
-    altered["execution_contract"][field] = value
-    if refresh_digest:
-        altered["execution_contract_sha256"] = gol.sha256(altered["execution_contract"])
-    return altered
+def _mutate_contract(w, record, field, value, refresh_digest):
+    def mutate(payload):
+        payload["execution_contract"][field] = value
+        if refresh_digest:
+            payload["execution_contract_sha256"] = gol.sha256(payload["execution_contract"])
+    return w.reseal(record, mutate)
 
 
 CONTRACT_CODES = {"EXECUTION_CONTRACT_MISMATCH", "EXECUTION_CONTRACT_DIGEST_MISMATCH",
@@ -543,7 +599,7 @@ CONTRACT_CASES = [(field, refresh) for field in sorted(CONTRACT_MUTATIONS) for r
 def test_post_signing_execution_contract_mutation_is_refused(w, field, refresh_digest):
     _, _, _, bundle, report, record = w.full()
     assert w.verify_lifecycle(record, bundle, report)["verified"] is True
-    altered = _mutate_contract(record, field, CONTRACT_MUTATIONS[field], refresh_digest)
+    altered = _mutate_contract(w, record, field, CONTRACT_MUTATIONS[field], refresh_digest)
     _refused_with_contract_code(w.verify_lifecycle, altered, bundle, report)
     _refused_with_contract_code(w.readmit, altered, bundle, report)
 
@@ -552,22 +608,22 @@ def test_post_signing_execution_contract_mutation_is_refused(w, field, refresh_d
 def test_production_post_signing_execution_contract_mutation_is_refused(combined, field, refresh_digest):
     w, bundle, report, record = _production_lifecycle(combined)
     assert w.readmit(record, bundle, report)["decision"] == "READMIT"
-    altered = _mutate_contract(record, field, CONTRACT_MUTATIONS[field], refresh_digest)
+    altered = _mutate_contract(w, record, field, CONTRACT_MUTATIONS[field], refresh_digest)
     _refused_with_contract_code(w.verify_lifecycle, altered, bundle, report)
     _refused_with_contract_code(w.readmit, altered, bundle, report)
 
 
 def test_execution_contract_extra_field_or_schema_change_is_refused(w):
     _, _, _, bundle, report, record = w.full()
-    extra = copy.deepcopy(record)
-    extra["execution_contract"]["unexpected"] = True
-    extra["execution_contract_sha256"] = gol.sha256(extra["execution_contract"])
-    blocked("EXECUTION_CONTRACT_MISMATCH", w.verify_lifecycle, extra, bundle, report)
-    schema = _mutate_contract(record, "schema", "szl.governed-operator-execution-contract/v2", True)
+    def extra_field(payload):
+        payload["execution_contract"]["unexpected"] = True
+        payload["execution_contract_sha256"] = gol.sha256(payload["execution_contract"])
+    blocked("EXECUTION_CONTRACT_MISMATCH", w.verify_lifecycle, w.reseal(record, extra_field), bundle, report)
+    schema = _mutate_contract(w, record, "schema", "szl.governed-operator-execution-contract/v2", True)
     blocked("EXECUTION_CONTRACT_MISMATCH", w.verify_lifecycle, schema, bundle, report)
-    missing = copy.deepcopy(record)
-    del missing["execution_contract_sha256"]
-    blocked("MALFORMED_EXPORT", w.verify_lifecycle, missing, bundle, report)
+    def drop_digest(payload):
+        del payload["execution_contract_sha256"]
+    blocked("MALFORMED_EXPORT", w.verify_lifecycle, w.reseal(record, drop_digest), bundle, report)
 
 
 def test_signed_authorization_commits_to_execution_contract_binding(w):
@@ -585,6 +641,10 @@ def test_signed_authorization_commits_to_execution_contract_binding(w):
 
 def _sqlite_ledger(tmp_path, name="nonces.sqlite"):
     return gol.SqliteNonceLedger(tmp_path / name)
+
+
+def _production_sqlite_ledger(tmp_path, name="nonces.sqlite"):
+    return production_ledger(tmp_path / name)
 
 
 def _race_consume(path, tenant, nonce, start, results):
@@ -616,19 +676,19 @@ def test_sqlite_nonce_ledger_uses_wal_full_sync_and_tenant_nonce_primary_key(tmp
 def test_sqlite_nonce_ledger_rejects_replay_across_connections_and_restart(combined, tmp_path):
     w = World(combined, mode="PRODUCTION")
     path = tmp_path / "nonces.sqlite"
-    first = gol.SqliteNonceLedger(path)
+    first = production_ledger(path)
     envelope = w.authorization()
     qualification = w.qualification()
     contract = w.admit(envelope, qualification=qualification, ledger=first)
     assert contract["execution_mode"] == "PRODUCTION"
     nonce, tenant = w.request["run_nonce"], w.request["tenant_id"]
     # A second, independent connection to the same file sees the burn.
-    second = gol.SqliteNonceLedger(path)
+    second = open_production_ledger(path)
     assert second.used(nonce, tenant) is True
     blocked("NONCE_REPLAYED", w.admit, envelope, qualification=qualification, ledger=second)
     # Simulated restart: drop every reference, reopen from disk only.
     first = second = None  # drop every reference before reopening from disk
-    reopened = gol.SqliteNonceLedger(path)
+    reopened = open_production_ledger(path)
     assert reopened.used(nonce, tenant) is True
     blocked("NONCE_REPLAYED", w.admit, envelope, qualification=qualification, ledger=reopened)
     blocked("NONCE_REPLAYED", reopened.consume, nonce, tenant)
@@ -641,11 +701,12 @@ def test_sqlite_nonce_ledger_rejects_replay_across_connections_and_restart(combi
 def test_sqlite_nonce_ledger_replay_is_refused_at_verification_after_restart(combined, tmp_path):
     w = World(combined, mode="PRODUCTION")
     path = tmp_path / "nonces.sqlite"
-    w.ledger = gol.SqliteNonceLedger(path)
+    w.ledger_path = path
+    w.ledger = production_ledger(path)
     _, _, _, bundle, report, record = w.full(qualification=w.qualification())
     assert w.readmit(record, bundle, report)["decision"] == "READMIT"
     w.ledger = None  # drop the admitting instance; only the file remains
-    reopened = gol.SqliteNonceLedger(path)
+    reopened = open_production_ledger(path)
     assert w.verify_lifecycle(record, bundle, report, ledger=reopened)["verified"] is True
     assert w.readmit(record, bundle, report, ledger=reopened)["decision"] == "READMIT"
     blocked("NONCE_REPLAYED", w.admit, w.authorization(), qualification=w.qualification(), ledger=reopened)
@@ -687,7 +748,7 @@ def test_production_refuses_in_memory_nonce_ledger(combined):
 
 def test_sqlite_nonce_ledger_storage_failure_fails_closed(combined, tmp_path):
     w = World(combined, mode="PRODUCTION")
-    ledger = _sqlite_ledger(tmp_path)
+    ledger = _production_sqlite_ledger(tmp_path)
     with sqlite3.connect(ledger.path) as connection:
         connection.execute("DROP TABLE consumed_nonces")
     blocked("NONCE_LEDGER_UNAVAILABLE", w.admit, w.authorization(), qualification=w.qualification(), ledger=ledger)
@@ -745,11 +806,12 @@ def test_qualification_freshness_window_is_enforced_at_verification_and_readmiss
     assert w.verify_lifecycle(record, bundle, report)["verified"] is True
     day = timedelta(days=400)
     for stale_or_future in ({"qualified_at": stamp(w.now - day)}, {"qualified_at": stamp(w.now + day)}):
-        altered = copy.deepcopy(record)
         altered_qualification = w.qualification(**stale_or_future)
-        altered["execution_contract"]["qualification"] = altered_qualification
-        altered["execution_contract"]["qualification_sha256"] = gol.sha256(altered_qualification)
-        altered["execution_contract_sha256"] = gol.sha256(altered["execution_contract"])
+        def mutate(payload, qualification=altered_qualification):
+            payload["execution_contract"]["qualification"] = qualification
+            payload["execution_contract"]["qualification_sha256"] = gol.sha256(qualification)
+            payload["execution_contract_sha256"] = gol.sha256(payload["execution_contract"])
+        altered = w.reseal(record, mutate)
         code = "QUALIFICATION_STALE" if stale_or_future["qualified_at"] == stamp(w.now - day) \
             else "QUALIFICATION_FROM_FUTURE"
         blocked(code, w.verify_lifecycle, altered, bundle, report)
@@ -761,3 +823,167 @@ def test_qualification_freshness_window_is_enforced_at_verification_and_readmiss
             max_qualification_age_seconds=0, now=one_second_later)
     blocked("QUALIFICATION_STALE", w.readmit, record, bundle, report,
             max_qualification_age_seconds=0, now=one_second_later)
+
+
+# ------------------------------------------- production-readiness hardening
+
+def test_forever_home_is_approved_and_arbitrary_hosts_are_refused(combined):
+    ctx = combined["context"]
+    request = gol.create_request(
+        candidate_sha=ctx.source_revision, runtime_revision=ctx.runtime_revision,
+        runtime_boot_id=ctx.runtime_boot_id, tenant_id=TENANT,
+        infrastructure_target="tailscale:forever-home/100.113.110.60",
+        run_nonce=ctx.run_nonce, ttl_seconds=600)
+    assert request["infrastructure_target"] in gol.APPROVED_INFRASTRUCTURE
+    for refused in ("tailscale:forever-home/100.113.110.61", "tailscale:other-host/100.113.110.60",
+                    "brev:blackwell", "salad:gpu-node", "hf-space:SZLHOLDINGS/other"):
+        blocked("INFRASTRUCTURE_NOT_APPROVED", gol.create_request, candidate_sha=ctx.source_revision,
+                runtime_revision=ctx.runtime_revision, runtime_boot_id=ctx.runtime_boot_id, tenant_id=TENANT,
+                infrastructure_target=refused, run_nonce=ctx.run_nonce, ttl_seconds=600)
+    w = World(combined, mode="PRODUCTION", infrastructure_target=gol.FOREVER_HOME_INFRASTRUCTURE)
+    blocked("QUALIFICATION_RECORD_INVALID", w.admit, w.authorization(),
+            qualification=w.qualification(unexpected_host="salad"))
+    qualification = w.qualification(hardware_id="nvidia-rtx-fixture", driver_version="550.54.14")
+    contract = w.admit(w.authorization(), qualification=qualification)
+    assert contract["infrastructure_target"] == gol.FOREVER_HOME_INFRASTRUCTURE
+    payload = json.loads(base64.b64decode(qualification["payload"]))
+    assert payload["hardware_id"] == "nvidia-rtx-fixture"
+
+
+def test_unsigned_or_tampered_outer_export_is_refused(w):
+    envelope, _, contract, bundle, report, record = w.full()
+    payload = w.export_payload(record)
+    assert "completed_at" in payload and "storage_acknowledgment" in payload["native_export"]
+    blocked("SIGNED_EXPORT_ENVELOPE_REQUIRED", w.verify_lifecycle, payload, bundle, report)
+    blocked("SEALED_EXPORT_RECORD_REQUIRED", w.readmit, payload, bundle, report)
+    unsigned = gol.completed_export_payload(
+        w.request, envelope, contract, w.native_export(), report["bracket"], now=w.now - timedelta(seconds=5))
+    blocked("SIGNED_EXPORT_ENVELOPE_REQUIRED", gol.seal_completed_export, w.request, envelope, contract,
+            w.native_export(), report["bracket"], runtime_envelope=unsigned, approval_key_id=w.approval_id,
+            now=w.now - timedelta(seconds=5))
+    tampered = copy.deepcopy(record)
+    altered = w.export_payload(record)
+    altered["completed_at"] = stamp(w.now)
+    tampered["payload"] = base64.b64encode(gol.canonical(altered)).decode("ascii")
+    blocked("SIGNATURE_INVALID", w.verify_lifecycle, tampered, bundle, report)
+    tampered_ack = copy.deepcopy(record)
+    altered_ack = w.export_payload(record)
+    altered_ack["native_export"]["storage_acknowledgment"] = {"snapshot_confirmed": False}
+    tampered_ack["payload"] = base64.b64encode(gol.canonical(altered_ack)).decode("ascii")
+    blocked("SIGNATURE_INVALID", w.verify_lifecycle, tampered_ack, bundle, report)
+    approval_signed = w.sign_export(payload, key=w.c["authority"], key_id=w.approval_id)
+    blocked("SIGNER_MISMATCH", w.verify_lifecycle, approval_signed, bundle, report)
+
+
+def test_same_approval_and_runtime_key_id_is_refused(w):
+    _, _, _, bundle, report, record = w.full()
+    gol.set_runtime_pin(w.approval_pem, w.approval_id)
+    try:
+        blocked("SEPARATE_APPROVAL_AUTHORITY_REQUIRED", w.verify_lifecycle, record, bundle, report)
+        blocked("SEPARATE_APPROVAL_AUTHORITY_REQUIRED", gol.verify_export_envelope, record,
+                approval_key_id=w.approval_id)
+    finally:
+        gol.set_runtime_pin(w.runtime_pem, w.runtime_id)
+
+
+def test_native_bundle_injected_authority_claims_are_refused(w):
+    envelope, _, contract, bundle, report, record = w.full()
+    native = w.native_export()
+    for field in ("execution_authorized", "publication_eligible"):
+        claimed = dict(native, **{field: True})
+        blocked("NATIVE_EXPORT_CLAIMS_INVALID", gol.completed_export_payload, w.request, envelope, contract,
+                claimed, report["bracket"], now=w.now)
+        injected = copy.deepcopy(native)
+        injected["bundle"] = dict(injected["bundle"], **{field: True})
+        blocked("INVALID_BUNDLE", gol.completed_export_payload, w.request, envelope, contract,
+                injected, report["bracket"], now=w.now)
+    extra = dict(native, unexpected_claim=True)
+    blocked("INVALID_COMPLETED_EXPORT", gol.completed_export_payload, w.request, envelope, contract,
+            extra, report["bracket"], now=w.now)
+    def inject_claim(payload):
+        payload["native_export"]["execution_authorized"] = True
+        payload["native_export_sha256"] = gol.sha256(payload["native_export"])
+    blocked("NATIVE_EXPORT_CLAIMS_INVALID", w.verify_lifecycle, w.reseal(record, inject_claim),
+            bundle, report)
+
+
+def test_collection_requires_matching_code_tenant(w, monkeypatch):
+    payloads = collection_payloads(w.c)
+    export_url = collector.ORIGIN + collector.EXPORT_PREFIX + w.c["context"].run_nonce
+    methods = []
+
+    def handler(request):
+        methods.append(request.method)
+        return httpx.Response(200, json=copy.deepcopy(payloads[str(request.url)]),
+                              headers={"content-type": "application/json"})
+
+    monkeypatch.setenv("A11OY_CODE_TENANT", TENANT)
+    with FixtureHTTPClient(transport=httpx.MockTransport(handler)) as client:
+        bundle, report = gol.collect_get_only(
+            client, w.c["context"], operator_token="fixture-only-operator", tenant=TENANT,
+            request_tenant=w.request["tenant_id"], now=w.now)
+    assert report["method"] == "GET_ONLY" and set(methods) == {"GET"}
+    methods.clear()
+    monkeypatch.setenv("A11OY_CODE_TENANT", "other-tenant")
+    with FixtureHTTPClient(transport=httpx.MockTransport(handler)) as client:
+        blocked("TENANT_MISMATCH", gol.collect_get_only, client, w.c["context"],
+                operator_token="fixture-only-operator", tenant=TENANT,
+                request_tenant=w.request["tenant_id"], now=w.now)
+    assert methods == []
+    monkeypatch.delenv("A11OY_CODE_TENANT", raising=False)
+    with FixtureHTTPClient(transport=httpx.MockTransport(handler)) as client:
+        blocked("TENANT_MISMATCH", gol.collect_get_only, client, w.c["context"],
+                operator_token="fixture-only-operator", tenant=TENANT,
+                request_tenant=w.request["tenant_id"], now=w.now)
+    monkeypatch.setenv("A11OY_CODE_TENANT", TENANT)
+    with FixtureHTTPClient(transport=httpx.MockTransport(handler)) as client:
+        blocked("TENANT_MISMATCH", gol.collect_get_only, client, w.c["context"],
+                operator_token="fixture-only-operator", tenant="other-tenant",
+                request_tenant=w.request["tenant_id"], now=w.now)
+    assert methods == []
+    source = (Path(gol.ROOT) / ".github/scripts/collect_execution_readiness.py").read_text()
+    assert "OPERATOR_REQUIRED" in source
+    assert ".post(" not in source
+
+
+def test_production_ledger_refuses_uninitialized_insecure_or_unpinned_paths(combined, tmp_path):
+    w = World(combined, mode="PRODUCTION")
+    envelope = w.authorization()
+    qualification = w.qualification()
+    arbitrary = tmp_path / "arbitrary.sqlite"
+    blocked("PRODUCTION_LEDGER_NOT_INITIALIZED", gol.SqliteNonceLedger, arbitrary, production=True)
+    insecure = tmp_path / "insecure.sqlite"
+    gol.init_production_ledger(insecure)
+    os.chmod(insecure, 0o644)
+    blocked("PRODUCTION_LEDGER_PERMISSIONS_INVALID", gol.SqliteNonceLedger, insecure, production=True)
+    os.chmod(insecure, 0o640)
+    blocked("PRODUCTION_LEDGER_PERMISSIONS_INVALID", gol.set_production_ledger_path, insecure)
+    group_writable = tmp_path / "group.sqlite"
+    gol.init_production_ledger(group_writable)
+    os.chmod(group_writable, 0o660)
+    blocked("PRODUCTION_LEDGER_PERMISSIONS_INVALID", gol.SqliteNonceLedger, group_writable, production=True)
+    ready = tmp_path / "ready.sqlite"
+    ledger = production_ledger(ready)
+    assert stat.S_IMODE(os.stat(ready).st_mode) == 0o600
+    other = tmp_path / "other.sqlite"
+    gol.init_production_ledger(other)
+    mismatched = gol.SqliteNonceLedger(other, production=True)
+    blocked("PRODUCTION_LEDGER_PATH_MISMATCH", w.admit, envelope, qualification=qualification, ledger=mismatched)
+    unpinned = tmp_path / "unpinned.sqlite"
+    gol.init_production_ledger(unpinned)
+    gol._PINS.pop("production_ledger", None)
+    blocked("PRODUCTION_LEDGER_PIN_REQUIRED", w.admit, envelope, qualification=qualification,
+            ledger=gol.SqliteNonceLedger(unpinned, production=True))
+    gol.set_production_ledger_path(w.ledger_path)
+    auto = gol.SqliteNonceLedger(tmp_path / "synthetic-auto.sqlite")
+    blocked("PRODUCTION_NONCE_LEDGER_REQUIRED", w.admit, envelope, qualification=qualification, ledger=auto)
+    assert not w.ledger.used(w.request["run_nonce"])
+    gol.set_production_ledger_path(ready)
+    w.admit(envelope, qualification=qualification, ledger=ledger)
+    gol.set_production_ledger_path(w.ledger_path)
+    fixture = World(combined)
+    fixture.admit(fixture.authorization())
+    assert fixture.ledger.used(fixture.request["run_nonce"]) is True
+    synthetic_sqlite = gol.SqliteNonceLedger(tmp_path / "fixture.sqlite")
+    synthetic_sqlite.consume("b" * 64, TENANT)
+    assert synthetic_sqlite.used("b" * 64, TENANT) is True
