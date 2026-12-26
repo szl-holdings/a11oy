@@ -68,6 +68,8 @@ def test_snapshot_projection_marks_missing_parent_without_inventing_content() ->
             "digest_sha256": "d" * 64,
             "bounded": False,
             "total_input_edges": 1,
+            "missing_parent_ids": ["edge-" + "c" * 64],
+            "omitted_parent_ids": [],
             "edges": [{
                 "receipt_id": "edge-" + "a" * 64,
                 "subject": {"kind": "evaluation", "id": "sha256:" + "b" * 64},
