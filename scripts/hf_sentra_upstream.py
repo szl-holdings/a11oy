@@ -14,6 +14,7 @@ APP_SUFFIX = r'''
 if CFG.get("slug") == "sentra":
     import copy as _sentra_copy
     import math as _sentra_math
+    import re as _sentra_re
     from email.utils import parsedate_to_datetime as _sentra_parse_date
     from threading import Lock as _SentraLock
 
@@ -43,6 +44,17 @@ if CFG.get("slug") == "sentra":
             if not _sentra_math.isfinite(seconds):
                 return 0
             return min(SENTRA_MAX_BACKOFF_SECONDS, max(0, seconds))
+
+        @staticmethod
+        def _quota_reset(value):
+            # Accept only an exhausted single window in the documented Hub
+            # format (https://huggingface.co/docs/hub/rate-limits). A delay
+            # hint never identifies the issuer or changes the verdict.
+            if not isinstance(value, str) or len(value) > 128:
+                return 0
+            match = _sentra_re.fullmatch(
+                r'"(?:api|pages|resolvers)";[ \t]*r=0;[ \t]*t=([0-9]{1,9})', value)
+            return min(int(match.group(1)), SENTRA_MAX_BACKOFF_SECONDS) if match else 0
 
         @staticmethod
         def _manifest_reason(body):
@@ -96,6 +108,10 @@ if CFG.get("slug") == "sentra":
                         attempt["http_status"] = response.status_code
                         retry = self._retry_after(response.headers.get("retry-after"))
                         if response.status_code == 429:
+                            reset = self._quota_reset(response.headers.get("ratelimit"))
+                            if reset:
+                                attempt["quota_reset_seconds"] = reset
+                                retry = max(retry, reset)
                             attempt["rate_limit"] = self._rate_limit_fingerprint(response)
                         if response.is_success:
                             if "json" not in response.headers.get("content-type", "").lower():
