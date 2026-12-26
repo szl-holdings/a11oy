@@ -51,7 +51,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: zarf-release-${{ inputs.release_name }}-${{ github.sha }}
+  group: zarf-release-${{ inputs.release_name }}-uds-v0.3.1-rc.1
   cancel-in-progress: false
 
 jobs:
@@ -331,52 +331,41 @@ jobs:
             --source-sha "${GITHUB_SHA}" \
             --oci-digest "${EXPECTED_OCI_DIGEST}" \
             --receipts-json receipts.json \
-            --bundle canonical-release-manifest.json.sigstore.json
+            --bundle canonical-release-manifest.json.sigstore.json \
+            --certificate-identity "https://github.com/${GITHUB_WORKFLOW_REF}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
       - name: Download saved image when publication requests a GHCR push
         if: ${{ inputs.push_image }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v7
         with:
           name: zarf-draft-image
           path: draft-image
-      - name: Classify GHCR tag before any push
+      - name: Require packaged OCI manifest, config, and layer bytes to match registry
         if: ${{ inputs.push_image }}
         shell: bash
         env:
           IMAGE: ghcr.io/szl-holdings/a11oy
         run: |
           set -euo pipefail
-          docker load -i draft-image/draft-image.tar
+          # Byte-equivalence is a precondition. This workflow does not push or retag.
+          test "${GITHUB_REF}" = "refs/heads/main"
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = "${GITHUB_SHA}"
+          mkdir -p /tmp/local-oci /tmp/remote-oci
+          tar -xf draft-image/draft-oci.tar -C /tmp/local-oci
           set +e
-          python scripts/zarf_release_guard.py classify-registry --image "${IMAGE}:${IMAGE_TAG}" > /tmp/registry-class.json
+          python scripts/zarf_release_guard.py classify-registry --image "${IMAGE}@${EXPECTED_OCI_DIGEST}" > /tmp/registry-class.json
           status=$?
           set -e
           kind="$(python -c 'import json; print(json.load(open("/tmp/registry-class.json"))["kind"])')"
-          if [ "${kind}" != "not_found" ]; then
-            echo "GHCR tag classification is ${kind}; refusing push" >&2
+          if [ "${kind}" != "exists" ] || [ "${status}" -ne 0 ]; then
+            echo "registry artifact is ${kind}; refusing publication without byte-equivalence proof" >&2
             exit 1
           fi
-          test "${status}" -eq 0
-      - name: Log in to GHCR
-        if: ${{ inputs.push_image }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push by digest and prove registry manifest equivalence
-        if: ${{ inputs.push_image }}
-        shell: bash
-        env:
-          IMAGE: ghcr.io/szl-holdings/a11oy
-        run: |
-          set -euo pipefail
-          docker push "${IMAGE}:${IMAGE_TAG}"
-          remote="$(docker buildx imagetools inspect "${IMAGE}:${IMAGE_TAG}" --format '{{.Manifest.Digest}}')"
-          test "${remote}" = "${EXPECTED_OCI_DIGEST}"
-          mkdir -p /tmp/pushed-oci
-          tar -xf draft-image/draft-oci.tar -C /tmp/pushed-oci
-          local_digest="$(python scripts/zarf_release_guard.py oci-digest --layout /tmp/pushed-oci)"
-          test "${local_digest}" = "${remote}"
+          command -v skopeo >/dev/null
+          skopeo copy --preserve-digests "docker://${IMAGE}@${EXPECTED_OCI_DIGEST}" "oci:/tmp/remote-oci"
+          python scripts/zarf_release_guard.py oci-equivalent --layout /tmp/local-oci --remote-layout /tmp/remote-oci
+
       - name: Create draft release, verify assets, then publish once
         shell: bash
         env:
@@ -389,7 +378,21 @@ jobs:
           cp "draft-package/zarf-package-a11oy-amd64-${IMAGE_TAG}.tar.zst.sigstore.json" release-assets/
           cp canonical-release-manifest.json release-assets/
           cp canonical-release-manifest.json.sigstore.json release-assets/
-          find draft-receipts -type f \( -name '*.dsse.json' -o -name '*.node.json' \) -exec cp {} release-assets/ \;
+          python - <<'PY'
+          import shutil
+          from pathlib import Path
+          dest = Path("release-assets")
+          seen = {p.name for p in dest.iterdir() if p.is_file()}
+          for path in sorted(Path("draft-receipts").rglob("*")):
+              if not path.is_file():
+                  continue
+              if not (path.name.endswith(".dsse.json") or path.name.endswith(".node.json")):
+                  continue
+              if path.name in seen:
+                  raise SystemExit(f"duplicate asset basename {path.name}; refusing flattened upload")
+              seen.add(path.name)
+              shutil.copy2(path, dest / path.name)
+          PY
           python scripts/zarf_release_guard.py publish-draft \
             --name "${RELEASE_NAME}" \
             --source-sha "${GITHUB_SHA}" \

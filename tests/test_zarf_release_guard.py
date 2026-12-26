@@ -56,6 +56,8 @@ class GuardCliTests(unittest.TestCase):
             "sys.exit(1 if 'TAMPER' in text else 0)\n"
         )
         self.env["DSSE_VERIFIER"] = str(verifier)
+        self.env["PROTECTED_MAIN_SHA"] = SOURCE
+        self.env["GITHUB_REF"] = "refs/heads/main"
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -69,46 +71,68 @@ class GuardCliTests(unittest.TestCase):
             capture_output=True,
         )
 
-    def install_gh(self, release_mode="missing", upload_fail=False, asset_digest_mismatch=False):
+    def install_gh(self, release_mode="missing", upload_fail=False, asset_digest_mismatch=False, target=None, paginate=False, missing_target=False):
+        target = SOURCE if target is None else target
         write_exec(self.bin / "gh", f'''#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 log = Path(os.environ["MOCK_LOG"])
 state = Path(os.environ["MOCK_STATE"])
 args = sys.argv[1:]
-log.write_text(log.read_text() + " ".join(args) + "\\n" if log.exists() else " ".join(args) + "\\n")
+log.write_text((log.read_text() if log.exists() else "") + " ".join(args) + "\\n")
 mode = {release_mode!r}
 upload_fail = {str(upload_fail)}
 mismatch = {str(asset_digest_mismatch)}
+paginate = {str(paginate)}
+missing_target = {str(missing_target)}
+target = {target!r}
 
 def hashlib_sha(path):
     import hashlib
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
-def header(code, body):
-    sys.stdout.write(f"HTTP/2.0 {{code}} X\\n\\n" + body)
+def header(code, body, link=None):
+    extra = f"Link: {{link}}\\n" if link else ""
+    sys.stdout.write(f"HTTP/2.0 {{code}} X\\n{{extra}}\\n" + body)
     sys.exit(0 if code == 200 else 1)
 
-if args[:2] == ["api", "-i"] and "/releases/tags/" in args[2]:
-    if mode == "missing":
-        header(404, '{{"message":"Not Found"}}')
+joined = " ".join(args)
+if args[:2] == ["api", "-i"] and args[2] == "repos/szl-holdings/a11oy":
     if mode == "denied":
         header(403, '{{"message":"Resource not accessible by integration"}}')
     if mode == "timeout":
-        sys.stderr.write("timeout")
-        sys.exit(124)
-    if mode == "exists":
-        header(200, '{{"tag_name":"uds-v0.3.1-rc.1","draft":false}}')
+        time.sleep(5)
+        header(200, '{{"full_name":"szl-holdings/a11oy"}}')
+    if mode == "hidden404":
+        header(404, '{{"message":"Not Found"}}')
+    header(200, '{{"full_name":"szl-holdings/a11oy","permissions":{{"pull":true}}}}')
+if args[:2] == ["api", "-i"] and args[2].startswith("orgs/szl-holdings/packages/container/a11oy"):
+    if os.environ.get("MOCK_PACKAGE_SCOPE", "proven") == "denied":
+        header(403, '{{"message":"denied"}}')
+    header(200, '{{"name":"a11oy"}}')
+if args[:2] == ["api", "-i"] and "/releases/" in joined and "/assets" in joined:
+    draft = state / "draft.json"
+    assets = json.loads(draft.read_text()).get("assets", []) if draft.exists() else []
+    page = "2" if "page=2" in joined else "1"
+    if paginate and page == "1":
+        header(200, json.dumps(assets[:1]), '<https://api.github.com/x?page=2>; rel="next"')
+    if paginate and page == "2":
+        header(200, json.dumps(assets[1:]))
+    header(200, json.dumps(assets))
 if args[:2] == ["api", "-i"] and "/releases?" in args[2]:
     releases = []
+    if mode == "exists":
+        releases.append({{"id": 7, "tag_name": "uds-v0.3.1-rc.1", "name": "uds-v0.3.1-rc.1", "draft": False, "target_commitish": target}})
     draft = state / "draft.json"
     if draft.exists():
         releases.append(json.loads(draft.read_text()))
+    page = "2" if "page=2" in joined else "1"
+    if paginate and page == "1":
+        filler = [{{"id": 1, "tag_name": "other", "name": "other"}}]
+        header(200, json.dumps(filler), '<https://api.github.com/repos/szl-holdings/a11oy/releases?page=2>; rel="next"')
+    if paginate and page == "2":
+        header(200, json.dumps(releases))
     header(200, json.dumps(releases))
-if args[:1] == ["api"] and "/releases?" in args[1]:
-    draft = state / "draft.json"
-    print(json.dumps([json.loads(draft.read_text())] if draft.exists() else []))
-    sys.exit(0)
 if args[:2] == ["api", "-i"] and "/git/ref/tags/" in args[2]:
     tag = state / "tag.json"
     if not tag.exists():
@@ -118,7 +142,10 @@ if args[:2] == ["release", "create"]:
     if "--draft" not in args or "--prerelease" in args:
         sys.stderr.write("release was not created as draft")
         sys.exit(3)
-    (state / "draft.json").write_text(json.dumps({{"tag_name": args[2], "draft": True, "assets": []}}))
+    record = {{"id": 42, "tag_name": args[2], "draft": True, "assets": []}}
+    if not missing_target:
+        record["target_commitish"] = target
+    (state / "draft.json").write_text(json.dumps(record))
     sys.exit(0)
 if args[:2] == ["release", "upload"]:
     if upload_fail:
@@ -129,12 +156,12 @@ if args[:2] == ["release", "upload"]:
     for item in args[3:]:
         if item.startswith("--"):
             break
-        p = Path(item)
-        digest = hashlib_sha(p)
+        path = Path(item)
+        digest = hashlib_sha(path)
         if mismatch:
             digest = "00" * 32
-        assets.append({{"name": p.name, "digest": "sha256:" + digest}})
-        (state / ("asset-" + p.name)).write_bytes(p.read_bytes())
+        assets.append({{"name": path.name, "digest": "sha256:" + digest}})
+        (state / ("asset-" + path.name)).write_bytes(path.read_bytes())
     draft["assets"] = assets
     (state / "draft.json").write_text(json.dumps(draft))
     sys.exit(0)
@@ -148,15 +175,10 @@ if args[:2] == ["release", "edit"]:
     draft = json.loads((state / "draft.json").read_text())
     if "--draft=false" in args:
         draft["draft"] = False
-        (state / "tag.json").write_text(json.dumps({{"object": {{"type": "commit", "sha": os.environ.get("MOCK_TAG_SHA", "{SOURCE}")}}}}))
     (state / "draft.json").write_text(json.dumps(draft))
     sys.exit(0)
-sys.stderr.write("unexpected gh " + " ".join(args))
+sys.stderr.write("unexpected gh " + joined)
 sys.exit(9)
-
-def hashlib_sha(path):
-    import hashlib
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 ''')
 
     def prepare_assets(self):
@@ -168,8 +190,12 @@ def hashlib_sha(path):
         downloads.mkdir()
         return assets, downloads
 
+    def seed_tag(self, sha=SOURCE):
+        (Path(self.env["MOCK_STATE"]) / "tag.json").write_text(json.dumps({"object": {"type": "commit", "sha": sha}}))
+
     def test_publish_creates_draft_then_publishes(self):
         self.install_gh()
+        self.seed_tag()
         assets, downloads = self.prepare_assets()
         proc = self.run_guard("publish-draft", "--name", "uds-v0.3.1-rc.1", "--source-sha", SOURCE, "--assets-dir", str(assets), "--download-dir", str(downloads))
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -183,6 +209,7 @@ def hashlib_sha(path):
 
     def test_partial_upload_failure_stays_draft(self):
         self.install_gh(upload_fail=True)
+        self.seed_tag()
         assets, downloads = self.prepare_assets()
         proc = self.run_guard("publish-draft", "--name", "uds-v0.3.1-rc.1", "--source-sha", SOURCE, "--assets-dir", str(assets), "--download-dir", str(downloads))
         self.assertNotEqual(proc.returncode, 0)
@@ -192,6 +219,7 @@ def hashlib_sha(path):
 
     def test_remote_asset_digest_mismatch_stays_draft(self):
         self.install_gh(asset_digest_mismatch=True)
+        self.seed_tag()
         assets, downloads = self.prepare_assets()
         proc = self.run_guard("publish-draft", "--name", "uds-v0.3.1-rc.1", "--source-sha", SOURCE, "--assets-dir", str(assets), "--download-dir", str(downloads))
         self.assertNotEqual(proc.returncode, 0)
@@ -220,6 +248,7 @@ def hashlib_sha(path):
         denied = self.run_guard("classify-release", "--name", "uds-v0.3.1-rc.1")
         self.assertNotEqual(denied.returncode, 0)
         self.assertEqual(json.loads(denied.stdout)["kind"], "denied")
+        self.env["ZARF_GUARD_TIMEOUT"] = "1"
         self.install_gh(release_mode="timeout")
         timeout = self.run_guard("classify-release", "--name", "uds-v0.3.1-rc.1")
         self.assertNotEqual(timeout.returncode, 0)
@@ -303,6 +332,142 @@ sys.exit({code})
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["remote_writes"], 0)
         self.assertFalse(self.log.exists())
+
+
+
+    def test_real_timeout_bytes_are_normalized(self):
+        self.env["ZARF_GUARD_TIMEOUT"] = "1"
+        self.env["ZARF_GUARD_TIMEOUT"] = "1"
+        self.install_gh(release_mode="timeout")
+        proc = self.run_guard("classify-release", "--name", "uds-v0.3.1-rc.1")
+        self.assertNotEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["kind"], "timeout")
+
+    def test_pagination_releases_and_assets(self):
+        self.install_gh(paginate=True)
+        self.seed_tag()
+        missing = self.run_guard("classify-release", "--name", "uds-v0.3.1-rc.1")
+        self.assertEqual(missing.returncode, 0, missing.stderr)
+        self.assertEqual(json.loads(missing.stdout)["kind"], "not_found")
+        assets, downloads = self.prepare_assets()
+        proc = self.run_guard("publish-draft", "--name", "uds-v0.3.1-rc.1", "--source-sha", SOURCE, "--assets-dir", str(assets), "--download-dir", str(downloads))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        calls = self.log.read_text()
+        self.assertIn("page=2", calls)
+        self.assertIn("/assets", calls)
+
+    def test_duplicate_basename_flatten_collision(self):
+        assets = self.dir / "assets"
+        (assets / "governance").mkdir(parents=True)
+        (assets / "khipu").mkdir(parents=True)
+        (assets / "governance" / "same.dsse.json").write_text("{}")
+        (assets / "khipu" / "same.dsse.json").write_text("{}")
+        downloads = self.dir / "downloads"
+        downloads.mkdir()
+        self.install_gh()
+        self.seed_tag()
+        proc = self.run_guard("publish-draft", "--name", "uds-v0.3.1-rc.1", "--source-sha", SOURCE, "--assets-dir", str(assets), "--download-dir", str(downloads))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("basename", proc.stderr)
+        root = self.dir / "receipts-dup"
+        gov = root / "attestations" / "governance"
+        khipu = root / "attestations" / "khipu"
+        gov.mkdir(parents=True)
+        khipu.mkdir(parents=True)
+        (gov / "same.dsse.json").write_text(json.dumps(envelope("application/vnd.szl.governance-log+json", {"subject": "szl-governance-decision-log"})))
+        (khipu / "same.dsse.json").write_text(json.dumps(envelope("application/vnd.szl.gate-decision+json", {"gate": "ci-deploy-release"})))
+        receipts = self.run_guard("verify-receipts", "--dir", str(root), "--identity", "https://github.com/szl-holdings/a11oy/.github/workflows/zarf-build-and-sign.yml@refs/heads/main")
+        self.assertNotEqual(receipts.returncode, 0)
+        self.assertIn("basename", receipts.stderr)
+
+    def test_concurrent_different_head_same_release_name(self):
+        workflow = (ROOT / ".github" / "workflows" / "zarf-build-and-sign.yml").read_text()
+        group = [line.strip() for line in workflow.splitlines() if line.strip().startswith("group: zarf-release-")]
+        self.assertEqual(group, ["group: zarf-release-" + chr(36) + "{{ inputs.release_name }}-uds-v0.3.1-rc.1"])
+        self.assertNotIn("github.sha", group[0])
+        self.install_gh(release_mode="exists", target=OTHER)
+        self.seed_tag(OTHER)
+        assets, downloads = self.prepare_assets()
+        proc = self.run_guard("publish-draft", "--name", "uds-v0.3.1-rc.1", "--source-sha", SOURCE, "--assets-dir", str(assets), "--download-dir", str(downloads))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse((Path(self.env["MOCK_STATE"]) / "draft.json").exists())
+
+    def test_missing_draft_target_stays_draft(self):
+        self.install_gh(missing_target=True)
+        self.seed_tag()
+        assets, downloads = self.prepare_assets()
+        proc = self.run_guard("publish-draft", "--name", "uds-v0.3.1-rc.1", "--source-sha", SOURCE, "--assets-dir", str(assets), "--download-dir", str(downloads))
+        self.assertNotEqual(proc.returncode, 0)
+        state = json.loads((Path(self.env["MOCK_STATE"]) / "draft.json").read_text())
+        self.assertTrue(state["draft"])
+        self.assertNotIn("release edit", self.log.read_text())
+
+    def test_cosign_signature_policy_failure(self):
+        write_exec(self.bin / "cosign", '''#!/usr/bin/env python3
+import sys
+args = sys.argv[1:]
+if "--certificate-identity" not in args or "--certificate-oidc-issuer" not in args:
+    sys.stderr.write("missing exact signer policy")
+    sys.exit(2)
+if "wrong-identity" in args:
+    sys.stderr.write("certificate identity mismatch")
+    sys.exit(1)
+sys.exit(0)
+''')
+        package = self.dir / "pkg.tar.zst"
+        package.write_bytes(b"pkg")
+        receipts = self.dir / "receipts.json"
+        receipts.write_text(json.dumps({"receipts": [{"path": "governance/g.dsse.json", "group": "governance", "sha256": "aa", "payloadType": "x"}]}))
+        out = self.dir / "manifest.json"
+        written = self.run_guard("write-manifest", "--package", str(package), "--source-sha", SOURCE, "--oci-digest", OCI, "--receipts-json", str(receipts), "--out", str(out))
+        self.assertEqual(written.returncode, 0, written.stderr)
+        bundle = self.dir / "bundle.json"
+        bundle.write_text("{}")
+        bad = self.run_guard("verify-manifest", "--manifest", str(out), "--package", str(package), "--source-sha", SOURCE, "--oci-digest", OCI, "--receipts-json", str(receipts), "--bundle", str(bundle), "--certificate-identity", "wrong-identity", "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com")
+        self.assertNotEqual(bad.returncode, 0)
+        good = self.run_guard("verify-manifest", "--manifest", str(out), "--package", str(package), "--source-sha", SOURCE, "--oci-digest", OCI, "--receipts-json", str(receipts), "--bundle", str(bundle), "--certificate-identity", "https://github.com/szl-holdings/a11oy/.github/workflows/zarf-build-and-sign.yml@refs/heads/main", "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com")
+        self.assertEqual(good.returncode, 0, good.stderr)
+
+    def test_post_admission_base_drift(self):
+        self.install_gh()
+        self.seed_tag()
+        self.env["PROTECTED_MAIN_SHA"] = OTHER
+        assets, downloads = self.prepare_assets()
+        proc = self.run_guard("publish-draft", "--name", "uds-v0.3.1-rc.1", "--source-sha", SOURCE, "--assets-dir", str(assets), "--download-dir", str(downloads))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("drifted", proc.stderr)
+        self.assertFalse((Path(self.env["MOCK_STATE"]) / "draft.json").exists())
+
+    def test_hidden_404_is_not_absence(self):
+        self.install_gh(release_mode="hidden404")
+        proc = self.run_guard("classify-release", "--name", "uds-v0.3.1-rc.1")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotEqual(json.loads(proc.stdout)["kind"], "not_found")
+
+    def test_oci_byte_equivalence(self):
+        def layout(root, payload):
+            blobs = root / "blobs" / "sha256"
+            blobs.mkdir(parents=True)
+            config = b"config-" + payload
+            layer = b"layer-" + payload
+            config_d = hashlib.sha256(config).hexdigest()
+            layer_d = hashlib.sha256(layer).hexdigest()
+            manifest = json.dumps({"config": {"digest": "sha256:" + config_d}, "layers": [{"digest": "sha256:" + layer_d}]}, sort_keys=True).encode()
+            man_d = hashlib.sha256(manifest).hexdigest()
+            (blobs / config_d).write_bytes(config)
+            (blobs / layer_d).write_bytes(layer)
+            (blobs / man_d).write_bytes(manifest)
+            (root / "index.json").write_text(json.dumps({"manifests": [{"digest": "sha256:" + man_d}]}))
+        left = self.dir / "left"
+        right = self.dir / "right"
+        other = self.dir / "other"
+        layout(left, b"a")
+        layout(right, b"a")
+        layout(other, b"b")
+        ok = self.run_guard("oci-equivalent", "--layout", str(left), "--remote-layout", str(right))
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        bad = self.run_guard("oci-equivalent", "--layout", str(left), "--remote-layout", str(other))
+        self.assertNotEqual(bad.returncode, 0)
 
 
 if __name__ == "__main__":

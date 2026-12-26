@@ -27,12 +27,30 @@ KHIPU_TYPES = {
 }
 
 
-def run(cmd, env=None, timeout=60):
+def as_text(value) -> str:
+    """Normalize subprocess output. TimeoutExpired may carry bytes even with text=True."""
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return str(value)
+
+
+def run(cmd, env=None, timeout=None):
+    if timeout is None:
+        timeout = float(os.environ.get("ZARF_GUARD_TIMEOUT", "60"))
     try:
-        return subprocess.run(cmd, text=True, capture_output=True, env=env, timeout=timeout)
+        proc = subprocess.run(cmd, text=True, capture_output=True, env=env, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        proc = subprocess.CompletedProcess(cmd, 124, exc.stdout or "", (exc.stderr or "") + "\ntimeout")
-        return proc
+        return subprocess.CompletedProcess(
+            cmd,
+            124,
+            as_text(exc.stdout),
+            as_text(exc.stderr) + "\ntimeout",
+        )
+    proc.stdout = as_text(proc.stdout)
+    proc.stderr = as_text(proc.stderr)
+    return proc
 
 
 def http_status(text: str) -> int | None:
@@ -53,7 +71,9 @@ def classify_http(status: int | None, body: str, exit_code: int) -> str:
     if status in (401, 403) or "denied" in blob or "forbidden" in blob or "unauthorized" in blob:
         return "denied"
     if status == 404:
-        return "not_found"
+        # A 404 can be a denied or hidden resource. It is not authoritative absence
+        # until repository read scope has been proven separately.
+        return "unverified_404"
     if status == 200 and exit_code == 0:
         return "exists"
     if status is None and exit_code == 0:
@@ -71,54 +91,169 @@ def classify_registry(exit_code: int, output: str) -> str:
         return "denied"
     if exit_code == 0:
         return "exists"
-    if any(token in blob for token in ("manifest_unknown", "name_unknown", "manifest unknown")):
-        return "not_found"
-    if "404" in blob and "not found" in blob and not any(token in blob for token in ("401", "403")):
-        return "not_found"
+    # Broad "not found" text and bare 404 are not authoritative registry absence.
+    if "manifest_unknown" in blob or "name_unknown" in blob or "manifest unknown" in blob:
+        return "unverified_404"
     return "ambiguous"
 
 
-def cmd_classify_release(args) -> int:
-    proc = run(["gh", "api", "-i", f"repos/{REPO}/releases/tags/{args.name}"])
-    combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
-    status = http_status(combined)
+def split_http(text: str) -> tuple[int | None, str, str]:
+    status = http_status(text)
+    if "\r\n\r\n" in text:
+        head, body = text.split("\r\n\r\n", 1)
+    elif "\n\n" in text:
+        head, body = text.split("\n\n", 1)
+    else:
+        head, body = text, ""
+    return status, head, body
+
+
+def next_page(headers: str) -> int | None:
+    for line in headers.splitlines():
+        if line.lower().startswith("link:"):
+            for part in line.split(","):
+                if 'rel="next"' in part and "page=" in part:
+                    frag = part.split("page=", 1)[1]
+                    digits = ""
+                    for ch in frag:
+                        if ch.isdigit():
+                            digits += ch
+                        else:
+                            break
+                    if digits:
+                        return int(digits)
+    return None
+
+
+def prove_repo_read() -> str:
+    """Prove the caller can read this repository before any 404 is treated as absence."""
+    proc = run(["gh", "api", "-i", f"repos/{REPO}"])
+    combined = as_text(proc.stdout) + "\n" + as_text(proc.stderr)
+    status, _head, body = split_http(combined)
     kind = classify_http(status, combined, proc.returncode)
-    # Draft releases are not always visible by tag. If tag lookup is a verified
-    # 404, list releases and match the draft by name without treating errors as absence.
-    if kind == "not_found":
-        listed = run(["gh", "api", "-i", f"repos/{REPO}/releases?per_page=100"])
-        listed_text = (listed.stdout or "") + "\n" + (listed.stderr or "")
-        listed_status = http_status(listed_text)
-        listed_kind = classify_http(listed_status, listed_text, listed.returncode)
-        if listed_kind != "exists":
-            kind = listed_kind if listed_kind != "not_found" else "ambiguous"
-        else:
-            body = listed.stdout.split("\n\n", 1)[-1]
-            try:
-                releases = json.loads(body)
-            except json.JSONDecodeError:
-                kind = "ambiguous"
-            else:
-                matches = [r for r in releases if r.get("tag_name") == args.name or r.get("name") == args.name]
-                kind = "exists" if matches else "not_found"
-    print(json.dumps({"kind": kind, "http_status": status}))
+    if status != 200 or proc.returncode != 0:
+        if kind == "unverified_404":
+            return "ambiguous"
+        return kind if kind not in {"exists", "not_found"} else "ambiguous"
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        return "ambiguous"
+    if data.get("full_name") != REPO:
+        return "ambiguous"
+    perms = data.get("permissions")
+    if isinstance(perms, dict) and not any(perms.get(k) for k in ("pull", "push", "admin", "maintain", "triage")):
+        return "denied"
+    return "proven"
+
+
+def paginate(path: str) -> tuple[str, list]:
+    page = 1
+    items = []
+    seen = set()
+    while page is not None:
+        if page in seen or page > 50:
+            return "ambiguous", []
+        seen.add(page)
+        sep = "&" if "?" in path else "?"
+        proc = run(["gh", "api", "-i", f"{path}{sep}per_page=100&page={page}"])
+        combined = as_text(proc.stdout) + "\n" + as_text(proc.stderr)
+        status, headers, body = split_http(combined)
+        kind = classify_http(status, combined, proc.returncode)
+        if status != 200 or proc.returncode != 0:
+            if kind == "unverified_404":
+                return "ambiguous", []
+            return (kind if kind != "exists" else "ambiguous"), []
+        try:
+            chunk = json.loads(body)
+        except json.JSONDecodeError:
+            return "ambiguous", []
+        if not isinstance(chunk, list):
+            return "ambiguous", []
+        items.extend(chunk)
+        page = next_page(headers)
+    return "ok", items
+
+
+def list_releases() -> tuple[str, list]:
+    proof = prove_repo_read()
+    if proof != "proven":
+        return proof, []
+    return paginate(f"repos/{REPO}/releases")
+
+
+def release_assets(release_id: int) -> tuple[str, list]:
+    return paginate(f"repos/{REPO}/releases/{release_id}/assets")
+
+
+def find_release(name: str) -> tuple[str, dict | None]:
+    kind, releases = list_releases()
+    if kind != "ok":
+        return kind, None
+    matches = [r for r in releases if r.get("tag_name") == name or r.get("name") == name]
+    if len(matches) > 1:
+        return "ambiguous", None
+    if not matches:
+        return "not_found", None
+    return "exists", matches[0]
+
+
+def cmd_classify_release(args) -> int:
+    kind, found = find_release(args.name)
+    payload = {"kind": kind}
+    if found is not None:
+        payload["id"] = found.get("id")
+        payload["target_commitish"] = found.get("target_commitish")
+        payload["draft"] = found.get("draft")
+    print(json.dumps(payload))
     return 0 if kind in {"exists", "not_found"} else 2
 
 
 def cmd_classify_tag(args) -> int:
+    proof = prove_repo_read()
+    if proof != "proven":
+        print(json.dumps({"kind": proof}))
+        return 2
     proc = run(["gh", "api", "-i", f"repos/{REPO}/git/ref/tags/{args.name}"])
-    combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    combined = as_text(proc.stdout) + "\n" + as_text(proc.stderr)
     status = http_status(combined)
     kind = classify_http(status, combined, proc.returncode)
+    if kind == "unverified_404":
+        # Repository read was proven, so a tag 404 is absence rather than a hidden denial.
+        kind = "not_found"
     print(json.dumps({"kind": kind, "http_status": status}))
     return 0 if kind in {"exists", "not_found"} else 2
 
 
+def prove_registry_scope() -> str:
+    proc = run(["gh", "api", "-i", "orgs/szl-holdings/packages/container/a11oy"])
+    combined = as_text(proc.stdout) + "\n" + as_text(proc.stderr)
+    status, _head, body = split_http(combined)
+    kind = classify_http(status, combined, proc.returncode)
+    if status != 200 or proc.returncode != 0:
+        if kind in {"denied", "timeout", "rate_limited"}:
+            return kind
+        return "ambiguous"
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        return "ambiguous"
+    if data.get("name") not in {"a11oy", None} and "a11oy" not in json.dumps(data):
+        return "ambiguous"
+    return "proven"
+
+
 def cmd_classify_registry(args) -> int:
+    scope = prove_registry_scope()
     proc = run(["docker", "manifest", "inspect", args.image])
-    combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    combined = as_text(proc.stdout) + "\n" + as_text(proc.stderr)
     kind = classify_registry(proc.returncode, combined)
-    print(json.dumps({"kind": kind}))
+    if kind == "unverified_404":
+        kind = "not_found" if scope == "proven" else "ambiguous"
+    elif kind == "exists" and scope != "proven":
+        # Existence is observable, but absence decisions require scope proof.
+        pass
+    print(json.dumps({"kind": kind, "scope": scope}))
     return 0 if kind in {"exists", "not_found"} else 2
 
 
@@ -140,6 +275,12 @@ def decode_payload(envelope: dict) -> dict:
 def receipt_files(root: Path) -> tuple[list[Path], list[Path]]:
     governance = sorted(root.glob("**/governance/*.dsse.json"))
     khipu = sorted(root.glob("**/khipu/*.dsse.json"))
+    names = [p.name for p in governance + khipu]
+    if len(names) != len(set(names)):
+        raise ValueError("duplicate receipt basename would collide when flattened")
+    rels = [p.relative_to(root).as_posix() for p in governance + khipu]
+    if len(rels) != len(set(rels)):
+        raise ValueError("duplicate receipt path")
     return governance, khipu
 
 
@@ -150,11 +291,7 @@ def verify_one_receipt(path: Path, group: str, identity: str) -> dict:
     payload_type = envelope.get("payloadType")
     allowed = GOVERNANCE_TYPES if group == "governance" else KHIPU_TYPES
     if payload_type not in allowed:
-        # Khipu payload types vary; require a typed payloadType string and reject empty.
-        if group == "khipu" and isinstance(payload_type, str) and payload_type.startswith("application/"):
-            pass
-        else:
-            raise ValueError(f"{path.name}: unexpected payloadType {payload_type!r}")
+        raise ValueError(f"{path.name}: unexpected payloadType {payload_type!r}")
     payload = decode_payload(envelope)
     if not payload:
         raise ValueError(f"{path.name}: receipt payload is empty")
@@ -162,9 +299,13 @@ def verify_one_receipt(path: Path, group: str, identity: str) -> dict:
     proc = run([sys.executable, verifier, str(path), "--identity", identity, "--issuer", "https://token.actions.githubusercontent.com"])
     if proc.returncode != 0:
         raise ValueError(f"{path.name}: DSSE signature verification failed: {(proc.stderr or proc.stdout).strip()}")
+    rel = path.name if path.parent.name not in {"governance", "khipu"} else f"{path.parent.name}/{path.name}"
     return {
-        "path": path.name,
+        "path": rel,
+        "name": path.name,
         "group": group,
+        "role": group,
+        "source_identity": identity,
         "sha256": sha256_file(path),
         "payloadType": payload_type,
     }
@@ -172,7 +313,11 @@ def verify_one_receipt(path: Path, group: str, identity: str) -> dict:
 
 def cmd_verify_receipts(args) -> int:
     root = Path(args.dir)
-    governance, khipu = receipt_files(root)
+    try:
+        governance, khipu = receipt_files(root)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     if not governance or not khipu:
         print("missing required receipt evidence group", file=sys.stderr)
         return 1
@@ -234,8 +379,18 @@ def cmd_verify_manifest(args) -> int:
     receipts = json.loads(Path(args.receipts_json).read_text())["receipts"]
     if manifest.get("receipts") != sorted(receipts, key=lambda item: (item["group"], item["path"])):
         errors.append("canonical manifest receipt hashes mismatch")
-    if args.bundle:
-        proc = run(["cosign", "verify-blob", "--bundle", args.bundle, args.manifest])
+    if not args.bundle:
+        errors.append("canonical manifest signature bundle is required")
+    elif not args.certificate_identity or not args.certificate_oidc_issuer:
+        errors.append("exact certificate identity and OIDC issuer are required")
+    else:
+        proc = run([
+            "cosign", "verify-blob",
+            "--certificate-identity", args.certificate_identity,
+            "--certificate-oidc-issuer", args.certificate_oidc_issuer,
+            "--bundle", args.bundle,
+            args.manifest,
+        ])
         if proc.returncode != 0:
             errors.append("canonical manifest signature verification failed")
     if errors:
@@ -275,26 +430,37 @@ def cmd_oci_digest(args) -> int:
     return 0
 
 
-def release_json(name: str) -> dict:
-    proc = run(["gh", "api", f"repos/{REPO}/releases?per_page=100"])
+def protected_main_sha() -> str:
+    override = os.environ.get("PROTECTED_MAIN_SHA")
+    if override:
+        return override.strip()
+    proc = run(["git", "rev-parse", "origin/main"])
     if proc.returncode != 0:
-        raise RuntimeError("release list failed")
-    releases = json.loads(proc.stdout)
-    for item in releases:
-        if item.get("tag_name") == name:
-            return item
-    raise RuntimeError("draft release not found after creation")
+        raise RuntimeError("protected main lookup failed")
+    return as_text(proc.stdout).strip()
+
+
+def require_protected_main(source: str) -> None:
+    ref = os.environ.get("GITHUB_REF")
+    if ref and ref != "refs/heads/main":
+        raise RuntimeError(f"refusing remote effect from {ref}")
+    main_sha = protected_main_sha()
+    if main_sha != source:
+        raise RuntimeError(f"protected main {main_sha} drifted from admitted source {source}")
 
 
 def resolve_tag_commit(name: str) -> str | None:
+    proof = prove_repo_read()
+    if proof != "proven":
+        raise RuntimeError(f"tag lookup scope {proof}")
     proc = run(["gh", "api", "-i", f"repos/{REPO}/git/ref/tags/{name}"])
-    combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    combined = as_text(proc.stdout) + "\n" + as_text(proc.stderr)
     kind = classify_http(http_status(combined), combined, proc.returncode)
-    if kind == "not_found":
+    if kind == "unverified_404":
         return None
     if kind != "exists":
         raise RuntimeError(f"tag lookup {kind}")
-    body = proc.stdout.split("\n\n", 1)[-1]
+    _status, _headers, body = split_http(as_text(proc.stdout))
     obj = json.loads(body)["object"]
     sha = obj["sha"]
     kind_obj = obj.get("type")
@@ -306,7 +472,7 @@ def resolve_tag_commit(name: str) -> str | None:
         tagged = run(["gh", "api", f"repos/{REPO}/git/tags/{sha}"])
         if tagged.returncode != 0:
             raise RuntimeError("annotated tag lookup failed")
-        nxt = json.loads(tagged.stdout)["object"]
+        nxt = json.loads(as_text(tagged.stdout))["object"]
         sha = nxt["sha"]
         kind_obj = nxt.get("type")
     if kind_obj not in (None, "commit"):
@@ -314,51 +480,114 @@ def resolve_tag_commit(name: str) -> str | None:
     return sha
 
 
+def local_asset_names(assets: list[Path]) -> set[str]:
+    names = [p.name for p in assets]
+    if len(names) != len(set(names)):
+        raise RuntimeError("duplicate asset basename would collide when flattened")
+    return set(names)
+
+
 def cmd_publish_draft(args) -> int:
     name = args.name
     source = args.source_sha
-    assets = sorted(Path(args.assets_dir).iterdir())
-    assets = [p for p in assets if p.is_file()]
+    assets = sorted(p for p in Path(args.assets_dir).rglob("*") if p.is_file())
     if not assets:
         print("no assets to upload", file=sys.stderr)
         return 1
+    try:
+        expected_names = local_asset_names(assets)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
 
-    # Re-check admission immediately before any write.
-    release_kind = json.loads(subprocess.check_output([sys.executable, __file__, "classify-release", "--name", name], text=True))["kind"]
+    try:
+        require_protected_main(source)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    release_kind, _existing = find_release(name)
     if release_kind == "exists":
         print("release already exists; refusing to clobber", file=sys.stderr)
         return 1
     if release_kind != "not_found":
         print(f"release lookup {release_kind}; refusing write", file=sys.stderr)
         return 1
-    tag_commit = resolve_tag_commit(name)
-    if tag_commit is not None and tag_commit != source:
+    try:
+        tag_commit = resolve_tag_commit(name)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if tag_commit is None:
+        print("required protected tag is absent; refusing to create or publish a tag", file=sys.stderr)
+        return 1
+    if tag_commit != source:
         print(f"tag points at {tag_commit}, not {source}; refusing retag", file=sys.stderr)
         return 1
 
+    try:
+        require_protected_main(source)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     created = run([
         "gh", "release", "create", name,
         "--repo", REPO,
         "--target", source,
         "--draft",
         "--title", f"a11oy {name} draft",
-        "--notes", "Draft-first Zarf release. Not published until assets and tag commit verify.",
+        "--notes", "Draft-first Zarf release. Not published until assets, draft id, and existing tag verify.",
     ])
     if created.returncode != 0:
-        print(created.stderr, file=sys.stderr)
+        print(as_text(created.stderr), file=sys.stderr)
         return 1
 
+    kind, remote = find_release(name)
+    if kind != "exists" or remote is None:
+        print("draft release id not found after creation; release remains draft", file=sys.stderr)
+        return 1
+    release_id = remote.get("id")
+    if not isinstance(release_id, int):
+        print("draft release id is missing; release remains draft", file=sys.stderr)
+        return 1
+    if remote.get("target_commitish") != source:
+        print("draft target_commitish does not match admitted source; release remains draft", file=sys.stderr)
+        return 1
+    if not remote.get("draft", False):
+        print("release became visible before verification; refusing", file=sys.stderr)
+        return 1
+
+    try:
+        require_protected_main(source)
+    except RuntimeError as exc:
+        print(f"{exc}; release remains draft", file=sys.stderr)
+        return 1
     uploaded = run(["gh", "release", "upload", name, *[str(p) for p in assets], "--repo", REPO])
     if uploaded.returncode != 0:
         print("upload failed; release remains draft", file=sys.stderr)
         return 1
 
-    remote = release_json(name)
+    kind, remote = find_release(name)
+    if kind != "exists" or remote is None or remote.get("id") != release_id:
+        print("draft release id changed; release remains draft", file=sys.stderr)
+        return 1
+    if remote.get("target_commitish") != source:
+        print("draft target_commitish changed; release remains draft", file=sys.stderr)
+        return 1
     if not remote.get("draft", False):
         print("release became visible before verification; refusing", file=sys.stderr)
         return 1
-    remote_assets = {a["name"]: a for a in remote.get("assets", [])}
-    expected_names = {p.name for p in assets}
+    asset_kind, remote_asset_list = release_assets(release_id)
+    if asset_kind != "ok":
+        print(f"asset listing {asset_kind}; release remains draft", file=sys.stderr)
+        return 1
+    remote_assets = {}
+    for asset in remote_asset_list:
+        asset_name = asset.get("name")
+        if asset_name in remote_assets:
+            print("duplicate remote asset name; release remains draft", file=sys.stderr)
+            return 1
+        remote_assets[asset_name] = asset
     if set(remote_assets) != expected_names:
         print("remote asset membership mismatch; release remains draft", file=sys.stderr)
         return 1
@@ -366,11 +595,10 @@ def cmd_publish_draft(args) -> int:
         asset = remote_assets[path.name]
         local = sha256_file(path)
         remote_digest = (asset.get("digest") or "").removeprefix("sha256:")
-        if remote_digest and remote_digest != local:
+        if not remote_digest or remote_digest != local:
             print(f"remote digest mismatch for {path.name}; release remains draft", file=sys.stderr)
             return 1
         downloaded = run(["gh", "release", "download", name, "--repo", REPO, "--pattern", path.name, "--dir", args.download_dir])
-        # --clobber here only overwrites the local download directory, never a release asset.
         if downloaded.returncode != 0:
             print("remote asset download failed; release remains draft", file=sys.stderr)
             return 1
@@ -379,20 +607,61 @@ def cmd_publish_draft(args) -> int:
             print(f"downloaded asset digest mismatch for {path.name}; release remains draft", file=sys.stderr)
             return 1
 
-    tag_commit = resolve_tag_commit(name)
-    if tag_commit is not None and tag_commit != source:
-        print("draft tag commit mismatch; release remains draft", file=sys.stderr)
+    try:
+        tag_commit = resolve_tag_commit(name)
+    except RuntimeError as exc:
+        print(f"{exc}; release remains draft", file=sys.stderr)
+        return 1
+    if tag_commit != source:
+        print("existing tag commit mismatch or tag absent; release remains draft", file=sys.stderr)
         return 1
 
+    try:
+        require_protected_main(source)
+    except RuntimeError as exc:
+        print(f"{exc}; release remains draft", file=sys.stderr)
+        return 1
     published = run(["gh", "release", "edit", name, "--repo", REPO, "--draft=false", "--prerelease"])
     if published.returncode != 0:
         print("publish failed; release remains draft", file=sys.stderr)
         return 1
-    tag_commit = resolve_tag_commit(name)
-    if tag_commit != source:
-        print(f"published tag resolves to {tag_commit}, not {source}", file=sys.stderr)
+    print(json.dumps({"published": True, "release_id": release_id, "target_commitish": source}))
+    return 0
+
+
+def blob_bytes(layout: Path, digest: str) -> bytes:
+    algo, hexdigest = digest.split(":", 1)
+    data = (layout / "blobs" / algo / hexdigest).read_bytes()
+    if hashlib.sha256(data).hexdigest() != hexdigest:
+        raise ValueError(f"blob {digest} does not match its digest")
+    return data
+
+
+def oci_members(layout: Path) -> dict[str, bytes]:
+    digest = oci_digest_from_layout(layout)
+    manifest = blob_bytes(layout, digest)
+    parsed = json.loads(manifest)
+    members = {"manifest": manifest, "config": blob_bytes(layout, parsed["config"]["digest"])}
+    for index, layer in enumerate(parsed.get("layers") or []):
+        members[f"layer:{index}"] = blob_bytes(layout, layer["digest"])
+    return members
+
+
+def cmd_oci_equivalent(args) -> int:
+    try:
+        local = oci_members(Path(args.layout))
+        remote = oci_members(Path(args.remote_layout))
+    except (ValueError, OSError, KeyError, json.JSONDecodeError) as exc:
+        print(str(exc), file=sys.stderr)
         return 1
-    print("published verified draft")
+    if local.keys() != remote.keys():
+        print("OCI member set differs", file=sys.stderr)
+        return 1
+    for key in local:
+        if local[key] != remote[key]:
+            print(f"OCI {key} bytes differ", file=sys.stderr)
+            return 1
+    print(json.dumps({"equivalent": True, "members": sorted(local)}))
     return 0
 
 
@@ -445,6 +714,8 @@ def main() -> int:
     p.add_argument("--oci-digest", required=True)
     p.add_argument("--receipts-json", required=True)
     p.add_argument("--bundle")
+    p.add_argument("--certificate-identity", required=True)
+    p.add_argument("--certificate-oidc-issuer", required=True)
     p.set_defaults(func=cmd_verify_manifest)
 
     p = sub.add_parser("oci-digest")
@@ -458,6 +729,11 @@ def main() -> int:
     p.add_argument("--assets-dir", required=True)
     p.add_argument("--download-dir", required=True)
     p.set_defaults(func=cmd_publish_draft)
+
+    p = sub.add_parser("oci-equivalent")
+    p.add_argument("--layout", required=True)
+    p.add_argument("--remote-layout", required=True)
+    p.set_defaults(func=cmd_oci_equivalent)
 
     p = sub.add_parser("plan-only")
     p.add_argument("--require", action="append", default=[])
