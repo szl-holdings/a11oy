@@ -20,11 +20,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from release_barrier import ReleaseBarrier, BarrierError  # noqa: E402
+from release_barrier import github_hook  # noqa: E402
 from release_barrier.concurrency_audit import audit_workflows  # noqa: E402
 from release_barrier.train import REQUIRED_CHECKS, evaluate_merge_group, evaluate_pr  # noqa: E402
 
@@ -170,6 +172,50 @@ class HappyPathTests(BarrierCase):
         self.bar.attach_execution_proof("A", proof(SHA_A, dg("1")))
         self.assertEqual(self.states()["A"], "PROMOTED")
         self.assertEqual(self.bar.status()["release_barrier"], "CLOSED")
+
+    def assert_next_blocked(self):
+        self.assertEqual(self.bar.status()["release_barrier"], "CLOSED")
+        self.assertFalse(self.bar.promotion_decision("B")["permitted"])
+        self.assertCode("RELEASE_BARRIER_CLOSED", self.bar.begin_promotion, "B", publisher_run_id="r2",
+                        authorization=auth("B", SHA_B, dg("2"), self.clock))
+        self.assertIsNone(self.bar.status()["deploy_fence"])
+
+    def test_unknown_after_verification_closes_until_match(self):
+        self.record("A", SHA_A, "1")
+        self.promote("A", SHA_A, "1")
+        self.verify("A", SHA_A, "1")
+        self.record("B", SHA_B, "2")
+        self.bar.observe_runtime("A", runtime_commit_sha=None, runtime_bundle_digest=None, source_commit_sha=SHA_A)
+        self.assert_next_blocked()
+        self.bar.observe_runtime("A", runtime_commit_sha=SHA_A, runtime_bundle_digest=dg("1"), source_commit_sha=SHA_A)
+        self.assertTrue(self.bar.promotion_decision("B")["permitted"])
+
+    def test_proof_expiry_closes_at_boundary_after_replay(self):
+        self.record("A", SHA_A, "1")
+        self.promote("A", SHA_A, "1")
+        self.bar.observe_runtime("A", runtime_commit_sha=SHA_A, runtime_bundle_digest=dg("1"), source_commit_sha=SHA_A)
+        expires = (self.clock.now + dt.timedelta(minutes=1)).isoformat()
+        self.bar.attach_execution_proof("A", proof(SHA_A, dg("1"), expires_at=expires))
+        self.record("B", SHA_B, "2")
+        self.assertTrue(self.bar.promotion_decision("B")["permitted"])
+        self.clock.advance(minutes=1)
+        self.bar = ReleaseBarrier(self.tmp.name, expected_tenant="szl", clock=self.clock)
+        self.assertEqual(self.bar.status()["candidates"]["A"]["execution_proof"], "EXPIRED")
+        self.assert_next_blocked()
+        self.bar.attach_execution_proof("A", proof(SHA_A, dg("1"), proof_digest=dg("e")))
+        self.promote("B", SHA_B, "2", run="r2")
+
+    def test_expired_proof_cannot_verify_on_late_parity(self):
+        self.record("A", SHA_A, "1")
+        self.promote("A", SHA_A, "1")
+        expires = (self.clock.now + dt.timedelta(minutes=1)).isoformat()
+        self.bar.attach_execution_proof("A", proof(SHA_A, dg("1"), expires_at=expires))
+        self.clock.advance(minutes=2)
+        self.bar.observe_runtime("A", runtime_commit_sha=SHA_A, runtime_bundle_digest=dg("1"), source_commit_sha=SHA_A)
+        self.assertEqual(self.states()["A"], "PROMOTED")
+
+    def test_legacy_proof_without_expiry_metadata_needs_refresh(self):
+        self.assertEqual(ReleaseBarrier._proof_status({"accepted": True}, self.clock.now), "UNKNOWN")
 
     def test_synthetic_proof_is_not_execution_evidence(self):
         self.record("A", SHA_A, "1")
@@ -516,6 +562,42 @@ class ReleaseTrainTests(unittest.TestCase):
         p = pr(11, "3" * 40)
         p["reviews"][0]["user"] = "builder"
         self.assertIn("NOT_INDEPENDENTLY_APPROVED", evaluate_pr(p)["reasons"])
+
+    def test_later_review_page_can_block_approval(self):
+        head = "3" * 40
+        first = [{"user": {"login": "reviewer"}, "state": "APPROVED", "commit_id": head}]
+        first += [{"user": {"login": "reader"}, "state": "COMMENTED", "commit_id": head}] * 99
+        last = [{"user": {"login": "reviewer"}, "state": "CHANGES_REQUESTED", "commit_id": head}]
+        request = pr(11, head)
+        with patch.object(github_hook, "_get", side_effect=[first, last]) as get:
+            reviews = github_hook._reviews("api", "org/repo", 11, "unused")
+        self.assertEqual([call.args[0] for call in get.call_args_list],
+                         [f"api/repos/org/repo/pulls/11/reviews?per_page=100&page={p}" for p in (1, 2)])
+        request["reviews"] = [dict(r, user=r["user"]["login"]) for r in reviews]
+        self.assertIn("CHANGES_REQUESTED", evaluate_pr(request)["reasons"])
+
+    def test_unavailable_or_malformed_review_page_discards_partial_history(self):
+        for page, error in [(OSError(), OSError), ({"error": "unavailable"}, ValueError)]:
+            with patch.object(github_hook, "_get", side_effect=[[{}] * 100, page]):
+                with self.assertRaises(error):
+                    github_hook._reviews("api", "org/repo", 11, "unused")
+
+    def test_queued_check_without_timestamps_blocks_previous_success(self):
+        checks = green_checks(SHA_A)
+        checks[0]["completed_at"] = "2026-12-26T17:00:00Z"
+        checks.append(dict(checks[0], status="queued", conclusion=None, completed_at=None))
+        result = evaluate_pr(pr(11, SHA_A, checks=checks))
+        self.assertFalse(result["admitted"])
+        self.assertEqual(result["checks"][0]["result"], "PENDING")
+
+    def test_merge_group_success_cannot_mask_another_suite_failure(self):
+        checks = green_checks(MG_HEAD)
+        checks[0].update(suite_id=1, completed_at="2026-12-26T17:01:00Z")
+        checks.append(dict(checks[0], suite_id=2, conclusion="failure", completed_at="2026-12-26T17:00:00Z"))
+        group = snapshot(merge_group_checks=checks)
+        self.assertFalse(evaluate_merge_group(group)["admitted"])
+        checks.append(dict(checks[0], suite_id=2, completed_at="2026-12-26T17:02:00Z"))
+        self.assertTrue(evaluate_merge_group(group)["admitted"])
 
     def test_per_workflow_checks_retained_individually(self):
         checks = green_checks("3" * 40)

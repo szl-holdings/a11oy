@@ -36,6 +36,20 @@ def _is_ancestor(a: str, b: str) -> bool:
     return subprocess.run(["git", "merge-base", "--is-ancestor", a, b]).returncode == 0
 
 
+def _reviews(api: str, repo: str, number: int, token: str) -> list[dict[str, Any]]:
+    """Keep review order across pages. Never return a partial approval history."""
+    out: list[dict[str, Any]] = []
+    page = 1
+    while True:
+        rows = _get(f"{api}/repos/{repo}/pulls/{number}/reviews?per_page=100&page={page}", token)
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise ValueError("invalid review page")
+        out.extend(rows)
+        if len(rows) < 100:
+            return out
+        page += 1
+
+
 def _checks(api: str, repo: str, sha: str, token: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     page = 1
@@ -45,7 +59,7 @@ def _checks(api: str, repo: str, sha: str, token: str) -> list[dict[str, Any]]:
         for c in runs:
             out.append({"name": c.get("name"), "head_sha": c.get("head_sha"), "status": c.get("status"),
                         "conclusion": c.get("conclusion"), "completed_at": c.get("completed_at"),
-                        "started_at": c.get("started_at")})
+                        "started_at": c.get("started_at"), "suite_id": (c.get("check_suite") or {}).get("id")})
         if len(runs) < 100:
             return out
         page += 1
@@ -99,7 +113,7 @@ def build_merge_group_snapshot(event: dict[str, Any], *, repo: str, token: str, 
     for n in numbers:
         try:
             pr = _get(f"{api}/repos/{repo}/pulls/{n}", token)
-            reviews = _get(f"{api}/repos/{repo}/pulls/{n}/reviews?per_page=100", token)
+            reviews = _reviews(api, repo, n, token)
             head = pr["head"]["sha"]
             batch.append({
                 "number": n,

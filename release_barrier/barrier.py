@@ -323,7 +323,7 @@ class ReleaseBarrier:
             prod = st["production"]
             if prod is not None and prod != candidate_id:
                 p = st["candidates"][prod]
-                if p["state"] != VERIFIED:
+                if not self._barrier_open(p, self.clock()):
                     raise BarrierError("RELEASE_BARRIER_CLOSED", f"production candidate {prod} is {p['state']}; source+runtime parity and verified execution proof are required before the next promotion")
             self._check_authorization(st, candidate_id, c, authorization)
             token = sha256_hex(canonical({"candidate_id": candidate_id, "run": str(publisher_run_id), "n": len(events)}))
@@ -472,7 +472,7 @@ class ReleaseBarrier:
             if proof.get("expires_at") is not None and parse_ts(proof["expires_at"]) <= self.clock():
                 reasons.append("expired")
             self._append(events, "execution_proof", candidate_id, proof_digest=pd, accepted=not reasons,
-                         reasons=reasons, attached_at=iso(self.clock()))
+                         reasons=reasons, attached_at=iso(self.clock()), expires_at=proof.get("expires_at"))
             if reasons:
                 self._append(events, "execution_proof_rejected", candidate_id, state=FAILED,
                              reason="execution_proof_rejected:" + ",".join(reasons))
@@ -480,12 +480,35 @@ class ReleaseBarrier:
             self._maybe_verify(events, candidate_id)
             return {"candidate_id": candidate_id, "state": self._replay(events)["candidates"][candidate_id]["state"]}
 
+    @staticmethod
+    def _proof_status(proof: dict[str, Any] | None, now: _dt.datetime) -> str:
+        if not proof:
+            return "ABSENT"
+        if proof.get("accepted") is not True:
+            return "REJECTED"
+        # Older events discarded expiry. Require fresh evidence for those records.
+        if "expires_at" not in proof:
+            return "UNKNOWN"
+        if proof["expires_at"] is not None and parse_ts(proof["expires_at"]) <= now:
+            return "EXPIRED"
+        return "VERIFIED"
+
+    @classmethod
+    def _evidence_current(cls, candidate: dict[str, Any], now: _dt.datetime) -> bool:
+        return ((candidate["parity"] or {}).get("parity") == "MATCH"
+                and cls._proof_status(candidate["proof"], now) == "VERIFIED")
+
+    @classmethod
+    def _barrier_open(cls, candidate: dict[str, Any], now: _dt.datetime) -> bool:
+        # VERIFIED records a past transition. Recheck the latest evidence at admission.
+        return candidate["state"] == VERIFIED and cls._evidence_current(candidate, now)
+
     def _maybe_verify(self, events: list[dict[str, Any]], candidate_id: str) -> None:
         st = self._replay(events)
         c = st["candidates"][candidate_id]
         if c["state"] != PROMOTED or st["production"] != candidate_id:
             return
-        if c["parity"] and c["parity"].get("parity") == "MATCH" and c["proof"] and c["proof"].get("accepted"):
+        if self._evidence_current(c, self.clock()):
             self._append(events, "verified", candidate_id, state=VERIFIED, reason="parity_and_execution_proof")
 
     # --------------------------------------------------------------- queries
@@ -494,7 +517,8 @@ class ReleaseBarrier:
             events = self._read_events()
             st = self._replay(events)
         prod = st["production"]
-        barrier_open = prod is None or st["candidates"][prod]["state"] == VERIFIED
+        now = self.clock()
+        barrier_open = prod is None or self._barrier_open(st["candidates"][prod], now)
         return {
             "schema": SCHEMA,
             "production_candidate": prod,
@@ -513,8 +537,7 @@ class ReleaseBarrier:
                     "recorded_at": c["record"]["recorded_at"],
                     "record_digest": c["record"]["record_digest"],
                     "parity": (c["parity"] or {}).get("parity", "UNKNOWN"),
-                    "execution_proof": ("VERIFIED" if c["proof"] and c["proof"].get("accepted") else
-                                        "REJECTED" if c["proof"] else "ABSENT"),
+                    "execution_proof": self._proof_status(c["proof"], now),
                     "history": c["history"],
                 }
                 for cid, c in sorted(st["candidates"].items(), key=lambda kv: kv[1]["record"]["sequence"])
