@@ -45,7 +45,7 @@ runs:
     - name: Install sigstore SDK
       shell: bash
       run: |
-        python -m pip install "sigstore==4.6.0"
+        python -m pip install --require-hashes -r .github/actions/sign-receipts/requirements.txt
 
     - name: Sign governance decision log (real Sigstore keyless)
       shell: bash

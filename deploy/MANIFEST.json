@@ -3,7 +3,7 @@
   "payloadRoot": "deploy",
   "generator": "scripts/payload_manifest.py",
   "fileCount": 15,
-  "aggregateSha256": "3573ae7f53b510f7e6ac49c537c62668dcdd17480b4ca8e368ad3391cb10893d",
+  "aggregateSha256": "a23c588d6c387aa17af44b1032aeb0a24f53e3963bdb4d133179527d8e9235ee",
   "files": [
     {
       "path": "attestations.jsonl",
@@ -12,8 +12,8 @@
     },
     {
       "path": "manifests/a11oy-deployment.yaml",
-      "size": 3167,
-      "sha256": "b99e5a47380e7dc3a5b4d434d12b1141c4448e659f4cdc1e2d715d708e492bb3"
+      "size": 3164,
+      "sha256": "165c0a690f2ac1525b8ff0c7b5dd2cb8fda0e3d37d2ce0220698e7197b3e12ec"
     },
     {
       "path": "manifests/a11oy-namespace.yaml",
