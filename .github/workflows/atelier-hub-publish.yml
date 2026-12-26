@@ -40,6 +40,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: szl-holdings/szl-atelier
+          # CWE-494: this workflow republishes whatever this checkout contains
+          # to the governed HF Space under the org token. The source must be a
+          # reviewed immutable commit, never a moving default branch — bumping
+          # this pin is a deliberate, reviewed change.
           ref: c17f41d01e4fd769564bbc31b238afb82d8109d3
           path: atelier
           persist-credentials: false
