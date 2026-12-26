@@ -49,8 +49,6 @@ const EP_SEAL = "/api/a11oy/v1/allodial/score";
 // amber = degraded/MODELED, violet-blue = the approved 0x8a6bff accent (data-viz only).
 const C_WIRED = 0x2fd07a;   // WIRED / LIVE — green
 const C_STUB = 0x8a97a3;    // STUB / OFFLINE / structural — gray
-const C_AMBER = 0xe8c074;   // degraded / MODELED — amber/gold
-const C_TEAL = 0x39d3c4;    // structural accent — teal
 const C_ACCENT = 0x8a6bff;  // approved violet-blue accent (data-viz only)
 const C_CORE = 0x6fb1ff;    // hub core — blue
 

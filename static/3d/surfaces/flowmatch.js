@@ -328,7 +328,6 @@ function _tok(s) {
   return "\u2026";
 }
 
-function fx(v, d) { return typeof v === "number" ? v.toFixed(d) : "\u2014"; }
 function pct(v, d) { return typeof v === "number" ? (v * 100).toFixed(d) + "%" : "\u2014"; }
 function sci(v, d) { return typeof v === "number" ? v.toExponential(d) : "\u2014"; }
 function _set(id, v) { if (_el[id]) _el[id].textContent = v; }

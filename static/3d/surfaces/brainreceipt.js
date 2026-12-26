@@ -25,7 +25,6 @@ const EP = "/api/a11oy/v1/brain/receipt/info";
 
 const C_TEAL = 0x3af4c8;   // SIGNED-LOCAL (persistent)
 const C_CYAN = 0x4fd0ff;   // UNSIGNED-LOCAL (ephemeral — honestly scoped)
-const C_GREY = 0x2a3138;   // UNAVAILABLE
 const C_GREY_HI = 0x6b7580;
 const C_AMBER = 0xffb24a;  // the "integrity != truth" reminder tag
 

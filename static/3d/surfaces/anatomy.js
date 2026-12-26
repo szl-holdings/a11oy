@@ -477,7 +477,6 @@ function _onOrganHealth(role, json, meta) {
 // ---------------------------------------------------------------------------
 function _onData(json, meta) {
   _last = json; _meta = meta;
-  const THREE = _THREE;
   // W28 HONEST LABEL: this surface reads live loop data + real organ-health probes. Set
   // the runtime-default headline from the live JSON honesty token (verbatim when present,
   // else the MODELED tier the composite loop honestly earns — never over-claimed).

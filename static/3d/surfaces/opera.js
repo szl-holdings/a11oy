@@ -56,7 +56,6 @@ const C_JUDGE  = 0x5b8dee;  // lattice-blue (noisy-judge reward / correlation)
 const C_CURVE  = 0x8a6bff;  // violet-blue  (perplexity curves)
 const C_REFL   = 0x3af4c8;  // proof-teal   (reflective-step markers)
 const C_DIM    = 0x42505d;  // grey (degraded / no-live-data)
-const C_ZERO   = 0x5a6570;  // grey (near-zero)
 const C_GRID   = 0x1b3a44;  // floor / link colour
 
 // layout geometry

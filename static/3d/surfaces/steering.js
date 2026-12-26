@@ -222,7 +222,6 @@ function _onSteering(j) {
 // geometry updater — drives the injection spine + capability ribbon from live data
 // =============================================================================
 function _updateSpine() {
-  const THREE = _THREE;
   const live = S.state === "live";
   const baseY = 1.2;
   const sentiment  = live && S.sentiment  ? S.sentiment  : [];
