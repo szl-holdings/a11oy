@@ -28,6 +28,7 @@ from test_p4_release_lifecycle import (  # noqa: E402
     finish_run,
     new_key,
     post,
+    runtime_key_material,
     signed_live_export,
     states,
     test_key_material,
@@ -282,10 +283,10 @@ def test_tampered_export_is_refused(client):
     asset = "gp-" + uuid.uuid4().hex[:8]
     _ready_for_proof(client, asset)
     export = signed_live_export(tenant="tenant-a", source_revision="rev-1")
-    export["approval_id"] = "approval-forged"
-    _assert_rejected(_proof(client, asset, export), "EXPORT_SIGNATURE_MISMATCH")
+    export["request"] = dict(export["request"], tenant_id="tenant-forged")
+    _assert_rejected(_proof(client, asset, export), "REQUEST_DIGEST_MISMATCH")
     export2 = signed_live_export(tenant="tenant-a", source_revision="rev-1")
-    export2["export_sha256"] = "0" * 64
+    export2["native_export_sha256"] = "0" * 64
     _assert_rejected(_proof(client, asset, export2), "EXPORT_DIGEST_MISMATCH")
 
 
@@ -319,12 +320,14 @@ def test_valid_live_export_records_digest_and_revocation_blocks_verify(client, m
     export = signed_live_export(tenant="tenant-a", source_revision="rev-1")
     ok = _proof(client, asset, export)
     assert ok.status_code == 200, ok.text
+    from routers.p4_governed_proof import export_digest
+
     with _pg() as conn:
         row = conn.execute(
             "SELECT governed_export_sha256, governed_export_key_id FROM p4_release.assets WHERE asset_id = %s",
             (asset,),
         ).fetchone()
-    assert row[0] == export["export_sha256"] and row[1] == test_key_material()[1]
+    assert row[0] == export_digest(export) and row[1] == test_key_material()[1]
     # Revoke the custodian key after the proof was recorded: verify fails closed.
     monkeypatch.setenv("A11OY_P4_GOVERNED_REVOKED_KEY_IDS", row[1])
     ver = post(client, asset, "verify", {"source_revision": "rev-1", "artifact_sha256": SHA_A})
@@ -334,6 +337,121 @@ def test_valid_live_export_records_digest_and_revocation_blocks_verify(client, m
     ver = post(client, asset, "verify", {"source_revision": "rev-1", "artifact_sha256": SHA_A})
     assert ver.status_code == 200, ver.text
     assert states(ver.json())["VERIFIED"] == "VERIFIED"
+
+
+def test_operator_export_v1_with_separate_keys_passes(client):
+    asset = "gp-" + uuid.uuid4().hex[:8]
+    _ready_for_proof(client, asset)
+    export = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+    assert export["schema"] == "szl.governed-operator-export/v1"
+    _, approval_key_id = test_key_material()
+    _, runtime_key_id = runtime_key_material()
+    assert approval_key_id != runtime_key_id
+    ok = _proof(client, asset, export)
+    assert ok.status_code == 200, ok.text
+    ver = post(client, asset, "verify", {"source_revision": "rev-1", "artifact_sha256": SHA_A})
+    assert ver.status_code == 200, ver.text
+    assert states(ver.json())["VERIFIED"] == "VERIFIED"
+
+
+def test_equal_custodian_and_runtime_key_ids_fail_closed(client, monkeypatch):
+    asset = "gp-" + uuid.uuid4().hex[:8]
+    _ready_for_proof(client, asset)
+    pem, key_id = test_key_material()
+    monkeypatch.setenv("A11OY_P4_RUNTIME_PUBKEY_PEM", pem)
+    monkeypatch.setenv("A11OY_P4_RUNTIME_KEY_ID", key_id)
+    export = signed_live_export(tenant="tenant-a", source_revision="rev-1", same_key_ids=True)
+    _assert_rejected(_proof(client, asset, export), "SEPARATE_APPROVAL_AUTHORITY_REQUIRED")
+    got = client.get(f"/api/a11oy/v1/release-lifecycle/assets/{asset}", headers=auth())
+    assert states(got.json())["VERIFIED"] != "VERIFIED"
+
+
+def test_boot_id_and_nonce_bindings_are_required(client):
+    asset = "gp-" + uuid.uuid4().hex[:8]
+    _ready_for_proof(client, asset)
+    _assert_rejected(
+        _proof(client, asset, signed_live_export(tenant="tenant-a", source_revision="rev-1", boot_id="other-boot")),
+        "BOOT_ID_MISMATCH",
+    )
+    export = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+    export["request"] = dict(export["request"], run_nonce="22" * 32)
+    export["request_sha256"] = __import__("routers.p4_governed_proof", fromlist=["request_digest"]).request_digest(
+        export["request"]
+    )
+    _assert_rejected(_proof(client, asset, export), "AUTHORIZATION_REQUEST_MISMATCH")
+
+
+def _rebind_native(export):
+    from routers import p4_governed_proof as gp
+
+    export["native_export_sha256"] = gp._sha(gp._canonical(export["native_export"]))
+    return export
+
+
+def test_unsigned_authorization_and_observation_bundles_fail_closed(client):
+    """Adversarial: unsigned nested authorization or fabricated bundles never verify."""
+    import base64
+    import json
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from routers import p4_governed_proof as gp
+    from tools import execution_acceptance as acceptance
+    from test_p4_release_lifecycle import _dsse, _runtime_key, runtime_key_material
+
+    asset = "gp-" + uuid.uuid4().hex[:8]
+    _ready_for_proof(client, asset)
+
+    unsigned_dict = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+    payload = json.loads(base64.b64decode(unsigned_dict["authorization"]["payload"]))
+    unsigned_dict["authorization"] = payload
+    unsigned_dict["authorization_sha256"] = gp._sha(gp._canonical(payload))
+    _assert_rejected(_proof(client, asset, unsigned_dict), "SIGNED_AUTHORIZATION_ENVELOPE_REQUIRED")
+
+    unsigned_str = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+    unsigned_str["authorization"] = unsigned_str["authorization"]["payload"]
+    unsigned_str["authorization_sha256"] = gp._sha(gp._canonical(unsigned_str["authorization"]))
+    _assert_rejected(_proof(client, asset, unsigned_str), "SIGNED_AUTHORIZATION_ENVELOPE_REQUIRED")
+
+    unsigned_bundle = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+    fabricated = []
+    for row in unsigned_bundle["native_export"]["bundle"]["observations"]:
+        receipt = json.loads(base64.b64decode(row["receipt"]["payload"]))
+        fabricated.append({**row, "receipt": receipt})
+    unsigned_bundle["native_export"]["bundle"]["observations"] = fabricated
+    _rebind_native(unsigned_bundle)
+    _assert_rejected(_proof(client, asset, unsigned_bundle), "SIGNED_RUNTIME_RECEIPT_REQUIRED")
+
+    unmatched = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+    _, runtime_key_id = runtime_key_material()
+    forged_rows = []
+    for row in unmatched["native_export"]["bundle"]["observations"]:
+        receipt = json.loads(base64.b64decode(row["receipt"]["payload"]))
+        receipt["run_nonce"] = "33" * 32
+        receipt["runtime_boot_id"] = "forged-boot"
+        forged_rows.append(
+            {**row, "receipt": _dsse(receipt, acceptance.RECEIPT_TYPE, _runtime_key(), runtime_key_id)}
+        )
+    unmatched["native_export"]["bundle"]["observations"] = forged_rows
+    _rebind_native(unmatched)
+    rejected = _proof(client, asset, unmatched)
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["error"] == "GOVERNED_EXECUTION_PROOF_REQUIRED"
+    assert rejected.json()["reason"] in {"NONCE_MISMATCH", "BOOT_ID_MISMATCH"}
+
+    foreign = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+    other = ec.generate_private_key(ec.SECP256R1())
+    from test_p4_release_lifecycle import _pem_and_id
+
+    _, other_id = _pem_and_id(other)
+    foreign_rows = []
+    for row in foreign["native_export"]["bundle"]["observations"]:
+        receipt = json.loads(base64.b64decode(row["receipt"]["payload"]))
+        foreign_rows.append({**row, "receipt": _dsse(receipt, acceptance.RECEIPT_TYPE, other, other_id)})
+    foreign["native_export"]["bundle"]["observations"] = foreign_rows
+    _rebind_native(foreign)
+    _assert_rejected(_proof(client, asset, foreign), "RUNTIME_KEY_ID_MISMATCH")
+
+    got = client.get(f"/api/a11oy/v1/release-lifecycle/assets/{asset}", headers=auth())
+    assert states(got.json())["VERIFIED"] != "VERIFIED"
 
 
 # ---------------------------------------------------------------- GPU probe
@@ -418,8 +536,60 @@ def test_gpu_probe_unreachable_or_timeout_fails_closed(client, monkeypatch):
 
 
 def test_gpu_explicit_override_still_supported(client, monkeypatch):
+    monkeypatch.setenv("A11OY_P4_TEST_MODE", "1")
+    monkeypatch.delenv("A11OY_P4_PRODUCTION", raising=False)
     monkeypatch.setenv("A11OY_P4_GPU_PROBE_URL", "http://127.0.0.1:9/gpu")
     monkeypatch.setenv("A11OY_P4_GPU_AVAILABLE", "1")
     assert _run_gpu(client).status_code == 202
     monkeypatch.setenv("A11OY_P4_GPU_AVAILABLE", "0")
     assert _run_gpu(client).status_code == 503
+
+
+def test_gpu_available_override_cannot_bypass_production_probe(client, monkeypatch):
+    monkeypatch.setenv("A11OY_P4_PRODUCTION", "1")
+    monkeypatch.setenv("A11OY_P4_GPU_AVAILABLE", "1")
+    monkeypatch.delenv("A11OY_P4_GPU_PROBE_URL", raising=False)
+    r = _run_gpu(client)
+    assert r.status_code == 503 and r.json()["error"] == "GPU_UNAVAILABLE"
+    srv = _serve_probe()
+    try:
+        _Probe.body, _Probe.status, _Probe.delay = b'{"gpu_available": true}', 200, 0
+        monkeypatch.setenv("A11OY_P4_GPU_PROBE_URL", f"http://127.0.0.1:{srv.server_address[1]}/gpu")
+        monkeypatch.setenv("A11OY_P4_GPU_AVAILABLE", "0")
+        assert _run_gpu(client).status_code == 202
+    finally:
+        srv.shutdown()
+
+
+def test_gpu_probe_redirects_and_foreign_origins_fail_closed(client, monkeypatch):
+    monkeypatch.delenv("A11OY_P4_GPU_AVAILABLE", raising=False)
+    monkeypatch.setenv("A11OY_P4_PRODUCTION", "1")
+
+    class Redirect(_Probe):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{target_port}/gpu")
+            self.end_headers()
+
+    target = _serve_probe()
+    target_port = target.server_address[1]
+    redirector = ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
+    threading.Thread(target=redirector.serve_forever, daemon=True).start()
+    try:
+        _Probe.body, _Probe.status, _Probe.delay = b'{"gpu_available": true}', 200, 0
+        monkeypatch.setenv(
+            "A11OY_P4_GPU_PROBE_URL", f"http://127.0.0.1:{redirector.server_address[1]}/gpu"
+        )
+        assert _run_gpu(client).status_code == 503
+    finally:
+        redirector.shutdown()
+        target.shutdown()
+
+    for url in (
+        "http://example.com/gpu",
+        "https://8.8.8.8/gpu",
+        "http://192.168.1.10/gpu",
+        "http://forever-home.evil.example/gpu",
+    ):
+        monkeypatch.setenv("A11OY_P4_GPU_PROBE_URL", url)
+        assert _run_gpu(client).status_code == 503

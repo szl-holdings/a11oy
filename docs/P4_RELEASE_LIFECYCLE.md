@@ -118,15 +118,22 @@ Money stages are separate fields: `price_quote`, `payment_request`,
   sink fails closed and nothing is marked `DISPATCHED`.
   Run: `python -m routers.p4_outbox_dispatcher --once`.
 - `REAL_EXECUTION` requires `governed_export`: a
-  `szl.governed-execution-export/v1` document signed (DSSE, ECDSA P-256) by the
-  custodian key in `A11OY_P4_GOVERNED_EXPORT_PUBKEY_PEM` /
-  `A11OY_P4_GOVERNED_EXPORT_KEY_ID`, digest-checked and bound to the tenant and
-  source revision. Synthetic exports (`live_execution: false`) are refused.
-  The stored export is re-verified at `verify`, so a revoked key blocks
-  VERIFIED. No live governed export exists yet, so VERIFIED stays unreachable
-  in production.
-- GPU availability: `A11OY_P4_GPU_AVAILABLE` remains an explicit override.
-  Otherwise `A11OY_P4_GPU_PROBE_URL` (forever-home over Tailscale) is read with
-  GET and `A11OY_P4_GPU_PROBE_TIMEOUT` (default 2 s). Unconfigured,
-  unreachable, timed out, non-200, malformed, or not `gpu_available: true`
-  means `GPU_UNAVAILABLE`.
+  `szl.governed-operator-export/v1` record from the P0 governed operator
+  lifecycle. The custodian `approval_key_id`
+  (`A11OY_P4_GOVERNED_EXPORT_PUBKEY_PEM` / `A11OY_P4_GOVERNED_EXPORT_KEY_ID`)
+  and the runtime `runtime_key_id` (`A11OY_P4_RUNTIME_PUBKEY_PEM` /
+  `A11OY_P4_RUNTIME_KEY_ID`) must be distinct. Nested `authorization` must be
+  a custodian-signed DSSE envelope; unsigned dicts or strings are refused.
+  Observation receipts must be runtime-signed and bound to the same nonce and
+  boot ID. Verification checks digest bindings plus boot ID, nonce, tenant
+  and source revision. Synthetic exports
+  (`execution_mode: SYNTHETIC_FIXTURE`) are refused. The stored export is
+  re-verified at `verify`, so a revoked key blocks VERIFIED. No live governed
+  export exists yet, so VERIFIED stays unreachable in production.
+- GPU availability: production mode ignores `A11OY_P4_GPU_AVAILABLE` and
+  always probes. An explicit override is allowed only in non-production/test
+  mode. `A11OY_P4_GPU_PROBE_URL` must be a loopback, `forever-home`,
+  `*.ts.net`, or `100.64.0.0/10` origin. The GET uses
+  `follow_redirects=False` and `A11OY_P4_GPU_PROBE_TIMEOUT` (default 2 s).
+  Unconfigured, disallowed origin, redirect, unreachable, timed out, non-200,
+  malformed, or not `gpu_available: true` means `GPU_UNAVAILABLE`.
