@@ -4,7 +4,6 @@ name: Public estate live witness
 "on":
   pull_request:
     paths:
-      # The witness parses the real Dockerfile with the reviewed RUN registry.
       - Dockerfile
       - scripts/build_gdw_installed_source_manifest.py
       - governance/public-estate.v1.json
@@ -15,6 +14,8 @@ name: Public estate live witness
   push:
     branches: [main]
     paths:
+      - Dockerfile
+      - scripts/build_gdw_installed_source_manifest.py
       - governance/public-estate.v1.json
       - scripts/public_estate_live_witness.py
       - tests/test_public_estate_live_witness.py

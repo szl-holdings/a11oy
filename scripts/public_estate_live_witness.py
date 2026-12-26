@@ -338,9 +338,13 @@ def request_bytes(
         "Accept": "application/json, text/html;q=0.9, */*;q=0.1",
         "User-Agent": USER_AGENT,
     }
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, headers=headers, method="GET")
+    if token:
+        if url.startswith("https://huggingface.co/api/spaces/"):
+            # Scope the inventory reader to the original metadata request.
+            request.add_unredirected_header("Authorization", f"Bearer {token}")
+        else:
+            request.add_header("Authorization", f"Bearer {token}")
     with opener.open(request, timeout=timeout) as response:
         body = response.read(MAX_RESPONSE_BYTES + 1)
         if len(body) > MAX_RESPONSE_BYTES:

@@ -737,6 +737,37 @@ def test_github_file_bytes_requires_the_matching_blob_sha(monkeypatch):
                                   timeout=1, token=None)
 
 
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+def test_witness_ci_tracks_real_dockerfile_and_its_parser(event):
+    """A wheel verification change must be caught before the next schedule."""
+    workflow = ROOT / ".github" / "workflows" / "public-estate-live-witness.yml"
+    # The witness job only installs pytest. Inspect the pinned block-list
+    # format directly so this contract does not depend on a YAML dependency.
+    lines = workflow.read_text(encoding="utf-8").splitlines()
+    start = lines.index(f"  {event}:") + 1
+    block = []
+    for line in lines[start:]:
+        if line.strip() and not line.startswith("    "):
+            break
+        block.append(line)
+    paths = block.index("    paths:") + 1
+    included = set()
+    for line in block[paths:]:
+        if not line.startswith("      - "):
+            break
+        included.add(line[8:])
+    assert {
+        "Dockerfile",
+        "scripts/build_gdw_installed_source_manifest.py",
+        "scripts/public_estate_live_witness.py",
+        "governance/public-estate.v1.json",
+        "tests/test_public_estate_live_witness.py",
+        "tests/test_public_estate_availability_readiness_boundary.py",
+        ".github/workflows/public-estate-live-witness.yml",
+    } <= included
+
+
 def test_hf_space_revision_passes_read_token_to_provider_api(monkeypatch):
     calls = []
 
@@ -808,3 +839,24 @@ def test_provider_unauthorized_cannot_verify_or_fall_back_to_another_token(monke
     assert row["verified"] is False
     assert any("Hugging Face proof" in msg and "401" in msg for msg in row["failures"])
     assert "test-reader" not in json.dumps(row)
+
+
+
+def test_hf_reader_stays_on_initial_metadata_request():
+    class CheckRedirect:
+        def open(self, req, *, timeout):
+            assert req.get_header("Authorization") == "Bearer hf-test-reader"
+            redirected = witness.SameHostRedirectHandler().redirect_request(
+                req, None, 302, "Found", {}, "https://huggingface.co/another-path"
+            )
+            assert redirected.get_header("Authorization") is None
+            with pytest.raises(witness.urllib.error.HTTPError):
+                witness.SameHostRedirectHandler().redirect_request(
+                    req, None, 302, "Found", {}, "https://example.org/another-host"
+                )
+            raise TimeoutError("checked before network")
+
+    with pytest.raises(TimeoutError, match="checked before network"):
+        witness.hf_space_revision(
+            CheckRedirect(), "SZLHOLDINGS/lyte", timeout=1, token="hf-test-reader"
+        )

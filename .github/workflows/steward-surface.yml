@@ -38,4 +38,4 @@ jobs:
       - name: Compile the read-only reader and service
         run: python -m py_compile a11oy_steward_surface.py steward_public.py
       - name: Verify source pins, deployment closure, and read-only routes
-        run: python -m pytest -q tests/test_steward_surface.py tests/test_steward_package.py
+        run: python -m pytest -q tests/test_steward_surface.py tests/test_steward_package.py tests/test_steward_refresh.py
