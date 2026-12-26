@@ -151,3 +151,23 @@ def test_build_workflows_supply_the_model_read_secret() -> None:
         workflow = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
         assert "secrets: |" in workflow, name
         assert secret_line in workflow, name
+
+
+def test_reviewed_wheel_run_rejects_changed_digest_and_length() -> None:
+    from scripts.build_gdw_installed_source_manifest import (
+        InstalledSourceError, _instructions,
+    )
+
+    raw = DOCKERFILE.read_bytes()
+    _instructions(raw)
+    for before, after in (
+        (WHEEL_SHA256.encode(), b"0" * 64),
+        (b"== 33067224", b"== 33067225"),
+    ):
+        assert before in raw
+        try:
+            _instructions(raw.replace(before, after, 1))
+        except InstalledSourceError as exc:
+            assert exc.code == "UNREVIEWED_DOCKER_RUN"
+        else:
+            raise AssertionError("unreviewed wheel verification RUN was admitted")
