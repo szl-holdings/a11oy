@@ -89,8 +89,30 @@ def _signed_files() -> dict[str, bytes]:
 
 
 def _pin_to(monkeypatch, env_name: str, files: dict[str, bytes]) -> None:
-    """Pin the synthetic owner key explicitly; an unset pin no longer trusts it."""
-    monkeypatch.setenv(env_name, json.loads(files["owner_pubkey.json"])["keyId"])
+    """Pin the synthetic owner key explicitly; an unset pin no longer trusts it.
+
+    ReceiptAgent also requires the presented key in its owner key registry, so
+    the synthetic key is added (beside the committed source-pin entry) to a
+    temporary registry, never to the committed one.
+    """
+    owner = json.loads(files["owner_pubkey.json"])
+    monkeypatch.setenv(env_name, owner["keyId"])
+    if env_name == "A11OY_OWNER_KEYID":
+        import atexit
+        import tempfile
+
+        committed = json.loads(FORGE._OWNER_KEY_REGISTRY_PATH.read_text(encoding="utf-8"))
+        spki_sha = hashlib.sha256(base64.b64decode(owner["publicKeySpkiBase64"])).hexdigest()
+        committed["keys"].append({
+            "keyId": owner["keyId"], "spkiSha256": spki_sha,
+            "publicKeySpkiBase64": owner["publicKeySpkiBase64"],
+            "algo": "ed25519", "status": "active",
+        })
+        handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
+        with handle:
+            json.dump(committed, handle)
+        atexit.register(Path(handle.name).unlink, missing_ok=True)
+        monkeypatch.setattr(FORGE, "_OWNER_KEY_REGISTRY_PATH", Path(handle.name))
 
 
 def _receipt_agent_config() -> dict:

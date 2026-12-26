@@ -34,6 +34,7 @@
     "pages/contact.html",
     "pages/counter-uas.html",
     "pages/cued-engagement.html",
+    "pages/decision-workbench.html",
     "pages/decision.html",
     "pages/demo.html",
     "pages/docs.html",
@@ -62,6 +63,7 @@
     "pages/pinn.html",
     "pages/pnt.html",
     "pages/pricing.html",
+    "pages/release-admission.html",
     "pages/run-all.html",
     "pages/sdk.html",
     "pages/second-brain.html",
@@ -96,6 +98,7 @@
     "web/energy-holographic.html",
     "web/energy.html",
     "web/estate-hologram.html",
+    "web/evidence-observatory.html",
     "web/five-space.html",
     "web/fleet-c2.html",
     "web/formulas.html",
@@ -122,9 +125,9 @@
     "web/v4_fleet_panel.html",
     "web/verify-receipt.html"
   ],
-  "bound_documents": 117,
+  "bound_documents": 120,
   "decorative_motion_is_measured_telemetry": false,
-  "examined_documents": 119,
+  "examined_documents": 122,
   "opt_out_documents": [
     "pages/anatomy-v6.html",
     "pages/oac.html"

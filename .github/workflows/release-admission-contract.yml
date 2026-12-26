@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: Apache-2.0
+# (c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173
+# Release Admission & Evidence Factory vNext.
+# Each job is its own required-check context; nothing is folded into one
+# omnibus check. merge_group runs on the merge-group SHA GitHub builds on top
+# of the live target base, so the queue tests what will actually land.
+name: Release admission contract
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - a11oy_release_admission.py
+      - config/release-admission.v1.json
+      - pages/release-admission.html
+      - tests/test_release_admission.py
+      - tests/test_release_admission_workflow_contract.py
+      - tests/test_release_admission_page.cjs
+      - 'tests/fixtures/release_admission/**'
+      - .github/workflows/release-admission-contract.yml
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - a11oy_release_admission.py
+      - config/release-admission.v1.json
+      - pages/release-admission.html
+      - tests/test_release_admission.py
+      - tests/test_release_admission_workflow_contract.py
+      - tests/test_release_admission_page.cjs
+      - 'tests/fixtures/release_admission/**'
+      - .github/workflows/release-admission-contract.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # PR runs may replace older PR runs; merge-group and main runs are never cancelled.
+  group: release-admission-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  engine:
+    name: Release admission engine (normal and -O)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned test deps
+        run: python -m pip install --disable-pip-version-check "fastapi==0.165.2" "httpx==0.29.0" "cryptography==50.0.2" "pyyaml==6.0.3" "pytest==9.2.0"
+      - name: Engine tests
+        run: python -m pytest -q -p no:cacheprovider tests/test_release_admission.py tests/test_release_admission_workflow_contract.py
+      - name: Engine tests under -O (no assert-only gates)
+        run: python -O -m pytest -q -p no:cacheprovider tests/test_release_admission.py tests/test_release_admission_workflow_contract.py
+
+  workflow-contract:
+    name: Workflow merge_group and queue contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: python -m pip install --disable-pip-version-check "pyyaml==6.0.3"
+      - name: Lint workflows (merge_group triggers, no unguarded queue max on delayed authorization)
+        run: python a11oy_release_admission.py lint-workflows --root .
+      - name: Console panel renders the backend status contract
+        run: node --test tests/test_release_admission_page.cjs
+
+  merge-group-base:
+    name: Merge group on real target base
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prove the tested SHA contains the live target base
+        env:
+          EVENT: ${{ github.event_name }}
+          TESTED_SHA: ${{ github.sha }}
+          GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "merge_group" ]; then
+            echo "merge_group_base=NOT_APPLICABLE event=$EVENT tested=$TESTED_SHA"
+            exit 0
+          fi
+          git fetch --no-tags origin "+$GROUP_BASE_REF:refs/remotes/origin/queue-base"
+          LIVE_BASE="$(git rev-parse refs/remotes/origin/queue-base)"
+          git merge-base --is-ancestor "$GROUP_BASE_SHA" "$TESTED_SHA"
+          git merge-base --is-ancestor "$LIVE_BASE" "$TESTED_SHA" || {
+            echo "MERGE_GROUP_BASE_STALE live=$LIVE_BASE group_base=$GROUP_BASE_SHA tested=$TESTED_SHA"; exit 1; }
+          echo "merge_group_base=PASS live=$LIVE_BASE group_base=$GROUP_BASE_SHA tested=$TESTED_SHA"

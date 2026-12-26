@@ -83,10 +83,29 @@ selected `A11OY_BRAIN_URL` or `A11OY_MODEL_BASE_URL`. It uses the same dedicated
 model bearer, rejects redirects, and performs no generation or signing. Other
 explicit registry targets are refused while this contract is enabled. Catalog
 reachability does not establish inference, ownership, or production acceptance.
-The registry's legacy generation method refuses this protected contract; the
-older orchestration, streaming, and energy adapters remain separate and are not
-qualified by enabling these settings. In particular, the VM Bonsai gateway has
-no native embedding interface and does not accept streaming requests.
+The registry's legacy generation method refuses this protected contract.
+
+## Protected Forge profiles and Second Brain
+
+With any model Access setting present, Forge profile status reads the same
+protected catalog. Set `A11OY_BRAIN_URL` to the HTTPS origin or its `/v1`
+base. The `A11OY_MODEL_BASE_URL` alias is used when the primary name is absent.
+The configured Access origin must remain a bare origin. Missing or malformed
+configuration stops the request before any network call.
+
+A profile turn binds one catalog GET and at most one non-streaming
+`/v1/chat/completions` POST to the same validated URL origin and credentials.
+The catalog must contain the exact configured tag. The completion must identify
+that same tag and supply one complete assistant message with valid output usage
+within the requested budget. A denial, redirect, timeout, malformed response or
+identity mismatch ends the turn without a retry or provider substitution.
+
+Access credentials never go to native Ollama metadata routes. The artifact
+therefore stays unbound. A successful catalog read does not enable legacy GPU
+routing or streaming. Non-profile requests follow their separate router
+configuration. Energy, hardware, retrieval, citation, signing and promotion
+checks remain independent. The VM Bonsai gateway has no native embedding
+interface and does not accept streaming requests.
 
 Deployment and configuration remain separate work. Before activation, the
 configuration owner must verify the Access application's hostname/path and
