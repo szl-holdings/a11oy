@@ -52,15 +52,27 @@ as an unescaped regex — so wraps / ordering / special characters cannot mis-cl
 Usage:
   python3 scripts/check_banned_tokens.py [--root .] [--allowlist .doctrine-allowlist]
                                          [--files-from FILE] [--report-out FILE]
+
+Payload mode treats receipts and attestations as untrusted scanner input:
+  python3 scripts/check_banned_tokens.py --payload FILE
+  python3 scripts/check_banned_tokens.py --payload - < receipt.json
+The raw blob, JSON string values, and a strictly decoded DSSE payload are scanned
+without CSS custom-property masking. A declared payload that cannot be decoded
+fails closed rather than being silently dropped.
+
 Exit codes:
   0 — no banned-token hits (PASS)
   1 — one or more banned-token hits (Doctrine v7 §1 violation)
   2 — configuration / usage error
+In payload mode, exit 1 also covers a fail-closed declared-payload decode error;
+exit 2 covers an unreadable or missing input FILE and bad arguments.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import fnmatch
 import json
 import os
@@ -228,6 +240,145 @@ def scan_file(path: str, *, leading_only: bool = False):
     return hits
 
 
+class PayloadDecodeError(ValueError):
+    """A declared payload failed to decode; the payload gate must fail closed."""
+
+    def __init__(self, field: str, reason: str):
+        self.field = field
+        self.reason = reason
+        super().__init__(f"{field}: {reason}")
+
+
+def _json_string_values(value):
+    """Yield every string value, including values nested in objects and arrays."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for child in value.values():
+            yield from _json_string_values(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _json_string_values(child)
+
+
+def _append_json_candidates(value, candidates: list[str]) -> None:
+    candidates.append(json.dumps(value, ensure_ascii=False))
+    candidates.extend(_json_string_values(value))
+
+
+def _payload_type_declares_json(payload_type) -> bool:
+    if not isinstance(payload_type, str):
+        return False
+    media_type = payload_type.split(";", 1)[0].strip().lower()
+    return media_type.endswith("/json") or media_type.endswith("+json")
+
+
+def decode_payload_candidates(text: str) -> list[str]:
+    """Return raw, JSON-visible, and one-level decoded payload texts to scan.
+
+    Only a top-level DSSE ``payload`` field is base64-decoded. Signature strings
+    remain opaque: their decoded bytes may be binary and are never scanner input.
+    """
+    candidates = [text]
+    try:
+        obj = json.loads(text)
+    except (json.JSONDecodeError, RecursionError):
+        return candidates
+
+    _append_json_candidates(obj, candidates)
+    if not isinstance(obj, dict) or not isinstance(obj.get("payload"), str):
+        return candidates
+
+    encoded = obj["payload"]
+    try:
+        decoded_bytes = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise PayloadDecodeError(
+            "payload", f"invalid strict base64 ({exc})"
+        ) from exc
+
+    try:
+        decoded_text = decoded_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise PayloadDecodeError(
+            "payload", "decoded payload is not UTF-8 text"
+        ) from exc
+    candidates.append(decoded_text)
+
+    try:
+        decoded_obj = json.loads(decoded_text)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        if _payload_type_declares_json(obj.get("payloadType")):
+            raise PayloadDecodeError(
+                "payload",
+                "payloadType declares JSON but the decoded payload is not valid JSON",
+            ) from exc
+    else:
+        # Recurse only into JSON visibility, not into another base64 payload field.
+        _append_json_candidates(decoded_obj, candidates)
+    return candidates
+
+
+def scan_payload_text(text: str):
+    """Return (lineno, text) hits using the file policy without CSS masking."""
+    hits = []
+    for i, line in enumerate(text.split("\n"), 1):
+        if BANNED_NO_LEADING.search(line):
+            hits.append((i, line))
+            continue
+        if LEADING_RE.search(line) and not TAILWIND_LEADING_RE.search(line):
+            hits.append((i, line))
+    return hits
+
+
+def run_payload_scan(path: str) -> int:
+    display_name = "<stdin>" if path == "-" else path
+    try:
+        if path == "-":
+            source = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+        else:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                source = fh.read()
+    except OSError as exc:
+        print(f"check_banned_tokens.py: cannot read payload input "
+              f"{display_name}: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        candidates = decode_payload_candidates(source)
+    except PayloadDecodeError as exc:
+        print("::error::Doctrine v7 §1 violation: "
+              f"fail-closed payload decode error in field '{exc.field}': "
+              f"{exc.reason}")
+        return 1
+
+    hits = []
+    for candidate in candidates:
+        hits.extend(scan_payload_text(candidate))
+
+    total_hits = len(hits)
+    hit_files = 1 if hits else 0
+    print(f"Doctrine v7 §1 banned-token scan (robust): "
+          f"1 file(s) scanned, {total_hits} hit(s) in {hit_files} file(s).")
+
+    if total_hits:
+        print("::error::Doctrine v7 §1 violation: "
+              f"{total_hits} banned-token hit(s) found.")
+        print("Each match below must be removed or — if it is a factual claim —")
+        print("carry an adjacent citation. If the file legitimately enumerates or")
+        print("verbatim-quotes third-party text (harvested corpus, KEV feed, arXiv")
+        print("abstracts, ban-list docs), add its path to .doctrine-allowlist with a")
+        print("reason (founder-authorized).")
+        print("Hits (file:line:content):")
+        for ln, text in hits:
+            snippet = text if len(text) <= 200 else text[:197] + "..."
+            print(f"  {display_name}:{ln}:{snippet}")
+        return 1
+
+    print("Doctrine v7 §1 — banned-token scan: PASS (0 hits).")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Robust Doctrine v7 §1 banned-token scanner")
     ap.add_argument("--root", default=".")
@@ -235,7 +386,13 @@ def main(argv=None) -> int:
     ap.add_argument("--files-from", default=None,
                     help="scan only paths listed in this file (e.g. a PR diff)")
     ap.add_argument("--report-out", default=None)
+    ap.add_argument("--payload", default=None, metavar="FILE",
+                    help="scan one untrusted receipt/attestation payload "
+                         "('-' reads stdin)")
     args = ap.parse_args(argv)
+
+    if args.payload is not None:
+        return run_payload_scan(args.payload)
 
     root = args.root
     allow = Allowlist.load(os.path.join(root, args.allowlist)

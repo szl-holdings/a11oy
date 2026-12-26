@@ -123,6 +123,52 @@ rm "$I/token.css"
 printf 'var(--leading-mono)\n' > "$I/prose.md"
 expect_fail "custom-property spelling in prose stays scanned" "$I"
 
+# Payload fixtures reuse expect_pass/expect_fail and their tally accounting;
+# only the runner changes, so fixtures A-I above remain full-tree scans.
+run() { python3 "$GUARD" --payload "$1" >/dev/null 2>&1; }
+
+# --- Fixture J: malicious base64 DSSE payload must block the gate ------------
+J="$TMP/payload_malicious"; mkdir -p "$J"
+J_DECODED='{"statement":"Our revolutionary platform is honestly audited."}'
+J_PAYLOAD="$(python3 -c 'import base64, sys; print(base64.b64encode(sys.argv[1].encode("utf-8")).decode("ascii"))' "$J_DECODED")"
+cat > "$J/envelope.json" <<JSON
+{"payloadType":"application/vnd.szl.khipu+json","payload":"$J_PAYLOAD","signatures":[]}
+JSON
+expect_fail "malicious DSSE payload is decoded and caught" "$J/envelope.json"
+
+# --- Fixture K: JSON unicode escapes must not hide a banned token ------------
+K="$TMP/payload_unicode"; mkdir -p "$K"
+cat > "$K/receipt.json" <<'JSON'
+{"payloadType":"application/vnd.szl.receipt+json","statement":"cutting-\u0065dge verification","sequence":11}
+JSON
+expect_fail "unicode-escaped payload token is decoded and caught" "$K/receipt.json"
+
+# --- Fixture L: honest receipt and binary signature must not over-fire -------
+# //4AgAEC decodes to ff fe 00 80 01 02, deliberately not UTF-8 text.
+L="$TMP/payload_honest"; mkdir -p "$L"
+cat > "$L/receipt.json" <<'JSON'
+{"payloadType":"application/vnd.szl.receipt+json","statement":"honest verification receipt","sequence":12,"durationMs":0,"verified":true,"signatures":[{"keyid":"fixture-binary-sig","sig":"//4AgAEC"}]}
+JSON
+expect_pass "honest receipt passes and binary signature bytes are not scanned" "$L/receipt.json"
+
+# --- Fixture M: invalid declared base64 payload must fail closed -------------
+M="$TMP/payload_invalid_base64"; mkdir -p "$M"
+cat > "$M/envelope.json" <<'JSON'
+{"payloadType":"application/vnd.szl.khipu+json","payload":"%%%not-base64%%%","signatures":[]}
+JSON
+expect_fail "invalid declared base64 payload fails closed" "$M/envelope.json"
+
+# --- Fixture N: Tailwind suppression applies inside payload candidates -------
+N="$TMP/payload_leading"; mkdir -p "$N"
+cat > "$N/tailwind.json" <<'JSON'
+{"markup":"<div class=\"leading-tight\">leading</div>"}
+JSON
+expect_pass "payload bare leading is suppressed by same-line Tailwind class" "$N/tailwind.json"
+cat > "$N/bare.json" <<'JSON'
+{"markup":"<div>leading</div>"}
+JSON
+expect_fail "payload bare leading without Tailwind class is caught" "$N/bare.json"
+
 echo "-----------------------------------------------------------------------"
 echo "banned-token guard self-test: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ] || exit 1
