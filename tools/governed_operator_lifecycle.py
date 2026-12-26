@@ -179,7 +179,48 @@ def validate_request(request, *, now=None):
 
 AUTHORIZATION_FIELDS = ("schema authorization_id request_id request_sha256 candidate_sha runtime_revision "
                         "runtime_boot_id tenant_id infrastructure_target run_nonce approval_key_id "
-                        "issued_at expires_at decision max_requests retries execution_mode")
+                        "issued_at expires_at decision max_requests retries execution_mode "
+                        "execution_contract_binding_sha256")
+CONTRACT_SCHEMA = "szl.governed-operator-execution-contract/v1"
+CONTRACT_FIELDS = ("schema authorization_id run_nonce candidate_sha runtime_revision runtime_boot_id tenant_id "
+                   "infrastructure_target max_requests retries expires_at execution_mode "
+                   "infrastructure_qualified qualification_sha256 qualification dispatched_by_this_module")
+# Contract identity fixed by the request and the approval window. The approver signs
+# its SHA-256, so the signed authorization commits to the execution contract.
+CONTRACT_BINDING_FIELDS = ("schema run_nonce candidate_sha runtime_revision runtime_boot_id tenant_id "
+                           "infrastructure_target max_requests retries expires_at execution_mode "
+                           "dispatched_by_this_module")
+
+
+def contract_binding_sha256(values):
+    """SHA-256 over the canonical contract identity (qualification fields excluded:
+    the qualification envelope is separately signed and digest-bound in the contract)."""
+    return sha256({name: values[name] for name in CONTRACT_BINDING_FIELDS.split()})
+
+
+def expected_contract_binding(request, expires_at):
+    return contract_binding_sha256({
+        "schema": CONTRACT_SCHEMA, "run_nonce": request["run_nonce"],
+        "candidate_sha": request["candidate_sha"], "runtime_revision": request["runtime_revision"],
+        "runtime_boot_id": request["runtime_boot_id"], "tenant_id": request["tenant_id"],
+        "infrastructure_target": request["infrastructure_target"], "max_requests": 5, "retries": 0,
+        "expires_at": expires_at, "execution_mode": request["execution_mode"],
+        "dispatched_by_this_module": False})
+
+
+def build_execution_contract(request, authorization, *, infrastructure_target, qualification):
+    """The one contract an admitted execution may carry. Deterministic from verified inputs."""
+    qualification_sha256 = None if qualification is None else sha256(qualification)
+    return {"schema": CONTRACT_SCHEMA,
+            "authorization_id": authorization["authorization_id"], "run_nonce": request["run_nonce"],
+            "candidate_sha": request["candidate_sha"], "runtime_revision": request["runtime_revision"],
+            "runtime_boot_id": request["runtime_boot_id"], "tenant_id": request["tenant_id"],
+            "infrastructure_target": infrastructure_target, "max_requests": 5, "retries": 0,
+            "expires_at": authorization["expires_at"], "execution_mode": request["execution_mode"],
+            "infrastructure_qualified": qualification_sha256 is not None,
+            "qualification_sha256": qualification_sha256,
+            "qualification": qualification if qualification_sha256 is not None else None,
+            "dispatched_by_this_module": False}
 
 
 def authorization_payload(request, *, issued_at, expires_at, approval_key_id):
@@ -192,6 +233,7 @@ def authorization_payload(request, *, issued_at, expires_at, approval_key_id):
                "run_nonce": request["run_nonce"], "approval_key_id": approval_key_id,
                "issued_at": issued_at, "expires_at": expires_at, "decision": "AUTHORIZE",
                "max_requests": 5, "retries": 0, "execution_mode": request["execution_mode"]}
+    payload["execution_contract_binding_sha256"] = expected_contract_binding(request, expires_at)
     payload["authorization_id"] = "goa-" + sha256(payload)[:32]
     return payload
 
@@ -229,6 +271,9 @@ def verify_authorization(request, envelope, *, approval_public_pem, approval_key
     require(payload["tenant_id"] == request["tenant_id"] == tenant_id, "TENANT_MISMATCH")
     require(type(payload["max_requests"]) is int and payload["max_requests"] == 5
             and type(payload["retries"]) is int and payload["retries"] == 0, "EXECUTION_BUDGET_INVALID")
+    # The signed authorization must commit to exactly the contract this request implies.
+    require(payload["execution_contract_binding_sha256"] == expected_contract_binding(request, payload["expires_at"]),
+            "EXECUTION_CONTRACT_BINDING_MISMATCH")
     issued, expires = _moment(payload["issued_at"]), _moment(payload["expires_at"])
     require(issued <= now, "APPROVAL_NOT_YET_VALID")
     require(now <= expires and timedelta(0) < expires - issued <= MAX_TTL, "APPROVAL_EXPIRED")
@@ -338,17 +383,28 @@ def verify_qualification(qualification, request, *, approval_public_pem, approva
     return payload
 
 
-def admit_bounded_execution(request, authorization, *, infrastructure_target, qualification=None,
-                            ledger, now=None, approval_public_pem=None, approval_key_id=None):
+def admit_bounded_execution(request, authorization_envelope, *, infrastructure_target, qualification=None,
+                            ledger, approval_public_pem, approval_key_id, tenant_id, current_source_sha,
+                            current_runtime_revision, revocations=(), now=None):
     """Admit exactly one bounded execution on the approved infrastructure.
 
-    Returns the contract the runtime observer must enforce. It performs no
-    execution. PRODUCTION requires an independently signed qualification
-    envelope for the exact target and revisions; absent or unsigned
-    qualification refuses.
+    ``authorization_envelope`` is the signed DSSE authorization envelope, never a
+    payload dict. It is fully re-verified here against the pinned approval key,
+    tenant, live source and runtime revisions, expiry and signed revocations
+    before the nonce is consumed. Returns the contract the runtime observer must
+    enforce. It performs no execution. PRODUCTION requires an independently
+    signed qualification envelope for the exact target and revisions; absent or
+    unsigned qualification refuses.
     """
     now = _utc(now)
-    require(type(authorization) is dict and authorization.get("decision") == "AUTHORIZE", "OPERATOR_REQUIRED")
+    require(authorization_envelope is not None, "OPERATOR_REQUIRED")
+    require(type(authorization_envelope) is dict and "payloadType" in authorization_envelope,
+            "SIGNED_AUTHORIZATION_ENVELOPE_REQUIRED")
+    authorization = verify_authorization(
+        request, authorization_envelope, approval_public_pem=approval_public_pem,
+        approval_key_id=approval_key_id, tenant_id=tenant_id, current_source_sha=current_source_sha,
+        current_runtime_revision=current_runtime_revision, revocations=revocations, now=now)
+    require(authorization["decision"] == "AUTHORIZE", "OPERATOR_REQUIRED")
     require(now <= _moment(authorization["expires_at"]), "APPROVAL_EXPIRED")
     require(infrastructure_target == request["infrastructure_target"]
             == authorization["infrastructure_target"], "INFRASTRUCTURE_TARGET_MISMATCH")
@@ -356,29 +412,24 @@ def admit_bounded_execution(request, authorization, *, infrastructure_target, qu
         require(infrastructure_target in APPROVED_INFRASTRUCTURE, "INFRASTRUCTURE_NOT_APPROVED")
         verify_qualification(qualification, request, approval_public_pem=approval_public_pem,
                              approval_key_id=approval_key_id)
-        qualification_sha256 = sha256(qualification)
     else:
         require(infrastructure_target == SYNTHETIC_INFRASTRUCTURE, "SYNTHETIC_TARGET_REQUIRED")
         require(qualification is None, "SYNTHETIC_QUALIFICATION_FORBIDDEN")
-        qualification_sha256 = None
+        qualification = None
+    contract = build_execution_contract(request, authorization, infrastructure_target=infrastructure_target,
+                                        qualification=qualification)
+    require(contract_binding_sha256(contract) == authorization["execution_contract_binding_sha256"],
+            "EXECUTION_CONTRACT_BINDING_MISMATCH")
     require(isinstance(ledger, NonceLedger), "NONCE_LEDGER_REQUIRED")
     ledger.consume(request["run_nonce"])
-    return {"schema": "szl.governed-operator-execution-contract/v1",
-            "authorization_id": authorization["authorization_id"], "run_nonce": request["run_nonce"],
-            "candidate_sha": request["candidate_sha"], "runtime_revision": request["runtime_revision"],
-            "runtime_boot_id": request["runtime_boot_id"], "tenant_id": request["tenant_id"],
-            "infrastructure_target": infrastructure_target, "max_requests": 5, "retries": 0,
-            "expires_at": authorization["expires_at"], "execution_mode": request["execution_mode"],
-            "infrastructure_qualified": qualification_sha256 is not None,
-            "qualification_sha256": qualification_sha256,
-            "qualification": qualification if qualification_sha256 is not None else None,
-            "dispatched_by_this_module": False}
+    return contract
 
 
 # --------------------------------------------------- 4. immutable completed export
 
 EXPORT_FIELDS = ("schema request request_sha256 authorization authorization_sha256 execution_contract "
-                 "native_export native_export_sha256 storage_bracket storage_bracket_sha256 completed_at "
+                 "execution_contract_sha256 native_export native_export_sha256 storage_bracket "
+                 "storage_bracket_sha256 completed_at "
                  "execution_mode synthetic production_execution publication_eligible execution_authorized")
 
 
@@ -394,7 +445,8 @@ def seal_completed_export(request, authorization_envelope, contract, native_expo
     record = {"schema": EXPORT_SCHEMA, "request": request, "request_sha256": sha256(request),
               "authorization": authorization_envelope,
               "authorization_sha256": sha256(authorization_envelope),
-              "execution_contract": contract, "native_export": native_export,
+              "execution_contract": contract, "execution_contract_sha256": sha256(contract),
+              "native_export": native_export,
               "native_export_sha256": sha256(native_export), "storage_bracket": storage_bracket,
               "storage_bracket_sha256": sha256(storage_bracket), "completed_at": stamp(now),
               "execution_mode": request["execution_mode"], "synthetic": synthetic,
@@ -452,6 +504,8 @@ def verify_lifecycle(export_record, *, collected_bundle, collection_report, appr
     request = record["request"]
     require(record["request_sha256"] == sha256(request), "REQUEST_DIGEST_MISMATCH")
     require(record["authorization_sha256"] == sha256(record["authorization"]), "AUTHORIZATION_DIGEST_MISMATCH")
+    require(record["execution_contract_sha256"] == sha256(record["execution_contract"]),
+            "EXECUTION_CONTRACT_DIGEST_MISMATCH")
     require(record["native_export_sha256"] == sha256(record["native_export"]), "EXPORT_DIGEST_MISMATCH")
     require(record["storage_bracket_sha256"] == sha256(record["storage_bracket"]), "STORAGE_BRACKET_DIGEST_MISMATCH")
     synthetic = request.get("execution_mode") == "SYNTHETIC_FIXTURE"
@@ -463,22 +517,30 @@ def verify_lifecycle(export_record, *, collected_bundle, collection_report, appr
         approval_key_id=approval_key_id, tenant_id=tenant_id, current_source_sha=current_source_sha,
         current_runtime_revision=current_runtime_revision, revocations=revocations, now=now)
     contract = record["execution_contract"]
-    require(type(contract) is dict and contract.get("authorization_id") == authorization["authorization_id"]
-            and contract.get("run_nonce") == request["run_nonce"]
-            and contract.get("tenant_id") == request["tenant_id"]
-            and contract.get("infrastructure_target") == request["infrastructure_target"]
-            and contract.get("max_requests") == 5 and contract.get("retries") == 0,
-            "EXECUTION_CONTRACT_MISMATCH")
-    qualified = contract.get("infrastructure_qualified") is True and type(contract.get("qualification_sha256")) is str
+    _fields(contract, CONTRACT_FIELDS, "EXECUTION_CONTRACT_MISMATCH")
+    require(contract["schema"] == CONTRACT_SCHEMA, "EXECUTION_CONTRACT_MISMATCH")
+    qualified = contract["infrastructure_qualified"] is True and type(contract["qualification_sha256"]) is str
     require(qualified is (request["execution_mode"] == "PRODUCTION"), "EXECUTION_CONTRACT_MISMATCH")
     if qualified:
-        require(contract.get("qualification") is not None
+        require(contract["qualification"] is not None
                 and sha256(contract["qualification"]) == contract["qualification_sha256"],
                 "QUALIFICATION_DIGEST_MISMATCH")
         verify_qualification(contract["qualification"], request, approval_public_pem=approval_public_pem,
                              approval_key_id=approval_key_id)
     else:
-        require(contract.get("qualification") is None, "EXECUTION_CONTRACT_MISMATCH")
+        require(contract["qualification"] is None and contract["qualification_sha256"] is None
+                and contract["infrastructure_qualified"] is False, "EXECUTION_CONTRACT_MISMATCH")
+    # Rebuild the contract from the verified request, signed authorization and
+    # verified qualification: any mutation of candidate SHA, runtime revision,
+    # boot ID, expiry, mode or any other contract field is refused, even when the
+    # stored contract digest was recomputed.
+    expected = build_execution_contract(request, authorization,
+                                        infrastructure_target=request["infrastructure_target"],
+                                        qualification=contract["qualification"] if qualified else None)
+    require(canonical(contract) == canonical(expected), "EXECUTION_CONTRACT_MISMATCH")
+    require(contract_binding_sha256(contract) == authorization["execution_contract_binding_sha256"],
+            "EXECUTION_CONTRACT_BINDING_MISMATCH")
+    require(record["execution_contract_sha256"] == sha256(expected), "EXECUTION_CONTRACT_DIGEST_MISMATCH")
     if ledger is not None:
         require(isinstance(ledger, NonceLedger) and ledger.used(request["run_nonce"]),
                 "EXECUTION_NOT_ADMITTED")
@@ -553,12 +615,29 @@ def _gate():
 
 # ------------------------------------------- 7. protected-main re-admission
 
-def readmit_protected_main(verification, *, protected_main_sha, revocations=(), approval_public_pem,
-                           approval_key_id, now=None):
-    """Decide re-admission of exact protected main. Never merges or writes."""
+def readmit_protected_main(export_record, *, collected_bundle, collection_report, protected_main_sha,
+                           approval_public_pem, approval_key_id, tenant_id, current_source_sha,
+                           current_runtime_revision, current_storage_bracket, ledger, revocations=(),
+                           now=None):
+    """Decide re-admission of exact protected main. Never merges or writes.
+
+    Takes the sealed export record and the collection evidence, never a
+    verification result dict, and re-runs the full independent verification
+    (signed authorization under the pinned key, contract binding, collected
+    bundle, brackets, revocation, nonce admission) itself. A caller-built or
+    edited verification dict is refused.
+    """
     now = _utc(now)
-    require(type(verification) is dict and verification.get("schema") == VERIFICATION_SCHEMA
-            and verification.get("verified") is True, "INDEPENDENT_VERIFICATION_REQUIRED")
+    require(type(export_record) is dict and export_record.get("schema") == EXPORT_SCHEMA
+            and set(export_record) == set(EXPORT_FIELDS.split()), "SEALED_EXPORT_RECORD_REQUIRED")
+    require(isinstance(ledger, NonceLedger), "NONCE_LEDGER_REQUIRED")
+    verification = verify_lifecycle(
+        export_record, collected_bundle=collected_bundle, collection_report=collection_report,
+        approval_public_pem=approval_public_pem, approval_key_id=approval_key_id, tenant_id=tenant_id,
+        current_source_sha=current_source_sha, current_runtime_revision=current_runtime_revision,
+        current_storage_bracket=current_storage_bracket, revocations=revocations, ledger=ledger, now=now)
+    require(verification.get("schema") == VERIFICATION_SCHEMA and verification.get("verified") is True,
+            "INDEPENDENT_VERIFICATION_REQUIRED")
     _sha40(protected_main_sha, "EXACT_PROTECTED_MAIN_REQUIRED")
     require(protected_main_sha == verification["candidate_sha"], "SOURCE_MOVED")
     check_revocation(verification["authorization_id"], revocations, approval_public_pem=approval_public_pem,

@@ -98,6 +98,25 @@ class World:
         assert set(methods) == {"GET"}
         return result
 
+    def pins(self):
+        return dict(approval_public_pem=self.approval_pem, approval_key_id=self.approval_id, tenant_id=TENANT,
+                    current_source_sha=self.request["candidate_sha"],
+                    current_runtime_revision=self.request["runtime_revision"])
+
+    def admit(self, envelope, *, ledger=None, **kw):
+        args = dict(infrastructure_target=self.request["infrastructure_target"],
+                    ledger=self.ledger if ledger is None else ledger, now=self.now, **self.pins())
+        args.update(kw)
+        return gol.admit_bounded_execution(self.request, envelope, **args)
+
+    def readmit(self, record, bundle, report, **kw):
+        args = dict(collected_bundle=bundle, collection_report=report,
+                    protected_main_sha=self.request["candidate_sha"],
+                    current_storage_bracket=report["bracket"] if type(report) is dict else None,
+                    ledger=self.ledger, now=self.now, **self.pins())
+        args.update(kw)
+        return gol.readmit_protected_main(record, **args)
+
     def sealed(self, envelope, contract, bracket):
         return gol.seal_completed_export(self.request, envelope, contract, self.native_export(), bracket,
                                          now=self.now - timedelta(seconds=5))
@@ -105,11 +124,7 @@ class World:
     def full(self, mode="SYNTHETIC_FIXTURE", qualification=None):
         envelope = self.authorization()
         authorization = self.verify(envelope)
-        contract = gol.admit_bounded_execution(self.request, authorization,
-                                               infrastructure_target=self.request["infrastructure_target"],
-                                               qualification=qualification, ledger=self.ledger, now=self.now,
-                                               approval_public_pem=self.approval_pem,
-                                               approval_key_id=self.approval_id)
+        contract = self.admit(envelope, qualification=qualification)
         bundle, report = self.collect()
         record = self.sealed(envelope, contract, report["bracket"])
         return envelope, authorization, contract, bundle, report, record
@@ -144,9 +159,7 @@ def test_happy_path_signed_synthetic_fixture_completes_but_never_readmits_main(w
     verification = w.verify_lifecycle(record, bundle, report)
     assert verification["verified"] is True and verification["synthetic"] is True
     assert verification["production_execution_proven"] is False
-    decision = gol.readmit_protected_main(verification, protected_main_sha=w.request["candidate_sha"],
-                                          approval_public_pem=w.approval_pem, approval_key_id=w.approval_id,
-                                          now=w.now)
+    decision = w.readmit(record, bundle, report)
     assert decision["decision"] == "SYNTHETIC_FIXTURE_NOT_PRODUCTION"
     assert decision["protected_main_readmitted"] is False and decision["merge_performed"] is False
 
@@ -205,11 +218,10 @@ def test_expired_request_is_refused(w):
 
 
 def test_replayed_nonce_is_refused(w):
-    authorization = w.verify(w.authorization())
+    envelope = w.authorization()
     target = w.request["infrastructure_target"]
-    gol.admit_bounded_execution(w.request, authorization, infrastructure_target=target, ledger=w.ledger, now=w.now)
-    blocked("NONCE_REPLAYED", gol.admit_bounded_execution, w.request, authorization,
-            infrastructure_target=target, ledger=w.ledger, now=w.now)
+    w.admit(envelope)
+    blocked("NONCE_REPLAYED", w.admit, envelope)
 
 
 def test_source_movement_is_refused_at_authorization_and_readmission(w):
@@ -217,8 +229,7 @@ def test_source_movement_is_refused_at_authorization_and_readmission(w):
     blocked("RUNTIME_REVISION_MOVED", w.verify, w.authorization(), current_runtime_revision="d" * 40)
     _, _, _, bundle, report, record = w.full()
     verification = w.verify_lifecycle(record, bundle, report)
-    blocked("SOURCE_MOVED", gol.readmit_protected_main, verification, protected_main_sha="d" * 40,
-            approval_public_pem=w.approval_pem, approval_key_id=w.approval_id, now=w.now)
+    blocked("SOURCE_MOVED", w.readmit, record, bundle, report, protected_main_sha="d" * 40)
     blocked("SOURCE_MOVED", w.verify_lifecycle, record, bundle, report, current_source_sha="d" * 40)
 
 
@@ -272,9 +283,7 @@ def test_revoked_authorization_is_refused(w):
     _, _, _, bundle, report, record = w.full()
     blocked("AUTHORIZATION_REVOKED", w.verify_lifecycle, record, bundle, report, revocations=[revocation])
     verification = w.verify_lifecycle(record, bundle, report)
-    blocked("AUTHORIZATION_REVOKED", gol.readmit_protected_main, verification,
-            protected_main_sha=w.request["candidate_sha"], revocations=[revocation],
-            approval_public_pem=w.approval_pem, approval_key_id=w.approval_id, now=w.now)
+    blocked("AUTHORIZATION_REVOKED", w.readmit, record, bundle, report, revocations=[revocation])
 
 
 def test_unverifiable_revocation_record_fails_closed(w):
@@ -302,28 +311,21 @@ def test_authorization_for_another_request_is_refused(w):
 
 def test_production_execution_requires_qualified_infrastructure(combined):
     w = World(combined, mode="PRODUCTION")
-    authorization = w.verify(w.authorization())
+    envelope = w.authorization()
     target = w.request["infrastructure_target"]
-    pins = dict(approval_public_pem=w.approval_pem, approval_key_id=w.approval_id)
-    blocked("QUALIFIED_INFRASTRUCTURE_REQUIRED", gol.admit_bounded_execution, w.request, authorization,
-            infrastructure_target=target, ledger=w.ledger, now=w.now, **pins)
+    blocked("QUALIFIED_INFRASTRUCTURE_REQUIRED", w.admit, envelope)
     unsigned = {"schema": gol.QUALIFICATION_SCHEMA, "infrastructure_target": target,
                 "source_revision": w.request["candidate_sha"], "runtime_revision": w.request["runtime_revision"],
                 "qualified": True, "qualified_at": stamp(w.now), "approval_key_id": w.approval_id}
     with pytest.raises(gol.LifecycleBlocked):
-        gol.admit_bounded_execution(w.request, authorization, infrastructure_target=target,
-                                    qualification=unsigned, ledger=w.ledger, now=w.now, **pins)
+        w.admit(envelope, qualification=unsigned)
     other = ec.generate_private_key(ec.SECP256R1())
-    blocked("QUALIFICATION_SIGNATURE_INVALID", gol.admit_bounded_execution, w.request, authorization,
-            infrastructure_target=target, qualification=w.qualification(key=other), ledger=w.ledger,
-            now=w.now, **pins)
-    blocked("QUALIFIED_INFRASTRUCTURE_REQUIRED", gol.admit_bounded_execution, w.request, authorization,
-            infrastructure_target=target, qualification=w.qualification(source_revision="d" * 40),
-            ledger=w.ledger, now=w.now, **pins)
+    blocked("QUALIFICATION_SIGNATURE_INVALID", w.admit, envelope, qualification=w.qualification(key=other))
+    blocked("QUALIFIED_INFRASTRUCTURE_REQUIRED", w.admit, envelope,
+            qualification=w.qualification(source_revision="d" * 40))
     assert not w.ledger.used(w.request["run_nonce"])
     qualification = w.qualification()
-    contract = gol.admit_bounded_execution(w.request, authorization, infrastructure_target=target,
-                                           qualification=qualification, ledger=w.ledger, now=w.now, **pins)
+    contract = w.admit(envelope, qualification=qualification)
     assert contract["execution_mode"] == "PRODUCTION"
 
 
@@ -333,9 +335,7 @@ def test_production_lifecycle_with_signed_qualification_is_readmission_eligible_
     qualification = w.qualification()
     _, _, _, bundle, report, record = w.full(qualification=qualification)
     verification = w.verify_lifecycle(record, bundle, report)
-    decision = gol.readmit_protected_main(verification, protected_main_sha=w.request["candidate_sha"],
-                                          approval_public_pem=w.approval_pem, approval_key_id=w.approval_id,
-                                          now=w.now)
+    decision = w.readmit(record, bundle, report)
     # Fixture keys only: this exercises the gate logic and is not production evidence.
     assert decision["decision"] == "READMIT"
     assert decision["protected_main_readmitted"] is True and decision["merge_performed"] is False
@@ -350,9 +350,8 @@ def test_production_lifecycle_with_signed_qualification_is_readmission_eligible_
 
 
 def test_infrastructure_target_mismatch_is_refused(w):
-    authorization = w.verify(w.authorization())
-    blocked("INFRASTRUCTURE_TARGET_MISMATCH", gol.admit_bounded_execution, w.request, authorization,
-            infrastructure_target="hf-space:SZLHOLDINGS/a11oy", ledger=w.ledger, now=w.now)
+    blocked("INFRASTRUCTURE_TARGET_MISMATCH", w.admit, w.authorization(),
+            infrastructure_target="hf-space:SZLHOLDINGS/a11oy")
 
 
 def test_collector_source_is_unchanged_get_only():
@@ -379,6 +378,14 @@ def _pad_bit_variant(value):
 
 def test_noncanonical_base64_pad_bits_are_refused(w):
     envelope = w.authorization()
+    # ECDSA signatures are variable-length DER, so one envelope may carry no "="
+    # padding at all. Re-sign (fresh random nonce each time) until a pad-bit
+    # variant exists, so the check is never vacuous.
+    for _ in range(64):
+        if any(_pad_bit_variant(v) not in (None, v)
+               for v in (envelope["payload"], envelope["signatures"][0]["sig"])):
+            break
+        envelope = w.authorization()
     checked = 0
     for field in ("payload", "sig"):
         value = envelope["payload"] if field == "payload" else envelope["signatures"][0]["sig"]
@@ -397,3 +404,168 @@ def test_noncanonical_base64_pad_bits_are_refused(w):
 
 def test_duplicate_json_keys_in_export_are_refused():
     blocked("MALFORMED_EXPORT", gol.load_export, b'{"schema":"a","schema":"b"}')
+
+
+# ------------------------------------------- Amaru review blockers (regression)
+
+def _forged_authorization(w):
+    # Amaru probe: unsigned dict that merely looks like a verified authorization.
+    return {"decision": "AUTHORIZE", "expires_at": stamp(w.now + timedelta(minutes=2)),
+            "infrastructure_target": w.request["infrastructure_target"], "authorization_id": "goa-" + "0" * 32}
+
+
+def test_admit_rejects_forged_unsigned_authorization_dict(w):
+    forged = _forged_authorization(w)
+    with pytest.raises(gol.LifecycleBlocked):
+        w.admit(forged)
+    # A genuinely verified payload dict is still not a signed envelope.
+    verified = w.verify(w.authorization())
+    blocked("SIGNED_AUTHORIZATION_ENVELOPE_REQUIRED", w.admit, verified)
+    blocked("OPERATOR_REQUIRED", w.admit, None)
+    assert not w.ledger.used(w.request["run_nonce"])
+    w.admit(w.authorization())
+    assert w.ledger.used(w.request["run_nonce"])
+
+
+def test_admit_rejects_tampered_or_untrusted_authorization_envelope(w):
+    envelope = w.authorization()
+    tampered = copy.deepcopy(envelope)
+    payload = json.loads(base64.b64decode(tampered["payload"]))
+    payload["expires_at"] = stamp(w.now + timedelta(minutes=5))
+    tampered["payload"] = base64.b64encode(gol.canonical(payload)).decode("ascii")
+    blocked("SIGNATURE_INVALID", w.admit, tampered)
+    other = ec.generate_private_key(ec.SECP256R1())
+    blocked("SIGNATURE_INVALID", w.admit, w.authorization(key=other))
+    blocked("TENANT_MISMATCH", w.admit, envelope, tenant_id="other-tenant")
+    blocked("SOURCE_MOVED", w.admit, envelope, current_source_sha="d" * 40)
+    blocked("RUNTIME_REVISION_MOVED", w.admit, envelope, current_runtime_revision="d" * 40)
+    authorization = w.verify(envelope)
+    blocked("AUTHORIZATION_REVOKED", w.admit, envelope,
+            revocations=[w.revocation(authorization["authorization_id"])])
+    blocked("APPROVAL_EXPIRED", w.admit, w.authorization(expires=w.now - timedelta(seconds=1)))
+    assert not w.ledger.used(w.request["run_nonce"])
+
+
+def test_production_admit_rejects_forged_authorization_even_with_valid_qualification(combined):
+    w = World(combined, mode="PRODUCTION")
+    qualification = w.qualification()
+    with pytest.raises(gol.LifecycleBlocked):
+        w.admit(_forged_authorization(w), qualification=qualification)
+    blocked("SIGNED_AUTHORIZATION_ENVELOPE_REQUIRED", w.admit, w.verify(w.authorization()),
+            qualification=qualification)
+    assert not w.ledger.used(w.request["run_nonce"])
+
+
+def _production_lifecycle(combined):
+    w = World(combined, mode="PRODUCTION")
+    _, _, _, bundle, report, record = w.full(qualification=w.qualification())
+    return w, bundle, report, record
+
+
+def test_readmit_rejects_caller_supplied_verification_dict(combined):
+    w, bundle, report, record = _production_lifecycle(combined)
+    verification = w.verify_lifecycle(record, bundle, report)
+    assert w.readmit(record, bundle, report)["decision"] == "READMIT"
+    # Even a genuine verification result is not accepted in place of the sealed export.
+    blocked("SEALED_EXPORT_RECORD_REQUIRED", w.readmit, verification, bundle, report)
+    forged = dict(verification, synthetic=False, execution_mode="PRODUCTION", production_execution_proven=True)
+    blocked("SEALED_EXPORT_RECORD_REQUIRED", w.readmit, forged, bundle, report)
+
+
+def test_readmit_rejects_synthetic_fixture_relabelled_as_production(w):
+    _, _, _, bundle, report, record = w.full()
+    verification = w.verify_lifecycle(record, bundle, report)
+    forged = dict(verification, synthetic=False, execution_mode="PRODUCTION", production_execution_proven=True)
+    blocked("SEALED_EXPORT_RECORD_REQUIRED", w.readmit, forged, bundle, report)
+    decision = w.readmit(record, bundle, report)
+    assert decision["decision"] == "SYNTHETIC_FIXTURE_NOT_PRODUCTION"
+    assert decision["protected_main_readmitted"] is False
+    relabelled = copy.deepcopy(record)
+    relabelled["synthetic"] = False
+    relabelled["execution_mode"] = "PRODUCTION"
+    with pytest.raises(gol.LifecycleBlocked):
+        w.readmit(relabelled, bundle, report)
+
+
+def test_readmit_reverifies_evidence_instead_of_trusting_caller(combined):
+    w, bundle, report, record = _production_lifecycle(combined)
+    other_bundle = copy.deepcopy(bundle)
+    other_bundle["observations"] = list(reversed(other_bundle["observations"]))
+    blocked("COLLECTED_EXPORT_MISMATCH", w.readmit, record, other_bundle, report)
+    blocked("EXECUTION_NOT_ADMITTED", w.readmit, record, bundle, report, ledger=gol.NonceLedger())
+    blocked("NONCE_LEDGER_REQUIRED", w.readmit, record, bundle, report, ledger=None)
+    blocked("TENANT_MISMATCH", w.readmit, record, bundle, report, tenant_id="other-tenant")
+    tampered = copy.deepcopy(record)
+    tampered["native_export"]["storage_acknowledgment"] = {"snapshot_confirmed": False}
+    blocked("EXPORT_DIGEST_MISMATCH", w.readmit, record=tampered, bundle=bundle, report=report)
+
+
+CONTRACT_MUTATIONS = {
+    "candidate_sha": "d" * 40,
+    "runtime_boot_id": "other-boot",
+    "expires_at": "2099-01-01T00:00:00Z",
+    "runtime_revision": "d" * 40,
+}
+
+
+def _mutate_contract(record, field, value, refresh_digest):
+    altered = copy.deepcopy(record)
+    altered["execution_contract"][field] = value
+    if refresh_digest:
+        altered["execution_contract_sha256"] = gol.sha256(altered["execution_contract"])
+    return altered
+
+
+CONTRACT_CODES = {"EXECUTION_CONTRACT_MISMATCH", "EXECUTION_CONTRACT_DIGEST_MISMATCH",
+                  "EXECUTION_CONTRACT_BINDING_MISMATCH"}
+
+
+def _refused_with_contract_code(fn, *args, **kw):
+    with pytest.raises(gol.LifecycleBlocked) as caught:
+        fn(*args, **kw)
+    assert str(caught.value) in CONTRACT_CODES
+
+
+CONTRACT_CASES = [(field, refresh) for field in sorted(CONTRACT_MUTATIONS) for refresh in (False, True)]
+
+
+@pytest.mark.parametrize("field,refresh_digest", CONTRACT_CASES)
+def test_post_signing_execution_contract_mutation_is_refused(w, field, refresh_digest):
+    _, _, _, bundle, report, record = w.full()
+    assert w.verify_lifecycle(record, bundle, report)["verified"] is True
+    altered = _mutate_contract(record, field, CONTRACT_MUTATIONS[field], refresh_digest)
+    _refused_with_contract_code(w.verify_lifecycle, altered, bundle, report)
+    _refused_with_contract_code(w.readmit, altered, bundle, report)
+
+
+@pytest.mark.parametrize("field,refresh_digest", CONTRACT_CASES)
+def test_production_post_signing_execution_contract_mutation_is_refused(combined, field, refresh_digest):
+    w, bundle, report, record = _production_lifecycle(combined)
+    assert w.readmit(record, bundle, report)["decision"] == "READMIT"
+    altered = _mutate_contract(record, field, CONTRACT_MUTATIONS[field], refresh_digest)
+    _refused_with_contract_code(w.verify_lifecycle, altered, bundle, report)
+    _refused_with_contract_code(w.readmit, altered, bundle, report)
+
+
+def test_execution_contract_extra_field_or_schema_change_is_refused(w):
+    _, _, _, bundle, report, record = w.full()
+    extra = copy.deepcopy(record)
+    extra["execution_contract"]["unexpected"] = True
+    extra["execution_contract_sha256"] = gol.sha256(extra["execution_contract"])
+    blocked("EXECUTION_CONTRACT_MISMATCH", w.verify_lifecycle, extra, bundle, report)
+    schema = _mutate_contract(record, "schema", "szl.governed-operator-execution-contract/v2", True)
+    blocked("EXECUTION_CONTRACT_MISMATCH", w.verify_lifecycle, schema, bundle, report)
+    missing = copy.deepcopy(record)
+    del missing["execution_contract_sha256"]
+    blocked("MALFORMED_EXPORT", w.verify_lifecycle, missing, bundle, report)
+
+
+def test_signed_authorization_commits_to_execution_contract_binding(w):
+    envelope = w.authorization()
+    payload = json.loads(base64.b64decode(envelope["payload"]))
+    assert payload["execution_contract_binding_sha256"] == gol.expected_contract_binding(
+        w.request, payload["expires_at"])
+    wrong = w.authorization(lambda p: p.update(execution_contract_binding_sha256="0" * 64))
+    blocked("EXECUTION_CONTRACT_BINDING_MISMATCH", w.verify, wrong)
+    blocked("EXECUTION_CONTRACT_BINDING_MISMATCH", w.admit, wrong)
+    assert not w.ledger.used(w.request["run_nonce"])
