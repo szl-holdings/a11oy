@@ -157,7 +157,11 @@ def execution_handoff_violations(blocks: dict[str, str]) -> list[str]:
                 violations.append("fresh pin read missing: " + pin_name)
         if "vars.A11OY_EXECUTION_" in fresh:
             violations.append("fresh pin read bypasses repository configuration")
-        if "secrets." in handoff.replace(fresh_marker + fresh, ""):
+        metadata = "HF_METADATA_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN }}"
+        outside_fresh = handoff.replace(fresh_marker + fresh, "")
+        if ("        id: context\n        env:\n          " + metadata + "\n" not in outside_fresh
+                or handoff.count(metadata) != 1
+                or "secrets." in outside_fresh.replace(metadata, "")):
             violations.append("execution handoff has provider write credentials")
     for name in ("execution-readiness", "relock"):
         consumer = blocks.get(name, "")
