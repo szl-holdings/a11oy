@@ -81,6 +81,8 @@ def backend_status() -> dict[str, Any]:
         "has_credential": has_cred,
         "local_backend_ready": local_ready,
         "backend_ready": backend_ready,
+        "mode_scope": "GENERIC_ROUTER" if (profile_runtime or {}).get("protected_catalog")
+                      else "DEFAULT_BACKEND",
         "mode": mode,
         "note": {
             "unavailable": "a11oy_code_orchestrator not importable — ask/council return "
@@ -156,13 +158,18 @@ async def model_complete(
             if not grounding.get("ready"):
                 attestation = None
                 try:
-                    attestation = await asyncio.to_thread(
-                        _o.attest_local_model, profile)
+                    from szl_provider_http import cancellable_call
+
+                    attestation = await asyncio.wait_for(
+                        cancellable_call(_o.attest_local_model, profile),
+                        timeout=bounded_timeout,
+                    )
                 except Exception:
                     pass
                 return {
                     "text": None,
-                    "model": ((attestation or {}).get("expected_model") or "khipu-unavailable"),
+                    # No inference ran. Profile intent belongs in the attestation.
+                    "model": None,
                     "stub": True,
                     "timeout": False,
                     "token_budget": bounded_tokens,
@@ -199,7 +206,7 @@ async def model_complete(
                 "timeout_s": bounded_timeout,
                 "honesty": (
                     f"model turn exceeded the {bounded_timeout:g}s deadline; "
-                    "the request was cancelled and no answer was fabricated"
+                    "the client stopped waiting and no answer was fabricated"
                 ),
             }
         except Exception as exc:
@@ -226,7 +233,10 @@ async def model_complete(
                 "honesty": "model backend returned a non-contract value; no answer was used",
             }
         answer = result.get("text", "")
-        if profile == "BrainNavigator-v1" and grounding is not None:
+        if profile == "BrainNavigator-v1" and grounding is not None and result.get("stub"):
+            # Preserve the refusal reason and never parse a stub as model output.
+            answer = None
+        elif profile == "BrainNavigator-v1" and grounding is not None:
             citation_state = "NOT_DECLARED_UNSTRUCTURED_OUTPUT"
             cited_node_ids: list[str] = []
             citation_error = None
