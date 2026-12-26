@@ -87,3 +87,75 @@ def test_lean_suite_has_a_mandatory_separate_ci_process():
     assert step["env"] == {"SZL_EVIDENCE_WARM_DELAY": "3600"}
     assert step["run"] == (
         "python -B -m pytest -q -p no:cacheprovider tests/test_lean_health_signing_state.py")
+
+
+# ---- Phase A signer-field cleanup (additive; every pin above is unchanged) ----
+LEAN_SENTINEL_PATHS = ("/healthz",) + PATHS
+LEGACY_SENTINEL_VALUES = {
+    "status": "ABSENT",
+    "signing_available": False,
+    "scheme": "UNAVAILABLE",
+    "scope": "NOT_EVALUATED_BY_THIS_ROUTE",
+    "availability_evaluated": False,
+    "runtime_status_endpoint": "/api/a11oy/healthz",
+    "legacy_status_deprecated": True,
+    "legacy_status_semantics": "LIVENESS_SENTINEL_NOT_A_SIGNER_OBSERVATION",
+    "replacement": "signing_state",
+}
+
+
+@pytest.mark.parametrize("changes", [
+    {},
+    {"configured": False, "backend_loaded": False, "backend_state": "ABSENT",
+     "loaded_key_fingerprint": None},
+])
+def test_lean_sentinel_explains_itself_without_changing_any_value(runtime, changes):
+    contract.sample(runtime, **changes)
+    signers = []
+    for path in LEAN_SENTINEL_PATHS:
+        response = runtime.client.get(path)
+        assert response.status_code == 200, (path, response.text)
+        body = response.json()
+        signer = body["signer"]
+        for key, value in LEGACY_SENTINEL_VALUES.items():
+            assert signer[key] == value, (path, key)
+        assert signer["observation"] == "NONE_THIS_ROUTE_DOES_NOT_OBSERVE_THE_SIGNER"
+        assert "fixed liveness sentinel" in signer["reviewer_note"]
+        assert "signing_state.configuration_state" in signer["read_instead"]
+        assert "signing_state.signing_ready" in signer["read_instead"]
+        assert "signing_state.non_repudiation" in signer["read_instead"]
+        assert any("Governance / restraint" in row for row in signer["read_instead"])
+        # The lean route never gives a readiness verdict and never goes green.
+        assert body["signer_readiness"] == "SEE_OPERATIONAL_READINESS_ENDPOINT"
+        assert body["signer_readiness"] not in {"READY", "OK", "GREEN", "DSSE-LIVE", "CONFIGURED"}
+        assert body["capability_readiness_asserted"] is False
+        assert body["operational_readiness_endpoint"] == "/api/a11oy/healthz"
+        keys = list(body)
+        assert keys.index("signing_state") < keys.index("signer"), path
+        assert keys.index("signer_readiness") < keys.index("signer"), path
+        if "dsse_live" in body:
+            assert keys.index("signing_state") < keys.index("dsse_live"), path
+            assert body["dsse_live"]["status"] == "ABSENT"
+            assert body["dsse_live"]["signing_available"] is False
+            assert body["dsse_live"]["observation"] == signer["observation"]
+        signers.append(signer)
+    # Every lean emitter prints the identical sentinel (no drift between routes).
+    assert all(row == signers[0] for row in signers)
+
+
+def test_governance_restraint_still_blocks_on_signer_and_signature_reasons():
+    import szl_frontier_manifest as manifest
+
+    ready, reasons, _ = manifest._runtime_signature_readiness({})
+    assert ready is False
+    assert "signer_not_ready" in reasons
+    assert "verified_signature_missing" in reasons
+
+    # Signer metadata alone (what signing_state reports) must not clear them.
+    ready, reasons, _ = manifest._runtime_signature_readiness({
+        "signer_health": {"observed_this_process": True, "ready": False},
+        "receipt_verification": {"observed_this_process": False, "signature_count": 0},
+    })
+    assert ready is False
+    assert "signer_not_ready" in reasons
+    assert "verified_signature_missing" in reasons

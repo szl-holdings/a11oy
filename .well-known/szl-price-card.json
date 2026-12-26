@@ -1,0 +1,35 @@
+{
+  "schema": "szl.price-card-public/v1",
+  "route": "https://a-11-oy.com/api/a11oy/v1/pricing",
+  "currency": "usd",
+  "unit": "per 1M tokens",
+  "models": [
+    {
+      "id": "lite",
+      "input_usd_per_1m": "0.30",
+      "output_usd_per_1m": "3.00"
+    }
+  ],
+  "credit_packs": [
+    {
+      "id": "pack_10",
+      "usd": "10.00"
+    },
+    {
+      "id": "pack_50",
+      "usd": "50.00"
+    },
+    {
+      "id": "pack_200",
+      "usd": "200.00"
+    }
+  ],
+  "source": {
+    "repository": "szl-holdings/szl-billing",
+    "path": "config/price-card.draft.json",
+    "commit": "c141efc64c9943400c61dabab48905c03267f2a6",
+    "file_sha256": "16e48d7a6abf254322123e09261d3edddad4ee37bbd5cac9088c6c0c0823bcab",
+    "source_status": "draft",
+    "note": "Prices are copied value-for-value from the szl-billing price card, which is still marked draft there. Owner approved these exact prices on 2026-12-14. The HTTP 402 challenge from the gateway remains authoritative for x402 per-call charges; see /.well-known/x402-pricing.json."
+  }
+}

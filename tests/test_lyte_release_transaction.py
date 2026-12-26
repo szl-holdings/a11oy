@@ -95,7 +95,51 @@ def test_preflight_manifest_requires_source_target_marker_and_complete_digest(wr
     with pytest.raises(RuntimeError): writer.read_manifest(path, revision=SOURCE)
 
 
+def durable_build(writer):
+    return {"schema": "szl.lyte-build/v2", "service": "lyte-signal-lattice",
+            "source_repository": writer.SOURCE_REPOSITORY,
+            "persistence": {"backend": "postgresql", "durability": "DEPLOYMENT_MANAGED",
+                            "state": "READY", "truth_label": "MEASURED",
+                            "tenant_workspace_scoped": True, "schema": {"ready": True}}}
+
+
+@pytest.mark.parametrize("change", [
+    {"durability": "FILE_OR_PROCESS_SCOPED", "backend": "sqlite"},
+    {"durability": "DURABLE_VOLUME"}, {"durability": None}, {"state": "ERROR"},
+    {"truth_label": "UNKNOWN"}, {"tenant_workspace_scoped": 1}, {"schema": {"ready": 1}},
+    "wrong_source", "missing", "timeout",
+])
+def test_storage_hold_precedes_every_provider_write(writer, monkeypatch, tmp_path, change):
+    calls = install_main_fixture(writer, monkeypatch, tmp_path)
+    def read():
+        build = durable_build(writer)
+        if change == "timeout":
+            raise TimeoutError("private-marker")
+        if change == "missing":
+            return {}
+        if change == "wrong_source":
+            build["source_repository"] = "private-marker"
+        else:
+            build["persistence"].update(change)
+        return build
+    monkeypatch.setattr(writer, "read_persistence_build", read)
+    assert writer.main() == 1
+    receipt = json.loads((tmp_path / writer.RECEIPT_PATH).read_text())
+    assert not calls and receipt["complete"] is False
+    assert receipt["error"] == "PersistenceUnavailable"
+    assert "private-marker" not in json.dumps(receipt)
+
+
+def test_durable_volume_preflight_records_only_storage_pair(writer, monkeypatch):
+    build = durable_build(writer)
+    pair = {"backend": "sqlite", "durability": "DURABLE_VOLUME"}
+    build["persistence"].update(pair)
+    monkeypatch.setattr(writer, "read_persistence_build", lambda: build)
+    assert writer.require_durable_persistence() == pair
+
+
 def install_main_fixture(writer, monkeypatch, tmp_path):
+    monkeypatch.setattr(writer, "read_persistence_build", lambda: durable_build(writer))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GITHUB_SHA", PUBLISHER)
     monkeypatch.setenv("GITHUB_RUN_ID", "12345")

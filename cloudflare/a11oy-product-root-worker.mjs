@@ -22,6 +22,8 @@ const PUBLIC_ROUTE_ALIASES = Object.freeze({
   "/controller/": "/api/a11oy/v1/honest",
   "/api/x402/pricing": "/.well-known/x402-pricing.json",
   "/api/x402/pricing/": "/.well-known/x402-pricing.json",
+  "/api/a11oy/v1/pricing": "/.well-known/szl-price-card.json",
+  "/api/a11oy/v1/pricing/": "/.well-known/szl-price-card.json",
 });
 
 const STRIP_REQUEST_HEADERS = [

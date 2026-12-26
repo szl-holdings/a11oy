@@ -1049,3 +1049,41 @@ def test_operator_preserves_non_measured_source_labels_without_readiness(monkeyp
     assert tile["joules_measured_reason"] == "SOURCE_NOT_MEASURED"
     assert tile["operational_evidence"]["satisfied"] is False
     assert manifest._tile_operational_readiness(tile)[0] is False
+
+
+def test_degraded_status_blocks_ready_even_when_the_predicate_is_satisfied():
+    """A DEGRADED tile answers, so its predicate can be true on a subset of nodes.
+
+    Transport reachability of one sovereign GPU satisfies the fabric predicate
+    while five of seven nodes stay unreachable. Rollup readiness must follow the
+    tile's own degraded status, not the satisfied subset, or the estate publishes
+    a green signal over a partial surface.
+    """
+    degraded = _tile(
+        "fabric",
+        status="DEGRADED (5/7 nodes transport reachable, 1 configured sovereign GPU)",
+        operational_evidence={
+            "predicate": "at least one configured sovereign GPU is transport-reachable",
+            "satisfied": True,
+        },
+    )
+    ready, reasons = manifest._tile_operational_readiness(degraded)
+
+    assert ready is False
+    assert "status_degraded" in reasons
+
+
+def test_whole_status_with_satisfied_predicate_stays_ready():
+    """The degraded rule must not block a source that reports no degradation."""
+    whole = _tile(
+        "fabric",
+        status="OK (7/7 nodes transport reachable)",
+        operational_evidence={
+            "predicate": "at least one configured sovereign GPU is transport-reachable",
+            "satisfied": True,
+        },
+    )
+    ready, reasons = manifest._tile_operational_readiness(whole)
+
+    assert ready is True
+    assert reasons == []

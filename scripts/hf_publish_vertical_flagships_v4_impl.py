@@ -315,6 +315,17 @@ if _sentra_budget_spec is None or _sentra_budget_spec.loader is None:
 _sentra_budget_module = importlib.util.module_from_spec(_sentra_budget_spec)
 _sentra_budget_spec.loader.exec_module(_sentra_budget_module)
 APP = _sentra_budget_module.augment(APP)
+# Sentra-only runtime: Khipu sign/verify/pubkey and /metrics, the szl_dsse module
+# COPY and the cryptography pin. Applied only to the Sentra render below so sibling
+# flagship bytes stay unchanged; the render fails closed if any of it is missing.
+_sentra_khipu_spec = importlib.util.spec_from_file_location(
+    "szl_sentra_khipu_runtime", Path(__file__).with_name("hf_sentra_khipu_runtime.py")
+)
+if _sentra_khipu_spec is None or _sentra_khipu_spec.loader is None:
+    raise RuntimeError("Sentra Khipu runtime contract is unavailable")
+_sentra_khipu_module = importlib.util.module_from_spec(_sentra_khipu_spec)
+_sentra_khipu_spec.loader.exec_module(_sentra_khipu_module)
+SENTRA_REPOSITORY = "SZLHOLDINGS/sentra"
 _BASE.APP = APP
 
 # Terra's landing is the szl-vertical-forge 0.2.3 artifact (szl-vertical-forge#14):
@@ -618,6 +629,11 @@ def upload_text(api: Any, repo_id: str, path: str, content: str) -> Any:
         raise RuntimeError("finance upload path is outside the owned projection")
     if finance and _finance_upload_active and path in _finance_payloads:
         raise RuntimeError("finance projection contains a duplicate upload path")
+    if repo_id == SENTRA_REPOSITORY and path in _sentra_khipu_module.RUNTIME_PATHS:
+        # The generic per-file writer renders the sibling app/Dockerfile/requirements,
+        # which lack the Khipu runtime; writing them would drop /khipu/* and /metrics.
+        raise RuntimeError("Sentra runtime files publish only through SZL_FLAGSHIP_SCOPE=sentra "
+                           "(render_sentra_payload enforces the Khipu runtime contract)")
     raw = content.encode("utf-8")
     if finance:
         identity = _finance_identity()
@@ -795,7 +811,10 @@ def render_sentra_payload(
     page = html(item)
     card = readme(item)
     page_sha = hashlib.sha256(page.encode("utf-8")).hexdigest()
-    artifacts = artifact_digest(APP, DOCKER, REQ, page, page, card, "null")
+    sentra_app = _sentra_khipu_module.augment_app(APP)
+    sentra_docker = _sentra_khipu_module.augment_docker(DOCKER)
+    sentra_req = _sentra_khipu_module.augment_requirements(REQ)
+    artifacts = artifact_digest(sentra_app, sentra_docker, sentra_req, page, page, card, "null")
     config = json.dumps({
         "slug": "sentra", "title": item["title"], "vertical": item["vertical"],
         "product_source": item["source"], "source_repository": DEPLOYMENT_SOURCE_REPOSITORY,
@@ -805,9 +824,10 @@ def render_sentra_payload(
         "upstream": item["upstream"], "public_experience": PUBLIC_EXPERIENCE_VERSION,
     }, indent=2, sort_keys=True) + "\n"
     files = {path: content.encode("utf-8") for path, content in (
-        ("app.py", APP), ("Dockerfile", DOCKER), ("requirements.txt", REQ),
+        ("app.py", sentra_app), ("Dockerfile", sentra_docker), ("requirements.txt", sentra_req),
         ("config.json", config), ("index.html", page), ("panels.html", page), ("README.md", card),
     )}
+    _sentra_khipu_module.assert_runtime(files)
     row = {"id": "SZLHOLDINGS/sentra", "slug": "sentra", "source": item["source"],
            "source_revision": source_revision, "workflow_run_id": workflow_run_id,
            "artifact_set_sha256": artifacts, "landing_sha256": page_sha,

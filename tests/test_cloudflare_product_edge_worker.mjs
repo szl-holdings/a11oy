@@ -378,3 +378,47 @@ test("the conventional x402 pricing URL resolves to the served manifest", async 
     "/api/x402/pricing->/.well-known/x402-pricing.json",
   );
 });
+
+test("the public price card route resolves to the served szl-billing price card", async () => {
+  for (const path of ["/api/a11oy/v1/pricing", "/api/a11oy/v1/pricing/"]) {
+    assert.equal(resolveOriginPath(path), "/.well-known/szl-price-card.json");
+    assert.equal(resolveOriginPath(path, "HEAD"), "/.well-known/szl-price-card.json");
+    assert.equal(resolveOriginPath(path, "POST"), path);
+  }
+
+  let forwarded;
+  const response = await handleRequest(
+    new Request("https://a-11-oy.com/api/a11oy/v1/pricing"),
+    async (request) => {
+      forwarded = request;
+      return new Response("{}", {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  );
+  assert.equal(
+    forwarded.url,
+    "https://szlholdings-a11oy.hf.space/.well-known/szl-price-card.json",
+  );
+  assert.equal(response.status, 200);
+  assert.equal(
+    response.headers.get("x-szl-edge-alias"),
+    "/api/a11oy/v1/pricing->/.well-known/szl-price-card.json",
+  );
+});
+
+test("the served price card holds exactly the approved prices", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const card = JSON.parse(
+    await readFile(new URL("../.well-known/szl-price-card.json", import.meta.url), "utf8"),
+  );
+  assert.deepEqual(card.models, [
+    { id: "lite", input_usd_per_1m: "0.30", output_usd_per_1m: "3.00" },
+  ]);
+  assert.deepEqual(
+    card.credit_packs.map((pack) => pack.usd),
+    ["10.00", "50.00", "200.00"],
+  );
+  assert.equal(card.source.repository, "szl-holdings/szl-billing");
+});

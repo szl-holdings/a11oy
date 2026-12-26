@@ -63,7 +63,7 @@ env:
   GH_TOKEN: ${{ github.token }}
   CANONICAL_SPACE: SZLHOLDINGS/a11oy
   CANONICAL_ORIGIN: https://szlholdings-a11oy.hf.space
-  REPORT_PATH: reports/canonical-a11oy-relock-v4.json
+  REPORT_PATH: tools/readiness-harness/reports/canonical-a11oy-relock-v4.json
 
 jobs:
   source-admission:
@@ -335,7 +335,7 @@ jobs:
     name: Deploy, source-bind, and attest exact surface
     needs: [source-admission, preflight]
     if: ${{ needs.source-admission.outputs.publish == 'true' && needs.preflight.result == 'success' && needs.preflight.outputs.publish == 'true' }}
-    uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f
+    uses: szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a
     permissions:
       contents: read
       id-token: write
@@ -361,7 +361,7 @@ jobs:
       release-served-artifact: console/index.html
       release-api-contract: docs/api-contract.md
       release-model-identity-args: A11OY_ALLOY_GGUF_REPO@A11OY_ALLOY_GGUF_REV
-      smoke-paths: '["/","/api/livez","/api/build-info","/api/a11oy/v1/honest","/api/a11oy/healthz","/api/a11oy/v1/brain/capabilities","/api/a11oy/v1/readiness/tab-matrix?view=summary","/api/a11oy/v1/series-a/status","/holographic","/holographic/","/static/3d/holographic.html","/assets/brain-frontier-v7.css","/assets/brain-frontier-v7.js","/assets/brain-frontier-v7.json","/static/landing-honest-bind.js","/atelier/frontier","/api/a11oy/v1/atelier/frontier/registry","/api/a11oy/v1/atelier/frontier/evaluate?evidence=90&repeatability=90&coverage=90&governance=90&safety=1&energy_state=UNAVAILABLE","/api/a11oy/v1/atelier/frontier/evaluate?safety=0","/preview/platform-a11oy/","/preview/platform-a11oy/source.json"]'
+      smoke-paths: '["/","/api/livez","/api/build-info","/api/a11oy/v1/honest","/api/a11oy/healthz","/api/a11oy/v1/brain/capabilities","/api/a11oy/v1/readiness/tab-matrix?view=summary","/api/a11oy/v1/series-a/status","/holographic","/holographic/","/static/3d/holographic.html","/assets/brain-frontier-v7.css","/assets/brain-frontier-v7.js","/assets/brain-frontier-v7.json","/static/landing-honest-bind.js","/assets/landing-honest-bind.js","/atelier/frontier","/api/a11oy/v1/atelier/frontier/registry","/api/a11oy/v1/atelier/frontier/evaluate?evidence=90&repeatability=90&coverage=90&governance=90&safety=1&energy_state=UNAVAILABLE","/api/a11oy/v1/atelier/frontier/evaluate?safety=0","/preview/platform-a11oy/","/preview/platform-a11oy/source.json"]'
     secrets:
       HF_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}
 
@@ -617,6 +617,12 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      # True only when the pins were really advanced for this exact source. A
+      # source superseded by a newer main ends this job neutral (success with
+      # no pin write) and execution-handoff then skips instead of running on a
+      # source whose pins never advanced.
+      advanced: ${{ steps.pins.outcome == 'success' }}
     steps:
       - name: Checkout exact protected source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -634,7 +640,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I -B scripts/hf_exact_main_ownership.py --repository "$GITHUB_REPOSITORY" --expected-sha "$GITHUB_SHA" --receipt "$RUNNER_TEMP/pin-refresh-owner.json" --github-output "$GITHUB_OUTPUT"
-          grep -Fqx 'publish=true' "$GITHUB_OUTPUT"
+          # The helper exits non-zero (failing this step) for an unreadable or
+          # diverged main. publish=false with exit 0 is the verified
+          # SUPERSEDED_BY_NEWER_MAIN case: the newest main wins, this run ends neutral.
+          if ! grep -Fqx 'publish=true' "$GITHUB_OUTPUT"; then
+            echo '::notice::A newer protected main superseded this source before pin refresh; that run owns the pins.'
+          fi
 
       # Ruling SZL-KIMI-LAP119-HFSYNC-PIN-ORDERING: pins advance only from
       # the attested deployed runtime, bracket-stable, with a dedicated
@@ -642,6 +653,7 @@ jobs:
       # (SZL-KIMI-LAP119-RUNNONCE-DEVIATION).
       - name: Advance execution pins to the attested deployed runtime
         id: pins
+        if: ${{ steps.owner.outputs.publish == 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.SZL_ORG_PAT }}
           CANONICAL_SPACE: ${{ env.CANONICAL_SPACE }}
@@ -652,6 +664,7 @@ jobs:
           python3 -I -B .github/scripts/advance_execution_pins.py --repository "$GITHUB_REPOSITORY" --expected-sha "$GITHUB_SHA" --space "$CANONICAL_SPACE" --origin "$CANONICAL_ORIGIN" --receipt "$RUNNER_TEMP/execution-pin-refresh.json" --github-output "$GITHUB_OUTPUT"
 
       - name: Retain pin refresh evidence
+        if: ${{ steps.owner.outputs.publish == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: canonical-a11oy-pin-refresh-${{ github.run_id }}-${{ github.run_attempt }}
@@ -664,7 +677,7 @@ jobs:
   execution-handoff:
     name: Admit the unchanged runtime and freeze independent execution context
     needs: [source-admission, runtime-config, execution-pin-refresh]
-    if: ${{ always() && needs.source-admission.result == 'success' && needs.source-admission.outputs.publish == 'true' && ((github.event_name == 'workflow_dispatch' && inputs.verify_current_deployment && needs.runtime-config.result == 'skipped' && needs.execution-pin-refresh.result == 'skipped') || (!inputs.verify_current_deployment && needs.runtime-config.result == 'success' && needs.execution-pin-refresh.result == 'success')) }}
+    if: ${{ always() && needs.source-admission.result == 'success' && needs.source-admission.outputs.publish == 'true' && ((github.event_name == 'workflow_dispatch' && inputs.verify_current_deployment && needs.runtime-config.result == 'skipped' && needs.execution-pin-refresh.result == 'skipped') || (!inputs.verify_current_deployment && needs.runtime-config.result == 'success' && needs.execution-pin-refresh.result == 'success' && needs.execution-pin-refresh.outputs.advanced == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -799,7 +812,7 @@ jobs:
       GH_TOKEN: ""
       GITHUB_TOKEN: ""
       SOURCE_SHA: ${{ github.sha }}
-      VERDICT_PATH: /tmp/readiness-verdict.json
+      VERDICT_PATH: tools/readiness-harness/readiness-verdict.json
       PLATFORM_CANDIDATE_ORIGIN_REPORT: /tmp/platform-candidate-origin.json
       PLATFORM_CANDIDATE_PRODUCT_REPORT: /tmp/platform-candidate-product.json
       PLATFORM_CANDIDATE_BROWSER_REPORT: /tmp/platform-candidate-browser.json

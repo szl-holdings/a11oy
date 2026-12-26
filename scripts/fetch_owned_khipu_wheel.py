@@ -16,10 +16,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-WHEEL = "llama_cpp_python-0.3.35-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
-URL = "https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.35/" + WHEEL
-EXPECTED_SIZE = 23912624
-EXPECTED_SHA256 = "d172f3d3c8cdd194c3c47c71cb077ed6e61354a2d0f939ceeac0c8fd29999596"
+WHEEL = "llama_cpp_python-0.3.38-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+URL = "https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.38/" + WHEEL
+EXPECTED_SIZE = 33067224
+EXPECTED_SHA256 = "9a27213ff2b65614f3a25d87cf1721829588ed475650e84ded16a8dedb033426"
 ALLOWED_HOSTS = frozenset({"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"})
 MAX_SECONDS = 120.0
 SOCKET_TIMEOUT = 20.0

@@ -670,7 +670,12 @@ def _require_runtime_base(text):
         if "<<" in logical:
             # Accept the simple native-Python heredocs used in this source;
             # quoted shell strings cannot masquerade as a delimiter declaration.
-            match = re.fullmatch(r"RUN[ \t]+python3[ \t]+<<(-?)'([A-Za-z_][A-Za-z0-9_]*)'", logical)
+            secret_mount = (r"--mount=type=secret,id=[A-Za-z_][A-Za-z0-9_]*"
+                            r"(?:,(?:required=(?:true|false)|mode=0[0-7]{3}))*[ \t]+")
+            match = re.fullmatch(
+                r"RUN[ \t]+(?:" + secret_mount + r")?python3[ \t]+<<(-?)'([A-Za-z_][A-Za-z0-9_]*)'",
+                logical,
+            )
             if continued or match is None:
                 raise ProbeBlocked("RUNTIME_BASE_DOCKERFILE_SYNTAX_UNQUALIFIED")
             heredoc = (match[2], bool(match[1]))

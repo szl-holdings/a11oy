@@ -84,6 +84,14 @@ _REVIEWED_RUNS = frozenset({
     "d81f48914c378947ed4284cb8d33454cc5552daff8a181f924aa775d5feee8d0",
     "dfdf191884b3aa09fb1cc6670fc54d449290d58d911806743c70cc2317b054e6",
     "2b8bd6242edf7388d66f7cd14f3cd6732cc2ee22df61021ff2eb2b7d7b5782b5",
+    # Reviewed private-model download: BuildKit read-only secret mount; token is never an Arg/ENV.
+    # The mount is optional so constrained HF builds remain honest; strict builds fail closed on 401.
+    "9baab67957b2c7364fd17dd476be9418da019e8877feb1ab9b554ca2f768263b",
+    # Reviewed #4708 khipu wheel check (WHEELCHK heredoc): offline verification of
+    # the already-fetched owned llama-cpp-python 0.3.38 CPU wheel — exact size,
+    # sha256 pin, and glibc (not musl) linkage of libllama.so. No network, no
+    # remote script, no copied source file is read or rewritten.
+    "dd8c60d316964b4659edeb7754d27a754318c5f42914d6452813b2e071871c49",
 })
 
 

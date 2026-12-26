@@ -211,6 +211,8 @@ def test_main_carries_one_qualified_revision_through_every_phase(publisher, monk
     monkeypatch.setattr(publisher, "controller_preflight", phase("preflight", {
         "manifest_sha256": "c" * 64, "source_marker": {"generated_from_source_sha": True}}))
     monkeypatch.setattr(publisher, "snapshot_previous", lambda api: {"expected_hf_parent": "d" * 40})
+    monkeypatch.setattr(publisher, "require_durable_persistence", lambda: {"backend": "postgresql",
+                                                                        "durability": "DEPLOYMENT_MANAGED"})
     monkeypatch.setattr(publisher, "require_published_commit", lambda *args, **kwargs: {
         "hf_commit_oid": "e" * 40, "current_target_matched": True})
     monkeypatch.setattr(publisher, "ensure_runtime_configuration", phase("configure", {"source_variable_value": REVISION}))

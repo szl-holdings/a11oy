@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Offline self-test for smoke_monitor.py / smoke_alert.py (no network except a loopback server)."""
+import json
+import os
+import sys
+import threading
+import unittest
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import smoke_alert as alert  # noqa: E402
+import smoke_monitor as mon  # noqa: E402
+
+NOW = datetime(2026, 12, 15, 3, 0, tzinfo=timezone.utc)
+CFG = {"ledger_max_age_hours": 24.0, "challenge_policy": "fail", "attempts": 3, "retry_delay": 0, "timeout": 5}
+HEALTHY = {"status": "ok", "operational_readiness": {"ready": True, "status": "READY", "service_blockers": []}}
+NOT_READY = {"status": "ok", "operational_readiness": {
+    "ready": False, "status": "NOT_READY", "service_blockers": [],
+    "frontier": {"blocked_tiles": [{"name": "Energy operator"}, {"name": "Governance / restraint"}]}}}
+
+
+def resp(status=200, body=b"", headers=None, error=None, attempts=1):
+    return {"status": status, "body": body, "headers": headers or {}, "error": error, "attempts": attempts, "elapsed": 0.1}
+
+
+def jbody(obj):
+    return json.dumps(obj).encode()
+
+
+class Evaluate(unittest.TestCase):
+    def test_healthz_ready_passes(self):
+        self.assertEqual(mon.evaluate_healthz(HEALTHY)[0], "PASS")
+
+    def test_healthz_not_ready_fails_with_clear_message(self):
+        status, msg = mon.evaluate_healthz(NOT_READY)
+        self.assertEqual(status, "FAIL")
+        self.assertIn("NOT_READY", msg)
+        self.assertIn("Energy operator", msg)
+
+    def test_healthz_missing_readiness_fails(self):
+        self.assertEqual(mon.evaluate_healthz({"status": "ok"})[0], "FAIL")
+
+    def test_ledger_fresh_and_stale(self):
+        fresh = {"receipts": [{"ts_utc": (NOW - timedelta(hours=2)).isoformat()}]}
+        stale = {"receipts": [{"ts_utc": "2026-12-05T08:38:17.398586+00:00"}, {"ts_utc": "2026-12-04T00:00:00+00:00"}]}
+        self.assertEqual(mon.evaluate_ledger(fresh, NOW, 24)[0], "PASS")
+        status, msg, detail = mon.evaluate_ledger(stale, NOW, 24)
+        self.assertEqual(status, "FAIL")
+        self.assertIn("threshold 24 h", msg)
+        self.assertGreater(detail["age_hours"], 200)
+
+    def test_ledger_threshold_is_configurable(self):
+        body = {"receipts": [{"ts_utc": (NOW - timedelta(hours=30)).isoformat()}]}
+        self.assertEqual(mon.evaluate_ledger(body, NOW, 24)[0], "FAIL")
+        self.assertEqual(mon.evaluate_ledger(body, NOW, 48)[0], "PASS")
+
+    def test_ledger_future_dated_fails_closed(self):
+        far = {"receipts": [{"ts_utc": (NOW + timedelta(minutes=11)).isoformat()}]}
+        status, msg, _ = mon.evaluate_ledger(far, NOW, 24)
+        self.assertEqual(status, "FAIL")
+        self.assertIn("clock skew or bad timestamp", msg)
+        mixed = {"receipts": [{"ts_utc": (NOW - timedelta(hours=1)).isoformat()},
+                              {"ts_utc": "2027-06-01T00:00:00+00:00"}]}
+        self.assertEqual(mon.evaluate_ledger(mixed, NOW, 24)[0], "FAIL")
+
+    def test_ledger_small_future_skew_tolerated(self):
+        near = {"receipts": [{"ts_utc": (NOW + timedelta(minutes=9)).isoformat()}]}
+        self.assertEqual(mon.evaluate_ledger(near, NOW, 24)[0], "PASS")
+
+    def test_ledger_empty_or_unparseable_fails(self):
+        self.assertEqual(mon.evaluate_ledger({"receipts": []}, NOW, 24)[0], "FAIL")
+        self.assertEqual(mon.evaluate_ledger({"receipts": [{"ts_utc": "nope"}]}, NOW, 24)[0], "FAIL")
+        self.assertEqual(mon.evaluate_ledger({}, NOW, 24)[0], "FAIL")
+
+    def test_page_200_pass_and_5xx_fail(self):
+        spec = ("p", "https://x/", "page", "journey")
+        self.assertEqual(mon.evaluate(spec, resp(200), CFG, NOW)["status"], "PASS")
+        self.assertEqual(mon.evaluate(spec, resp(502, attempts=3), CFG, NOW)["status"], "FAIL")
+        self.assertEqual(mon.evaluate(spec, resp(None, error="TimeoutError: x", attempts=3), CFG, NOW)["status"], "FAIL")
+
+    def test_challenge_is_distinct_and_policy_controlled(self):
+        spec = ("p", "https://x/", "page", "journey")
+        r = resp(403, b"<title>Just a moment...</title>", {"cf-mitigated": "challenge"})
+        out = mon.evaluate(spec, r, CFG, NOW)
+        self.assertEqual(out["status"], "FAIL")
+        self.assertIn("UNVERIFIED", out["message"])
+        self.assertEqual(mon.evaluate(spec, r, dict(CFG, challenge_policy="warn"), NOW)["status"], "WARN")
+        plain403 = resp(403, b"forbidden")
+        self.assertNotIn("UNVERIFIED", mon.evaluate(spec, plain403, CFG, NOW)["message"])
+
+    def test_non_json_healthz_fails(self):
+        spec = ("h", "https://x/h", "healthz", "journey")
+        self.assertEqual(mon.evaluate(spec, resp(200, b"<html>spa</html>"), CFG, NOW)["status"], "FAIL")
+
+    def test_space_group_rule(self):
+        mk = lambda s: {"name": "n", "group": "hf", "status": s, "message": "m"}
+        two = [mk("FAIL"), mk("FAIL"), mk("PASS")]
+        mon.apply_space_group_rule(two)
+        self.assertEqual([r["status"] for r in two], ["WARN", "WARN", "PASS"])
+        three = [mk("FAIL")] * 3 + [mk("PASS")]
+        three = [dict(r) for r in three]
+        mon.apply_space_group_rule(three)
+        self.assertEqual([r["status"] for r in three[:3]], ["FAIL"] * 3)
+
+    def test_run_builds_report_with_signature(self):
+        def fetcher(url, timeout, attempts, delay):
+            if url.endswith("/healthz") and "a-11-oy.com" in url:
+                return resp(200, jbody(NOT_READY))
+            if url.endswith("/v1/ledger"):
+                return resp(200, jbody({"receipts": [{"ts_utc": "2026-12-05T08:38:17+00:00"}]}))
+            return resp(200)
+        rep = mon.run(CFG, NOW, fetcher)
+        self.assertEqual(rep["overall"], "FAIL")
+        self.assertEqual(len(rep["failures"]), 2)
+        self.assertEqual(len(rep["results"]), 10)
+        self.assertEqual(len(rep["signature"]), 12)
+
+
+class Handler(BaseHTTPRequestHandler):
+    hits = 0
+
+    def do_GET(self):  # noqa: N802
+        if self.path == "/redir":
+            self.send_response(302)
+            self.send_header("Location", "/ok")
+            self.end_headers()
+        elif self.path == "/flaky":
+            Handler.hits += 1
+            self.send_response(200 if Handler.hits >= 3 else 503)
+            self.end_headers()
+            self.wfile.write(b"x")
+        else:
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+    def log_message(self, *a):
+        pass
+
+
+class Network(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = HTTPServer(("127.0.0.1", 0), Handler)
+        cls.base = "http://127.0.0.1:%d" % cls.srv.server_port
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def test_redirect_not_followed(self):
+        self.assertEqual(mon.fetch(self.base + "/redir", 5)["status"], 302)
+
+    def test_retry_recovers_flake(self):
+        Handler.hits = 0
+        out = mon.fetch_with_retries(self.base + "/flaky", 5, 3, 0, sleep=lambda s: None)
+        self.assertEqual((out["status"], out["attempts"]), (200, 3))
+
+    def test_unreachable_reports_error(self):
+        out = mon.fetch_with_retries("http://127.0.0.1:1/", 2, 2, 0, sleep=lambda s: None)
+        self.assertIsNone(out["status"])
+        self.assertTrue(out["error"])
+        self.assertEqual(out["attempts"], 2)
+
+
+class AlertPlan(unittest.TestCase):
+    FAIL = {"overall": "FAIL", "signature": "aaaaaaaaaaaa", "checked_at": "2026-12-15T03:00:00Z",
+            "failures": [{"name": "a11oy healthz", "message": "NOT_READY @carlota"}], "warnings": []}
+    OK = {"overall": "PASS", "signature": "", "failures": [], "warnings": []}
+
+    def issue(self, sig, hours_ago):
+        ts = (NOW - timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {"number": 7, "body": "<!-- smoke-monitor sig=%s notified=%s -->" % (sig, ts), "comments": []}
+
+    def test_open_when_failing_and_no_issue(self):
+        self.assertEqual(alert.plan(self.FAIL, None, NOW)["action"], "open")
+
+    def test_quiet_on_repeat(self):
+        self.assertEqual(alert.plan(self.FAIL, self.issue("aaaaaaaaaaaa", 1), NOW)["action"], "none")
+
+    def test_reminder_after_threshold(self):
+        self.assertEqual(alert.plan(self.FAIL, self.issue("aaaaaaaaaaaa", 7), NOW)["action"], "comment")
+
+    def test_comment_when_failing_set_changes(self):
+        self.assertEqual(alert.plan(self.FAIL, self.issue("bbbbbbbbbbbb", 0.1), NOW)["action"], "comment")
+
+    def test_latest_comment_marker_wins(self):
+        iss = self.issue("bbbbbbbbbbbb", 30)
+        iss["comments"] = [{"body": alert.marker("aaaaaaaaaaaa", NOW - timedelta(hours=1))}]
+        self.assertEqual(alert.plan(self.FAIL, iss, NOW)["action"], "none")
+
+    def test_recover_closes_and_healthy_is_noop(self):
+        self.assertEqual(alert.plan(self.OK, self.issue("aaaaaaaaaaaa", 1), NOW)["action"], "recover")
+        self.assertEqual(alert.plan(self.OK, None, NOW)["action"], "none")
+
+    def test_no_mentions_in_rendered_text(self):
+        body = alert.render_body(self.FAIL, "https://github.com/x/y/actions/runs/1", NOW, "h")
+        self.assertNotIn("@", body)
+        self.assertIn("smoke-monitor sig=aaaaaaaaaaaa", body)
+
+    def _with_gh(self, responses):
+        calls = []
+
+        def fake(args, stdin=None):
+            calls.append(args)
+            return responses.get(args[1], "")
+        orig = alert._gh
+        alert._gh = fake
+        return calls, orig
+
+    def test_find_matches_exact_title_without_label_and_adds_label(self):
+        rows = [{"number": 9, "title": alert.TITLE + " (old)", "labels": []},
+                {"number": 5, "title": alert.TITLE, "labels": [{"name": "incident"}]}]
+        calls, orig = self._with_gh({"list": json.dumps(rows), "view": json.dumps({"number": 5, "body": "", "comments": []})})
+        try:
+            issue = alert.find_open_issue("o/r")
+        finally:
+            alert._gh = orig
+        self.assertEqual(issue["number"], 5)
+        listing = calls[0]
+        self.assertNotIn("--label", listing)
+        self.assertIn("--search", listing)
+        self.assertIn(["issue", "edit", "5", "--repo", "o/r", "--add-label", alert.LABEL], calls)
+
+    def test_find_labelled_issue_is_not_relabelled(self):
+        rows = [{"number": 5, "title": alert.TITLE, "labels": [{"name": alert.LABEL}]}]
+        calls, orig = self._with_gh({"list": json.dumps(rows), "view": json.dumps({"number": 5, "body": "", "comments": []})})
+        try:
+            alert.find_open_issue("o/r")
+        finally:
+            alert._gh = orig
+        self.assertFalse(any(c[1] == "edit" for c in calls))
+
+    def test_find_returns_none_without_exact_title(self):
+        rows = [{"number": 9, "title": "[SMOKE ALERT] something else", "labels": [{"name": alert.LABEL}]}]
+        calls, orig = self._with_gh({"list": json.dumps(rows)})
+        try:
+            self.assertIsNone(alert.find_open_issue("o/r"))
+        finally:
+            alert._gh = orig
+
+    def test_apply_never_passes_assignee_or_reviewer(self):
+        calls = []
+        orig = alert._gh
+        alert._gh = lambda args, stdin=None: calls.append(args) or "https://example/issues/1"
+        try:
+            alert.apply("open", self.FAIL, None, "o/r", "u", NOW)
+        finally:
+            alert._gh = orig
+        flat = " ".join(" ".join(c) for c in calls)
+        for banned in ("--assignee", "--reviewer", "--add-assignee"):
+            self.assertNotIn(banned, flat)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

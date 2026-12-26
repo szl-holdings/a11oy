@@ -166,6 +166,11 @@ def _tile_operational_readiness(tile: dict) -> tuple[bool, list[str]]:
         reasons.append(f"label_{label.lower()}_is_not_operational_evidence")
     if any(token in status for token in ("UNAVAILABLE", "IDLE", "EMPTY", "STOPPED")):
         reasons.append("status_not_running")
+    # A degraded source answers, but it is not whole. Counting it ready would
+    # publish a green rollup over a partial surface, so degradation blocks even
+    # when the tile predicate is satisfied by a subset of its own nodes.
+    if "DEGRADED" in status:
+        reasons.append("status_degraded")
     if tile.get("running") is False:
         reasons.append("operator_stopped")
     if tile.get("on_artifact_minted") is False:
@@ -639,7 +644,20 @@ def _tile_compute_fabric() -> dict:
     if reachable_n:
         inference_note = (f"verified inference receipt on {len(inference_evidence)} node(s)"
                           if inference_verified else "inference unverified")
-        status = (f"DEGRADED ({reachable_n}/{total} nodes transport reachable, "
+        # Whole means every probed limb agrees: all nodes reachable, the reported
+        # counts match the probe, inference is receipt-verified, and at least one
+        # configured sovereign GPU exists. Anything less is DEGRADED, and a tile that
+        # says DEGRADED is never rolled up as ready (see _tile_operational_readiness).
+        # Previously every reachable pool stamped DEGRADED, including a 7/7 fabric with
+        # verified inference, which is a false red on a healthy surface.
+        whole = bool(
+            reachable_n == total
+            and counts_consistent
+            and inference_verified
+            and sovereign_gpu_reachable >= 1
+        )
+        head = "OK" if whole else "DEGRADED"
+        status = (f"{head} ({reachable_n}/{total} nodes transport reachable, "
                   f"{sovereign_gpu_reachable} configured sovereign GPU; {inference_note})")
     else:
         # Empty fabric is UNAVAILABLE, not a live IDLE of 0. The probe count is

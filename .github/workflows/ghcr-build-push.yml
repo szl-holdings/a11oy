@@ -89,6 +89,9 @@ jobs:
             VERSION=${{ steps.build-identity.outputs.version }}
             REVISION=${{ github.sha }}
             BUILD_DATE=${{ steps.build-identity.outputs.build_date }}
+          # BuildKit secret for the pinned private GGUF; never an ARG or ENV.
+          secrets: |
+            A11OY_MODEL_READ_TOKEN=${{ secrets.A11OY_MODEL_READ_TOKEN }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           tags: |

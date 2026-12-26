@@ -103,6 +103,11 @@ jobs:
             VERSION=${{ steps.ver.outputs.version }}
             REVISION=${{ github.sha }}
             BUILD_DATE=${{ steps.ver.outputs.build_date }}
+          # BuildKit secret: the pinned GGUF lives in a private repo, so the strict
+          # A11OY_REQUIRE_LOCAL_LLM=1 path authenticates with an ephemeral mount
+          # (/run/secrets/A11OY_MODEL_READ_TOKEN) instead of an ARG or ENV.
+          secrets: |
+            A11OY_MODEL_READ_TOKEN=${{ secrets.A11OY_MODEL_READ_TOKEN }}
           push: ${{ github.event_name != 'pull_request' }}
           load: ${{ github.event_name == 'pull_request' }}
           tags: ${{ steps.ver.outputs.tags }}

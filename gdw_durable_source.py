@@ -45,7 +45,7 @@ PUBLISHER = {
 # replacement for the COPY/import closure or permission to omit other files.
 REQUIRED_FILES = frozenset({
     "Dockerfile", "requirements-runtime.txt", "serve.py", "a11oy_signing_key.py",
-    "ayllu/keys/council-runtime-2026-07-21.pub",
+    "ayllu/keys/council-runtime-2026-07-21.pub", "ayllu/keys/council-runtime-2026-12-14.pub",
     "gdw_attention.py", "gdw_auth.py", "gdw_drain.py", "gdw_durable_artifacts.py",
     "gdw_durable_runtime.py", "gdw_durable_source.py", "gdw_durable_startup.py", "gdw_durable_guard.py",
     "gdw_durable_image.py",

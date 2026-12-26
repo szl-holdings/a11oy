@@ -31,6 +31,7 @@ on:
     - scripts/hf_publish_vertical_flagships_v4.py
     - scripts/hf_publish_vertical_flagships_v4_impl.py
     - scripts/hf_publish_vertical_services.py
+    - scripts/hf_sentra_khipu_runtime.py
     - scripts/hf_sentra_upstream.py
     - scripts/hf_vertical_convergence.py
     - scripts/lyte_enterprise_live_contract.py
@@ -74,6 +75,7 @@ on:
     - scripts/hf_publish_vertical_flagships_v4.py
     - scripts/hf_publish_vertical_flagships_v4_impl.py
     - scripts/hf_publish_vertical_services.py
+    - scripts/hf_sentra_khipu_runtime.py
     - scripts/hf_sentra_upstream.py
     - scripts/hf_vertical_convergence.py
     - scripts/lyte_enterprise_live_contract.py

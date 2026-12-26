@@ -1176,7 +1176,7 @@ def test_proof_tagged_receipt_verifies_against_the_pinned_key(monkeypatch):
     assert receipt["signature_verified"] is True
     assert receipt["namespace"] == "a11oy"
     assert receipt["receipt_status"] == "SIGNED_KHIPU_DSSE"
-    assert receipt["verified_against"] == "ayllu/keys/council-runtime-2026-07-21.pub"
+    assert receipt["verified_against"] == "ayllu/keys/council-runtime-2026-12-14.pub"
     assert seen[0][0] == "POST"
     assert seen[0][1].startswith(
         "https://szlholdings-a11oy.hf.space/api/a11oy/v1/gdw/recovery/transient-effects"
@@ -1314,7 +1314,7 @@ def test_main_pass_report_is_compact_and_admissible(monkeypatch, tmp_path):
                 "namespace": "a11oy", "owner_id": "operator",
                 "receipt_status": "SIGNED_KHIPU_DSSE", "receipt_sha256": "1" * 64,
                 "chain_sha256": "2" * 64, "sequence": 3, "signature_verified": True,
-                "verified_against": "ayllu/keys/council-runtime-2026-07-21.pub",
+                "verified_against": "ayllu/keys/council-runtime-2026-12-14.pub",
                 "pinned_key_der_sha256": pinned_sha, "payload_sha256": "3" * 64,
             },
         }

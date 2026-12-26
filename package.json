@@ -66,18 +66,18 @@
   "devDependencies": {
     "@types/jest": "^30.0.0",
     "@types/js-yaml": "^4.0.9",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "jest": "^30.5.2",
-    "js-yaml": "^5.5.0",
+    "js-yaml": "^5.6.0",
     "ts-jest": "^29.4.15",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3"
   },
   "pnpm": {
     "overrides": {
-      "vite": "6.4.5",
+      "vite": "6.4.6",
       "esbuild": "0.28.1",
       "brace-expansion": "5.0.12",
       "fast-uri@<3.1.9": "3.1.9",

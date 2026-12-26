@@ -63,6 +63,31 @@ Source-native application repairs may reuse the framework-local stylesheet adapt
 
 The Hub controller does not apply these adapters to Spaces. Python adapters preserve shebangs, encoding declarations, module docstrings, and `__future__` imports and parse generated source before use. Existing Gradio `css=` integrations, multiline Streamlit page configuration, and all ambiguous source mappings require source-native review.
 
+## Runtime identity contract
+
+Every SZL frontend surface shows the exact live backend identity through one status API path and one reusable component:
+
+- Status API path: `GET /api/build-info`, schema `szl.build-info/v1`. The canonical envelope is `{status, service, space_id, build{state, revision, revision_source, version, working_tree, field_evidence}, runtime, receipt_minted}`.
+- Reusable component: `static/shared/szl_identity_badge.js`, mounted with `<div data-szl-identity></div>` plus `<script src="/assets/szl-identity-badge.js" defer></script>`. It is dependency-free, reads only the same-origin identity endpoint, and re-reads it on every page load.
+- Reference implementation for thin Space adapters: `huggingface/spaces/_shared/szl_build_info.py` (stdlib only). The flagship a11oy server serves the same envelope from `szl_runtime_contracts.py`.
+
+Evidence rules, binding for every shell:
+
+- The build revision is observed only from the process environment (`SZL_GIT_SHA` or `A11OY_GIT_SHA`) and accepted only as an immutable 40-hex commit that is not all zeros.
+- A missing or invalid revision is reported `UNAVAILABLE` with HTTP 503 (fail closed). It is never defaulted to a build-time label, inferred from a name, or mocked.
+- The badge renders the endpoint's answer verbatim and shows `backend identity unavailable` when the endpoint is missing, unreachable, or unobserved. It stores no previous answer anywhere, so a stale cached identity label cannot outlive an endpoint outage.
+- Identity surfaces are read-only: no signing, no receipts minted on read, no provider mutation, and no network reads beyond the same-origin identity endpoint.
+
+## Fleet patterns adopted from platform leaders
+
+Observed on 2026-12-24 over all 83 SZLHOLDINGS Spaces (live HTTP + official Hub API), and adopted here. These are conventions for consumers and future schema work; this PR changes no payload schema (schema v2 remains an owner decision).
+
+- **Revision semantics — two revisions, two names.** Estate observation found 16 Spaces where `/api/build-info` `revision` differs from the Hub-served runtime commit. Cause: two distinct facts share one label. The contract fixes the vocabulary: `build.revision` is the source-repository git commit the process was built from; the Hub-served Space commit (`GET https://huggingface.co/api/spaces/{id}` → `runtime.sha`) is the `space_revision`. A Space may be called revision-verified only when `space_revision` matches the canonical source revision recorded in the source map — a present-but-unmatched pair is reported as a binding mismatch, never reconciled by inference.
+- **Liveness is not readiness.** `/healthz` is liveness only (64/83 Spaces already serve it). Readiness requires the user routes the census exercises. Docker Spaces should add `HEALTHCHECK CMD curl -f http://localhost:7860/healthz || exit 1` so the platform can detect dead containers; it proves nothing about user routes.
+- **Platform-native reconciliation.** Poll the official Hub API (`hf spaces info <id> --expand runtime` or `GET /api/spaces/{id}`) alongside live HTTP. `stage=RUNNING` combined with root-404 or `domains=[]` is a platform reconciliation incident (observed on 4 static Spaces on 2026-12-24): capture the served `runtime.sha`, escalate for restart/rollback — it is not a frontend defect and no UI change fixes it.
+- **Always-live status badges.** Consumers may surface identity without caching via a dynamic badge that reads the same-origin endpoint directly, e.g. `https://img.shields.io/badge/dynamic/json?url=<SPACE_URL>/api/build-info&query=$.build.revision&label=revision&logo=huggingface`. The badge fetches on every render; it must never be baked into a page as a static string.
+- **Canary promotion gate.** Deploy one Space at a time at an exact revision; gate promotion on external readiness evidence (user routes, not just health) captured at that exact revision; alert when the served `space_revision` drifts from the canonical source revision; roll back on drift. A source merge is not a deployment claim.
+
 ## Transaction and evidence
 
 Before processing any mutable asset, the controller validates the complete public Space inventory and computes every Space decision through anonymous revision-bound reads. Model and dataset writes remain disabled unless every Space is terminally `SOURCE_BOUND_VERIFIED`.

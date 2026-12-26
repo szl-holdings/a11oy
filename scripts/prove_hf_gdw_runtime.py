@@ -342,7 +342,7 @@ PROOF_RECOVERY_PREFIX = "gdw-proof"
 
 
 def _pinned_key_der() -> bytes:
-    """DER of ``ayllu/keys/council-runtime-2026-07-21.pub`` (fingerprint-checked)."""
+    """DER of ``ayllu/keys/council-runtime-2026-12-14.pub`` (fingerprint-checked)."""
 
     return bounds._load_pinned_key_der(bounds.REPO_ROOT)
 
@@ -1183,7 +1183,7 @@ def prove_signed_receipt(
     once with a ``gdw-proof-`` idempotency key (so a retry replays instead of
     duplicating), must be written in namespace ``a11oy``, must be
     ``SIGNED_KHIPU_DSSE``, and its signature must verify against
-    ``ayllu/keys/council-runtime-2026-07-21.pub``. Unsigned or mismatched
+    ``ayllu/keys/council-runtime-2026-12-14.pub``. Unsigned or mismatched
     receipts fail closed (``RECEIPT_UNSIGNED`` / ``RECEIPT_SIGNATURE_INVALID``).
     """
 

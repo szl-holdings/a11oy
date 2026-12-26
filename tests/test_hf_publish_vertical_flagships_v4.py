@@ -838,10 +838,14 @@ def test_runtime_requires_returned_commit_and_is_bounded(sentra_transaction, mon
     assert len(api.commits) == 1 and _transaction_receipt(module)["runtime_state"] == "UNKNOWN"
 
 
-def test_pure_renderer_matches_existing_writer_bytes(monkeypatch, tmp_path):
+def test_generic_writer_cannot_publish_divergent_sentra_bytes(monkeypatch, tmp_path):
+    # The pure Sentra renderer is the single source of Sentra bytes. The generic
+    # per-file writer renders sibling runtime files without the Khipu routes (the
+    # a04dc69c regression), so for Sentra it must write nothing at all.
     renderer = _load_transaction_fixture("scripts/hf_publish_vertical_flagships_v4_impl.py")
     for name, value in {"GITHUB_SHA": _TX_SOURCE, "GITHUB_RUN_ID": "77"}.items(): monkeypatch.setenv(name, value)
     expected, _ = renderer.render_sentra_payload(_TX_SOURCE, 77)
+    assert renderer._sentra_khipu_module.runtime_violations(expected) == []
     captured = {}
     api = SimpleNamespace(repo_exists=lambda **k: True, auth_check=lambda **k: None,
                           upload_file=lambda **k: captured.update({k["path_in_repo"]: k["path_or_fileobj"]}),
@@ -853,8 +857,10 @@ def test_pure_renderer_matches_existing_writer_bytes(monkeypatch, tmp_path):
     monkeypatch.setattr(renderer._BASE, "observe_flagship", lambda row: None)
     monkeypatch.setattr(renderer._BASE, "observation_passes", lambda *a, **k: True)
     monkeypatch.chdir(tmp_path)
-    assert renderer.main() == 0
-    assert captured == expected
+    assert renderer.main() != 0
+    assert captured == {}
+    receipt = json.loads(next(tmp_path.rglob("*.json")).read_text())
+    assert "SZL_FLAGSHIP_SCOPE=sentra" in receipt["rows"][0]["error"]
 
 
 def test_source_refusal_precedes_writer_credential_resolution(sentra_transaction, monkeypatch):
@@ -991,3 +997,84 @@ def test_estate_banner_guard_fails_closed_on_partial_or_conflicting_markers() ->
             + " stray "
             + module.ESTATE_CARD_BANNER_V2_END
         )
+
+
+# --- Sentra Khipu runtime contract (READINESS-RELIABILITY probes /metrics and /khipu/sign) ---
+KHIPU_RUNTIME = Path("scripts/hf_sentra_khipu_runtime.py")
+
+
+def _render_sentra():
+    module = load_overlay()
+    files, row = module.render_sentra_payload("a" * 40, 1)
+    return module, files, row
+
+
+def test_sentra_render_keeps_khipu_routes_and_metrics() -> None:
+    module, files, row = _render_sentra()
+    app = files["app.py"].decode("utf-8")
+    compile(app, "app.py", "exec")
+    khipu = load_module("szl_sentra_khipu_runtime_test", KHIPU_RUNTIME)
+    assert khipu.missing_routes(app) == []
+    for decorator in ('@app.post("/khipu/sign")', '@app.post("/khipu/verify")',
+                      '@app.get("/khipu/pubkey")', '@app.get("/metrics")'):
+        assert app.count(decorator) == 1, decorator
+    assert khipu.runtime_violations(files) == []
+    docker = files["Dockerfile"].decode("utf-8")
+    for runtime_module in ("szl_dsse.py", "szl_content_address.py", "szl_logging.py"):
+        assert runtime_module in docker
+    assert "cryptography==50.0.2" in files["requirements.txt"].decode("utf-8").splitlines()
+    config = json.loads(files["config.json"])
+    assert config["artifact_set_sha256"] == row["artifact_set_sha256"]
+    assert row["artifact_set_sha256"] == module.artifact_digest(
+        app, docker, files["requirements.txt"].decode("utf-8"),
+        files["index.html"].decode("utf-8"), files["panels.html"].decode("utf-8"),
+        files["README.md"].decode("utf-8"), "null")
+
+
+@pytest.mark.parametrize("dropped", ['@app.post("/khipu/sign")', '@app.get("/metrics")',
+                                     '@app.post("/khipu/verify")', '@app.get("/khipu/pubkey")'])
+def test_sentra_runtime_contract_rejects_a_dropped_route(dropped: str) -> None:
+    _, files, _ = _render_sentra()
+    khipu = load_module("szl_sentra_khipu_runtime_drop_test", KHIPU_RUNTIME)
+    broken = dict(files)
+    broken["app.py"] = files["app.py"].replace(dropped.encode(), b"# removed route", 1)
+    assert khipu.runtime_violations(broken)
+    with pytest.raises(ValueError, match="Khipu runtime contract violated"):
+        khipu.assert_runtime(broken)
+
+
+def test_sentra_runtime_contract_rejects_the_a04dc69c_regression() -> None:
+    # a04dc69c shipped the generic app/Dockerfile/requirements: no routes, no
+    # szl_dsse COPY, no cryptography pin. That payload must never pass again.
+    module, files, _ = _render_sentra()
+    khipu = load_module("szl_sentra_khipu_runtime_regression_test", KHIPU_RUNTIME)
+    generic = {**files, "app.py": module.APP.encode(), "Dockerfile": module.DOCKER.encode(),
+               "requirements.txt": module.REQ.encode()}
+    problems = khipu.runtime_violations(generic)
+    assert any("/khipu/sign" in p for p in problems)
+    assert any("/metrics" in p for p in problems)
+    assert any("szl_dsse" in p for p in problems)
+    assert any("cryptography" in p for p in problems)
+
+
+def test_sibling_flagships_do_not_carry_the_sentra_khipu_runtime() -> None:
+    module = load_overlay()
+    khipu = load_module("szl_sentra_khipu_runtime_sibling_test", KHIPU_RUNTIME)
+    assert khipu.APP_SUFFIX not in module.APP
+    assert '@app.post("/khipu/sign")' not in module.APP
+    assert_reviewed_runtime(module)
+
+
+@pytest.mark.parametrize("path", ["app.py", "Dockerfile", "requirements.txt"])
+def test_generic_writer_refuses_sentra_runtime_files(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    module = load_overlay()
+    calls = []
+
+    class FakeHub:
+        def upload_file(self, **kwargs):
+            calls.append(kwargs)
+
+    monkeypatch.setenv("GITHUB_SHA", "a" * 40)
+    with pytest.raises(RuntimeError, match="SZL_FLAGSHIP_SCOPE=sentra"):
+        module.upload_text(FakeHub(), "SZLHOLDINGS/sentra", path, "x\n")
+    assert calls == []

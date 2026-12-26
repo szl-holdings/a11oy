@@ -796,7 +796,13 @@ class FailedParityReceiptTests(unittest.TestCase):
     def test_json_decoder_recursion_failure_retains_digest(self):
         raw=b'['*10000+b'0'+b']'*10000
         value=self.exercise_failure(raw)
-        self.assertEqual(value['error_type'],'RecursionError')
+        # CPython 3.12 raises RecursionError while decoding this payload;
+        # newer decoders may accept it and the verifier's explicit nesting
+        # bound then fails closed with ParityError. Both paths must retain the
+        # raw-report digest and must not admit an unbounded parsed report.
+        self.assertIn(value['error_type'], {'RecursionError', 'ParityError'})
+        if value['error_type'] == 'ParityError':
+            self.assertIn('nesting exceeds evidence bound', value['reason'])
         self.assertEqual(value['comparators']['strict']['sha256'],MODULE.hashlib.sha256(raw).hexdigest())
         self.assertNotIn('report',value['comparators']['strict'])
 
@@ -822,6 +828,8 @@ class DerivedDotCopyTests(unittest.TestCase):
     PUBLISHER = ".github/scripts/publish_readiness_verdict.py"
     # Generated x402 price manifest, batched into the security.txt COPY.
     X402_MANIFEST = ".well-known/x402-pricing.json"
+    # Public price card copied from szl-billing, batched into the same COPY.
+    PRICE_CARD = ".well-known/szl-price-card.json"
 
     @staticmethod
     def oid(body):
@@ -893,6 +901,7 @@ class DerivedDotCopyTests(unittest.TestCase):
         tree = {self.SECURITY: "a" * 40, self.PUBLISHER: "b" * 40,
                 ".github/workflows/hf-sync.yml": "c" * 40,
                 MODULE.RUNTIME_MARKER: "d" * 40, self.X402_MANIFEST: "e" * 40,
+                self.PRICE_CARD: "9" * 40,
                 MODULE.RELEASE_MANIFEST: "f" * 40}
         self.assertEqual(MODULE.docker_dot_copy_paths((ROOT / "Dockerfile").read_text(), tree),
                          tuple(sorted(tree)))

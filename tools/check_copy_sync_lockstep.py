@@ -457,11 +457,12 @@ def _exact_yaml_child_mapping(lines, parent_index, parent_indent, expected):
     )
 
 
+# REPORT_PATH moved inside the harness directory by owner-merged main (#4712/#4715).
 REVIEWED_TOP_LEVEL_ENV = {
     "GH_TOKEN": "${{ github.token }}",
     "CANONICAL_SPACE": "SZLHOLDINGS/a11oy",
     "CANONICAL_ORIGIN": "https://szlholdings-a11oy.hf.space",
-    "REPORT_PATH": "reports/canonical-a11oy-relock-v4.json",
+    "REPORT_PATH": "tools/readiness-harness/reports/canonical-a11oy-relock-v4.json",
 }
 REVIEWED_TOP_LEVEL_PERMISSIONS = {"contents": "read"}
 REVIEWED_TOP_LEVEL_CONCURRENCY = {
@@ -829,7 +830,7 @@ SOURCE_DERIVED_CONTROLLER_REVISIONS = frozenset({
     # Reviewed reusable-hf-deploy controller that expands Dockerfile COPY
     # sources into the HF payload. A generic 40-hex pin proves immutability,
     # not this capability; additions require an explicit guard review.
-    "816b83265b2eb5e4b73f6dab21e67eb28d53381f",
+    "12fd7665c0b925b636efcbecc68c21483d4fa60a",
 })
 
 
@@ -853,7 +854,9 @@ REVIEWED_RUNTIME_CONFIG_JOB_SHA256 = "97e8984ca6c46878b548d7815c52ea5b3048a81d56
 # This exact post-deploy readiness job has no provider credential, verifies the
 # candidate at both literal reviewed origins, witnesses both routes in the
 # package-bound Chromium revision, and gates relock on success.
-REVIEWED_READINESS_VERDICT_JOB_SHA256 = "87482e3028be2e44063d1c9f2ba89a5fe39fbe60fc6ecb05f0eeea5485b33c98"
+# Re-pinned after owner-merged main: #4712 (933041b) moved VERDICT_PATH inside this
+# job and #4686 (19c62f0) added the fail-closed --out guard to probe_runner.mjs.
+REVIEWED_READINESS_VERDICT_JOB_SHA256 = "eade691f88a879ed6586d54669df40d990d0bc768bbf99b5b5fcec231201cec1"
 # The relock job holds the provider read credential and consumes the readiness
 # verdict.  Bind its complete job body so an extra step, secret, permission, or
 # failure bypass cannot inherit that authority unnoticed.
@@ -862,7 +865,7 @@ REVIEWED_RELOCK_JOB_SHA256 = "7ecd3eb7e956dc1d87af222b81841f600c0f058a69c8db1caf
 REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "b30f2d7be20fa2d80f2f19239d5ac1eda6bc037a9c42aec5483c58080853a62e"
 # The GET-only handoff freezes independent expected context and authority pins.
 # Its manual verification branch excludes every provider configuration/deploy job.
-REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "5d26ccde7ca818ecb9420d669728a1ccd89f257c51f129e2ab809fdfbba3f1b0"
+REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "f0b9fbd528b17b4decbf38935c9defdd4846244e0868453aebf915465c4068b2"
 REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # Reviewed GET-only handoff, collection, public authority materialization and crypto closure.
     ".github/scripts/admit_execution_handoff.py": "13deb6753d9d5125428ab356f6ae2fce1210b5b63063d21c9d4bcc04b9d1f7ee",
@@ -886,8 +889,8 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     "scripts/configure_hf_gdw_runtime.py": "b0eedfdda3cbb9d2e2b728aa84abc116f0e6f8923c7132a337407245d902a5ad",
     # Installed-authority verifier imported by both configure helpers, with
     # its pinned verification key and static fallback source.
-    "scripts/verify_installed_authority.py": "2d9465f393dbaa08754b02d6295abade1134a7dbc843cdab48a6ad70867fb68e",
-    "ayllu/keys/council-runtime-2026-07-21.pub": "f8ee566d8f1e8ee8a9bb7eba37c24c18ae73605542fc29f7d3e5366ef75562fe",
+    "scripts/verify_installed_authority.py": "4e845165d3f3193a69d3e2e76a63e555f82b80f5e6eaf4f1b27634ccb59c1fda",
+    "ayllu/keys/council-runtime-2026-12-14.pub": "2c594604ba56a06046c507572652b207f83ab35cfaf9ef998661a4544f41e3e0",
     "szl_dsse.py": "fc3c3eed77980353a859db3f7ab0f03ef41c49efd40b205cd3fd0743af25359a",
     # The runtime signer whose served public key the verifier checks.
     "a11oy_signing_key.py": "3315e58f39e0727590ecd6545f4f125d40b2ff0eea9f5fced15539da5d764d5c",
@@ -897,7 +900,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     "scripts/witness_platform_candidate_preview.py": "292cbddfc9b603c3a17ca301f07270e9cef309a382548c0ec88fa89f60bb9604",
     ".github/requirements/platform-candidate-browser.txt": "a676dfbac807caaccbcebd65d7dbf43101d2f9a1f3583f956d0743ba3e1b44fa",
     ".github/scripts/publish_readiness_verdict.py": "e823c027fa3be4e440fdbbe99681fa903da70b86aecf785f3f7a795045f439a5",
-    "tools/readiness-harness/probe_runner.mjs": "85936fa56b87d7269e4085b4ca0592df1f03516d5db0a5d2b1a6d054f772ab50",
+    "tools/readiness-harness/probe_runner.mjs": "e86a9f04ba3e17b21f12e06a5ccbb5f2725d05863ca760671c4f2aa93de8b8be",
     "tools/readiness-harness/canonical_unavailable.mjs": "ca50ca28195281bccdc3cfae09831eabdacff2028946ebaf0c403776cb905e24",
     "tools/readiness-harness/tabs.json": "612c58b45c69811305c96b1b23fa010a842a1a1b960fc83bcaf82bc589484c0a",
     # Read-only terminal verifier used by the exact relock job.
@@ -933,7 +936,7 @@ REVIEWED_DEPLOY_INPUTS = {
     "release-served-artifact": "console/index.html",
     "release-api-contract": "docs/api-contract.md",
     "release-model-identity-args": "A11OY_ALLOY_GGUF_REPO@A11OY_ALLOY_GGUF_REV",
-    "smoke-paths": '["/","/api/livez","/api/build-info","/api/a11oy/v1/honest","/api/a11oy/healthz","/api/a11oy/v1/brain/capabilities","/api/a11oy/v1/readiness/tab-matrix?view=summary","/api/a11oy/v1/series-a/status","/holographic","/holographic/","/static/3d/holographic.html","/assets/brain-frontier-v7.css","/assets/brain-frontier-v7.js","/assets/brain-frontier-v7.json","/static/landing-honest-bind.js","/atelier/frontier","/api/a11oy/v1/atelier/frontier/registry","/api/a11oy/v1/atelier/frontier/evaluate?evidence=90&repeatability=90&coverage=90&governance=90&safety=1&energy_state=UNAVAILABLE","/api/a11oy/v1/atelier/frontier/evaluate?safety=0","/preview/platform-a11oy/","/preview/platform-a11oy/source.json"]',
+    "smoke-paths": '["/","/api/livez","/api/build-info","/api/a11oy/v1/honest","/api/a11oy/healthz","/api/a11oy/v1/brain/capabilities","/api/a11oy/v1/readiness/tab-matrix?view=summary","/api/a11oy/v1/series-a/status","/holographic","/holographic/","/static/3d/holographic.html","/assets/brain-frontier-v7.css","/assets/brain-frontier-v7.js","/assets/brain-frontier-v7.json","/static/landing-honest-bind.js","/assets/landing-honest-bind.js","/atelier/frontier","/api/a11oy/v1/atelier/frontier/registry","/api/a11oy/v1/atelier/frontier/evaluate?evidence=90&repeatability=90&coverage=90&governance=90&safety=1&energy_state=UNAVAILABLE","/api/a11oy/v1/atelier/frontier/evaluate?safety=0","/preview/platform-a11oy/","/preview/platform-a11oy/source.json"]',
 }
 REVIEWED_DEPLOY_SECRETS = {
     "HF_TOKEN": "${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}",
@@ -997,7 +1000,7 @@ def job_has_source_derived_deploy_contract(block_lines, job_indent, *,
         "if": REVIEWED_DEPLOY_GATES["if"],
         "uses": (
             "szl-holdings/.github/.github/workflows/"
-            "reusable-hf-deploy.yml@816b83265b2eb5e4b73f6dab21e67eb28d53381f"
+            "reusable-hf-deploy.yml@12fd7665c0b925b636efcbecc68c21483d4fa60a"
         ),
         "with": "",
         "secrets": "",

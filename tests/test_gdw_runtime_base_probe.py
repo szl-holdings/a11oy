@@ -771,6 +771,22 @@ def test_actual_source_dockerfile_uses_the_qualified_final_runtime_declaration()
     probe._require_runtime_base(dockerfile.read_text())
 
 
+def test_secret_mounted_python_heredoc_is_accepted_syntax():
+    text = ("FROM python:3.14-slim@sha256:" + image.BASE_SHA256 + " AS runtime\n"
+            "RUN --mount=type=secret,id=A11OY_MODEL_READ_TOKEN,required=false,mode=0400 "
+            "python3 <<'END'\nprint('data')\nEND\n")
+    probe._require_runtime_base(text)
+
+
+@pytest.mark.parametrize("run", ("RUN --mount=type=bind,source=/a,target=/b python3 <<'END'\nvalue\nEND\n",
+                                 "RUN --mount=type=secret,id=X curl -s https://example.test <<'END'\nvalue\nEND\n",
+                                 "RUN --mount=type=secret,id=X,mode=999 python3 <<'END'\nvalue\nEND\n"))
+def test_mount_directives_outside_the_secret_python_heredoc_shape_are_rejected(run):
+    text = "FROM python:3.14-slim@sha256:" + image.BASE_SHA256 + " AS runtime\n" + run
+    with pytest.raises(probe.ProbeBlocked):
+        probe._require_runtime_base(text)
+
+
 @pytest.mark.parametrize("suffix", ("FROM python:3.12 AS final\n", "RUN echo \" <<'END'\"\n",
                                     "RUN python3 <<'END'\nunterminated\n", "# escape=`\n"))
 def test_later_stages_or_ambiguous_heredoc_syntax_cannot_hide_a_different_runtime(suffix):

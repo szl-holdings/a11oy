@@ -41,6 +41,16 @@ cases=[
 ("no-peers", [], [], False,None),
 ("pending-peer", [check(status="in_progress",state=None)], [], False,None),
 ("missing-app-id", [check(appid=None)], [], False,None),
+("success-plus-skipped", [check(ident=1), check(name="peer-B",state="skipped",ident=2)], [], True, None),
+("success-plus-neutral", [check(ident=1), check(name="peer-B",state="neutral",ident=2)], [], True, None),
+("success-plus-cancelled", [check(ident=1), check(name="peer-B",state="cancelled",ident=2)], [], False, None),
+("success-plus-timed-out", [check(ident=1), check(name="peer-B",state="timed_out",ident=2)], [], False, None),
+("success-plus-action-required", [check(ident=1), check(name="peer-B",state="action_required",ident=2)], [], False, None),
+("success-plus-startup-failure", [check(ident=1), check(name="peer-B",state="startup_failure",ident=2)], [], False, None),
+("success-plus-stale", [check(ident=1), check(name="peer-B",state="stale",ident=2)], [], False, None),
+("success-plus-null-conclusion-completed", [check(ident=1), check(name="peer-B",state=None,ident=2)], [], False, None),
+("success-plus-skipped-plus-failure", [check(ident=1), check(name="peer-B",state="skipped",ident=2), check(name="peer-C",state="failure",ident=3)], [], False, None),
+("success-plus-pending", [check(ident=1), check(name="peer-B",status="queued",state=None,ident=2)], [], False, None),
 ("foreign-green-merge-check", [check(name="green-merge",state="failure",appid=4242)],[],False,None),
 ("check-page-two-failure", [check(name="ok"+str(i),ident=i) for i in range(100)]+[check(name="late",ident=501,state="failure")],[],False,None),
 ]
@@ -51,6 +61,13 @@ foreign_check = check(name="green-merge",state="failure",appid=777,ident=777)
 foreign_check["app"]["slug"]="foreign-app"
 foreign_check["details_url"]="https://github.com/szl-holdings/a11oy/actions/runs/999/job/777"
 cases.append(("self-check-exact-exclusion", [check(),self_check], [], True, None))
+prior_check = check(name="green-merge",state="failure",appid=15368,ident=555)
+prior_check["app"]["slug"]="github-actions"
+prior_check["details_url"]="https://github.com/szl-holdings/a11oy/actions/runs/111/job/555"
+cases.append(("prior-run-of-own-lane-ignored", [check(),prior_check], [], True, None))
+other_repo_check = deepcopy(prior_check)
+other_repo_check["details_url"]="https://github.com/evil/other/actions/runs/111/job/556"
+cases.append(("green-merge-from-other-repo-not-self", [check(),other_repo_check], [], False, None))
 cases.append(("foreign-app-not-self", [check(),foreign_check], [], False, None))
 cases.append(("same-app-newer-success", [check(state="failure",ident=201,start="2026-12-13T01:00:00Z"),check(state="success",ident=202,start="2026-12-13T02:00:00Z")], [], True, None))
 results=[]

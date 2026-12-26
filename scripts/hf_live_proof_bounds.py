@@ -25,7 +25,7 @@ named four concerns; each is closed here, structurally, for both proofs:
    secret, variable, volume, hardware, file or other-Space method. The GDW
    proof may only write inside namespace ``a11oy`` and must verify a signed
    receipt against the pinned runtime key
-   ``ayllu/keys/council-runtime-2026-07-21.pub``.
+   ``ayllu/keys/council-runtime-2026-12-14.pub``.
 
 This module never reads a credential from the environment; callers pass the
 token in and it is only ever placed in an ``Authorization`` header.
@@ -51,11 +51,11 @@ CANONICAL_HOST = "szlholdings-a11oy.hf.space"
 HF_API_HOST = "huggingface.co"
 HF_SPACE_API_PATH = "/api/spaces/" + CANONICAL_SPACE
 GDW_NAMESPACE = "a11oy"
-PINNED_RUNTIME_KEY_PATH = "ayllu/keys/council-runtime-2026-07-21.pub"
+PINNED_RUNTIME_KEY_PATH = "ayllu/keys/council-runtime-2026-12-14.pub"
 # Independent copy of the pinned key's DER SHA-256 (same value as
 # scripts/verify_installed_authority.py and check_hf_manual_prerequisites.py).
 PINNED_RUNTIME_KEY_DER_SHA256 = (
-    "8e2d106c6995e11dbf7cbedfa9e5800bb50c82a635756e40dcd330364f6ea8ba"
+    "473dc52e171c4fdeeed4d0679fce912b314b0c0ba57d37f5d8f66aa477f4e25b"
 )
 KHIPU_PAYLOAD_TYPE = "application/vnd.szl.khipu+json"
 

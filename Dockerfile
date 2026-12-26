@@ -24,15 +24,15 @@
 # pinned by SHA-256 and verified for size plus glibc linkage.
 ARG A11OY_REQUIRE_LOCAL_LLM=1
 FROM python:3.14-slim@sha256:caaf356f40667c496d405780745b9ac25771c189a51dfcc42430d531ea09f8a2 AS llama-build-1
-ARG LLAMA_CPP_WHEEL=llama_cpp_python-0.3.35-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+ARG LLAMA_CPP_WHEEL=llama_cpp_python-0.3.38-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
 COPY scripts/fetch_owned_khipu_wheel.py /tmp/fetch_owned_khipu_wheel.py
 RUN python3 /tmp/fetch_owned_khipu_wheel.py && rm /tmp/fetch_owned_khipu_wheel.py
 RUN python3 <<'WHEELCHK'
 import hashlib, os, zipfile
-path = "/wheels/llama_cpp_python-0.3.35-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
-assert os.path.getsize(path) == 23912624, os.path.getsize(path)
+path = "/wheels/llama_cpp_python-0.3.38-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+assert os.path.getsize(path) == 33067224, os.path.getsize(path)
 digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
-assert digest == "d172f3d3c8cdd194c3c47c71cb077ed6e61354a2d0f939ceeac0c8fd29999596", digest
+assert digest == "9a27213ff2b65614f3a25d87cf1721829588ed475650e84ded16a8dedb033426", digest
 with zipfile.ZipFile(path) as archive:
     shared = [name for name in archive.namelist() if name.endswith("libllama.so")]
     assert shared, "official wheel is missing libllama.so"
@@ -128,8 +128,9 @@ COPY vsp_otel/__init__.py vsp_otel/middleware.py vsp_otel/trace_ir.py ./vsp_otel
 COPY console/ static/aup.html ./static/
 # Discovery files are maintained at repository root; copy them into the static
 # tree so they resolve before the SPA fallback: security.txt, and the x402 price
-# manifest generated from szl-gov pricing/catalog.yaml (one layer: budget 118).
-COPY .well-known/security.txt .well-known/x402-pricing.json ./static/.well-known/
+# manifest generated from szl-gov pricing/catalog.yaml, and the public price card
+# copied from szl-billing config/price-card.draft.json (one layer: budget 118).
+COPY .well-known/security.txt .well-known/x402-pricing.json .well-known/szl-price-card.json ./static/.well-known/
 
 # Build cache-bust 2026-06-08T23:30Z (Wave23 instillation): knowledge.json was
 # … (full rationale: docs/DOCKERFILE_NOTES.md §4)
@@ -411,8 +412,9 @@ ARG A11OY_ALLOY_GGUF_SHA256=13c1a1993063e1dff92f7413ccf48eaca6d48efc8801ae9af359
 ARG A11OY_ALLOY_GGUF_SIZE=986047904
 ARG A11OY_REQUIRE_LOCAL_LLM=1
 ENV A11OY_REQUIRE_LOCAL_LLM=${A11OY_REQUIRE_LOCAL_LLM}
-RUN python3 <<'GGUFPY'
+RUN --mount=type=secret,id=A11OY_MODEL_READ_TOKEN,required=false,mode=0400 python3 <<'GGUFPY'
 import hashlib, os, sys, time
+from pathlib import Path
 from huggingface_hub import hf_hub_download
 
 # RESILIENCE: on a constrained builder (A11OY_REQUIRE_LOCAL_LLM!=1, e.g. HF cpu-basic)
@@ -426,6 +428,9 @@ rev       = os.environ["A11OY_ALLOY_GGUF_REV"]
 want_sha  = os.environ["A11OY_ALLOY_GGUF_SHA256"].lower()
 want_size = int(os.environ["A11OY_ALLOY_GGUF_SIZE"])
 dest      = "/app/models"
+# BuildKit secret, never a build ARG, ENV, or image-layer file.
+secret_path = Path("/run/secrets/A11OY_MODEL_READ_TOKEN")
+read_token = secret_path.read_text(encoding="utf-8").strip() if secret_path.is_file() else ""
 os.makedirs(dest, exist_ok=True)
 
 def verify(p):
@@ -446,7 +451,8 @@ def verify(p):
 last = None
 for attempt in range(1, 7):
     try:
-        p = hf_hub_download(repo_id=repo, filename=fname, revision=rev, local_dir=dest)
+        p = hf_hub_download(repo_id=repo, filename=fname, revision=rev, local_dir=dest,
+                            token=read_token or False)
         last = verify(p)
         if last is None:
             print("[a11oy] GGUF verified present: %s (%d bytes, sha256 ok, rev %s)"
@@ -458,8 +464,12 @@ for attempt in range(1, 7):
         except OSError:
             pass
     except Exception as e:
-        last = "%s: %s" % (type(e).__name__, str(e)[:200])
+        status = getattr(getattr(e, "response", None), "status_code", None)
+        last = "%s (HTTP %s)" % (type(e).__name__, status if isinstance(status, int) else "unknown")
         print("[a11oy] attempt %d: download failed: %s" % (attempt, last), flush=True)
+        if status in (401, 403):
+            print("[a11oy] Authorization required: configure a narrowly scoped model-read build secret.", flush=True)
+            break
     time.sleep(min(60, 5 * attempt))
 
 # RESILIENCE (a11oy-build-resilience): fail-loud on the strict published-image path
@@ -524,7 +534,7 @@ COPY szl_connectors/ ./szl_connectors/
 
 # --- ESTATE ECOSYSTEM FOUNDATION (Dev5, 2026-06): byte-identical shared modules ---
 # … (full rationale: docs/DOCKERFILE_NOTES.md §66)
-COPY static/shared/szl_label_engine.js static/shared/szl_receipt_cosign.js static/shared/szl_codename_sanitizer.js static/shared/szl_holo3d.js static/shared/szl_command_bar.js static/shared/szl_command_bar.css static/shared/puriq_receipt_v1.js static/shared/ceg-explorer.js static/shared/ceg-explorer.css ./static/shared/
+COPY static/shared/szl_label_engine.js static/shared/szl_receipt_cosign.js static/shared/szl_codename_sanitizer.js static/shared/szl_holo3d.js static/shared/szl_command_bar.js static/shared/szl_command_bar.css static/shared/puriq_receipt_v1.js static/shared/ceg-explorer.js static/shared/ceg-explorer.css static/shared/szl_identity_badge.js ./static/shared/
 COPY static/shared/public-estate-contract.v1.json ./static/shared/public-estate-contract.v1.json
 COPY schemas/puriq-receipt-v1.json ./schemas/puriq-receipt-v1.json
 
