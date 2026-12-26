@@ -63,6 +63,11 @@ def unconfigured_sink(event: OutboxEvent) -> str | None:
     raise DispatchError("OUTBOX_SINK_UNCONFIGURED")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def http_sink_from_env() -> Sink:
     """POST events to A11OY_P4_OUTBOX_SINK_URL with the delivery idempotency key."""
     url = (os.environ.get("A11OY_P4_OUTBOX_SINK_URL") or "").strip()
@@ -70,6 +75,7 @@ def http_sink_from_env() -> Sink:
         return unconfigured_sink
     timeout = float(os.environ.get("A11OY_P4_OUTBOX_SINK_TIMEOUT", "5"))
     token = os.environ.get("A11OY_P4_OUTBOX_SINK_TOKEN", "")
+    opener = urllib.request.build_opener(_NoRedirect())
 
     def sink(event: OutboxEvent) -> str | None:
         body = json.dumps(
@@ -88,11 +94,16 @@ def http_sink_from_env() -> Sink:
             headers["Authorization"] = "Bearer " + token
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+            with opener.open(req, timeout=timeout) as resp:  # noqa: S310
                 if not 200 <= resp.status < 300:
                     raise DispatchError(f"SINK_HTTP_{resp.status}")
-                return (resp.headers.get("X-Dispatch-Receipt") or "")[:256] or None
+                receipts = resp.headers.get_all("X-Dispatch-Receipt") or []
+                receipt = receipts[0].strip() if len(receipts) == 1 else ""
+                if resp.status == 202 and (not receipt or len(receipt) > 256):
+                    raise DispatchError("SINK_ACCEPTANCE_UNCONFIRMED")
+                return receipt[:256] or None
         except urllib.error.HTTPError as exc:
+            exc.close()
             if 400 <= exc.code < 500 and exc.code not in (408, 409, 425, 429):
                 raise PermanentDispatchError(f"SINK_HTTP_{exc.code}") from None
             raise DispatchError(f"SINK_HTTP_{exc.code}") from None
@@ -116,7 +127,7 @@ def claim_batch(conn, worker_id: str, limit: int, lease_seconds: int) -> list[Ou
         UPDATE p4_release.outbox o
            SET status = 'LEASED',
                lease_owner = %s,
-               lease_expires_at = now() + make_interval(secs => %s),
+               lease_expires_at = clock_timestamp() + make_interval(secs => %s),
                fence = o.fence + 1,
                attempts = o.attempts + 1
           FROM due
@@ -133,11 +144,23 @@ def claim_batch(conn, worker_id: str, limit: int, lease_seconds: int) -> list[Ou
     return events
 
 
+_CURRENT_LEASE = """ AND status = 'LEASED' AND lease_owner = %s AND fence = %s
+                      AND lease_expires_at > clock_timestamp()"""
+
+
+def _owns_delivery(conn, event: OutboxEvent, worker_id: str) -> bool:
+    # A slow earlier item can outlive every lease in a batch. Never hold a
+    # database lock across delivery. A sink must still deduplicate retries.
+    row = conn.execute(
+        "SELECT 1 FROM p4_release.outbox WHERE event_id = %s" + _CURRENT_LEASE,
+        (event.event_id, worker_id, event.fence),
+    ).fetchone()
+    return row is not None
+
+
 def _finish(conn, event: OutboxEvent, worker_id: str, sql: str, params: tuple) -> bool:
     cur = conn.execute(
-        sql
-        + """ AND status = 'LEASED' AND lease_owner = %s AND fence = %s
-              AND lease_expires_at > now()""",
+        sql + _CURRENT_LEASE,
         (*params, event.event_id, worker_id, event.fence),
     )
     return cur.rowcount == 1
@@ -204,6 +227,15 @@ def dispatch_once(
         conn.commit()
     counts["claimed"] = len(events)
     for event in events:
+        with connect(dsn) as conn:
+            if not _owns_delivery(conn, event, worker_id):
+                counts["lease_lost"] += 1
+                continue
+            if event.attempts > max_attempts:
+                ok = mark_dead_letter(conn, event, worker_id, "ATTEMPT_BUDGET_EXHAUSTED")
+                conn.commit()
+                counts["dead_lettered" if ok else "lease_lost"] += 1
+                continue
         try:
             receipt = sink(event)
             outcome = ("dispatched", receipt)
@@ -240,6 +272,9 @@ def main() -> int:
         print(json.dumps({"ok": False, "error": "DB_UNCONFIGURED"}))
         return 2
     sink = http_sink_from_env()
+    if sink is unconfigured_sink:
+        print(json.dumps({"ok": False, "error": "OUTBOX_SINK_UNCONFIGURED"}))
+        return 2
     while True:
         print(json.dumps(dispatch_once(dsn, args.worker_id, sink), sort_keys=True), flush=True)
         if args.once:

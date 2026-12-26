@@ -39,6 +39,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import uuid
@@ -446,8 +447,13 @@ def _probe_origin_allowed(url: str) -> bool:
     """Allow forever-home, its pinned Tailscale address, and local test loopback."""
     from urllib.parse import urlparse
 
-    parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"} or parsed.username or parsed.password:
+    try:
+        parsed = urlparse(url)
+        if parsed.port == 0:
+            return False
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"} or "@" in parsed.netloc:
         return False
     host = (parsed.hostname or "").strip().lower().rstrip(".")
     return host in {
@@ -459,6 +465,19 @@ def _probe_origin_allowed(url: str) -> bool:
     }
 
 
+def _probe_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate GPU probe field")
+        obj[key] = value
+    return obj
+
+
+def _invalid_number(value):
+    raise ValueError("non-finite GPU probe value")
+
+
 def _probe_forever_home_gpu() -> bool:
     url = (os.environ.get("A11OY_P4_GPU_PROBE_URL") or "").strip()
     if not _probe_origin_allowed(url):
@@ -466,6 +485,8 @@ def _probe_forever_home_gpu() -> bool:
     try:
         timeout = float(os.environ.get("A11OY_P4_GPU_PROBE_TIMEOUT", "2"))
     except ValueError:
+        return False
+    if not math.isfinite(timeout) or timeout <= 0:
         return False
     timeout = min(max(timeout, 0.1), 10.0)
     headers = {"Accept": "application/json"}
@@ -477,12 +498,18 @@ def _probe_forever_home_gpu() -> bool:
     except ImportError:
         return False
     try:
-        resp = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=False)
-        if resp.status_code != 200:
-            return False
-        raw = resp.content[:65536]
-        body = json.loads(raw)
-    except (httpx.HTTPError, TimeoutError, OSError, ValueError):
+        headers["Accept-Encoding"] = "identity"
+        with httpx.stream("GET", url, headers=headers, timeout=timeout,
+                          follow_redirects=False, trust_env=False) as resp:
+            if resp.status_code != 200 or resp.headers.get("content-encoding", "identity").lower() != "identity":
+                return False
+            raw = bytearray()
+            for chunk in resp.iter_raw(chunk_size=8192):
+                if len(raw) + len(chunk) > 65536:
+                    return False
+                raw.extend(chunk)
+        body = json.loads(raw, object_pairs_hook=_probe_object, parse_constant=_invalid_number)
+    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, OSError, ValueError, RecursionError):
         return False
     return isinstance(body, dict) and body.get("gpu_available") is True
 

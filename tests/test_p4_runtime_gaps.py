@@ -738,3 +738,149 @@ def test_gpu_probe_origin_pin_and_runtime_override_fail_closed(client, monkeypat
     monkeypatch.setenv("A11OY_P4_PRODUCTION", "0")
     r = _run_gpu(client)
     assert r.status_code == 503 and r.json()["error"] == "GPU_UNAVAILABLE"
+
+
+def test_outbox_stale_batch_cannot_send_after_another_worker_reclaims(client):
+    from routers.p4_outbox_dispatcher import dispatch_once
+
+    _reset_outbox()
+    for _ in range(2):
+        assert create(client, "obx-" + uuid.uuid4().hex[:8], token="token-b").status_code == 201
+    sent_a, sent_b = [], []
+
+    def deliver_a(event):
+        sent_a.append(event.event_id)
+        if len(sent_a) == 1:
+            with _pg() as conn:
+                conn.execute(
+                    "UPDATE p4_release.outbox SET lease_expires_at = clock_timestamp() - interval '1 second' "
+                    "WHERE status = 'LEASED' AND lease_owner = 'worker-a' AND event_id <> %s",
+                    (event.event_id,),
+                )
+            result = dispatch_once(DSN, "worker-b", lambda e: sent_b.append(e.event_id) or "b")
+            assert result["dispatched"] == 1
+        return "a"
+
+    counts = dispatch_once(DSN, "worker-a", deliver_a)
+    assert counts["dispatched"] == counts["lease_lost"] == 1
+    assert len(sent_a) == len(sent_b) == 1
+    assert set(sent_a).isdisjoint(sent_b)
+
+
+def test_outbox_ambiguous_send_reuses_delivery_key(client):
+    from routers.p4_outbox_dispatcher import dispatch_once
+
+    _reset_outbox()
+    asset = "obx-" + uuid.uuid4().hex[:8]
+    assert create(client, asset, token="token-b").status_code == 201
+    deliveries, applied = [], set()
+
+    def sink(event):
+        deliveries.append(event.delivery_key)
+        applied.add(event.delivery_key)
+        if len(deliveries) == 1:
+            raise TimeoutError("fixture acknowledgement lost")
+        return "ack"
+
+    assert dispatch_once(DSN, "first", sink, backoff_seconds=0)["retried"] == 1
+    assert dispatch_once(DSN, "second", sink)["dispatched"] == 1
+    assert len(deliveries) == 2 and len(applied) == 1
+    assert _outbox_rows(asset)[0][1:] == ("DISPATCHED", 2, 2)
+
+
+def test_outbox_no_redirect_or_unacknowledged_accepted_success(client, monkeypatch):
+    from routers.p4_outbox_dispatcher import dispatch_once, http_sink_from_env
+
+    received = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            received.append(self.path)
+            if self.path == "/redirect":
+                self.send_response(303)
+                self.send_header("Location", "/landing")
+            else:
+                self.send_response(202)
+            self.end_headers()
+
+        def do_GET(self):
+            received.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), H) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            for path in ("/redirect", "/unacknowledged"):
+                _reset_outbox()
+                asset = "obx-" + uuid.uuid4().hex[:8]
+                assert create(client, asset, token="token-b").status_code == 201
+                monkeypatch.setenv("A11OY_P4_OUTBOX_SINK_URL", f"http://127.0.0.1:{server.server_port}{path}")
+                counts = dispatch_once(DSN, "worker-http", http_sink_from_env())
+                assert counts["dispatched"] == 0 and counts["retried"] == 1
+                assert _outbox_rows(asset)[0][1] == "PENDING"
+        finally:
+            server.shutdown()
+    assert received == ["/redirect", "/unacknowledged"]
+
+
+def test_outbox_cli_refuses_to_consume_retry_budget_without_sink(client, monkeypatch, capsys):
+    from routers import p4_outbox_dispatcher as dispatcher
+
+    _reset_outbox()
+    asset = "obx-" + uuid.uuid4().hex[:8]
+    assert create(client, asset, token="token-b").status_code == 201
+    monkeypatch.delenv("A11OY_P4_OUTBOX_SINK_URL", raising=False)
+    monkeypatch.setattr(sys, "argv", ["dispatcher", "--once"])
+    assert dispatcher.main() == 2
+    assert "OUTBOX_SINK_UNCONFIGURED" in capsys.readouterr().out
+    assert _outbox_rows(asset)[0][1:] == ("PENDING", 0, 0)
+
+
+def test_probe_rejects_truncated_prefix_and_ambiguous_json(monkeypatch):
+    from routers.release_lifecycle import _probe_forever_home_gpu
+
+    with _serve_probe() as srv:
+        monkeypatch.setenv("A11OY_P4_GPU_PROBE_URL", f"http://127.0.0.1:{srv.server_port}/gpu")
+        try:
+            for body in (
+                b'{"gpu_available":true}'.ljust(65536) + b'{"gpu_available":false}',
+                b'{"gpu_available":false,"gpu_available":true}',
+                b'{"gpu_available":true,"age":NaN}',
+            ):
+                _Probe.body = body
+                assert not _probe_forever_home_gpu()
+        finally:
+            _Probe.body = b'{"gpu_available": true}'
+            srv.shutdown()
+
+
+@pytest.mark.parametrize("url", ["http://[", "http://localhost:invalid/gpu", "http://localhost:99999"])
+def test_malformed_probe_url_stays_unavailable(monkeypatch, url):
+    from routers.release_lifecycle import _probe_forever_home_gpu
+
+    monkeypatch.setenv("A11OY_P4_GPU_PROBE_URL", url)
+    assert not _probe_forever_home_gpu()
+
+
+def test_outbox_crash_loop_stops_before_over_budget_delivery(client):
+    from routers.p4_outbox_dispatcher import claim_batch, dispatch_once
+
+    _reset_outbox()
+    asset = "obx-" + uuid.uuid4().hex[:8]
+    assert create(client, asset, token="token-b").status_code == 201
+    with _pg() as conn:
+        event, = claim_batch(conn, "crashed", 1, 5)
+        conn.execute(
+            "UPDATE p4_release.outbox SET lease_expires_at = clock_timestamp() - interval '1 second' "
+            "WHERE event_id = %s", (event.event_id,)
+        )
+    sent = []
+    counts = dispatch_once(DSN, "recovery", sent.append, max_attempts=1)
+    assert not sent
+    assert counts["dead_lettered"] == 1
+    assert _outbox_rows(asset)[0][1] == "DEAD_LETTER"

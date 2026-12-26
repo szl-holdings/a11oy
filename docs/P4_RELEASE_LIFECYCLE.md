@@ -61,13 +61,16 @@ An unavailable GPU returns 503 `GPU_UNAVAILABLE` and records that state.
 ## Tests
 
 ```bash
-PYTHONPATH=/tmp/p4-pylib python3 -m pytest -q tests/test_p4_release_lifecycle.py
+python3 -m pytest -q tests/test_p4_release_lifecycle.py tests/test_p4_runtime_gaps.py
 node tests/p4_release_lifecycle_ui.test.js
 ```
 
-The tests need PostgreSQL and `psycopg`. `psycopg` is not in
-`requirements-runtime.txt`, so the deployed image reports `DB_UNAVAILABLE`
-until the database lane adds the driver.
+Set `A11OY_P4_TEST_DATABASE_URL` to an empty disposable PostgreSQL database
+on loopback or a local socket. Install the pinned psycopg driver. The fixture
+refuses an existing lifecycle schema and never drops it. Use a fresh disposable
+database for each run. Both HTML pages use the first
+16 hexadecimal digits of the script SHA-256 as a version in the URL. Update
+both references after changing the script and run the renderer tests.
 
 ## Coordination with open platform PRs
 
@@ -116,7 +119,13 @@ Money stages are separate fields: `price_quote`, `payment_request`,
   retry (`PENDING` with backoff) or `DEAD_LETTER`. A stale worker whose lease
   expired cannot record an outcome. With no `A11OY_P4_OUTBOX_SINK_URL`, the
   sink fails closed and nothing is marked `DISPATCHED`.
-  Run: `python -m routers.p4_outbox_dispatcher --once`.
+  Run `python -m routers.p4_outbox_dispatcher --once` for a single batch.
+  The CLI refuses missing sink configuration before claiming rows. A second
+  ownership check before delivery skips rows reclaimed during earlier sends.
+  Consumers must deduplicate by delivery key across timeouts and lease loss
+  during a send. Redirects fail. An HTTP 202 needs one nonblank
+  `X-Dispatch-Receipt` up to 256 characters to record acceptance. This
+  acknowledgment gives no assurance of processing or settlement.
 - `REAL_EXECUTION` requires `governed_export`: the `#4825` runtime-signed
   outer DSSE envelope whose payload is a `szl.governed-operator-export/v1`
   record. The outer signature is verified against the pinned runtime key

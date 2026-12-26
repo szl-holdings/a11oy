@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 DSN = os.environ.get(
-    "A11OY_P4_DATABASE_URL",
+    "A11OY_P4_TEST_DATABASE_URL",
     "postgresql://p4@/postgres?host=/tmp/p4-pg&port=55471",
 )
 
@@ -26,12 +26,26 @@ SHA_P = "c" * 64
 
 
 @pytest.fixture(scope="session")
-def db():
-    os.environ["A11OY_P4_DATABASE_URL"] = DSN
+def db(pytestconfig):
     import psycopg
 
+    if DSN == os.environ.get("A11OY_P4_DATABASE_URL"):
+        pytest.fail("Use a disposable test database separate from the runtime")
+    params = psycopg.conninfo.conninfo_to_dict(DSN)
+    host = params.get("host", "")
+    if (not (host == "127.0.0.1" or (host.startswith("/") and "," not in host))
+            or "hostaddr" in params or "service" in params
+            or os.environ.get("PGHOSTADDR") or os.environ.get("PGSERVICE")):
+        pytest.fail("The P4 test database must use a local socket or IPv4 loopback")
+    # pytest can register this imported session fixture in both P4 modules.
+    # Check the empty-database precondition exactly once per test session.
+    if getattr(pytestconfig, "_p4_fixture_dsn", None) == DSN:
+        yield DSN
+        return
     with psycopg.connect(DSN, autocommit=True) as conn:
-        conn.execute("DROP SCHEMA IF EXISTS p4_release CASCADE")
+        if conn.execute("SELECT to_regnamespace('p4_release')").fetchone()[0] is not None:
+            pytest.fail("P4 tests require an empty disposable database")
+    pytestconfig._p4_fixture_dsn = DSN
     yield DSN
 
 
@@ -54,7 +68,8 @@ def client(db, monkeypatch):
     monkeypatch.setenv("A11OY_P4_RUNTIME_BOOT_ID", TEST_BOOT_ID)
     monkeypatch.delenv("A11OY_P4_GOVERNED_REVOKED_KEY_IDS", raising=False)
     monkeypatch.delenv("A11OY_P4_GPU_PROBE_URL", raising=False)
-    monkeypatch.setenv("A11OY_P4_MAX_ASSETS", "50")
+    # Both modules now share the same database. The quota test sets its own limit.
+    monkeypatch.setenv("A11OY_P4_MAX_ASSETS", "100")
     monkeypatch.setenv("A11OY_P4_MAX_OPEN_JOBS", "10")
     monkeypatch.setenv("A11OY_P4_MAX_GPU_UNITS", "4")
     from fastapi.testclient import TestClient
@@ -829,9 +844,12 @@ def test_ui_page_and_distinct_renderer(client):
 
 
 def test_console_includes_lifecycle_script():
-    html = (ROOT / "pages" / "console.html").read_text(errors="replace")
-    assert "/assets/szl-release-lifecycle.js" in html
-    assert (ROOT / "console" / "assets" / "szl-release-lifecycle.js").is_file()
+    import hashlib
+
+    digest = hashlib.sha256((ROOT / "console/assets/szl-release-lifecycle.js").read_bytes()).hexdigest()
+    for page in ("console.html", "release-lifecycle.html"):
+        html = (ROOT / "pages" / page).read_text()
+        assert f'src="/assets/szl-release-lifecycle.js?v={digest[:16]}"' in html
 
 
 def test_strict_schema_rejects_extra_fields(client):
