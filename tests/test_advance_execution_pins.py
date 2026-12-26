@@ -303,6 +303,70 @@ class ReadExecutionPinsTests(unittest.TestCase):
             rc = reader.main(argv)
         return rc, captured.getvalue()
 
+    def test_quota_wait_restarts_complete_group(self):
+        limited = urllib.error.HTTPError("https://api.github.com/", 403, "private", {
+            "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1020", "Retry-After": "6"}, None)
+        sequence = [self.FakeResponse({"name": "A", "value": "old"}), limited,
+                    self.FakeResponse({"name": "A", "value": "current"}),
+                    self.FakeResponse({"name": "B", "value": "new"})]
+        with mock.patch.object(reader.urllib.request, "urlopen", side_effect=sequence) as get, \
+                mock.patch.object(reader.time, "time", return_value=1000.5), \
+                mock.patch.object(reader.time, "sleep") as wait:
+            rc, stdout = self.run_reader(names="A,B")
+        self.assertEqual(rc, 0)
+        self.assertEqual(get.call_count, 4)
+        wait.assert_called_once_with(21)
+        self.assertEqual(Path(self.envfile).read_text(), "A=current\nB=new\n")
+        self.assertNotIn("private", stdout)
+        self.assertNotIn("Authorization", get.call_args.args[0].headers)
+
+    def test_permanent_or_long_wait_never_retries(self):
+        for status, hdr, code in (
+            (403, {}, "PIN_READER_DENIED"), (401, {}, "PIN_READER_DENIED"),
+            (403, {"X-RateLimit-Remaining": "0"}, "PIN_READER_RATE_LIMITED"),
+            (429, {"Retry-After": "3610"}, "PIN_READER_RATE_LIMITED"),
+            (429, {"Retry-After": "not-numeric"}, "PIN_READER_RATE_LIMITED"),
+            (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "9999999999",
+                   "Retry-After": "2"}, "PIN_READER_RATE_LIMITED"),
+        ):
+            error = urllib.error.HTTPError("https://api.github.com/", status, "private", hdr, None)
+            with self.subTest(status=status, hdr=hdr), \
+                    mock.patch.object(reader.urllib.request, "urlopen", side_effect=error) as get, \
+                    mock.patch.object(reader.time, "sleep") as wait:
+                rc, stdout = self.run_reader()
+                self.assertEqual(rc, 3)
+                self.assertEqual(stdout.strip(), code)
+                self.assertFalse(Path(self.envfile).exists())
+                get.assert_called_once()
+                wait.assert_not_called()
+
+    def test_retry_is_bounded_and_no_partial_assignment(self):
+        for status, hdr, seconds in ((429, {}, 60), (503, {"Retry-After": "9"}, 9),
+                                     (502, {}, 3)):
+            failures = [urllib.error.HTTPError("https://api.github.com/", status, "private",
+                                               hdr, None) for _ in range(2)]
+            with self.subTest(status=status), \
+                    mock.patch.object(reader.urllib.request, "urlopen", side_effect=failures) as get, \
+                    mock.patch.object(reader.time, "sleep") as wait:
+                rc, stdout = self.run_reader()
+                self.assertEqual(rc, 3)
+                self.assertEqual(get.call_count, 2)
+                wait.assert_called_once_with(seconds)
+                self.assertFalse(Path(self.envfile).exists())
+                self.assertNotIn("private", stdout)
+
+    def test_invalid_response_or_assignment_never_persists(self):
+        for payload in ([], {"name": "A", "value": "tail\n"}, {"name": "B", "value": "good"}):
+            with mock.patch.object(reader.urllib.request, "urlopen",
+                                   return_value=self.FakeResponse(payload)):
+                rc, stdout = self.run_reader("A")
+                self.assertEqual((rc, stdout.strip()), (3, "PIN_VARIABLE_INVALID"))
+                self.assertFalse(Path(self.envfile).exists())
+        for names in ("X=Y", "", "A,A", "A\nB"):
+            with mock.patch.object(reader.urllib.request, "urlopen") as get:
+                self.assertEqual(self.run_reader(names)[0], 3)
+                get.assert_not_called()
+
     def test_green_read_writes_safe_assignments(self):
         variables = {"A11OY_EXECUTION_HF_REVISION": SHA,
                      "A11OY_EXECUTION_BOOT_ID": BOOT,

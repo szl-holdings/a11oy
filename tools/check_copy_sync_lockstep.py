@@ -909,7 +909,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # 2026-12-10 pin-contract fix: the Space publish is derived (never the
     # GitHub SHA), so pin advance proves the source via build_revision and
     # requires space_sha == runtime_sha. Reviewed pin advanced accordingly.
-    ".github/scripts/read_execution_pins.py": "a65fdcea93699c6d6830821f1150440dccf8747381f3a27fe466d7d46a4768d6",
+    ".github/scripts/read_execution_pins.py": "f59aca7ebdee05f1ec68105e17daae92533f6d9bde7db53fe0385b85e251b71b",
     ".github/scripts/advance_execution_pins.py": "9271d66af5897abe4afa22caaeea68e3d66e422a0a6bce58895f46b9720d68f7",
 }
 REVIEWED_DEPLOY_GATES = {
