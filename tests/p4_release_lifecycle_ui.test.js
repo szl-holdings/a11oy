@@ -1,0 +1,37 @@
+const assert = require('assert');
+const api = require('../console/szl-release-lifecycle.js');
+
+const ORDER = ['PUBLISHED', 'RUNNING', 'EVALUATED', 'EXECUTION_AUTHORIZED', 'VERIFIED'];
+assert.deepStrictEqual(api.ORDER, ORDER);
+
+const unknown = api.unknownStates();
+assert.strictEqual(unknown.length, 5);
+assert.ok(unknown.every((s) => s.value === 'UNKNOWN'));
+
+const asset = {
+  asset_id: 'a1',
+  source_revision: 'rev-2',
+  stale: true,
+  rolled_back: false,
+  scientific_status: 'UNKNOWN',
+  revenue_status: 'UNKNOWN',
+  states: [
+    { name: 'PUBLISHED', value: 'PUBLISHED', tone: 'neutral' },
+    { name: 'RUNNING', value: 'GPU_UNAVAILABLE', tone: 'negative' },
+    { name: 'EVALUATED', value: 'STALE', tone: 'attention' },
+    { name: 'EXECUTION_AUTHORIZED', value: 'NOT_AUTHORIZED', tone: 'neutral' },
+    { name: 'VERIFIED', value: 'STALE', tone: 'positive' },
+  ],
+};
+const norm = api.normalize(asset);
+assert.deepStrictEqual(norm.map((s) => s.name), ORDER);
+assert.strictEqual(norm.length, 5);
+assert.strictEqual(norm.find((s) => s.name === 'VERIFIED').value, 'STALE');
+assert.notStrictEqual(norm.find((s) => s.name === 'VERIFIED').tone, 'positive');
+assert.strictEqual(norm.find((s) => s.name === 'RUNNING').value, 'GPU_UNAVAILABLE');
+
+const missing = api.normalize({ states: [{ name: 'PUBLISHED', value: 'PUBLISHED', tone: 'neutral' }] });
+assert.strictEqual(missing.length, 5);
+assert.strictEqual(missing.find((s) => s.name === 'VERIFIED').value, 'UNKNOWN');
+
+console.log('ui renderer ok');

@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Release lifecycle states</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; font-family: ui-sans-serif, system-ui, sans-serif; background: #0e1116; color: #e6e6e6; }
+    main { max-width: 1100px; margin: 0 auto; padding: 1.5rem; }
+    h1 { font-size: 1.3rem; margin: 0 0 .4rem; }
+    p.note { color: #b7c0cc; max-width: 70ch; }
+    label { display: block; font-size: .85rem; margin-top: .6rem; }
+    input { width: min(420px, 100%); padding: .4rem .5rem; background: #161b22; color: #e6e6e6; border: 1px solid #333; border-radius: 6px; }
+    button { margin-top: .8rem; padding: .4rem .8rem; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1.2rem; }
+    th, td { border-bottom: 1px solid #2a313c; text-align: left; padding: .45rem .4rem; vertical-align: top; font-size: .9rem; }
+    .chip { display: inline-block; font-family: ui-monospace, monospace; font-size: .75rem; border: 1px solid #555; border-radius: 999px; padding: .12rem .5rem; }
+    .chip[data-tone="positive"] { border-color: #3d8f62; color: #b7e4c7; }
+    .chip[data-tone="attention"] { border-color: #b08900; color: #ffe08a; }
+    .chip[data-tone="negative"] { border-color: #b23a48; color: #ffb3bc; }
+    .chip[data-tone="neutral"] { border-color: #667; color: #d0d7e2; }
+    .meta { font-family: ui-monospace, monospace; font-size: .75rem; color: #9aa6b2; }
+    #banner { margin-top: 1rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Release lifecycle</h1>
+    <p class="note">Five separate states: PUBLISHED, RUNNING, EVALUATED, EXECUTION_AUTHORIZED, and VERIFIED. They are never merged into one badge. Scientific status and revenue status stay UNKNOWN unless independently measured; this page does not invent them. Publication is not verification.</p>
+    <label for="token">Tenant bearer token</label>
+    <input id="token" type="password" autocomplete="off">
+    <button id="load" type="button">Load lifecycle</button>
+    <div id="banner" class="meta">Not loaded.</div>
+    <div id="host"></div>
+  </main>
+  <script src="/szl-release-lifecycle.js" defer></script>
+</body>
+</html>
