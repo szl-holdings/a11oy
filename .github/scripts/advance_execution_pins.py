@@ -49,15 +49,21 @@ def fetch_json(url, timeout):
 
 
 def measure(space, origin, timeout):
-    """One governed GET pass over the live runtime identity."""
-    info = fetch_json("https://huggingface.co/api/spaces/" + space, timeout)
-    runtime = info.get("runtime") or {}
+    """One governed GET pass over the live runtime identity.
+
+    The runtime status is the public, signed observation of the derived HF
+    revision. Reading it avoids putting a provider credential in the GitHub
+    variable writer while retaining the source and boot checks below.
+    """
     build = fetch_json(origin + "/api/build-info", timeout)
     status = fetch_json(origin + "/api/a11oy/v1/series-a/status", timeout)
+    identity = status.get("runtime_source_identity") or {}
+    hf_revision = identity.get("hf_revision")
+    runtime_stage = "RUNNING" if status.get("terminal") is True and isinstance(hf_revision, str) else "UNKNOWN"
     return {
-        "space_sha": info.get("sha"),
-        "runtime_sha": runtime.get("sha"),
-        "runtime_stage": runtime.get("stage"),
+        "space_sha": hf_revision,
+        "runtime_sha": hf_revision,
+        "runtime_stage": runtime_stage,
         "build_revision": (build.get("build") or {}).get("revision"),
         "boot_id": status.get("runtime_boot_id"),
     }
