@@ -66,11 +66,15 @@ jobs:
           HF_ORG_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}
           HF_WRITE_TOKEN: ${{ secrets.HF_WRITE_TOKEN || secrets.HF_TOKEN }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          # Dispatch inputs reach bash only through env — never interpolated
+          # into the script (CWE-78; the step env carries HF write tokens).
           REPAIR_EXPECT: ${{ inputs.expect }}
+          REPAIR_APPLY: ${{ inputs.apply }}
+          REPAIR_CONFIRM: ${{ inputs.confirm }}
         run: |
           set -euo pipefail
           args=(--expect "$REPAIR_EXPECT")
-          if [ "${{ inputs.apply }}" = "true" ] && [ "${{ inputs.confirm }}" = "true" ]; then
+          if [ "$REPAIR_APPLY" = "true" ] && [ "$REPAIR_CONFIRM" = "true" ]; then
             args+=(--apply --confirm)
             echo "Running REPAIR in APPLY mode (will mutate the corpus)."
           else
