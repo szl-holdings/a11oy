@@ -292,7 +292,7 @@ COPY benchmarks/restraint/run_bench.py ./benchmarks/restraint/run_bench.py
 COPY benchmarks/pinn/results.json benchmarks/pinn/run_bench.py ./benchmarks/pinn/
 # ADDITIVE (Lane F1, 2026-06-14): the 3D/holographic SUBSTRATE demo page, served at
 # … (full rationale: docs/DOCKERFILE_NOTES.md §27)
-COPY web/formulas.html web/v4_fleet_panel.html web/operator.html web/fleet-c2.html web/living-anatomy.html web/nemo.html web/restraint.html web/restraint-bench.html web/holo.html web/constitution.html web/quant.html web/estate-hologram.html web/hologram.html web/determinacy.html web/verify-receipt.html web/sda.html web/dns.html web/m1-model.html web/signature-is-not-proof.html web/defense-readiness.html ./web/
+COPY web/formulas.html web/v4_fleet_panel.html web/operator.html web/fleet-c2.html web/living-anatomy.html web/nemo.html web/restraint.html web/restraint-bench.html web/holo.html web/constitution.html web/quant.html web/estate-hologram.html web/hologram.html web/determinacy.html web/verify-receipt.html web/evidence-observatory.html web/sda.html web/dns.html web/m1-model.html web/signature-is-not-proof.html web/defense-readiness.html ./web/
 # ADDITIVE (Lane A AGENTIC CORE, Dev A, 2026-06-14; QA9 restore 2026-06): the
 # … (full rationale: docs/DOCKERFILE_NOTES.md §28)
 # Quant-claim provenance gate: strict schemas plus a bounded, digest-addressed,

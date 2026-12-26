@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_console_loads_dashboard_before_the_view_router():
     document = (ROOT / "console/index.html").read_text(encoding="utf-8")
-    script = '<script src="/release-reconciliation.js"></script>'
+    script = '<script src="/assets/release-reconciliation.js"></script>'
     assert script in document
     assert document.index(script) < document.index("const VIEWS=")
     assert "'release-reconciliation':{title:'Release Reconciliation'" in document
@@ -16,7 +16,7 @@ def test_console_loads_dashboard_before_the_view_router():
 
 
 def test_dashboard_uses_real_endpoint_and_accessible_fallback():
-    script = (ROOT / "console/release-reconciliation.js").read_text(encoding="utf-8")
+    script = (ROOT / "console/assets/release-reconciliation.js").read_text(encoding="utf-8")
     assert "GET /api/a11oy/v1/release/reconciliation" in script
     assert "EXPECTED revision" in script
     assert "OBSERVED revision" in script

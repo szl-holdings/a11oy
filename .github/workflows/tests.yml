@@ -374,6 +374,7 @@ jobs:
           tests/test_blocked_final_snapshot.py
           tests/test_series_a_state_store_fence.py
           tests/test_state_store_restore.py
+          tests/test_state_recovery_telemetry_offline.py
           tests/test_current_state_snapshot_rehearsal.py
           tests/test_state_store_wiring.py
           tests/test_storage_path_contract.py
@@ -940,7 +941,7 @@ jobs:
           tests/test_release_reconciliation_routes.py
           tests/test_release_reconciliation_ui.py
       - name: Check dashboard JavaScript syntax
-        run: node --check console/release-reconciliation.js
+        run: node --check console/assets/release-reconciliation.js
       # tests/test_release_reconciliation_integration.py is staged separately and
       # is deliberately not invoked by this source-only job.
 
@@ -962,6 +963,7 @@ jobs:
         run: |
           python3 scripts/test_hf_exact_main_ownership.py
           python3 tests/test_hf_sync_supersession_contract.py
+          python3 tests/test_advance_execution_pins.py
           python3 tests/test_hf_manual_prerequisites_workflow.py
           python3 tests/test_hf_automatic_release_freeze.py
           python3 tests/test_hf_configuration_handover.py

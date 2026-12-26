@@ -1,5 +1,5 @@
 {
-  "examined_documents": 116,
+  "examined_documents": 118,
   "injected_documents": [
     "a11oy_landing.html",
     "cathedral_genius.html",
@@ -31,6 +31,7 @@
     "pages/contact.html",
     "pages/counter-uas.html",
     "pages/cued-engagement.html",
+    "pages/decision-workbench.html",
     "pages/decision.html",
     "pages/demo.html",
     "pages/docs.html",
@@ -92,6 +93,7 @@
     "web/energy-holographic.html",
     "web/energy.html",
     "web/estate-hologram.html",
+    "web/evidence-observatory.html",
     "web/five-space.html",
     "web/fleet-c2.html",
     "web/formulas.html",

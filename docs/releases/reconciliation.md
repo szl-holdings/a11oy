@@ -97,7 +97,7 @@ python -B -m pytest -q -p no:cacheprovider \
   tests/test_release_reconciliation.py \
   tests/test_release_reconciliation_routes.py \
   tests/test_release_reconciliation_ui.py
-node --check console/release-reconciliation.js
+node --check console/assets/release-reconciliation.js
 ```
 
 `tests/test_release_reconciliation_integration.py` is staged but is not invoked

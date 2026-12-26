@@ -64,6 +64,11 @@ SIGNING_STATE_COPY_ADDITIONS = {"szl_signing_state.py"}
 # The public AUP page is one static file batched into the console COPY line;
 # historical baselines exclude it, so their counts and digests stay put.
 AUP_COPY_ADDITIONS = {"static/aup.html"}
+# Evidence Observatory page is batched into the existing web HTML COPY line.
+OBSERVATORY_COPY_ADDITIONS = {"web/evidence-observatory.html"}
+# Release reconciliation is batched into the existing root Python COPY line.
+# Exclude only this named addition from the frozen historical source sets.
+RECONCILIATION_COPY_ADDITIONS = {"szl_release_reconciliation.py"}
 # The master implementation workcell adds one module to the root COPY batch and
 # one DAG artifact to the genome data COPY. All three historical counts and
 # digests stay unchanged.
@@ -289,6 +294,8 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
     assert REPLICATION_COPY_ADDITIONS <= copy_sources
     assert SIGNING_STATE_COPY_ADDITIONS <= copy_sources
     assert AUP_COPY_ADDITIONS <= copy_sources
+    assert OBSERVATORY_COPY_ADDITIONS <= copy_sources
+    assert RECONCILIATION_COPY_ADDITIONS <= copy_sources
     assert MASTER_WORKCELL_COPY_ADDITIONS <= copy_sources
     assert RAG_SYNTHESIS_CONTROLLER_COPY_ADDITIONS <= copy_sources
     assert X402_MANIFEST_COPY_ADDITIONS <= copy_sources
@@ -333,6 +340,8 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
         | POOL_RECEIPT_INGEST_COPY_ADDITIONS
         | RELEASE_MANIFEST_COPY_ADDITIONS
         | AUP_COPY_ADDITIONS
+        | OBSERVATORY_COPY_ADDITIONS
+        | RECONCILIATION_COPY_ADDITIONS
         | API_CONTRACT_COPY_ADDITIONS
         | HOLO_V2_COPY_ADDITIONS
     )
@@ -382,6 +391,7 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
     assert API_CONTRACT_COPY_ADDITIONS <= sources
     assert HOLO_V2_COPY_ADDITIONS <= sources
     assert ENTROPY_ABSTENTION_COPY_ADDITIONS <= sources
+    assert RECONCILIATION_COPY_ADDITIONS <= sources
     previous = (
         sources - CIVILIAN_COPY_ADDITIONS - MODEL_SUPPORT_COPY_ADDITIONS
         - X402_ORIGIN_COPY_ADDITIONS
@@ -410,6 +420,9 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
         - POOL_RECEIPT_INGEST_COPY_ADDITIONS
         - RELEASE_MANIFEST_COPY_ADDITIONS
         - AUP_COPY_ADDITIONS
+        - OBSERVATORY_COPY_ADDITIONS
+        - OBSERVATORY_COPY_ADDITIONS
+        - RECONCILIATION_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
         - HOLO_V2_COPY_ADDITIONS
         - ENTROPY_ABSTENTION_COPY_ADDITIONS
@@ -458,6 +471,7 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
     assert API_CONTRACT_COPY_ADDITIONS <= sources
     assert HOLO_V2_COPY_ADDITIONS <= sources
     assert ENTROPY_ABSTENTION_COPY_ADDITIONS <= sources
+    assert RECONCILIATION_COPY_ADDITIONS <= sources
     previous = (
         sources - HF_DOCS_COPY_ADDITIONS - MODEL_SUPPORT_COPY_ADDITIONS
         - X402_ORIGIN_COPY_ADDITIONS
@@ -486,6 +500,8 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
         - POOL_RECEIPT_INGEST_COPY_ADDITIONS
         - RELEASE_MANIFEST_COPY_ADDITIONS
         - AUP_COPY_ADDITIONS
+        - OBSERVATORY_COPY_ADDITIONS
+        - RECONCILIATION_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
         - HOLO_V2_COPY_ADDITIONS
         - ENTROPY_ABSTENTION_COPY_ADDITIONS
