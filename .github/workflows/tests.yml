@@ -533,11 +533,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: web/packages/a11oy-core/py/requirements.txt
+          cache-dependency-path: .github/requirements/a11oy-core-py.txt
       - name: Install Wave 26 research dependencies
         run: |
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install -r web/packages/a11oy-core/py/requirements.txt
+          pip install --require-hashes -r .github/requirements/torch-cpu.txt --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+          pip install --require-hashes -r .github/requirements/a11oy-core-py.txt
       - name: Prove numerical, kernel, replay, and API contracts
         run: pytest web/packages/a11oy-core/py/szl_gdw/tests -q
 
