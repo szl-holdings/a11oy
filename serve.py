@@ -11326,6 +11326,23 @@ async def a11oy_cosign_pub_v2() -> Response:
     )
 
 
+# ---- /api/a11oy/v1/govern/verifying-key — JSON metadata for the same public key ----
+# The verifier page links here, but the route was never registered, so the
+# local-only v1/govern/ prefix returned 404. Serves public metadata only.
+try:
+    import a11oy_govern_verifying_key as _gvk
+
+    _gvk_info = _gvk.register(
+        app,
+        ns="a11oy",
+        public_pem_fn=lambda: _A11OY_PUB_PEM,
+        key_source_fn=lambda: _A11OY_KEY_SOURCE,
+    )
+    print(f"[a11oy] Verifying-key metadata registered: {_gvk_info['route']}", file=sys.stderr)
+except Exception as _gvk_e:  # pragma: no cover - additive, defensive
+    print(f"[a11oy] Verifying-key metadata NOT registered ({_gvk_e!r}); existing routes unaffected", file=sys.stderr)
+
+
 # ---- /demo-cosign.pub — DEMO-ONLY public key (PEM, text/plain) -------------
 # Serves the PUBLIC half of the clearly-labelled demo-signing-key (Option B).
 # The /verify JS fetches this ONLY when a receipt's keyid == "demo-signing-key",
