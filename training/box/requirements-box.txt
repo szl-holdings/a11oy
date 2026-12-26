@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# RETIRED — historical provenance marker only; intentionally no installable dependencies.
+# Do not use this file to prepare a runtime. The legacy laptop SFT/ORPO/export
+# entrypoints are disabled; governed curriculum excludes their inputs.
+# Historical exact lock (contains vulnerable Transformers 5.12.1; do not install):
+# https://github.com/szl-holdings/a11oy/blob/482f2f08660903fe1f11d5d0783ff986dccd4182/training/box/requirements-box.txt
+# Governed runtime authority: model_release/szl-forge/training-contract.json.
+# The historical laptop profile is not approved for new workloads; non-laptop
+# measured profile and patched dependency closure remain separate gates.

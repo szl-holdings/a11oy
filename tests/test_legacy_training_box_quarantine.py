@@ -65,13 +65,21 @@ def _admits_below_floor(pins: list[tuple[str, tuple[int, int, int]]]) -> bool:
 
 
 class LegacyTrainingBoxQuarantineTests(unittest.TestCase):
-    def test_training_box_directory_is_absent(self) -> None:
-        self.assertFalse(
-            TRAINING_BOX.exists(),
-            "training/box/ must not return to the active tree while the "
-            "legacy laptop lane is quarantined (see "
-            "training/QUARANTINE-legacy-box-20261225.md)",
-        )
+    def test_training_box_directory_is_absent_or_retired_markers_only(self) -> None:
+        if not TRAINING_BOX.exists():
+            return
+        requirements = TRAINING_BOX / "requirements-box.txt"
+        self.assertTrue(requirements.is_file(), "retired training/box must keep a provenance marker")
+        raw = requirements.read_text(encoding="utf-8")
+        self.assertIn("RETIRED", raw)
+        installable = [
+            line for line in raw.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        self.assertEqual(installable, [], "retired requirements must not install dependencies")
+        for script in ("train_sft.py", "train_orpo.py", "export_gguf.py"):
+            body = (TRAINING_BOX / script).read_text(encoding="utf-8")
+            self.assertIn("LEGACY_BOX_RETIRED", body)
 
     def test_quarantine_record_names_advisory_and_unsloth_ceiling(self) -> None:
         record = QUARANTINE_RECORD.read_text(encoding="utf-8")

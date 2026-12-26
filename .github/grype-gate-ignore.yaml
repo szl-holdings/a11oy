@@ -60,3 +60,6 @@ ignore:
   # training/QUARANTINE-legacy-box-20261225.md and
   # tests/test_legacy_training_box_quarantine.py. No entry is needed while
   # the lane stays out of the tree; do not re-add one without a new finding.
+  # Historical training-box dependency retired from active installation and
+  # its entrypoints fail closed. No exception for GHSA-p9cj-vqc4-6qf6; scan
+  # all remaining source and artifacts normally. Historical lock is in Git.

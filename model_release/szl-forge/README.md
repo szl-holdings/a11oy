@@ -100,13 +100,16 @@ reload, and enforces both the 80 C training ceiling and the two-hour wall-clock
 contract at stage/step boundaries. It is not a hard process supervisor and does
 not claim to interrupt native code that never returns control to Python.
 
-The historical `training/box/requirements-box.txt` lock (a legacy CUDA 12.8
-laptop environment) was quarantined out of the active tree on 2026-12-25 and
-is retained only in git history; see
-`training/QUARANTINE-legacy-box-20261225.md`. It is not runtime authority for
-this path. The measured, fail-closed runtime policy in
-`training-contract.json` is authoritative and records the exact package and GPU
-identity in the training receipt before model load.
+The historical training/box/requirements-box.txt lock (a legacy CUDA 12.8
+laptop environment) is quarantined and retired from active installation.
+The current file is a non-installable provenance marker; see
+training/QUARANTINE-legacy-box-20261225.md and the pinned pre-retirement revision
+https://github.com/szl-holdings/a11oy/blob/482f2f08660903fe1f11d5d0783ff986dccd4182/training/box/requirements-box.txt.
+The legacy entrypoints fail closed. It is not runtime authority for this path.
+The measured, fail-closed runtime policy in training-contract.json remains
+authoritative; its historical RTX 5050 laptop identity is not approved for new
+workloads. A separately reviewed non-laptop profile, patched dependency closure
+and measured device/host identity are required before training.
 
 The runner trains a bounded 64-step QLoRA adapter, records safetensors artifact
 hashes and measured GPU memory, reloads the adapter from disk, and runs the
