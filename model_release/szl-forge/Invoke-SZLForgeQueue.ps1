@@ -18,6 +18,11 @@ $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Runner = Join-Path $Here 'szl_forge_training.py'
 $Contract = Get-Content -Raw -LiteralPath (Join-Path $Here 'training-contract.json') | ConvertFrom-Json
 $RequiredConfirmation = $Contract.training.confirmation_phrase
+# Refuse quarantined launches before queue writes, curriculum builds, or retries.
+if ($Mode -ne 'status') {
+  & $Python $Runner check-lane
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
 $StateDirectory = Join-Path $Here 'queue-state'
 New-Item -ItemType Directory -Path $StateDirectory -Force | Out-Null
 
@@ -37,8 +42,10 @@ if ($Mode -eq 'resume-train' -and -not (Test-Path -LiteralPath $OutputDirectory 
   throw 'resume-train requires the exact interrupted run directory.'
 }
 
-& $Python $Runner build
-if ($LASTEXITCODE -ne 0) { throw "Curriculum build failed with exit code $LASTEXITCODE" }
+if ($Mode -ne 'status') {
+  & $Python $Runner build
+  if ($LASTEXITCODE -ne 0) { throw "Curriculum build failed with exit code $LASTEXITCODE" }
+}
 
 $QueueId = 'szl-forge-{0}' -f (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss-fff')
 $StatePath = Join-Path $StateDirectory "$QueueId.json"

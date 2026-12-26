@@ -9,6 +9,8 @@ on:
     branches: [main]
     paths:
       - "examples/verify_chain_offline.py"
+      - "examples/verify_decision_coverage.py"
+      - "tests/test_buyer_decision_coverage.py"
       - "examples/make_sample_chain.py"
       - "examples/offline-verify-sample/**"
       - ".github/workflows/offline-receipt-verify.yml"
@@ -16,6 +18,8 @@ on:
     branches: [main]
     paths:
       - "examples/verify_chain_offline.py"
+      - "examples/verify_decision_coverage.py"
+      - "tests/test_buyer_decision_coverage.py"
       - "examples/make_sample_chain.py"
       - "examples/offline-verify-sample/**"
       - ".github/workflows/offline-receipt-verify.yml"
@@ -113,6 +117,9 @@ jobs:
             exit 1
           fi
           echo "negative control OK: unknown signer rejected"
+
+      - name: Buyer decision coverage synthetic controls
+        run: python -B -m unittest discover -s tests -p test_buyer_decision_coverage.py -v
 
       - name: Diff hygiene
         run: git diff --check

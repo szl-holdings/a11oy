@@ -866,16 +866,16 @@ REVIEWED_READINESS_VERDICT_JOB_SHA256 = "eade691f88a879ed6586d54669df40d990d0bc7
 # failure bypass cannot inherit that authority unnoticed.
 REVIEWED_RELOCK_JOB_SHA256 = "f1f54e013a40ec2f4c4bafe1e0e42fd0894846defc3acfc836577188713691f6"
 # The separate collection job is authenticated only for the fixed GET export.
-REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "22664b1da54fd8eba2b5ff793693add3787d415a0a1fc272a5bad84712714bda"
+REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "2fe01d967efe3ded9f8f63c363202efacb4f2fe0117cee9e7ac23b879e9e56ff"
 # The GET-only handoff freezes independent expected context and authority pins.
 # Its manual verification branch excludes every provider configuration/deploy job.
-REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "2ab9fde7cf2b9affb5e5c8a0191240d34ad2b37465afb1f1deccbff9cbe3ecb4"
+REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "d73b689d74f7deafdcd6a34a9d5aafd0d29ca7420d3784f20af5f6d3164531e1"
 REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # Reviewed GET-only handoff, collection, public authority materialization and crypto closure.
-    ".github/scripts/admit_execution_handoff.py": "13deb6753d9d5125428ab356f6ae2fce1210b5b63063d21c9d4bcc04b9d1f7ee",
+    ".github/scripts/admit_execution_handoff.py": "89d9ef5f7b20a12edfb0a86851b78c58fdeffde1e91af2799fe4858ffedd0825",
     # The first source-admission gate imports this pure plan parser by a fixed path.
     # Its complete bytes are part of the reviewed deployment helper closure.
-    "scripts/estate_repair_dispatch.py": "94bbbf48839e9d394264986255d87590e33a2b75aba3fd7d8d9a17b62e68982e",    ".github/scripts/collect_execution_readiness.py": "bb0bf4e0a5ffac20baa9c7ada07c5b0c39ee0682cfcda221696c74ba95cdb386",
+    "scripts/estate_repair_dispatch.py": "94bbbf48839e9d394264986255d87590e33a2b75aba3fd7d8d9a17b62e68982e",    ".github/scripts/collect_execution_readiness.py": "e2e3b8324e36a32377b4acb1ad6a5d46990ba032c7618ee483dcfab245e475c7",
     ".github/scripts/materialize_execution_authority_pins.py": "70c0aa8857127ce4cec78e512b8f1ccc36affb78ab5ee334f6b8c6f003f448df",
     "szl_execution_readiness.py": "9b4b4102037ee1f941bf4a6e01ad05e163c9159722ab394a6833a58fb51e49cd",
     "observer_adapters.py": "84b80c124c8e6e70c0292934f150873ea93340a8995795e48cab477628e90b66",
@@ -913,7 +913,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # 2026-12-10 pin-contract fix: the Space publish is derived (never the
     # GitHub SHA), so pin advance proves the source via build_revision and
     # requires space_sha == runtime_sha. Reviewed pin advanced accordingly.
-    ".github/scripts/read_execution_pins.py": "a65fdcea93699c6d6830821f1150440dccf8747381f3a27fe466d7d46a4768d6",
+    ".github/scripts/read_execution_pins.py": "570ee8422a570fe4ce980861b0ad7caffe5056b51b172cb1363bcd31e978d9a1",
     ".github/scripts/advance_execution_pins.py": "aff7edd83c4a0e21935108ccb3b14e7fd3e8c3a9bbe1bb8ba5b396b609cc33af",
 }
 REVIEWED_DEPLOY_GATES = {

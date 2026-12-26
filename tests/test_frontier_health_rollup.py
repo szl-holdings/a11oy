@@ -340,3 +340,116 @@ def test_malformed_or_mismatched_not_runtime_verifiable_fails_closed(
 
     assert result["status"] == "unavailable"
     assert result["endpoints_live"] is None
+
+
+def test_health_deadline_is_shared_and_preserves_independent_observations(
+        health_route, monkeypatch):
+    import threading
+    import szl_backend_hardening as bh
+
+    client, scope = health_route
+    release = threading.Event()
+    entered = threading.Event()
+    calls = []
+
+    def cold_frontier():
+        calls.append("frontier")
+        entered.set()
+        assert release.wait(5)
+        return {"status": "ok", "operational_readiness": {"ready": True}}
+
+    monkeypatch.setattr(bh, "HEALTH_PROBE_BUDGET_S", 0.2)
+    scope["_frontier_liveness_signal"] = cold_frontier
+    scope["_sovereign_health_signal"] = lambda: {"label": "observed"}
+    scope["_brain_health_signal"] = lambda: {"pulse_ok": True}
+    with client:
+        try:
+            for _ in range(2):
+                response = client.get("/api/a11oy/healthz")
+                assert entered.is_set()
+                assert response.status_code == 200
+                body = response.json()
+                assert body["operational_readiness"]["ready"] is False
+                assert body["operational_readiness"]["status"] == "UNAVAILABLE"
+                assert "frontier-probe-unavailable" in body["degraded_reasons"]
+                assert body["rollup"]["frontier"]["error"] == "HEALTH_PROBE_DEADLINE"
+                assert body["rollup"]["sovereign"] == {"label": "observed"}
+                assert body["rollup"]["brain"] == {"pulse_ok": True}
+            assert calls == ["frontier"]
+        finally:
+            release.set()
+
+
+def test_health_waiter_cancellation_never_duplicates_probe_or_reuses_completed_result():
+    import asyncio
+    import threading
+    import szl_backend_hardening as bh
+
+    async def scenario():
+        app = FastAPI()
+        entered = threading.Event()
+        release = threading.Event()
+        calls = []
+
+        def probe():
+            calls.append(1)
+            entered.set()
+            assert release.wait(5)
+            return {"sample": len(calls)}
+
+        async def dep():
+            return {"status": "ok"}
+
+        async def read():
+            return await bh.health_probe_snapshot(app, dep, probe, dict, dict)
+
+        first = asyncio.create_task(read())
+        try:
+            assert await asyncio.to_thread(entered.wait, 2)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            others = [asyncio.create_task(read()) for _ in range(24)]
+            await asyncio.sleep(0)
+        finally:
+            release.set()
+        for snapshot in await asyncio.gather(*others):
+            assert snapshot[1] == {"sample": 1}
+        assert len(calls) == 1
+        assert (await read())[1] == {"sample": 2}
+
+    asyncio.run(scenario())
+
+
+def test_health_deadline_preserves_storage_block_and_redacts_errors(health_route, monkeypatch):
+    import asyncio
+    import szl_backend_hardening as bh
+
+    client, scope = health_route
+
+    async def slow():
+        await asyncio.sleep(5)
+
+    def failed():
+        raise ValueError("sensitive probe details")
+
+    monkeypatch.setattr(bh, "HEALTH_PROBE_BUDGET_S", 0.15)
+    scope["sys"].modules["gdw_runtime"] = SimpleNamespace(
+        storage_block=lambda: {"reason": "TEST_BLOCK"})
+    scope["_healthz_dep_ping"] = slow
+    scope["_frontier_liveness_signal"] = failed
+    scope["_sovereign_health_signal"] = failed
+    scope["_brain_health_signal"] = failed
+    with client:
+        response = client.get("/api/a11oy/healthz")
+    body = response.json()
+    assert response.status_code == 503
+    assert body["operational_readiness"]["ready"] is False
+    assert "gdw-storage-blocked" in body["degraded_reasons"]
+    assert "node-backend-unavailable" in body["degraded_reasons"]
+    assert "sovereign-probe-unavailable" in body["degraded_reasons"]
+    assert "brain-probe-unavailable" in body["degraded_reasons"]
+    assert body["rollup"]["sovereign"]["reachable"] is False
+    assert body["rollup"]["brain"]["pulse_ok"] is False
+    assert body["rollup"]["frontier"]["error"] == "HEALTH_PROBE_FAILED"
+    assert "sensitive probe details" not in response.text

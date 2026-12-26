@@ -536,6 +536,15 @@ def _page_html(ns: str) -> str:
           <p class="ceg-empty">Select a returned edge to inspect its content and declared parents.</p>
         </section>
       </div>
+      <section class="ceg-relationships" aria-labelledby="ceg-rel-heading">
+        <h3 id="ceg-rel-heading">Declared parent relationships</h3>
+        <p id="ceg-rel-count" class="ceg-caption" aria-live="polite">No evidence snapshot is available.</p>
+        <div id="ceg-relationships" class="ceg-rel-scroll" tabindex="0" role="region"
+          aria-labelledby="ceg-rel-heading">
+          <p class="ceg-empty">No evidence snapshot is available.</p>
+        </div>
+        <noscript>Parent links are listed in the raw evidence JSON above, in each edge's parents field.</noscript>
+      </section>
       <div class="ceg-footer">
         <a href="{evidence_ep}">Open raw evidence JSON</a>
         <span class="ceg-caption">Read-only snapshot. No signing or status promotion occurs here.</span>

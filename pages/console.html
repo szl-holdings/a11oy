@@ -18,35 +18,35 @@
 /* Vendored Google Fonts (variable, latin) — self-hosted, ZERO runtime CDN.
    Space Grotesk (OFL-1.1) + JetBrains Mono (OFL-1.1). Attribution: /NOTICE.
    One woff2 per family (variable axis); weight-range lets the browser instance. */
-@font-face{font-family:'Space Grotesk';font-style:normal;font-weight:300 700;font-display:swap;src:url('/vendor/fonts/SpaceGrotesk.woff2') format('woff2');}
-@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:400 500;font-display:swap;src:url('/vendor/fonts/JetBrainsMono.woff2') format('woff2');}
+@font-face{font-family:'Space Grotesk';font-style:normal;font-weight:300 700;font-display:swap;src:url('/assets/vendor/fonts/SpaceGrotesk.woff2') format('woff2');}
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:400 500;font-display:swap;src:url('/assets/vendor/fonts/JetBrainsMono.woff2') format('woff2');}
 </style>
 <!-- THREE r128 (MIT) vendored standalone so window.THREE is a real global for the GPU
      trust-field / knowledge-graph builders. Loaded BEFORE 3d-force-graph so they share it. -->
-<script defer src="/vendor/three.min.js"></script>
-<script defer src="/vendor/chart.umd.min.js"></script>
-<script defer src="/vendor/3d-force-graph.min.js"></script>
-<script defer src="/vendor/echarts.min.js"></script>
-<script defer src="/vendor/echarts-gl.min.js"></script>
-<script defer src="/vendor/globe.gl.min.js"></script>
-<script defer src="/vendor/cytoscape.min.js"></script>
-<script defer src="/vendor/d3.min.js"></script>
+<script defer src="/assets/vendor/three.min.js"></script>
+<script defer src="/assets/vendor/chart.umd.min.js"></script>
+<script defer src="/assets/vendor/3d-force-graph.min.js"></script>
+<script defer src="/assets/vendor/echarts.min.js"></script>
+<script defer src="/assets/vendor/echarts-gl.min.js"></script>
+<script defer src="/assets/vendor/globe.gl.min.js"></script>
+<script defer src="/assets/vendor/cytoscape.min.js"></script>
+<script defer src="/assets/vendor/d3.min.js"></script>
 <!-- Batch-1 uniqueness rebuild (2026-06-06): vendored graph-viz libs (MIT/ISC/BSD, NOTICE). ZERO CDN. -->
-<script defer src="/vendor/dagre.min.js"></script>
-<script defer src="/vendor/cytoscape-dagre.js"></script>
-<script defer src="/vendor/d3-sankey.min.js"></script>
-<script defer src="/vendor/ngraph.graph.min.js"></script>
-<script defer src="/vendor/ngraph.path.min.js"></script>
-<script defer src="/vendor/ngraph.forcelayout.min.js"></script>
-<script defer src="/vendor/panzoom.min.js"></script>
-<script defer src="/vendor/ngraph.events.umd.js"></script>
-<script defer src="/vendor/vivagraph.min.js"></script>
-<link rel="stylesheet" href="/vendor/katex.min.css"/>
-<script defer src="/vendor/katex.min.js"></script>
+<script defer src="/assets/vendor/dagre.min.js"></script>
+<script defer src="/assets/vendor/cytoscape-dagre.js"></script>
+<script defer src="/assets/vendor/d3-sankey.min.js"></script>
+<script defer src="/assets/vendor/ngraph.graph.min.js"></script>
+<script defer src="/assets/vendor/ngraph.path.min.js"></script>
+<script defer src="/assets/vendor/ngraph.forcelayout.min.js"></script>
+<script defer src="/assets/vendor/panzoom.min.js"></script>
+<script defer src="/assets/vendor/ngraph.events.umd.js"></script>
+<script defer src="/assets/vendor/vivagraph.min.js"></script>
+<link rel="stylesheet" href="/assets/vendor/katex.min.css"/>
+<script defer src="/assets/vendor/katex.min.js"></script>
 <!-- DEV1: SZL Estate shared modules (byte-identical cross-app), served in-image at /static/shared (0 CDN). window.SZLLabels / SZLReceipts / SZLCodenames. -->
-<script defer src="/static/shared/szl_label_engine.js"></script>
-<script defer src="/static/shared/szl_receipt_cosign.js"></script>
-<script defer src="/static/shared/szl_codename_sanitizer.js"></script>
+<script defer src="/assets/static/shared/szl_label_engine.js"></script>
+<script defer src="/assets/static/shared/szl_receipt_cosign.js"></script>
+<script defer src="/assets/static/shared/szl_codename_sanitizer.js"></script>
 <link rel="stylesheet" href="/assets/szl/szl-design-system.css"/>
 <link rel="stylesheet" href="/assets/szl/szl-console.css"/>
 <link rel="stylesheet" href="/assets/szl-governed-proposal.css"/>
@@ -609,8 +609,8 @@ details.raw[open] summary{color:var(--muted);}
 .hero-cards,.hero-creds,.hero-hook{margin-top:2.4rem;}
 
 </style>
-<link rel="stylesheet" href="/static/shared/szl_command_bar.css"/>
-<script defer src="/static/shared/szl_command_bar.js"></script>
+<link rel="stylesheet" href="/assets/static/shared/szl_command_bar.css"/>
+<script defer src="/assets/static/shared/szl_command_bar.js"></script>
   <link rel="stylesheet" href="/assets/szl-flow.css" data-szl-flow-asset="style" />
   <link rel="stylesheet" href="/assets/szl-holo-v2.css" data-szl-holo-asset="style-v2" />
 <style id="szl-mobile-integrity">
@@ -2490,7 +2490,7 @@ async function pulse_load(){
     const host=el('pl-globe');
     if(host&&window.Globe){killGlobe();host.innerHTML='';
       _globe=Globe()(host).backgroundColor('#060606').width(host.clientWidth).height(host.clientHeight)
-        .globeImageUrl('/vendor/earth-night.jpg')
+        .globeImageUrl('/assets/vendor/earth-night.jpg')
         .pointsData(pts).pointColor('color').pointAltitude(d=>d.size*0.06).pointRadius(0.25).pointLabel('label')
         .arcsData(arcs).arcColor('color').arcDashLength(0.4).arcDashGap(0.2).arcDashAnimateTime(1600).arcStroke(0.5).arcAltitudeAutoScale(0.4);
       try{_globe.pointOfView({lat:39,lng:-98,altitude:2.2},0);const ctr=_globe.controls();if(ctr){ctr.autoRotate=true;ctr.autoRotateSpeed=0.6;}}catch(e){}
@@ -8191,7 +8191,7 @@ window.warboard_init=warboard_init; window.warboard_all=warboard_all;
         var host2=document.getElementById('vri-re-globe');
         if(host2&&window.Globe){ window.killGlobe(); host2.innerHTML='';
           window._globe=window.Globe()(host2).backgroundColor('#060606').width(host2.clientWidth).height(host2.clientHeight)
-            .globeImageUrl('/vendor/earth-night.jpg')
+            .globeImageUrl('/assets/vendor/earth-night.jpg')
             .pointsData(pts).pointColor('color').pointAltitude(0.02).pointRadius(0.18).pointLabel('label');
           try{ window._globe.pointOfView({lat:40.71,lng:-74.0,altitude:0.55},0); var ctr=window._globe.controls(); if(ctr){ctr.autoRotate=false;} }catch(e){}
           setTimeout(function(){try{window._globe.width(host2.clientWidth).height(host2.clientHeight);}catch(e){}},300);
@@ -9006,7 +9006,7 @@ window.warboard_init=warboard_init; window.warboard_all=warboard_all;
         var host=E('deva-dr-globe');
         if(host&&window.Globe){ if(window.killGlobe)window.killGlobe(); host.innerHTML='';
           window._globe=window.Globe()(host).backgroundColor('#060606').width(host.clientWidth).height(host.clientHeight)
-            .globeImageUrl('/vendor/earth-night.jpg')
+            .globeImageUrl('/assets/vendor/earth-night.jpg')
             .pointsData(pts).pointColor('color').pointAltitude(function(d){return d.size*0.04;}).pointRadius(function(d){return d.size*0.5;}).pointLabel('label');
           try{ window._globe.pointOfView({lat:40.71,lng:-74.0,altitude:0.45},0); var ctr=window._globe.controls(); if(ctr){ctr.autoRotate=false;} }catch(e){}
           setTimeout(function(){try{window._globe.width(host.clientWidth).height(host.clientHeight);}catch(e){}},300);
