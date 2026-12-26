@@ -73,14 +73,16 @@ jobs:
           HF_ORG_TOKEN: ${{ secrets.HF_ORG_TOKEN }}
           HF_WRITE_TOKEN: ${{ secrets.HF_WRITE_TOKEN }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          RETIRE_CONFIRM: ${{ inputs.confirm }}
+          RETIRE_DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set +e
           args=(
             --repo-root .
             --report /tmp/vessels-space-retirement.json
-            --confirm '${{ inputs.confirm }}'
+            --confirm "$RETIRE_CONFIRM"
           )
-          if [ '${{ inputs.dry_run }}' = 'true' ]; then
+          if [ "$RETIRE_DRY_RUN" = 'true' ]; then
             args+=(--dry-run)
           fi
           python .github/scripts/retire_vessels_space.py "${args[@]}"

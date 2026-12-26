@@ -47,8 +47,6 @@
   .eyebrow{color:var(--acc);font-size:11px;letter-spacing:.16em;text-transform:uppercase;margin-bottom:6px}
   h2{font-size:16px;letter-spacing:.3px;margin:0 0 10px}
   p{margin:0 0 12px}
-  .hook{font-size:24px;line-height:1.35;font-weight:700;margin:6px 0 12px}
-  .hook .em{color:var(--acc)}
   .lede{font-size:14px;color:#cdd8e6}
   .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:0 0 14px}
   a{color:var(--acc2)}
@@ -94,6 +92,26 @@
   th{color:var(--mut);font-weight:600;letter-spacing:.08em;text-transform:uppercase;font-size:10px}
   tr.dang td{background:#240f0f}
   tr.admit td{background:#0e2113}
+  .sample-start{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;
+    background:linear-gradient(110deg,#122830,#101b29);border:1px solid #27535b;border-radius:10px;padding:16px 18px}
+  .sample-start h2,.sample-start p{margin:0}
+  .sample-start>div{flex:1 1 340px;min-width:0}
+  .wrap .sample-start button,.wrap .row button{max-width:100%;min-height:48px;line-height:1.4;white-space:normal}
+  .wrap summary{cursor:pointer;line-height:1.6;padding-block:8px}
+  .wrap details.card{padding-block:8px}
+  #sampleStatus:empty{display:none}
+  #sampleStatus{color:var(--warn);margin-top:8px}
+  #sampleEvidence{margin-top:12px;border-left:3px solid var(--warn);padding-left:12px}
+  #sampleEvidence summary{cursor:pointer;margin-top:10px}
+  #sampleData,#raw{white-space:pre-wrap;overflow-wrap:anywhere}
+  #result,#env{scroll-margin-block:84px 110px}
+  #verdict{font-size:clamp(21px,4vw,30px)}
+  #resultScope{margin:6px 0 0}
+  @media(max-width:480px){
+    .wrap,header{padding:14px}
+    .sample-start button,.row button{width:100%}
+    .pill{white-space:normal}
+  }
 </style>
   <link rel="stylesheet" href="/assets/szl-flow.css" data-szl-flow-asset="style" />
   <link rel="stylesheet" href="/assets/szl-holo-v2.css" data-szl-holo-asset="style-v2" />
@@ -114,9 +132,17 @@
 </header>
 
 <main class="wrap">
-  <section>
-    <div class="hook">A signature you can't check is <span class="em">just a claim</span>.<br/>
-      Here you can <span class="em">check it yourself.</span></div>
+  <section class="sample-start" aria-labelledby="sampleTitle">
+    <div>
+      <h2 id="sampleTitle">Try a signed sample</h2>
+      <p class="lede">Check a test receipt in your browser, then change one byte and compare.
+        Your own receipt stays separate.</p>
+      <p id="sampleStatus" role="status" aria-atomic="true"></p>
+    </div>
+    <button id="runSample" aria-controls="result">Check sample offline</button>
+  </section>
+  <details class="card">
+    <summary>What can an offline check establish?</summary>
     <p class="lede">Offline verification runs <b>ECDSA-P256 / SHA-256 over DSSE PAE</b> in this browser.
       Paste the public key and expected key id obtained from a source you trust. The receipt and key stay
       in this browser during the offline check. A valid signature under a supplied key does not establish
@@ -125,21 +151,22 @@
       The separate public RECORD registry is <a href="https://a11oy.net/record/">a11oy.net</a>.
       Offline chain verification is UNAVAILABLE here; the optional online check can inspect the runtime's
       in-memory Khipu ledger.</p>
-  </section>
-
-  <section class="card" id="demoCard">
+  </details>
+  <details class="card" id="demoCard">
+    <summary>Explore the unsigned math examples</summary>
     <div class="eyebrow">Math demo · τ = 0.80 POLICY · equal-weight n=4</div>
     <p class="muted">G = exp(Σ log xᵢ / n). Admit iff G ≥ 0.80 ∧ min &gt; 0. dang ≔ (AM ≥ τ) ∧ (GM &lt; τ).
       hidden_weak is the dang demo. false_friend is not. liar is dang only at frontier-default 0.70.</p>
-    <div style="overflow-x:auto">
+    <div style="overflow-x:auto" role="region" aria-label="Math example table" tabindex="0">
       <table>
         <thead><tr><th>vector</th><th>axes</th><th>GM</th><th>AM</th><th>min</th><th>admit</th><th>dang</th></tr></thead>
         <tbody id="demoBody"></tbody>
       </table>
     </div>
     <p class="muted" id="liar70"></p>
-  </section>
+  </details>
   <section class="card">
+    <h2>Check your receipt</h2>
     <label for="env">DSSE / SZL receipt envelope (paste JSON, or a base64url share payload)</label>
     <textarea id="env" maxlength="262144" spellcheck="false" aria-describedby="inputLimits" placeholder='{"payloadType":"application/vnd.szl.khipu+json","payload":"...","signatures":[{"sig":"...","keyid":"szlholdings-cosign"}]}'></textarea>
     <p id="inputLimits" class="muted">Maximum 256 KiB of UTF-8 input, 128 KiB decoded payload, and 16 signatures.
@@ -156,7 +183,7 @@
     <input id="rid" type="text" maxlength="256" spellcheck="false" placeholder="e.g. a 64-hex Khipu seal digest"/>
     <div class="row">
       <button id="go">Verify offline</button>
-      <button id="goOnline" class="ghost">Verify online runtime</button>
+      <button id="goOnline" class="ghost" aria-describedby="onlineNotice">Verify online runtime</button>
       <button id="loadAxes" class="ghost">Load hidden_weak axes</button>
       <button id="loadFriend" class="ghost">Load false_friend axes</button>
       <button id="loadLambda" class="ghost">Load Λ-proven claim</button>
@@ -167,17 +194,33 @@
     <p class="muted">The math table and loaded axes are a local demonstration with τ = 0.80 policy.
       They do not authorize execution. The current runtime verifier reports signature, payload digest,
       and hash-chain checks; it does not validate the axes or a Λ claim. Λ remains Conjecture 1.</p>
-    <p class="muted">Online verification sends the envelope and/or receipt id to this product host.
+    <p class="muted" id="onlineNotice">Online verification sends the envelope and/or receipt id to this product host.
       It does not send the supplied public key. It uses runtime and retained organization keys;
       avoid sharing receipts or identifiers in URLs. Opening a legacy receipt link sends its query
       to the host before local code runs. A clean link to this page contains no receipt material.
       a missing chain remains UNAVAILABLE after a runtime restart.</p>
   </section>
 
-  <section id="result" class="card hide">
-    <div class="eyebrow">Result</div>
-    <div id="verdict" class="verdict" tabindex="-1">—</div>
+  <section id="result" class="card hide" aria-labelledby="sourceLabel">
+    <h2 id="sourceLabel" class="eyebrow">Result</h2>
+    <div id="verdict" class="verdict" tabindex="-1" aria-describedby="sourceLabel resultScope">—</div>
+    <p id="resultScope"></p>
     <div id="verdictNote" class="muted"></div>
+    <div id="sampleEvidence" class="hide">
+      <b>Synthetic receipt · test key only</b>
+      <p class="muted">The sample includes its own public key. The result cannot establish a trusted signer,
+        a parent chain, or permission to act.</p>
+      <div class="row">
+        <button id="compareSample" aria-controls="result">Change one byte and recheck</button>
+        <button id="returnToReceipt" class="ghost">Return to my receipt</button>
+      </div>
+      <details id="sampleDetails">
+        <summary>Inspect the sample envelope and public key</summary>
+        <pre id="sampleData" tabindex="0"></pre>
+        <a href="https://github.com/szl-holdings/governed-receipt-spec/tree/33f1d8f1305bc6b472ff879cf8aea992046151ed/conformance/szl-receipt-v1"
+           rel="noreferrer">Original sample and key on GitHub · 33f1d8f</a>
+      </details>
+    </div>
     <div id="checks" class="checks"></div>
 
     <div class="share"><b>Share safely:</b> send the clean <a href="/verify">verifier page</a> and
@@ -311,8 +354,58 @@
       '<div class="detail">'+esc(c.detail||"")+'</div>'+extra+'</div>';
   }
 
-  function renderResult(res){
+  // Public Apache-2.0 fixture from governed-receipt-spec 33f1d8f1305bc6b472ff879cf8aea992046151ed,
+  // conformance/szl-receipt-v1/valid/signature-verified.json[0] and keys/test-p256.pub.
+  // Use only the DSSE fields. Never substitute this test key for a user-supplied key.
+  function sampleInputs(changed){
+    var env = {
+        "payloadType": "application/vnd.szl.receipt+json",
+        "payload": "eyJhY3Rpb24iOiJjb25mb3JtYW5jZS1maXh0dXJlIiwibnMiOiJzemwtcmVjZWlwdC12MSIsInNlcSI6MCwicHJldiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJkaWdlc3QiOiJmMjM4MDFmZGY0NDNkMzEzNWNmZGYwNzg3Njg4ZGNhYzY3ZTIwNDIwOGU4NGE4MTczM2ExODk1NWI4NjI2ZDM1IiwicGF5bG9hZF9kaWdlc3QiOiI1NDhjZmQ0NTVjNzE2MjNkZGNhZmYyZmI5MTY1ZDA2YTE3Mzg0OTAyMGNmNGNiNGFjMGM5Nzc1MGMyYzY1YTM4IiwidHMiOiIyMDI2LTEyLTA1VDA0OjAwOjAwWiIsInByb2ZpbGUiOiJzemwtZ292ZXJuZWQtcmVjZWlwdC1wcm9maWxlL3YxIn0=",
+        "signatures": [
+          {
+            "keyid": "szl-receipt-v1-test-only",
+            "sig": "MEUCIQDkddpBd8rhqBRZoOE10Tmg8rrkMDyzjfW3qRpvQnPs5AIgWIkfYY40SwTzU8N69nBIl6g61Rl5FK99iXDYNzFXYpU="
+          }
+        ]
+      };
+    var text = JSON.stringify(env, null, 2);
+    return {
+      envelope:changed ? changeOneByte(text) : text,
+      publicKey:"-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE9+c3ZP5iG6hLQXD082Qww2Xf1xe8\n+jePBT6fuzT0fxegIdl6fssh0E9YBMNc1X+npJ/ZyV0xUpRR5HtvhUJU+A==\n-----END PUBLIC KEY-----",
+      keyid:"szl-receipt-v1-test-only",
+      digest:""
+    };
+  }
+  function changeOneByte(text){
+    var decoded=parseEnvelope(text);
+    if(!decoded.payload.length) throw new Error("Payload is empty");
+    decoded.payload[0]^=1;
+    decoded.envelope.payload=btoa(Array.from(decoded.payload,function(b){return String.fromCharCode(b);}).join(""));
+    return JSON.stringify(decoded.envelope,null,2);
+  }
+
+  function renderResult(res,mode,sample){
     $("result").classList.remove("hide");
+    var changed=mode==="changed-sample";
+    var source=sample ? (changed ? "Sample · one byte changed" : "Sample · original") :
+      (mode==="offline" ? "Your receipt · offline" : "Your receipt · runtime response");
+    $("sourceLabel").textContent=source;
+    var signature=res.checks.find(function(c){return c.check==="signature";});
+    $("resultScope").textContent="Signature " + signature.status + " · " +
+      res.checks.filter(function(c){return c.status==="VERIFIED";}).length +
+      " of " + res.checks.length + " checks verified.";
+    if(sample){
+      sampleChanged=changed;
+      $("sampleEvidence").classList.remove("hide");
+      $("compareSample").textContent=changed?"Recheck original sample":"Change one byte and recheck";
+      $("sampleData").textContent=sample.envelope+"\n\n"+sample.publicKey;
+      // Exported details must retain the same scope as the visible result.
+      res.input=source + " · offline test key";
+      res.evidence.source="Synthetic SZL conformance sample and bundled test public key";
+      res.evidence.sourceRevision="33f1d8f1305bc6b472ff879cf8aea992046151ed";
+      res.evidence.evidenceClass="SAMPLE";
+      res.evidence.sampleModified=changed;
+    }
     var v = res.verdict || "INCONCLUSIVE";
     var vd = $("verdict");
     vd.textContent = v;
@@ -329,16 +422,23 @@
     var visible = Object.assign({}, res);
     delete visible.shareable_link;
     $("raw").textContent = JSON.stringify(visible, null, 2);
+    vd.focus({preventScroll:true});
     $("result").scrollIntoView({behavior:"auto", block:"start"});
   }
 
-  var sequence = 0, pending = null;
+  var sequence = 0, pending = null, sampleChanged = false;
   var encoder = new TextEncoder();
   var MAX_INPUT = 262144, MAX_PAYLOAD = 131072, TIMEOUT_MS = 10000;
   function invalidate(message){
     sequence += 1;
     if(pending){ pending.abort(); pending = null; }
     $("result").classList.add("hide");
+    sampleChanged=false;
+    $("sampleEvidence").classList.add("hide");
+    $("sampleDetails").open=false;
+    $("sampleData").textContent=""; $("sampleStatus").textContent="";
+    $("sourceLabel").textContent="Result"; $("resultScope").textContent=""; $("verdictNote").textContent="";
+    $("runSample").disabled=false;
     $("raw").textContent = ""; $("checks").innerHTML = "";
     $("verdict").textContent = "—"; $("verdict").className = "verdict";
     $("status").textContent = message || "";
@@ -457,14 +557,20 @@
     return res;
   }
   async function run(mode){
-    var id=invalidate("Verifying…"), inputs=readInputs(), timer;
+    var isSample=mode==="sample" || mode==="changed-sample";
+    var id=invalidate(isSample?"":"Verifying…"), timer;
     $("go").disabled=true; $("goOnline").disabled=true;
+    if(isSample){
+      $("sampleStatus").textContent="Checking the sample in this browser…";
+      $("runSample").disabled=true;
+    }
     try{
+      var inputs=isSample ? sampleInputs(mode==="changed-sample") : readInputs();
       if(mode==="offline" && !inputs.envelope) throw new Error("Paste an envelope for offline verification");
       if(inputs.envelope && encoder.encode(inputs.envelope).length>MAX_INPUT) throw new Error("Envelope exceeds 256 KiB");
-      if(inputs.receipt_id && !/^[A-Za-z0-9._:\-]{1,256}$/.test(inputs.receipt_id)) throw new Error("Invalid receipt id");
+      if(mode==="online" && inputs.receipt_id && !/^[A-Za-z0-9._:\-]{1,256}$/.test(inputs.receipt_id)) throw new Error("Invalid receipt id");
       var result;
-      if(mode==="offline") result=await offline(inputs);
+      if(mode!=="online") result=await offline(inputs);
       else{
         if(!inputs.envelope && !inputs.receipt_id) throw new Error("Paste an envelope or receipt id first");
         pending=new AbortController(); var controller=pending;
@@ -476,12 +582,17 @@
         ]);
       }
       if(id !== sequence) return;
-      renderResult(result); $("status").textContent=mode==="offline"?"Offline checks complete; inspect the scope of each result.":"Runtime checks complete.";
+      renderResult(result,mode,isSample?inputs:null);
+      $(isSample?"sampleStatus":"status").textContent=$("sourceLabel").textContent+" · "+result.verdict+".";
     }catch(error){
-      if(id===sequence){invalidate("UNAVAILABLE — "+error.message);}
+      if(id===sequence){
+        invalidate();
+        $(isSample?"sampleStatus":"status").textContent="UNAVAILABLE — "+error.message;
+        if(isSample) $("runSample").focus();
+      }
     }finally{
       clearTimeout(timer);
-      if(id===sequence){pending=null;$("go").disabled=false;$("goOnline").disabled=false;}
+      if(id===sequence){pending=null;$("go").disabled=false;$("goOnline").disabled=false;$("runSample").disabled=false;}
     }
   }
 
@@ -496,6 +607,14 @@
 
   $("go").addEventListener("click", function(){return run("offline");});
   $("goOnline").addEventListener("click", function(){return run("online");});
+  $("runSample").addEventListener("click",function(){return run("sample");});
+  $("compareSample").addEventListener("click",function(){
+    return run(sampleChanged?"sample":"changed-sample");
+  });
+  $("returnToReceipt").addEventListener("click",function(){
+    invalidate();
+    $("env").focus();
+  });
   ["env","rid","publicKey","expectedKeyId","expectedDigest"].forEach(function(id){
     $(id).addEventListener("input",function(){invalidate("Inputs changed; verify again.");});
   });
@@ -515,11 +634,7 @@
   $("tamper").addEventListener("click",function(){
     invalidate();
     try{
-      var decoded=parseEnvelope($("env").value.trim());
-      if(!decoded.payload.length) throw new Error("Payload is empty");
-      decoded.payload[0]^=1;
-      decoded.envelope.payload=btoa(Array.from(decoded.payload,function(b){return String.fromCharCode(b);}).join(""));
-      $("env").value=JSON.stringify(decoded.envelope,null,2);
+      $("env").value=changeOneByte($("env").value.trim());
       $("status").textContent="One decoded payload byte changed. Reverify; a valid signature should now mismatch.";
     }catch(error){$("status").textContent="UNAVAILABLE — "+error.message;}
   });

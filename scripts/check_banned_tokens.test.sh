@@ -127,6 +127,14 @@ expect_fail "custom-property spelling in prose stays scanned" "$I"
 # only the runner changes, so fixtures A-I above remain full-tree scans.
 run() { python3 "$GUARD" --payload "$1" >/dev/null 2>&1; }
 
+# A scanner crash, usage error or unavailable input is not proof of a policy block.
+expect_payload_block() {
+  local rc=0
+  run "$2" || rc=$?
+  if [ "$rc" -eq 1 ]; then echo "[PASS] $1 (exit 1 as expected)"; PASS=$((PASS+1));
+  else echo "[FAIL] $1 (expected exit 1, got $rc)"; FAIL=$((FAIL+1)); fi
+}
+
 # --- Fixture J: malicious base64 DSSE payload must block the gate ------------
 J="$TMP/payload_malicious"; mkdir -p "$J"
 J_DECODED='{"statement":"Our revolutionary platform is honestly audited."}'
@@ -134,14 +142,14 @@ J_PAYLOAD="$(python3 -c 'import base64, sys; print(base64.b64encode(sys.argv[1].
 cat > "$J/envelope.json" <<JSON
 {"payloadType":"application/vnd.szl.khipu+json","payload":"$J_PAYLOAD","signatures":[]}
 JSON
-expect_fail "malicious DSSE payload is decoded and caught" "$J/envelope.json"
+expect_payload_block "malicious DSSE payload is decoded and caught" "$J/envelope.json"
 
 # --- Fixture K: JSON unicode escapes must not hide a banned token ------------
 K="$TMP/payload_unicode"; mkdir -p "$K"
 cat > "$K/receipt.json" <<'JSON'
 {"payloadType":"application/vnd.szl.receipt+json","statement":"cutting-\u0065dge verification","sequence":11}
 JSON
-expect_fail "unicode-escaped payload token is decoded and caught" "$K/receipt.json"
+expect_payload_block "unicode-escaped payload token is decoded and caught" "$K/receipt.json"
 
 # --- Fixture L: honest receipt and binary signature must not over-fire -------
 # //4AgAEC decodes to ff fe 00 80 01 02, deliberately not UTF-8 text.
@@ -156,7 +164,7 @@ M="$TMP/payload_invalid_base64"; mkdir -p "$M"
 cat > "$M/envelope.json" <<'JSON'
 {"payloadType":"application/vnd.szl.khipu+json","payload":"%%%not-base64%%%","signatures":[]}
 JSON
-expect_fail "invalid declared base64 payload fails closed" "$M/envelope.json"
+expect_payload_block "invalid declared base64 payload fails closed" "$M/envelope.json"
 
 # --- Fixture N: Tailwind suppression applies inside payload candidates -------
 N="$TMP/payload_leading"; mkdir -p "$N"
@@ -167,7 +175,147 @@ expect_pass "payload bare leading is suppressed by same-line Tailwind class" "$N
 cat > "$N/bare.json" <<'JSON'
 {"markup":"<div>leading</div>"}
 JSON
-expect_fail "payload bare leading without Tailwind class is caught" "$N/bare.json"
+expect_payload_block "payload bare leading without Tailwind class is caught" "$N/bare.json"
+
+# --- Credential-free payload profile regressions (no real receipts) ----------
+# Exercise exact process status and safe output under normal Python; running
+# this same script with PYTHONOPTIMIZE=1 also tests optimized scanner behavior.
+python3 - "$GUARD" <<'PY'
+import base64
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+GUARD = sys.argv[1]
+sys.argv = [sys.argv[0]]
+
+
+def wire(obj):
+    return json.dumps(obj, separators=(",", ":")).encode("utf-8")
+
+
+def envelope(decoded, kind="application/vnd.szl.receipt+json"):
+    return {"payloadType": kind,
+            "payload": base64.b64encode(decoded).decode("ascii"),
+            "signatures": []}
+
+
+class PayloadBoundaryTests(unittest.TestCase):
+    def run_bytes(self, raw, expected, reason=None, *, filename=False):
+        if filename:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "synthetic-fixture.json")
+                with open(path, "wb") as f:
+                    f.write(raw)
+                p = subprocess.run([sys.executable, GUARD, "--payload", path],
+                                   capture_output=True, timeout=15)
+        else:
+            p = subprocess.run([sys.executable, GUARD, "--payload", "-"],
+                               input=raw, capture_output=True, timeout=15)
+        self.assertEqual(p.returncode, expected)
+        output = p.stdout + p.stderr
+        self.assertNotIn(b"Traceback", output)
+        if reason:
+            self.assertIn(reason.encode("ascii"), output)
+        return output
+
+    def test_clean_raw_and_json_and_one_level_text(self):
+        for raw in (b"honest receipt", wire({"statement": "honest"}),
+                    wire(envelope(b"honest", "text/plain"))):
+            with self.subTest(raw_type=type(raw)):
+                self.run_bytes(raw, 0)
+
+    def test_valid_one_level_json_and_binary_signature(self):
+        value = envelope(wire({"statement": "honest", "n": 1.25}))
+        value["signatures"] = [{"keyid": "fixture", "sig": "//4AgAEC"}]
+        self.run_bytes(wire(value), 0, filename=True)
+
+    def test_empty_input_and_declared_payload(self):
+        self.run_bytes(b"", 1, "EMPTY_INPUT")
+        self.run_bytes(wire(envelope(b"")), 1, "DECLARED_PAYLOAD_TYPE")
+
+    def test_non_string_declared_payload(self):
+        for value in (None, False, 1, {}, []):
+            with self.subTest(kind=type(value)):
+                self.run_bytes(wire({"payloadType": "application/json", "payload": value}),
+                               1, "DECLARED_PAYLOAD_TYPE")
+
+    def test_invalid_media_type(self):
+        value = envelope(wire({"statement": "honest"}))
+        value["payloadType"] = None
+        self.run_bytes(wire(value), 1, "MEDIA_TYPE_INVALID")
+
+    def test_invalid_raw_utf8_file_and_stdin(self):
+        for filename in (False, True):
+            self.run_bytes(b"fixture\xff", 1, "UTF8_INVALID", filename=filename)
+
+    def test_invalid_decoded_utf8(self):
+        self.run_bytes(wire(envelope(b"fixture\xff", "text/plain")),
+                       1, "DECODED_UTF8_INVALID")
+
+    def test_malformed_structured_input(self):
+        self.run_bytes(b'{"record":', 1, "JSON_INVALID")
+        self.run_bytes(b'"unterminated', 1, "JSON_INVALID")
+        self.run_bytes(b'  \xef\xbb\xbf{"record":"honest"}', 1, "UTF8_BOM")
+
+    def test_malformed_declared_json(self):
+        self.run_bytes(wire(envelope(b'{"record":')), 1, "JSON_INVALID")
+
+    def test_duplicate_benign_keys_outer_and_decoded(self):
+        raw = b'{"record":"same","record":"same"}'
+        self.run_bytes(raw, 1, "JSON_DUPLICATE_KEY")
+        self.run_bytes(wire(envelope(raw)), 1, "JSON_DUPLICATE_KEY")
+
+    def test_nonfinite_numbers(self):
+        for raw in (b'{"metric":NaN}', b'{"metric":1e999}'):
+            self.run_bytes(raw, 1, "JSON_NONFINITE")
+
+    def test_lone_surrogate_in_value_and_key(self):
+        for raw in (b'{"field":"\\ud800"}', b'{"\\ud800":"field"}'):
+            self.run_bytes(raw, 1, "JSON_UNICODE_INVALID")
+
+    def test_depth_and_item_budget(self):
+        depth = b'[' * 33 + b'0' + b']' * 33
+        self.run_bytes(depth, 1, "JSON_DEPTH_LIMIT")
+        self.run_bytes(wire(envelope(depth)), 1, "JSON_DEPTH_LIMIT")
+        self.run_bytes(wire([0] * 32769), 1, "JSON_ITEM_LIMIT")
+        # Quoted brackets are text and do not count as structure.
+        self.run_bytes(wire({"statement": "[" * 80 + "]" * 80}), 0)
+
+    def test_input_byte_budget_file_and_stdin(self):
+        raw = b"x" * (1024 * 1024 + 1)
+        for filename in (False, True):
+            self.run_bytes(raw, 1, "WIRE_BYTES_LIMIT", filename=filename)
+
+    def test_nested_declared_envelope_unsupported(self):
+        inner = wire(envelope(wire({"statement": "honest"})))
+        self.run_bytes(wire(envelope(inner)), 1, "NESTED_ENVELOPE_UNSUPPORTED")
+
+    def test_hit_diagnostics_are_redacted(self):
+        marker = "SYNTHETIC_REDACTION_MARKER_0626"
+        # Same permitted synthetic lexical negative as the existing fixture,
+        # not a real receipt or credential.
+        raw = wire({"statement": "seamless", "fixture": marker})
+        for filename in (False, True):
+            out = self.run_bytes(raw, 1, "Payload content withheld", filename=filename)
+            self.assertNotIn(marker.encode("ascii"), out)
+            self.assertNotIn(b"seamless", out)
+            self.assertNotIn(b"synthetic-fixture.json", out)
+
+    def test_unreadable_input_is_usage_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = subprocess.run([sys.executable, GUARD, "--payload",
+                                os.path.join(tmp, "absent.json")],
+                               capture_output=True, timeout=15)
+        self.assertEqual(p.returncode, 2)
+        self.assertNotIn(b"Traceback", p.stdout + p.stderr)
+
+
+unittest.main()
+PY
 
 echo "-----------------------------------------------------------------------"
 echo "banned-token guard self-test: ${PASS} passed, ${FAIL} failed"

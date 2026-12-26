@@ -56,6 +56,7 @@ Signed-off-by: Stephen P. Lutar Jr. <stephenlutar2@gmail.com>
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import socket
@@ -78,6 +79,70 @@ DOCTRINE: Dict[str, Any] = {
     "reachability": "real probe only — never fabricated",
     "key_committed": False,
 }
+
+# The fabric sweep and model metadata probe may each outlast a monitor's
+# request. Bound the wait, not the evidence. Underlying cache refreshes keep
+# their own transport timeouts and only one worker per probe can be outstanding
+# for an application on this event loop.
+HEALTH_PROBE_BUDGET_S = 2.5
+_HEALTH_FLIGHTS: dict[tuple, asyncio.Task] = {}
+_HEALTH_FLIGHTS_LOCK = threading.Lock()
+
+
+async def health_probe_snapshot(app, dependency, frontier, sovereign, brain):
+    """Read independent rollups concurrently without queuing workers per caller."""
+    loop = asyncio.get_running_loop()
+
+    async def observe(name, read):
+        try:
+            if name == "node":
+                value = await asyncio.wait_for(read(), timeout=HEALTH_PROBE_BUDGET_S)
+            else:
+                value = await asyncio.to_thread(read)
+            return value if isinstance(value, dict) else None
+        except Exception:
+            # Never propagate internal transport details to a public health endpoint.
+            return None
+
+    def flight(name, read):
+        key = (loop, id(app), name)
+
+        def forget(done):
+            with _HEALTH_FLIGHTS_LOCK:
+                if _HEALTH_FLIGHTS.get(key) is done:
+                    del _HEALTH_FLIGHTS[key]
+
+        with _HEALTH_FLIGHTS_LOCK:
+            task = _HEALTH_FLIGHTS.get(key)
+            if task is None or task.done():
+                task = loop.create_task(observe(name, read))
+                _HEALTH_FLIGHTS[key] = task
+                task.add_done_callback(forget)
+            return task
+
+    tasks = (flight("node", dependency), flight("frontier", frontier),
+             flight("sovereign", sovereign), flight("brain", brain))
+    # asyncio.wait leaves unfinished tasks running. A timeout or disconnected
+    # monitor must not cancel a shared refresh or permit duplicate cold sweeps.
+    done, _ = await asyncio.wait(tasks, timeout=HEALTH_PROBE_BUDGET_S)
+
+    def observation(task, fallback):
+        if task not in done:
+            return {**fallback, "error": "HEALTH_PROBE_DEADLINE"}
+        value = None if task.cancelled() else task.result()
+        return value if value is not None else {**fallback, "error": "HEALTH_PROBE_FAILED"}
+
+    return (
+        observation(tasks[0], {"status": "unreachable", "backend_alive": False}),
+        observation(tasks[1], {"status": "unavailable", "endpoints_total": None,
+                               "endpoints_live": None}),
+        observation(tasks[2], {"reachable": False, "model": "szl-sovereign-local",
+                               "label": "UNAVAILABLE", "gpu_verified": False,
+                               "ownership_proof": "UNAVAILABLE"}),
+        observation(tasks[3], {"knowledge_nodes": None, "energy_label": "UNAVAILABLE",
+                               "surfaces_lit": None, "pulse_ok": False}),
+    )
+
 
 def _env_float(name: str, default: float, lo: float, hi: float) -> float:
     """Read a float env var, clamped to [lo, hi]. Honest fail-safe: a missing or
@@ -271,6 +336,7 @@ class TTLCache:
         self._store: Dict[Any, Tuple[Any, float]] = {}
         self._inflight: Dict[Any, Future] = {}
         self._generations: Dict[Any, int] = {}
+        self._refresh_started = False
 
     def _fresh(self, stored_at: float) -> bool:
         return (time.monotonic() - stored_at) < self.ttl
@@ -281,6 +347,63 @@ class TTLCache:
             if ent and self._fresh(ent[1]):
                 return ent[0]
             return None
+
+    def _publish(self, key, flight, generation, producer):
+        """Share the same invalidation and error semantics for both refresh paths."""
+        try:
+            value = producer()
+            if isinstance(value, dict) and "cached_at" not in value:
+                value = {**value, "cached_at": _now_iso()}
+            with self._lock:
+                valid = generation == self._generations.get(key, 0)
+                if valid:
+                    self._store[key] = (value, time.monotonic())
+                    if key == "_":
+                        self._refresh_started = False
+                del self._inflight[key]
+        except BaseException as exc:
+            with self._lock:
+                if self._inflight.get(key) is flight:
+                    del self._inflight[key]
+            flight.set_exception(exc)
+            raise
+        flight.set_result((valid, value))
+        return valid, value
+
+    def refresh_default_if_due(self, producer: Callable[[], Any], lead: float) -> None:
+        """Start at most one early refresh per real default-key sample.
+
+        No timer, no work when idle, and no extension of the current sample's TTL.
+        Expired readers must join the flight or make a new synchronous observation.
+        """
+        key = "_"
+        with self._lock:
+            ent = self._store.get(key)
+            if ent is None or key in self._inflight or self._refresh_started:
+                return
+            remaining = self.ttl - (time.monotonic() - ent[1])
+            if not 0 < remaining <= min(lead, self.ttl / 3):
+                return
+            generation = self._generations.get(key, 0)
+            flight = Future()
+            self._inflight[key] = flight
+            self._refresh_started = True
+
+        def refresh():
+            try:
+                self._publish(key, flight, generation, producer)
+            except Exception:
+                # Failed work does not slide the TTL or trigger a retry per reader.
+                _stderr("[a11oy:hardening] early fabric observation failed")
+
+        try:
+            threading.Thread(target=refresh, daemon=True, name="fabric-refresh").start()
+        except Exception as exc:
+            with self._lock:
+                if self._inflight.get(key) is flight:
+                    del self._inflight[key]
+            flight.set_exception(exc)
+            _stderr("[a11oy:hardening] early fabric worker unavailable")
 
     def get_or_compute(self, producer: Callable[[], Any], key: Any = "_") -> Any:
         # One producer per key. Waiters share its outcome without holding the
@@ -301,26 +424,11 @@ class TTLCache:
                 # A waiter may resume after expiry or invalidation. Recheck the
                 # current cache instead of returning an older flight's value.
                 continue
-            try:
-                value = producer()
-                if isinstance(value, dict) and "cached_at" not in value:
-                    value = {**value, "cached_at": _now_iso()}
-                with self._lock:
-                    valid = generation == self._generations.get(key, 0)
-                    if valid:
-                        self._store[key] = (value, time.monotonic())
-                    del self._inflight[key]
-                flight.set_result((valid, value))
-                if valid:
-                    return value
-                # Invalidation during a refresh cannot republish old evidence.
-                # Retry only after the previous producer has completed.
-            except BaseException as exc:
-                with self._lock:
-                    if self._inflight.get(key) is flight:
-                        del self._inflight[key]
-                flight.set_exception(exc)
-                raise
+            valid, value = self._publish(key, flight, generation, producer)
+            if valid:
+                return value
+            # Invalidation during a refresh cannot republish old evidence.
+            # Retry only after the previous producer has completed.
 
     def invalidate(self, key: Any = "_") -> None:
         with self._lock:
@@ -366,6 +474,7 @@ def ttl_cache(ttl: float = DEFAULT_CACHE_TTL) -> Callable[[Callable[..., Any]], 
 # probe degrades to the previous behaviour rather than inventing reachability.
 # Env override `A11OY_GPU_NODE_<NAME>_IP` (e.g. A11OY_GPU_NODE_BETTERWITHAGE_IP)
 # wins over both, for explicit pinning without a code change.
+import ipaddress as _ipaddress
 import json as _json
 import os as _os
 import subprocess as _subprocess
@@ -375,35 +484,40 @@ _TAILSCALE_CACHE = TTLCache(ttl=30.0)
 def _tailscale_peers() -> Dict[str, str]:
     """Return {lowercased-hostname: 100.x.y.z} from `tailscale status --json`.
     Empty dict (never raises) if tailscale is missing/unreadable."""
-    def _producer() -> Dict[str, str]:
-        out: Dict[str, str] = {}
+    def _producer() -> Tuple[Tuple[str, str], ...]:
+        # Cache immutable pairs. TTLCache adds a cached_at field to dictionaries,
+        # and a stamp must never become a candidate machine name.
+        candidates: Dict[str, set] = {}
         try:
             raw = _subprocess.run(
                 ["tailscale", "status", "--json"],
-                capture_output=True, text=True, timeout=4.0,
+                capture_output=True, text=True, timeout=1.0,
             )
-            if raw.returncode != 0 or not raw.stdout:
-                return out
+            if raw.returncode or not raw.stdout:
+                return ()
             data = _json.loads(raw.stdout)
             peers = list((data.get("Peer") or {}).values())
-            # include Self so the box can resolve its own siblings consistently
             if data.get("Self"):
                 peers.append(data["Self"])
-            for p in peers:
-                ips = p.get("TailscaleIPs") or []
-                ip4 = next((a for a in ips if ":" not in a), None)
-                if not ip4:
+            address_space = _ipaddress.IPv4Network("100.64.0.0/10")
+            for peer in peers:
+                ips = peer.get("TailscaleIPs") or []
+                addresses = {ip for ip in ips if isinstance(ip, str) and ":" not in ip
+                             and _ipaddress.IPv4Address(ip) in address_space}
+                if len(addresses) != 1:
                     continue
-                for key in (p.get("HostName"), (p.get("DNSName") or "").split(".")[0]):
-                    if key:
-                        out[key.strip().lower()] = ip4
-        except Exception:
-            return {}
-        return out
-    try:
-        return _TAILSCALE_CACHE.get("peers", _producer)
-    except Exception:
-        return {}
+                for key in (peer.get("HostName"), (peer.get("DNSName") or "").split(".")[0]):
+                    if isinstance(key, str) and key.strip():
+                        candidates.setdefault(key.strip().lower(), set()).update(addresses)
+        except (OSError, _subprocess.SubprocessError, ValueError, TypeError, AttributeError):
+            return ()
+        # Conflicting machine names cannot safely disambiguate a node. Retain
+        # them as unavailable so a neighboring suffixed peer cannot take over.
+        return tuple((key, next(iter(values)) if len(values) == 1 else "")
+                     for key, values in candidates.items())
+
+    return dict(_TAILSCALE_CACHE.get_or_compute(_producer, key="peers"))
+
 
 import re as _re
 
@@ -496,52 +610,22 @@ def _resolve_node_target(name: str, fallback_ip: str,
         _host, _src, _url_port = from_url
         return _host, (static_port if _url_port is None else _url_port), _src
     peers = _tailscale_peers()
-    # Prefix-collision guard (2026-06-15): BOTH Windows GPU boxes are tailscale-named
-    # 'betterwithage' (the RTX 5050 laptop and the OMEN), so the bare suffix
-    # 'betterwithage' is AMBIGUOUS and tailscale assigns suffixed hostnames
-    # (betterwithage, betterwithage-1, ...). The previous logic interleaved exact +
-    # prefix matching per-candidate, so 'omen-betterwithage' fell through to an exact
-    # match on the bare peer 'betterwithage' and mis-mapped the OMEN to the LAPTOP's
-    # IP. Honest fix: (a) try the FULL node name exact-match first; (a') declared
-    # tailnet aliases exact-match (e.g. chaski's Replit hostname, which is NOT literally
-    # 'chaski'); (b) require the peer hostname to carry the node's DISTINGUISHING prefix
-    # token (omen-/rtx-) before any suffix-based match; (c) only then fall back to a
-    # bare-suffix match, and ONLY if that suffix is unambiguous (exactly one peer carries
-    # it). If the suffix is ambiguous we DECLINE and degrade to the static fallback rather
-    # than guess — never fabricate a wrong remap.
+    # Match full identity first. Avoid arbitrary substrings and never map
+    # both hardware roles on the strength of a shared bare name.
     lname = name.lower()
-    # (a) exact full-name hostname match always wins
+    fallback = fallback_ip, static_port, "static-fallback"
     if lname in peers:
-        return peers[lname], static_port, "tailscale-live"
-    # (a') declared aliases exact-match (e.g. chaski's Replit tailnet hostnames), so a
-    #      node whose tailnet host is not literally its name still resolves WITHOUT
-    #      a loose prefix match that could collide with the betterwithage twins.
-    for alias in _NODE_RESOLVE.get(lname, {}).get("aliases", []):
-        al = alias.lower()
-        if al != lname and al in peers:
-            return peers[al], static_port, "tailscale-alias"
-    lead = lname.split("-", 1)[0] if "-" in lname else ""      # e.g. 'omen', 'rtx'
-    suffix = lname.split("-", 1)[1] if "-" in lname else ""   # e.g. 'betterwithage'
-    # (b) disambiguate by the prefix token: a peer hostname that contains the
-    #     node's distinguishing token (omen / rtx) AND the shared suffix.
-    if lead and suffix:
-        lead_matches = [(hn, ip) for hn, ip in peers.items()
-                        if lead in hn and suffix in hn]
-        if len(lead_matches) == 1:
-            return lead_matches[0][1], static_port, "tailscale-lead"
-        # a peer carrying just the prefix token (e.g. 'omen', 'omen-1')
-        lead_only = [(hn, ip) for hn, ip in peers.items() if hn.startswith(lead)]
-        if len(lead_only) == 1:
-            return lead_only[0][1], static_port, "tailscale-lead"
-    # (c) bare-suffix fallback — ONLY if exactly one peer carries the suffix, so an
-    #     ambiguous 'betterwithage' (laptop vs OMEN) NEVER silently mis-maps.
-    key = suffix or lname
-    suffix_matches = [(hn, ip) for hn, ip in peers.items()
-                       if hn == key or hn.startswith(key + "-")]
-    if len(suffix_matches) == 1:
-        return suffix_matches[0][1], static_port, "tailscale-suffix"
-    # Ambiguous or no live match -> honest static fallback (never guess a target).
-    return fallback_ip, static_port, "static-fallback"
+        return (peers[lname], static_port, "tailscale-live") if peers[lname] else fallback
+    aliases = set(_NODE_RESOLVE.get(lname, {}).get("aliases", [])) | {lname}
+    matches = {ip for host, ip in peers.items()
+               if host in aliases or any(
+                   host.startswith(alias + "-") and host[len(alias) + 1:].isdigit()
+                   for alias in aliases)}
+    if len(matches) != 1 or "" in matches:
+        return fallback
+    address = next(iter(matches))
+    source = "tailscale-alias" if any(peers.get(a) == address for a in aliases) else "tailscale-lead"
+    return address, static_port, source
 
 # OMEN always-on home anchor — SINGLE SOURCE OF TRUTH for its tailnet endpoint.
 # Both this hardened fabric pool AND the energy loop (szl_energy_operator._default_nodes)
@@ -864,11 +948,19 @@ def probe_fabric_pool(
     only gives a slow node time to answer honestly — it NEVER fabricates reachable.
     """
     use_nodes = list(nodes) if nodes is not None else None
-    use_cache = cache if cache is not None else _FABRIC_CACHE
+    # Custom inventory, retry and TTL choices cannot read or prime the public
+    # snapshot. Dedicated caller caches still support explicit reuse.
+    canonical = (use_nodes is None and ttl is None and timeout == DEFAULT_PROBE_TIMEOUT
+                 and retries == DEFAULT_PROBE_RETRIES)
+    if cache is None or cache is _FABRIC_CACHE:
+        use_cache = _FABRIC_CACHE if canonical else TTLCache()
+    else:
+        use_cache = cache
+    key = "_" if use_nodes is None else ("nodes", json.dumps(use_nodes, sort_keys=True))
     if ttl is not None:
         use_cache.ttl = float(ttl)
     if force:
-        use_cache.invalidate()
+        use_cache.invalidate(key)
 
     def _produce() -> Dict[str, Any]:
         if use_nodes is not None:
@@ -878,7 +970,11 @@ def probe_fabric_pool(
         payload["rented_gpu_config"] = {
             "env": RENTED_GPU_NODES_ENV, "accepted": len(rented), "rejected": rejected}
         return payload
-    return use_cache.get_or_compute(_produce)
+    if use_cache is _FABRIC_CACHE and not force:
+        # A full retry can take seven seconds. Start one sweep near expiry on
+        # active pools only. The normal read below still enforces hard expiry.
+        use_cache.refresh_default_if_due(_produce, lead=timeout * (retries + 1) + 3.0)
+    return use_cache.get_or_compute(_produce, key=key)
 
 
 # ===========================================================================

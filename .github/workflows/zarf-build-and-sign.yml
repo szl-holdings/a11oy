@@ -196,8 +196,9 @@ jobs:
       - name: Create release ${{ inputs.release_name }} and upload signed assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_NAME: ${{ inputs.release_name }}
         run: |
-          REL="${{ inputs.release_name }}"
+          REL="${RELEASE_NAME:-}"
           # Create the release at the NEW name if it does not exist (no tag move).
           if ! gh release view "${REL}" --repo szl-holdings/a11oy >/dev/null 2>&1; then
             gh release create "${REL}" \
@@ -216,8 +217,10 @@ jobs:
           echo "Uploaded signed Zarf package to release ${REL}."
 
       - name: Verification instructions
+        env:
+          RELEASE_NAME: ${{ inputs.release_name }}
         run: |
-          REL="${{ inputs.release_name }}"
+          REL="${RELEASE_NAME:-}"
           echo "BASE=https://github.com/szl-holdings/a11oy/releases/download/${REL}"
           echo "cosign verify-blob \\"
           echo "  --certificate-identity-regexp 'https://github.com/szl-holdings/a11oy/.github/workflows/zarf-build-and-sign.yml.*' \\"
@@ -245,8 +248,9 @@ jobs:
       - name: Upload signed receipts to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_NAME: ${{ inputs.release_name }}
         run: |
-          REL="${{ inputs.release_name }}"
+          REL="${RELEASE_NAME:-}"
           mapfile -t FILES < <(ls attestations/governance/*.dsse.json attestations/khipu/*.dsse.json attestations/khipu/*.node.json 2>/dev/null)
           echo "Uploading ${#FILES[@]} signed receipt files to release ${REL}"
           gh release upload "${REL}" "${FILES[@]}" --clobber --repo szl-holdings/a11oy

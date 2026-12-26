@@ -34,6 +34,11 @@ class StaticHandler(BaseHTTPRequestHandler):
             file = ROOT / "pages/console.html"
         elif path.startswith("/vendor/"):
             file = ROOT / "static-vendor" / path.removeprefix("/vendor/")
+        elif path.startswith("/assets/vendor/"):
+            # /console loads the vendored libraries from the /assets/ aliases.
+            file = ROOT / "static-vendor" / path.removeprefix("/assets/vendor/")
+        elif path.startswith("/assets/static/shared/"):
+            file = ROOT / "static/shared" / path.removeprefix("/assets/static/shared/")
         elif path.startswith("/assets/"):
             file = ROOT / "console/assets" / path.removeprefix("/assets/")
         elif path.startswith("/static/shared/"):

@@ -358,20 +358,34 @@ class CandidateAdmissionTests(unittest.TestCase):
         live = (ROOT / "Dockerfile").read_bytes()
         self.assertIn(MODULE.REQUIRED_SHARED_COPY_TAIL, MODULE.BASE_SHARED_COPY_LINE)
         self.assertIn(MODULE.REQUIRED_SHARED_COPY_TAIL, MODULE.HEAD_SHARED_COPY_LINE)
-        self.assertEqual(live.count(MODULE.HEAD_SHARED_COPY_LINE), 1)
-        self.assertEqual(live.count(MODULE.BASE_SHARED_COPY_LINE), 0)
-        predecessor = live.replace(
-            MODULE.HEAD_SHARED_COPY_LINE,
-            MODULE.BASE_SHARED_COPY_LINE,
-            1,
+        # The one-shot command-bar transition predates CEG and the identity badge.
+        # Require the exact current line, and keep the older controller unable
+        # to admit those additional assets through its narrow insertion rule.
+        later_assets = (
+            b" static/shared/ceg-explorer.js static/shared/ceg-explorer.css"
+            b" static/shared/szl_identity_badge.js"
         )
-        report = MODULE.validate_dockerfile_copy_transition(predecessor, live)
-        self.assertEqual(report["delta"], "exact-shared-copy-insertion")
-        self.assertEqual(report["head_blob"], oid(live))
+        current = MODULE.HEAD_SHARED_COPY_LINE.replace(
+            MODULE.SHARED_COPY_DESTINATION, later_assets + MODULE.SHARED_COPY_DESTINATION, 1
+        )
+        self.assertEqual(live.count(current), 1)
+        self.assertEqual(live.count(MODULE.HEAD_SHARED_COPY_LINE), 0)
+        self.assertEqual(live.count(MODULE.BASE_SHARED_COPY_LINE), 0)
+        self.assertEqual(live.count(MODULE.PINNED_COPY_INSERTION), 1)
+        for path in current.split()[1:-1]:
+            self.assertTrue((ROOT / path.decode("ascii")).is_file(), path)
         self.assertFalse(MODULE.dockerfile_copy_pin_applicable(live))
-        self.assertTrue(MODULE.dockerfile_copy_pin_applicable(predecessor))
 
-        without_puriq = live.replace(MODULE.REQUIRED_SHARED_COPY_TAIL, b"", 1)
+        predecessor = live.replace(current, MODULE.BASE_SHARED_COPY_LINE, 1)
+        self.assertTrue(MODULE.dockerfile_copy_pin_applicable(predecessor))
+        with self.assertRaisesRegex(MODULE.AdmissionError, "must contain exactly one"):
+            MODULE.validate_dockerfile_copy_transition(predecessor, live)
+        historical = live.replace(current, MODULE.HEAD_SHARED_COPY_LINE, 1)
+        report = MODULE.validate_dockerfile_copy_transition(predecessor, historical)
+        self.assertEqual(report["delta"], "exact-shared-copy-insertion")
+        self.assertEqual(report["head_blob"], oid(historical))
+
+        without_puriq = historical.replace(MODULE.REQUIRED_SHARED_COPY_TAIL, b"", 1)
         with self.assertRaisesRegex(MODULE.AdmissionError, "must contain exactly one"):
             MODULE.validate_dockerfile_copy_transition(predecessor, without_puriq)
 
