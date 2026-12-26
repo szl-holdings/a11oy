@@ -125,6 +125,17 @@ def test_outputs_are_strict_json():
         json.dumps(out, allow_nan=False)
 
 
+def test_overflowing_bound_remains_strict_json_after_warmup():
+    for gamma in (1e-320, math.ulp(0.0)):
+        m = ac.AdaptiveConformalMonitor(gamma=gamma)
+        _warm(m, [0.5] * ac.MIN_CALIBRATION)
+        report = m.update(0.5)
+        assert report["steps"] == 1
+        assert report["err"] == 0
+        assert report["long_run_bound"] is None
+        json.dumps(report, allow_nan=False)
+
+
 def test_existing_fixed_alpha_monitor_unchanged():
     import szl_conformal_drift as cd
     m = cd.ConformalDriftMonitor()

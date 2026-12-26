@@ -33,7 +33,8 @@ SZL tweaks:
   calibration scores). During warmup no error is scored and alpha_t is not
   updated.
 - The realized miscoverage frequency and the Proposition 4.1 bound are
-  reported so the long-run statement can be checked, not assumed.
+  reported so the long-run statement can be checked, not assumed. The JSON
+  report uses null when a positive step size makes the bound overflow.
 - Fail-closed inputs: bool, non-numeric, NaN and +/-Inf scores raise
   ValueError before any state changes; gamma must be finite and in (0, 1];
   alpha must be finite and in (0, 1).
@@ -149,6 +150,7 @@ class AdaptiveConformalMonitor:
         self._errors += err
         self._scores.append(score)
         realized = self._errors / self._steps
+        bound = long_run_bound(self._steps, self.alpha_1, self.gamma)
         return {
             "score": score,
             "status": "OK",
@@ -161,6 +163,6 @@ class AdaptiveConformalMonitor:
             "in_interval": inside,
             "steps": self._steps,
             "realized_miscoverage": realized,
-            "long_run_bound": long_run_bound(self._steps, self.alpha_1, self.gamma),
+            "long_run_bound": bound if math.isfinite(bound) else None,
             "innovation": "ADAPTIVE-CONFORMAL-INFERENCE",
         }
