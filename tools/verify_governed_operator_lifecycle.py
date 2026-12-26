@@ -28,7 +28,8 @@ def main():
     parser.add_argument("--authority-key", required=True)
     parser.add_argument("--authority-key-id", required=True)
     parser.add_argument("--revocation")
-    parser.add_argument("--collection")
+    parser.add_argument("--collection", required=True)
+    parser.add_argument("--nonce-ledger", required=True)
     args = parser.parse_args()
     try:
         export = lifecycle.acceptance.strict_json(Path(args.export).read_bytes())
@@ -38,13 +39,12 @@ def main():
         revocation = None
         if args.revocation:
             revocation = lifecycle.acceptance.strict_json(Path(args.revocation).read_bytes())
-        collection = None
-        if args.collection:
-            collection = lifecycle.acceptance.strict_json(Path(args.collection).read_bytes())
+        collection = lifecycle.acceptance.strict_json(Path(args.collection).read_bytes())
+        ledger = lifecycle.FileNonceLedger(args.nonce_ledger)
         verdict = lifecycle.readmission_verdict(
             export, context=context, infrastructure=infrastructure,
             authority_public_key=public_pem, authority_key_id=args.authority_key_id,
-            revocation=revocation, collection=collection)
+            revocation=revocation, collection=collection, ledger=ledger)
     except Exception as exc:
         code = str(exc) if getattr(exc, "args", None) else "VERIFICATION_UNAVAILABLE"
         if not isinstance(code, str) or not code.replace("_", "").isalnum():

@@ -31,19 +31,24 @@ The operator path is deliberately separate from CI collection:
    Unqualified infrastructure cannot dispatch. This module does not perform
    live dispatch; a qualified live pin still returns
    `LIVE_DISPATCH_NOT_PERFORMED`.
-4. **Immutable completed export.** The completed artifact is content-addressed
-   with SHA-256 and bound to the request digest, authorization `key_id`,
-   revisions, boot, nonce and storage digest. Synthetic fixtures are labeled
-   `SYNTHETIC_FIXTURE` with `live_execution: false`.
+4. **Immutable completed export.** The completed artifact is DSSE-signed with
+   the same ECDSA P-256 convention as authorization, content-addressed with
+   SHA-256, and bound to the request digest, authorization `key_id`, tenant,
+   revisions, boot, nonce, execution window and storage digest. Bundle fields
+   and `storage_acknowledgment.sha256` are cross-checked against the signed
+   request. Unknown fields and honesty-label edits fail closed. Synthetic
+   fixtures are labeled `SYNTHETIC_FIXTURE` with `live_execution: false`.
 5. **GET-only collection.** `.github/scripts/collect_governed_operator_export.py`
    reads a completed fixture export with GET only. Missing operator credentials
-   remain `OPERATOR_REQUIRED`.
+   remain `OPERATOR_REQUIRED`. The caller tenant (`A11OY_CODE_TENANT`) must
+   match both the independent context tenant and the fetched export tenant.
 6. **Independent verification and re-admission.**
    `tools/verify_governed_operator_lifecycle.py` rechecks the full chain
-   offline. A synthetic fixture can reach `SYNTHETIC_CHAIN_VERIFIED`.
-   `protected_main_readmitted` stays `false`. Live re-admission still requires
-   the existing independently admitted export and `hf-sync` GET-only
-   collection.
+   offline. `--collection` and `--nonce-ledger` are required. A file-backed
+   nonce ledger rejects replay across processes. A synthetic fixture can reach
+   `SYNTHETIC_CHAIN_VERIFIED`. `protected_main_readmitted` stays `false`. Live
+   re-admission still requires the existing independently admitted export and
+   `hf-sync` GET-only collection.
 
 ## Honest limits
 

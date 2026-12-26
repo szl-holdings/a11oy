@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not re-admit protected main. The existing `OPERATOR_REQUIRED` collector guard
   is unchanged.
 
+### Fixed - governed operator lifecycle integrity checks
+- Bind bundle, execution-record, timestamp, storage-acknowledgment, tenant,
+  schema and honesty fields to the signed request and authorization. Sign the
+  completed export, require collection plus a persistent nonce ledger, and
+  reject the previously fail-open tamper cases.
+
 ### Fixed - restore the SPA front door in the runtime image
 - Drop `COPY index.html szl-holo-v2.css szl-holo-v2.js ./static/`. It overwrote
   `static/index.html` — the shell that `INDEX_HTML` and the `/*` history fallback

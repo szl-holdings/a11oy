@@ -71,10 +71,32 @@ def fetch_json(client, url, *, operator_token, tenant):
     return result
 
 
+def _export_tenant(export):
+    request = export.get("request") if type(export) is dict else None
+    bundle = ((export.get("observation_export") or {}).get("bundle")
+              if type(export) is dict and type(export.get("observation_export")) is dict
+              else None)
+    tenants = []
+    if type(export) is dict and type(export.get("tenant_id")) is str:
+        tenants.append(export["tenant_id"])
+    if type(request) is dict and type(request.get("tenant_id")) is str:
+        tenants.append(request["tenant_id"])
+    if type(bundle) is dict and type(bundle.get("tenant_id")) is str:
+        tenants.append(bundle["tenant_id"])
+    require(len(tenants) >= 1, "TENANT_MISMATCH")
+    require(all(item == tenants[0] for item in tenants), "TENANT_MISMATCH")
+    return tenants[0]
+
+
 def collect(client, url, *, operator_token, tenant, context, infrastructure,
             authority_public_key, authority_key_id, revocation=None, now=None):
+    require(type(tenant) is str and bool(tenant), "OPERATOR_REQUIRED")
+    require(type(context) is dict and context.get("tenant_id") == tenant, "TENANT_MISMATCH")
+
     def fetch(token, tenant_id):
-        return fetch_json(client, url, operator_token=token, tenant=tenant_id)
+        export = fetch_json(client, url, operator_token=token, tenant=tenant_id)
+        require(_export_tenant(export) == tenant_id, "TENANT_MISMATCH")
+        return export
 
     try:
         return lifecycle.collect_completed_export(
@@ -101,11 +123,13 @@ def main():
         context = lifecycle.acceptance.strict_json(Path(args.context).read_bytes())
         infrastructure = lifecycle.acceptance.strict_json(Path(args.infrastructure).read_bytes())
         public_pem = Path(args.authority_key).read_bytes()
+        tenant = os.environ.get("A11OY_CODE_TENANT", "")
+        require(type(context) is dict and context.get("tenant_id") == tenant, "TENANT_MISMATCH")
         with httpx.Client(timeout=httpx.Timeout(20, connect=10), follow_redirects=False) as client:
             export, report = collect(
                 client, args.export_url,
                 operator_token=os.environ.get("A11OY_CODE_ADMIN_KEY", ""),
-                tenant=os.environ.get("A11OY_CODE_TENANT", ""),
+                tenant=tenant,
                 context=context, infrastructure=infrastructure,
                 authority_public_key=public_pem, authority_key_id=args.authority_key_id)
         folder = Path(args.out_dir)

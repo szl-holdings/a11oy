@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime, timedelta, timezone
+import fcntl
+import json
+import os
 from pathlib import Path
 import sys
-from typing import Any
 
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
@@ -36,18 +38,25 @@ from tools import execution_acceptance as acceptance
 REQUEST_SCHEMA = "szl.governed-execution-request/v1"
 AUTHORIZATION_SCHEMA = "szl.governed-execution-authorization/v1"
 AUTHORIZATION_TYPE = "application/vnd.szl.governed-execution-authorization.v1+json"
+EXPORT_TYPE = "application/vnd.szl.governed-execution-export.v1+json"
 INFRA_SCHEMA = "szl.approved-infrastructure-pin/v1"
 RECORD_SCHEMA = "szl.governed-execution-record/v1"
 EXPORT_SCHEMA = "szl.governed-execution-export/v1"
 COLLECTION_SCHEMA = "szl.governed-execution-collection/v1"
 VERDICT_SCHEMA = "szl.governed-execution-readmission/v1"
 REVOCATION_SCHEMA = "szl.governed-execution-revocation/v1"
+BUNDLE_SCHEMA = "szl.governed-synthetic-observation/v1"
+STORAGE_ACK_SCHEMA = "szl.governed-synthetic-storage/v1"
+LEDGER_SCHEMA = "szl.governed-nonce-ledger/v1"
 MAX_AGE = timedelta(minutes=15)
 SCOPE = "BOUNDED_FIVE_CASE_OBSERVATION"
 SYNTHETIC = "SYNTHETIC_FIXTURE"
 LIVE = "LIVE"
 QUALIFIED = "QUALIFIED"
 UNQUALIFIED = "UNQUALIFIED"
+SYNTHETIC_LIMITATION = (
+    "Synthetic fixture only; no live request, model call or provider dispatch."
+)
 
 REQUEST_FIELDS = (
     "schema request_id tenant_id source_revision runtime_revision boot_id nonce "
@@ -66,13 +75,29 @@ RECORD_FIELDS = (
 )
 EXPORT_FIELDS = (
     "schema request request_sha256 authorization authorization_key_id approval_id "
-    "execution observation_export storage_sha256 export_sha256 provenance "
-    "live_execution publication_eligible execution_authorized protected_main_readmitted"
+    "execution observation_export storage_sha256 export_signature export_sha256 "
+    "tenant_id provenance live_execution publication_eligible execution_authorized "
+    "protected_main_readmitted"
+)
+EXPORT_SIGNED_FIELDS = (
+    "schema request request_sha256 authorization authorization_key_id approval_id "
+    "execution observation_export storage_sha256 tenant_id provenance live_execution "
+    "publication_eligible execution_authorized protected_main_readmitted"
 )
 REVOCATION_FIELDS = "schema revoked_key_ids revoked_approval_ids"
 OBSERVATION_EXPORT_FIELDS = (
     "schema bundle storage_acknowledgment archive_only publication_eligible "
     "execution_authorized passive_probe_modified"
+)
+BUNDLE_FIELDS = (
+    "schema label live_execution request_sha256 nonce tenant_id source_revision "
+    "runtime_revision boot_id completed_at limitation"
+)
+STORAGE_ACK_FIELDS = "schema label sha256"
+COLLECTION_FIELDS = (
+    "schema method collected_at export_sha256 storage_sha256 provenance "
+    "live_execution execution_authorized provider_state_changed "
+    "protected_main_readmitted"
 )
 
 
@@ -97,9 +122,23 @@ def request_digest(request):
     return acceptance.digest(acceptance.canonical(request))
 
 
+def export_signed_body(export):
+    return {name: export[name] for name in EXPORT_SIGNED_FIELDS.split()}
+
+
 def export_digest(export):
     body = {key: value for key, value in export.items() if key != "export_sha256"}
     return acceptance.digest(acceptance.canonical(body))
+
+
+def _exact(value, expected, code):
+    try:
+        return acceptance.fields(value, expected, code)
+    except acceptance.EvidenceError:
+        raise LifecycleBlocked(code) from None
+
+
+LEDGER_ACTIONS = ("execute", "verify")
 
 
 class NonceLedger:
@@ -108,20 +147,80 @@ class NonceLedger:
     def __init__(self):
         self._used = set()
 
-    def consume(self, nonce):
+    def consume(self, nonce, action="execute"):
         require(type(nonce) is str and acceptance.HEX64.fullmatch(nonce) is not None,
                 "RUN_NONCE_REQUIRED")
-        require(nonce not in self._used, "NONCE_REPLAYED")
-        self._used.add(nonce)
+        require(action in LEDGER_ACTIONS, "NONCE_LEDGER_ACTION_INVALID")
+        require((nonce, action) not in self._used, "NONCE_REPLAYED")
+        self._used.add((nonce, action))
 
-    def seen(self, nonce):
-        return nonce in self._used
+    def seen(self, nonce, action="execute"):
+        return (nonce, action) in self._used
+
+
+class FileNonceLedger(NonceLedger):
+    """Process-shared nonce ledger persisted as JSONL under an exclusive lock."""
+
+    def __init__(self, path):
+        super().__init__()
+        self.path = Path(path)
+        require(self.path.name not in ("", ".", ".."), "NONCE_LEDGER_PATH_REQUIRED")
+
+    def _read_used(self, handle):
+        handle.seek(0)
+        used = set()
+        for line in handle.read().splitlines():
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                raise LifecycleBlocked("NONCE_LEDGER_INVALID") from None
+            require(type(row) is dict and set(row) == {"schema", "nonce", "action"}
+                    and row["schema"] == LEDGER_SCHEMA
+                    and type(row["nonce"]) is str
+                    and acceptance.HEX64.fullmatch(row["nonce"]) is not None
+                    and row["action"] in LEDGER_ACTIONS,
+                    "NONCE_LEDGER_INVALID")
+            used.add((row["nonce"], row["action"]))
+        return used
+
+    def seen(self, nonce, action="execute"):
+        require(type(nonce) is str and acceptance.HEX64.fullmatch(nonce) is not None,
+                "RUN_NONCE_REQUIRED")
+        require(action in LEDGER_ACTIONS, "NONCE_LEDGER_ACTION_INVALID")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a+", encoding="utf-8") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                return (nonce, action) in self._read_used(handle)
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+    def consume(self, nonce, action="execute"):
+        require(type(nonce) is str and acceptance.HEX64.fullmatch(nonce) is not None,
+                "RUN_NONCE_REQUIRED")
+        require(action in LEDGER_ACTIONS, "NONCE_LEDGER_ACTION_INVALID")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a+", encoding="utf-8") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                used = self._read_used(handle)
+                require((nonce, action) not in used, "NONCE_REPLAYED")
+                handle.seek(0, os.SEEK_END)
+                handle.write(json.dumps(
+                    {"schema": LEDGER_SCHEMA, "nonce": nonce, "action": action},
+                    sort_keys=True, separators=(",", ":")) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def parse_revocation(value):
     if value is None:
         return {"schema": REVOCATION_SCHEMA, "revoked_key_ids": [], "revoked_approval_ids": []}
-    acceptance.fields(value, REVOCATION_FIELDS, "INVALID_REVOCATION_LIST")
+    _exact(value, REVOCATION_FIELDS, "INVALID_REVOCATION_LIST")
     require(value["schema"] == REVOCATION_SCHEMA, "REVOCATION_SCHEMA_MISMATCH")
     for name in ("revoked_key_ids", "revoked_approval_ids"):
         rows = value[name]
@@ -133,7 +232,7 @@ def parse_revocation(value):
 
 
 def parse_infrastructure(pin):
-    acceptance.fields(pin, INFRA_FIELDS, "INVALID_INFRASTRUCTURE_PIN")
+    _exact(pin, INFRA_FIELDS, "INVALID_INFRASTRUCTURE_PIN")
     require(pin["schema"] == INFRA_SCHEMA, "INFRASTRUCTURE_SCHEMA_MISMATCH")
     acceptance.text(pin["infrastructure_id"], "INFRASTRUCTURE_ID_REQUIRED")
     require(pin["qualification"] in (QUALIFIED, UNQUALIFIED, SYNTHETIC),
@@ -198,7 +297,7 @@ def build_request(*, request_id, tenant_id, source_revision, runtime_revision, b
 
 def validate_request(request, *, now=None):
     now = utcnow() if now is None else now
-    acceptance.fields(request, REQUEST_FIELDS, "INVALID_EXECUTION_REQUEST")
+    _exact(request, REQUEST_FIELDS, "INVALID_EXECUTION_REQUEST")
     require(request["schema"] == REQUEST_SCHEMA, "REQUEST_SCHEMA_MISMATCH")
     require(acceptance.HEX64.fullmatch(request["request_id"] or "") is not None, "REQUEST_ID_REQUIRED")
     acceptance.text(request["tenant_id"], "TENANT_REQUIRED")
@@ -219,7 +318,7 @@ def _sign(payload, payload_type, private_key, key_id):
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import ec
 
-    require(payload_type == AUTHORIZATION_TYPE, "AUTHORIZATION_SIGNING_SCOPE_INVALID")
+    require(payload_type in (AUTHORIZATION_TYPE, EXPORT_TYPE), "SIGNING_SCOPE_INVALID")
     raw = acceptance.canonical(payload)
     kind = payload_type.encode("utf-8")
     pae = b"DSSEv1 " + str(len(kind)).encode() + b" " + kind + b" " + str(len(raw)).encode() + b" " + raw
@@ -257,6 +356,22 @@ def sign_authorization(request, private_key, public_pem, key_id, *, approval_id,
     return _sign(payload, AUTHORIZATION_TYPE, private_key, key_id)
 
 
+def _verify_envelope(envelope, payload_type, authority_public_key, authority_key_id):
+    try:
+        key = acceptance.public_key(
+            authority_public_key if type(authority_public_key) is bytes
+            else authority_public_key.encode(),
+            authority_key_id)
+        return acceptance.verify(envelope, payload_type, key, authority_key_id)
+    except acceptance.EvidenceError as exc:
+        code = str(exc)
+        if code == "SIGNER_MISMATCH":
+            raise LifecycleBlocked("KEY_ID_MISMATCH") from None
+        if code == "PUBLIC_KEY_PIN_MISMATCH":
+            raise LifecycleBlocked("UNKNOWN_KEY_ID") from None
+        raise LifecycleBlocked(code) from None
+
+
 def verify_authorization(envelope, request, *, authority_public_key, authority_key_id,
                          revocation=None, now=None):
     now = utcnow() if now is None else now
@@ -265,20 +380,8 @@ def verify_authorization(envelope, request, *, authority_public_key, authority_k
     require(type(authority_key_id) is str and acceptance.HEX64.fullmatch(authority_key_id) is not None,
             "PUBLIC_KEY_PIN_REQUIRED")
     require(authority_key_id not in revoked["revoked_key_ids"], "KEY_REVOKED")
-    try:
-        key = acceptance.public_key(
-            authority_public_key if type(authority_public_key) is bytes
-            else authority_public_key.encode(),
-            authority_key_id)
-        payload = acceptance.verify(envelope, AUTHORIZATION_TYPE, key, authority_key_id)
-    except acceptance.EvidenceError as exc:
-        code = str(exc)
-        if code == "SIGNER_MISMATCH":
-            raise LifecycleBlocked("KEY_ID_MISMATCH") from None
-        if code == "PUBLIC_KEY_PIN_MISMATCH":
-            raise LifecycleBlocked("UNKNOWN_KEY_ID") from None
-        raise LifecycleBlocked(code) from None
-    acceptance.fields(payload, AUTHORIZATION_FIELDS, "INVALID_AUTHORIZATION")
+    payload = _verify_envelope(envelope, AUTHORIZATION_TYPE, authority_public_key, authority_key_id)
+    _exact(payload, AUTHORIZATION_FIELDS, "INVALID_AUTHORIZATION")
     require(payload["schema"] == AUTHORIZATION_SCHEMA, "AUTHORIZATION_SCHEMA_MISMATCH")
     require(payload["key_id"] == authority_key_id, "KEY_ID_MISMATCH")
     require(payload["approval_id"] not in revoked["revoked_approval_ids"], "APPROVAL_REVOKED")
@@ -319,7 +422,7 @@ def admit_execution(request, authorization, *, context, infrastructure, ledger,
         authorization, request, authority_public_key=authority_public_key,
         authority_key_id=authority_key_id, revocation=revocation, now=now)
     require(isinstance(ledger, NonceLedger), "NONCE_LEDGER_REQUIRED")
-    require(not ledger.seen(request["nonce"]), "NONCE_REPLAYED")
+    require(not ledger.seen(request["nonce"], action="execute"), "NONCE_REPLAYED")
     if provenance == LIVE:
         require(pin["qualification"] == QUALIFIED, "INFRASTRUCTURE_UNQUALIFIED")
         raise LifecycleBlocked("LIVE_DISPATCH_NOT_PERFORMED")
@@ -330,22 +433,23 @@ def admit_execution(request, authorization, *, context, infrastructure, ledger,
 
 def _synthetic_observation_export(request, now):
     bundle = {
-        "schema": "szl.governed-synthetic-observation/v1",
+        "schema": BUNDLE_SCHEMA,
         "label": SYNTHETIC,
         "live_execution": False,
         "request_sha256": request_digest(request),
         "nonce": request["nonce"],
+        "tenant_id": request["tenant_id"],
         "source_revision": request["source_revision"],
         "runtime_revision": request["runtime_revision"],
         "boot_id": request["boot_id"],
         "completed_at": stamp(now),
-        "limitation": "Synthetic fixture only; no live request, model call or provider dispatch.",
+        "limitation": SYNTHETIC_LIMITATION,
     }
     return {
         "schema": "szl.execution-observation-export/v1",
         "bundle": bundle,
         "storage_acknowledgment": {
-            "schema": "szl.governed-synthetic-storage/v1",
+            "schema": STORAGE_ACK_SCHEMA,
             "label": SYNTHETIC,
             "sha256": acceptance.digest(acceptance.canonical(bundle)),
         },
@@ -357,8 +461,8 @@ def _synthetic_observation_export(request, now):
 
 
 def execute_bounded(request, authorization, *, context, infrastructure, ledger,
-                    authority_public_key, authority_key_id, revocation=None,
-                    operator_present=True, provenance=SYNTHETIC, now=None):
+                    authority_public_key, authority_key_id, authority_private_key=None,
+                    revocation=None, operator_present=True, provenance=SYNTHETIC, now=None):
     """Bounded synthetic execution. Live dispatch is refused in this module."""
     now = utcnow() if now is None else now
     payload = admit_execution(
@@ -366,7 +470,11 @@ def execute_bounded(request, authorization, *, context, infrastructure, ledger,
         ledger=ledger, authority_public_key=authority_public_key,
         authority_key_id=authority_key_id, revocation=revocation,
         operator_present=operator_present, provenance=provenance, now=now)
-    ledger.consume(request["nonce"])
+    authorized_at = acceptance.moment(payload["authorized_at"])
+    require(authorized_at <= now <= acceptance.moment(payload["expires_at"]),
+            "EXECUTION_TIME_INVALID")
+    require(authority_private_key is not None, "EXPORT_SIGNER_REQUIRED")
+    ledger.consume(request["nonce"], action="execute")
     observation = _synthetic_observation_export(request, now)
     storage_sha256 = acceptance.digest(acceptance.canonical(observation))
     record = {
@@ -392,24 +500,47 @@ def execute_bounded(request, authorization, *, context, infrastructure, ledger,
         "execution": record,
         "observation_export": observation,
         "storage_sha256": storage_sha256,
+        "tenant_id": request["tenant_id"],
         "provenance": SYNTHETIC,
         "live_execution": False,
         "publication_eligible": False,
         "execution_authorized": False,
         "protected_main_readmitted": False,
     }
+    export["export_signature"] = _sign(
+        export_signed_body(export), EXPORT_TYPE, authority_private_key, authority_key_id)
     export["export_sha256"] = export_digest(export)
     return export
+
+
+def _moment(value, code):
+    try:
+        return acceptance.moment(value)
+    except acceptance.EvidenceError:
+        raise LifecycleBlocked(code) from None
+
+
+def _validate_execution_times(record, bundle, authorization, request):
+    started = _moment(record["started_at"], "EXECUTION_TIME_INVALID")
+    completed = _moment(record["completed_at"], "EXECUTION_TIME_INVALID")
+    bundle_completed = _moment(bundle["completed_at"], "EXECUTION_TIME_INVALID")
+    authorized = _moment(authorization["authorized_at"], "EXECUTION_TIME_INVALID")
+    expires = _moment(authorization["expires_at"], "EXECUTION_TIME_INVALID")
+    requested = _moment(request["requested_at"], "EXECUTION_TIME_INVALID")
+    request_expires = _moment(request["expires_at"], "EXECUTION_TIME_INVALID")
+    require(completed >= started, "EXECUTION_TIME_INVALID")
+    require(started >= authorized, "EXECUTION_TIME_INVALID")
+    require(completed <= expires, "EXECUTION_TIME_INVALID")
+    require(requested <= started <= completed <= request_expires, "EXECUTION_TIME_INVALID")
+    require(bundle_completed == completed, "EXECUTION_TIME_INVALID")
+    require(timedelta(0) <= completed - started <= MAX_AGE, "EXECUTION_TIME_INVALID")
 
 
 def validate_export(export, *, context, infrastructure, authority_public_key,
                     authority_key_id, revocation=None, stored_sha256=None, now=None):
     now = utcnow() if now is None else now
     require(type(export) is dict, "MALFORMED_EXPORT")
-    try:
-        acceptance.fields(export, EXPORT_FIELDS, "MALFORMED_EXPORT")
-    except acceptance.EvidenceError:
-        raise LifecycleBlocked("MALFORMED_EXPORT") from None
+    _exact(export, EXPORT_FIELDS, "MALFORMED_EXPORT")
     require(export["schema"] == EXPORT_SCHEMA, "EXPORT_SCHEMA_MISMATCH")
     require(export["provenance"] == SYNTHETIC and export["live_execution"] is False,
             "LIVE_EXECUTION_CLAIM_FORBIDDEN")
@@ -421,6 +552,7 @@ def validate_export(export, *, context, infrastructure, authority_public_key,
     validate_request(request, now=now)
     _match_context(request, context)
     require(export["request_sha256"] == request_digest(request), "REQUEST_DIGEST_MISMATCH")
+    require(export["tenant_id"] == request["tenant_id"], "TENANT_MISMATCH")
     require(export["authorization_key_id"] == authority_key_id, "KEY_ID_MISMATCH")
     payload = verify_authorization(
         export["authorization"], request, authority_public_key=authority_public_key,
@@ -428,27 +560,24 @@ def validate_export(export, *, context, infrastructure, authority_public_key,
     require(export["approval_id"] == payload["approval_id"], "APPROVAL_ID_MISMATCH")
     pin = parse_infrastructure(infrastructure)
     require(pin["pin"] == request["qualification_pin"], "INFRASTRUCTURE_PIN_MISMATCH")
+    require(pin["infrastructure_id"] == request["approved_infrastructure"],
+            "INFRASTRUCTURE_ID_MISMATCH")
     record = export["execution"]
-    try:
-        acceptance.fields(record, RECORD_FIELDS, "MALFORMED_EXPORT")
-    except acceptance.EvidenceError:
-        raise LifecycleBlocked("MALFORMED_EXPORT") from None
+    _exact(record, RECORD_FIELDS, "MALFORMED_EXPORT")
     require(record["schema"] == RECORD_SCHEMA and record["status"] == "COMPLETED"
             and record["provenance"] == SYNTHETIC and record["live_execution"] is False
             and record["nonce"] == request["nonce"]
             and record["request_sha256"] == export["request_sha256"]
-            and record["approval_id"] == export["approval_id"],
+            and record["approval_id"] == export["approval_id"]
+            and record["infrastructure_id"] == request["approved_infrastructure"]
+            and record["qualification"] == SYNTHETIC,
             "EXECUTION_RECORD_MISMATCH")
     observation = export["observation_export"]
-    try:
-        acceptance.fields(observation, OBSERVATION_EXPORT_FIELDS, "MALFORMED_EXPORT")
-    except acceptance.EvidenceError:
-        raise LifecycleBlocked("MALFORMED_EXPORT") from None
+    _exact(observation, OBSERVATION_EXPORT_FIELDS, "MALFORMED_EXPORT")
     actual_storage = acceptance.digest(acceptance.canonical(observation))
     require(export["storage_sha256"] == actual_storage, "STORAGE_DRIFT")
     if stored_sha256 is not None:
         require(stored_sha256 == actual_storage, "STORAGE_DRIFT")
-    require(export["export_sha256"] == export_digest(export), "STORAGE_DRIFT")
     require(observation["schema"] == "szl.execution-observation-export/v1"
             and observation["archive_only"] is False
             and observation["publication_eligible"] is False
@@ -456,10 +585,34 @@ def validate_export(export, *, context, infrastructure, authority_public_key,
             and observation["passive_probe_modified"] is False,
             "OBSERVATION_EXPORT_INVALID")
     bundle = observation["bundle"]
-    require(type(bundle) is dict and bundle.get("label") == SYNTHETIC
-            and bundle.get("live_execution") is False
-            and bundle.get("nonce") == request["nonce"],
+    _exact(bundle, BUNDLE_FIELDS, "MALFORMED_EXPORT")
+    require(bundle["schema"] == BUNDLE_SCHEMA and bundle["label"] == SYNTHETIC
+            and bundle["live_execution"] is False
+            and bundle["limitation"] == SYNTHETIC_LIMITATION,
             "SYNTHETIC_OBSERVATION_REQUIRED")
+    require(bundle["tenant_id"] == request["tenant_id"]
+            and bundle["tenant_id"] == payload["tenant_id"]
+            and bundle["source_revision"] == request["source_revision"]
+            and bundle["source_revision"] == payload["source_revision"]
+            and bundle["runtime_revision"] == request["runtime_revision"]
+            and bundle["runtime_revision"] == payload["runtime_revision"]
+            and bundle["boot_id"] == request["boot_id"]
+            and bundle["boot_id"] == payload["boot_id"]
+            and bundle["nonce"] == request["nonce"]
+            and bundle["nonce"] == payload["nonce"]
+            and bundle["request_sha256"] == export["request_sha256"]
+            and bundle["request_sha256"] == payload["request_sha256"],
+            "BUNDLE_BINDING_MISMATCH")
+    ack = observation["storage_acknowledgment"]
+    _exact(ack, STORAGE_ACK_FIELDS, "MALFORMED_EXPORT")
+    require(ack["schema"] == STORAGE_ACK_SCHEMA and ack["label"] == SYNTHETIC,
+            "STORAGE_ACKNOWLEDGMENT_INVALID")
+    require(ack["sha256"] == acceptance.digest(acceptance.canonical(bundle)), "STORAGE_DRIFT")
+    _validate_execution_times(record, bundle, payload, request)
+    signed = _verify_envelope(
+        export["export_signature"], EXPORT_TYPE, authority_public_key, authority_key_id)
+    require(signed == export_signed_body(export), "EXPORT_SIGNATURE_MISMATCH")
+    require(export["export_sha256"] == export_digest(export), "STORAGE_DRIFT")
     return {
         "schema": "szl.governed-execution-export-validation/v1",
         "binding_checks_passed": True,
@@ -481,11 +634,18 @@ def collect_completed_export(fetch, *, operator_token, tenant, context, infrastr
             and type(tenant) is str and bool(tenant)
             and not any(character in operator_token + tenant for character in "\r\n"),
             "OPERATOR_REQUIRED")
+    require(type(context) is dict and context.get("tenant_id") == tenant, "TENANT_MISMATCH")
     require(callable(fetch), "GET_ONLY_FETCH_REQUIRED")
     export = fetch(operator_token, tenant)
     require(type(export) is dict, "MALFORMED_EXPORT")
     if export.get("error") == "OPERATOR_REQUIRED":
         raise LifecycleBlocked("OPERATOR_REQUIRED")
+    request = export.get("request")
+    bundle = ((export.get("observation_export") or {}).get("bundle")
+              if type(export.get("observation_export")) is dict else None)
+    require(export.get("tenant_id") == tenant, "TENANT_MISMATCH")
+    require(type(request) is dict and request.get("tenant_id") == tenant, "TENANT_MISMATCH")
+    require(type(bundle) is dict and bundle.get("tenant_id") == tenant, "TENANT_MISMATCH")
     report = validate_export(
         export, context=context, infrastructure=infrastructure,
         authority_public_key=authority_public_key, authority_key_id=authority_key_id,
@@ -505,21 +665,29 @@ def collect_completed_export(fetch, *, operator_token, tenant, context, infrastr
 
 
 def verify_lifecycle(export, *, context, infrastructure, authority_public_key,
-                     authority_key_id, revocation=None, collection=None, now=None):
+                     authority_key_id, collection, ledger, revocation=None, now=None):
     """Independent offline verification of the full governed chain."""
     now = utcnow() if now is None else now
+    require(collection is not None, "COLLECTION_REQUIRED")
+    require(isinstance(ledger, NonceLedger), "NONCE_LEDGER_REQUIRED")
     report = validate_export(
         export, context=context, infrastructure=infrastructure,
         authority_public_key=authority_public_key, authority_key_id=authority_key_id,
         revocation=revocation, now=now)
-    if collection is not None:
-        require(type(collection) is dict and collection.get("schema") == COLLECTION_SCHEMA
-                and collection.get("method") == "GET_ONLY"
-                and collection.get("export_sha256") == report["export_sha256"]
-                and collection.get("storage_sha256") == report["storage_sha256"]
-                and collection.get("live_execution") is False
-                and collection.get("protected_main_readmitted") is False,
-                "COLLECTION_BINDING_MISMATCH")
+    _exact(collection, COLLECTION_FIELDS, "COLLECTION_BINDING_MISMATCH")
+    require(collection["schema"] == COLLECTION_SCHEMA
+            and collection["method"] == "GET_ONLY"
+            and collection["export_sha256"] == report["export_sha256"]
+            and collection["storage_sha256"] == report["storage_sha256"]
+            and collection["provenance"] == SYNTHETIC
+            and collection["live_execution"] is False
+            and collection["execution_authorized"] is False
+            and collection["provider_state_changed"] is False
+            and collection["protected_main_readmitted"] is False,
+            "COLLECTION_BINDING_MISMATCH")
+    nonce = export["request"]["nonce"]
+    require(not ledger.seen(nonce, action="verify"), "NONCE_REPLAYED")
+    ledger.consume(nonce, action="verify")
     return {
         "schema": VERDICT_SCHEMA,
         "status": "SYNTHETIC_CHAIN_VERIFIED",

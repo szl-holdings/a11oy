@@ -83,6 +83,7 @@ def execute(world, **overrides):
         "ledger": world["ledger"],
         "authority_public_key": world["pem"],
         "authority_key_id": world["key_id"],
+        "authority_private_key": world["private"],
         "now": NOW,
     }
     values.update(overrides)
@@ -125,7 +126,7 @@ def test_happy_path_signed_synthetic_fixture_full_chain(world):
     verdict = lifecycle.readmission_verdict(
         collected, context=world["context"], infrastructure=world["infra"],
         authority_public_key=world["pem"], authority_key_id=world["key_id"],
-        collection=report, now=NOW)
+        collection=report, ledger=lifecycle.NonceLedger(), now=NOW)
     assert verdict["status"] == "SYNTHETIC_CHAIN_VERIFIED"
     assert verdict["protected_main_readmitted"] is False
     assert verdict["live_execution"] is False
@@ -328,23 +329,246 @@ def test_offline_verifier_cli_accepts_synthetic_fixture(world, tmp_path):
     export = lifecycle.execute_bounded(
         request, authorization, context=world["context"], infrastructure=world["infra"],
         ledger=lifecycle.NonceLedger(), authority_public_key=world["pem"],
-        authority_key_id=world["key_id"], now=now)
+        authority_key_id=world["key_id"], authority_private_key=world["private"], now=now)
+    _, report = lifecycle.collect_completed_export(
+        lambda token, tenant: export, operator_token="fixture-operator", tenant="tenant-a",
+        context=world["context"], infrastructure=world["infra"],
+        authority_public_key=world["pem"], authority_key_id=world["key_id"], now=now)
     export_path = tmp_path / "export.json"
     context_path = tmp_path / "context.json"
     infra_path = tmp_path / "infra.json"
     key_path = tmp_path / "authority.pem"
+    collection_path = tmp_path / "collection.json"
+    ledger_path = tmp_path / "nonce-ledger.jsonl"
     export_path.write_bytes(lifecycle.acceptance.canonical(export))
     context_path.write_text(json.dumps(world["context"]), encoding="utf-8")
     infra_path.write_bytes(lifecycle.acceptance.canonical(world["infra"]))
     key_path.write_bytes(world["pem"])
+    collection_path.write_bytes(lifecycle.acceptance.canonical(report))
     import subprocess
     result = subprocess.run(
         [sys.executable, str(ROOT / "tools/verify_governed_operator_lifecycle.py"),
          "--export", str(export_path), "--context", str(context_path),
          "--infrastructure", str(infra_path), "--authority-key", str(key_path),
-         "--authority-key-id", world["key_id"]],
+         "--authority-key-id", world["key_id"], "--collection", str(collection_path),
+         "--nonce-ledger", str(ledger_path)],
         check=False, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     verdict = json.loads(result.stdout)
     assert verdict["status"] == "SYNTHETIC_CHAIN_VERIFIED"
     assert verdict["protected_main_readmitted"] is False
+
+
+def reseal(export):
+    """Recompute content hashes after an unsigned edit. Does not re-sign."""
+    observation = export["observation_export"]
+    bundle = observation["bundle"]
+    if type(bundle) is dict:
+        observation["storage_acknowledgment"]["sha256"] = lifecycle.acceptance.digest(
+            lifecycle.acceptance.canonical(bundle))
+    export["storage_sha256"] = lifecycle.acceptance.digest(
+        lifecycle.acceptance.canonical(observation))
+    export["export_sha256"] = lifecycle.export_digest(export)
+    return export
+
+
+def validate(world, export):
+    return lifecycle.validate_export(
+        export, context=world["context"], infrastructure=world["infra"],
+        authority_public_key=world["pem"], authority_key_id=world["key_id"], now=NOW)
+
+
+def test_gap1_bundle_fields_must_match_signed_request_and_authorization(world):
+    export = execute(world)
+    for field, value in (
+        ("boot_id", "boot-tampered"),
+        ("source_revision", "f" * 40),
+        ("runtime_revision", "f" * 40),
+        ("tenant_id", "tenant-b"),
+        ("nonce", "0" * 64),
+        ("request_sha256", "0" * 64),
+    ):
+        tampered = copy.deepcopy(export)
+        tampered["observation_export"]["bundle"][field] = value
+        reseal(tampered)
+        with pytest.raises(lifecycle.LifecycleBlocked) as excinfo:
+            validate(world, tampered)
+        assert blocked(excinfo) in (
+            "BUNDLE_BINDING_MISMATCH", "EXPORT_SIGNATURE_MISMATCH", "STORAGE_DRIFT")
+
+
+def test_gap2_tampered_or_inverted_timestamps_are_rejected(world):
+    export = execute(world)
+    cases = []
+    inverted = copy.deepcopy(export)
+    inverted["execution"]["started_at"] = stamp(NOW + timedelta(minutes=1))
+    inverted["execution"]["completed_at"] = stamp(NOW)
+    inverted["observation_export"]["bundle"]["completed_at"] = stamp(NOW)
+    cases.append(inverted)
+    before_auth = copy.deepcopy(export)
+    before_auth["execution"]["started_at"] = stamp(NOW - timedelta(minutes=2))
+    cases.append(before_auth)
+    after_expiry = copy.deepcopy(export)
+    after_expiry["execution"]["completed_at"] = stamp(NOW + timedelta(minutes=9))
+    after_expiry["observation_export"]["bundle"]["completed_at"] = stamp(NOW + timedelta(minutes=9))
+    cases.append(after_expiry)
+    tampered_completed = copy.deepcopy(export)
+    tampered_completed["observation_export"]["bundle"]["completed_at"] = stamp(
+        NOW + timedelta(seconds=1))
+    cases.append(tampered_completed)
+    for tampered in cases:
+        reseal(tampered)
+        with pytest.raises(lifecycle.LifecycleBlocked) as excinfo:
+            validate(world, tampered)
+        assert blocked(excinfo) in (
+            "EXECUTION_TIME_INVALID", "EXPORT_SIGNATURE_MISMATCH")
+
+
+def test_gap3_storage_acknowledgment_digest_must_match_bundle(world):
+    export = execute(world)
+    tampered = copy.deepcopy(export)
+    tampered["observation_export"]["storage_acknowledgment"]["sha256"] = "0" * 64
+    tampered["storage_sha256"] = lifecycle.acceptance.digest(
+        lifecycle.acceptance.canonical(tampered["observation_export"]))
+    tampered["export_sha256"] = lifecycle.export_digest(tampered)
+    with pytest.raises(lifecycle.LifecycleBlocked) as excinfo:
+        validate(world, tampered)
+    assert blocked(excinfo) in ("STORAGE_DRIFT", "EXPORT_SIGNATURE_MISMATCH")
+
+
+def test_gap4_unknown_fields_and_honesty_tampering_are_rejected(world):
+    export = execute(world)
+    injected = copy.deepcopy(export)
+    injected["forged_authority"] = True
+    with pytest.raises(lifecycle.LifecycleBlocked) as extra_top:
+        validate(world, injected)
+    assert blocked(extra_top) == "MALFORMED_EXPORT"
+    claimed = copy.deepcopy(export)
+    claimed["execution_authorized"] = True
+    with pytest.raises(lifecycle.LifecycleBlocked) as authority:
+        validate(world, claimed)
+    assert blocked(authority) == "EXPORT_AUTHORITY_CLAIM_FORBIDDEN"
+    nested = copy.deepcopy(export)
+    nested["observation_export"]["bundle"]["execution_authorized"] = True
+    reseal(nested)
+    with pytest.raises(lifecycle.LifecycleBlocked) as extra_nested:
+        validate(world, nested)
+    assert blocked(extra_nested) == "MALFORMED_EXPORT"
+    limitation = copy.deepcopy(export)
+    limitation["observation_export"]["bundle"]["limitation"] = "LIVE PRODUCTION EXECUTION VERIFIED"
+    reseal(limitation)
+    with pytest.raises(lifecycle.LifecycleBlocked) as honesty:
+        validate(world, limitation)
+    assert blocked(honesty) in (
+        "SYNTHETIC_OBSERVATION_REQUIRED", "EXPORT_SIGNATURE_MISMATCH")
+    unsigned = copy.deepcopy(export)
+    unsigned["observation_export"]["bundle"]["boot_id"] = "boot-forged"
+    reseal(unsigned)
+    with pytest.raises(lifecycle.LifecycleBlocked) as forged:
+        validate(world, unsigned)
+    assert blocked(forged) in (
+        "BUNDLE_BINDING_MISMATCH", "EXPORT_SIGNATURE_MISMATCH")
+
+
+def test_gap5_execution_record_must_match_pin_and_window(world):
+    export = execute(world)
+    infra = copy.deepcopy(export)
+    infra["execution"]["infrastructure_id"] = "other-host"
+    reseal(infra)
+    with pytest.raises(lifecycle.LifecycleBlocked) as pin:
+        validate(world, infra)
+    assert blocked(pin) in ("EXECUTION_RECORD_MISMATCH", "EXPORT_SIGNATURE_MISMATCH")
+    started = copy.deepcopy(export)
+    started["execution"]["started_at"] = stamp(NOW - timedelta(minutes=3))
+    reseal(started)
+    with pytest.raises(lifecycle.LifecycleBlocked) as window:
+        validate(world, started)
+    assert blocked(window) in ("EXECUTION_TIME_INVALID", "EXPORT_SIGNATURE_MISMATCH")
+    completed = copy.deepcopy(export)
+    completed["execution"]["completed_at"] = stamp(NOW + timedelta(seconds=5))
+    reseal(completed)
+    with pytest.raises(lifecycle.LifecycleBlocked) as mismatch:
+        validate(world, completed)
+    assert blocked(mismatch) in ("EXECUTION_TIME_INVALID", "EXPORT_SIGNATURE_MISMATCH")
+
+
+def test_gap6_collector_rejects_caller_tenant_mismatch(world):
+    export = execute(world)
+    collector = load_module("lifecycle_collector_tenant", LIFECYCLE_COLLECTOR_PATH)
+
+    def handler(request):
+        assert request.method == "GET"
+        body = lifecycle.acceptance.canonical(export)
+        return httpx.Response(
+            200, headers={"Content-Type": "application/json", "Content-Length": str(len(body))},
+            content=body, request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(collector.CollectionBlocked) as context_mismatch:
+            collector.collect(
+                client, "http://127.0.0.1/exports/" + world["request"]["nonce"],
+                operator_token="fixture-operator", tenant="tenant-b",
+                context=world["context"], infrastructure=world["infra"],
+                authority_public_key=world["pem"], authority_key_id=world["key_id"], now=NOW)
+        assert str(context_mismatch.value) == "TENANT_MISMATCH"
+        with pytest.raises(collector.CollectionBlocked) as export_mismatch:
+            collector.collect(
+                client, "http://127.0.0.1/exports/" + world["request"]["nonce"],
+                operator_token="fixture-operator", tenant="tenant-b",
+                context=dict(world["context"], tenant_id="tenant-b"),
+                infrastructure=world["infra"], authority_public_key=world["pem"],
+                authority_key_id=world["key_id"], now=NOW)
+        assert str(export_mismatch.value) == "TENANT_MISMATCH"
+
+
+def test_gap7_file_nonce_ledger_rejects_replay_across_processes(world, tmp_path):
+    ledger_path = tmp_path / "nonce-ledger.jsonl"
+    first = lifecycle.FileNonceLedger(ledger_path)
+    execute(world, ledger=first)
+    second = lifecycle.FileNonceLedger(ledger_path)
+    with pytest.raises(lifecycle.LifecycleBlocked) as replayed:
+        execute(world, ledger=second)
+    assert blocked(replayed) == "NONCE_REPLAYED"
+    export = execute(world, ledger=lifecycle.NonceLedger())
+    _, report = lifecycle.collect_completed_export(
+        lambda token, tenant: export, operator_token="fixture-operator", tenant="tenant-a",
+        context=world["context"], infrastructure=world["infra"],
+        authority_public_key=world["pem"], authority_key_id=world["key_id"], now=NOW)
+    verify_ledger = tmp_path / "verify-ledger.jsonl"
+    lifecycle.verify_lifecycle(
+        export, context=world["context"], infrastructure=world["infra"],
+        authority_public_key=world["pem"], authority_key_id=world["key_id"],
+        collection=report, ledger=lifecycle.FileNonceLedger(verify_ledger), now=NOW)
+    with pytest.raises(lifecycle.LifecycleBlocked) as verify_replay:
+        lifecycle.verify_lifecycle(
+            export, context=world["context"], infrastructure=world["infra"],
+            authority_public_key=world["pem"], authority_key_id=world["key_id"],
+            collection=report, ledger=lifecycle.FileNonceLedger(verify_ledger), now=NOW)
+    assert blocked(verify_replay) == "NONCE_REPLAYED"
+
+
+def test_gap8_verifier_requires_collection(world, tmp_path):
+    export = execute(world)
+    export_path = tmp_path / "export.json"
+    context_path = tmp_path / "context.json"
+    infra_path = tmp_path / "infra.json"
+    key_path = tmp_path / "authority.pem"
+    ledger_path = tmp_path / "nonce-ledger.jsonl"
+    export_path.write_bytes(lifecycle.acceptance.canonical(export))
+    context_path.write_text(json.dumps(world["context"]), encoding="utf-8")
+    infra_path.write_bytes(lifecycle.acceptance.canonical(world["infra"]))
+    key_path.write_bytes(world["pem"])
+    import subprocess
+    omitted = subprocess.run(
+        [sys.executable, str(ROOT / "tools/verify_governed_operator_lifecycle.py"),
+         "--export", str(export_path), "--context", str(context_path),
+         "--infrastructure", str(infra_path), "--authority-key", str(key_path),
+         "--authority-key-id", world["key_id"], "--nonce-ledger", str(ledger_path)],
+        check=False, capture_output=True, text=True)
+    assert omitted.returncode != 0
+    with pytest.raises(lifecycle.LifecycleBlocked) as missing:
+        lifecycle.verify_lifecycle(
+            export, context=world["context"], infrastructure=world["infra"],
+            authority_public_key=world["pem"], authority_key_id=world["key_id"],
+            collection=None, ledger=lifecycle.NonceLedger(), now=NOW)
+    assert blocked(missing) == "COLLECTION_REQUIRED"
