@@ -28,10 +28,12 @@ from test_p4_release_lifecycle import (  # noqa: E402
     finish_run,
     new_key,
     post,
+    rewrap_governed_export,
     runtime_key_material,
     signed_live_export,
     states,
     test_key_material,
+    unwrap_governed_export,
 )
 
 
@@ -282,12 +284,12 @@ def test_export_signed_by_unknown_key_is_refused(client):
 def test_tampered_export_is_refused(client):
     asset = "gp-" + uuid.uuid4().hex[:8]
     _ready_for_proof(client, asset)
-    export = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+    export = unwrap_governed_export(signed_live_export(tenant="tenant-a", source_revision="rev-1"))
     export["request"] = dict(export["request"], tenant_id="tenant-forged")
-    _assert_rejected(_proof(client, asset, export), "REQUEST_DIGEST_MISMATCH")
-    export2 = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+    _assert_rejected(_proof(client, asset, rewrap_governed_export(export)), "REQUEST_DIGEST_MISMATCH")
+    export2 = unwrap_governed_export(signed_live_export(tenant="tenant-a", source_revision="rev-1"))
     export2["native_export_sha256"] = "0" * 64
-    _assert_rejected(_proof(client, asset, export2), "EXPORT_DIGEST_MISMATCH")
+    _assert_rejected(_proof(client, asset, rewrap_governed_export(export2)), "EXPORT_DIGEST_MISMATCH")
 
 
 def test_export_bound_to_other_tenant_or_revision_is_refused(client):
@@ -343,7 +345,7 @@ def test_operator_export_v1_with_separate_keys_passes(client):
     asset = "gp-" + uuid.uuid4().hex[:8]
     _ready_for_proof(client, asset)
     export = signed_live_export(tenant="tenant-a", source_revision="rev-1")
-    assert export["schema"] == "szl.governed-operator-export/v1"
+    assert unwrap_governed_export(export)["schema"] == "szl.governed-operator-export/v1"
     _, approval_key_id = test_key_material()
     _, runtime_key_id = runtime_key_material()
     assert approval_key_id != runtime_key_id
@@ -373,19 +375,20 @@ def test_boot_id_and_nonce_bindings_are_required(client):
         _proof(client, asset, signed_live_export(tenant="tenant-a", source_revision="rev-1", boot_id="other-boot")),
         "BOOT_ID_MISMATCH",
     )
-    export = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+    export = unwrap_governed_export(signed_live_export(tenant="tenant-a", source_revision="rev-1"))
     export["request"] = dict(export["request"], run_nonce="22" * 32)
     export["request_sha256"] = __import__("routers.p4_governed_proof", fromlist=["request_digest"]).request_digest(
         export["request"]
     )
-    _assert_rejected(_proof(client, asset, export), "AUTHORIZATION_REQUEST_MISMATCH")
+    _assert_rejected(_proof(client, asset, rewrap_governed_export(export)), "AUTHORIZATION_REQUEST_MISMATCH")
 
 
 def _rebind_native(export):
     from routers import p4_governed_proof as gp
 
-    export["native_export_sha256"] = gp._sha(gp._canonical(export["native_export"]))
-    return export
+    inner = unwrap_governed_export(export)
+    inner["native_export_sha256"] = gp._sha(gp._canonical(inner["native_export"]))
+    return rewrap_governed_export(inner)
 
 
 def test_unsigned_authorization_and_observation_bundles_fail_closed(client):
@@ -400,27 +403,26 @@ def test_unsigned_authorization_and_observation_bundles_fail_closed(client):
     asset = "gp-" + uuid.uuid4().hex[:8]
     _ready_for_proof(client, asset)
 
-    unsigned_dict = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+    unsigned_dict = unwrap_governed_export(signed_live_export(tenant="tenant-a", source_revision="rev-1"))
     payload = json.loads(base64.b64decode(unsigned_dict["authorization"]["payload"]))
     unsigned_dict["authorization"] = payload
     unsigned_dict["authorization_sha256"] = gp._sha(gp._canonical(payload))
-    _assert_rejected(_proof(client, asset, unsigned_dict), "SIGNED_AUTHORIZATION_ENVELOPE_REQUIRED")
+    _assert_rejected(_proof(client, asset, rewrap_governed_export(unsigned_dict)), "SIGNED_AUTHORIZATION_ENVELOPE_REQUIRED")
 
-    unsigned_str = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+    unsigned_str = unwrap_governed_export(signed_live_export(tenant="tenant-a", source_revision="rev-1"))
     unsigned_str["authorization"] = unsigned_str["authorization"]["payload"]
     unsigned_str["authorization_sha256"] = gp._sha(gp._canonical(unsigned_str["authorization"]))
-    _assert_rejected(_proof(client, asset, unsigned_str), "SIGNED_AUTHORIZATION_ENVELOPE_REQUIRED")
+    _assert_rejected(_proof(client, asset, rewrap_governed_export(unsigned_str)), "SIGNED_AUTHORIZATION_ENVELOPE_REQUIRED")
 
-    unsigned_bundle = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+    unsigned_bundle = unwrap_governed_export(signed_live_export(tenant="tenant-a", source_revision="rev-1"))
     fabricated = []
     for row in unsigned_bundle["native_export"]["bundle"]["observations"]:
         receipt = json.loads(base64.b64decode(row["receipt"]["payload"]))
         fabricated.append({**row, "receipt": receipt})
     unsigned_bundle["native_export"]["bundle"]["observations"] = fabricated
-    _rebind_native(unsigned_bundle)
-    _assert_rejected(_proof(client, asset, unsigned_bundle), "SIGNED_RUNTIME_RECEIPT_REQUIRED")
+    _assert_rejected(_proof(client, asset, _rebind_native(unsigned_bundle)), "SIGNED_RUNTIME_RECEIPT_REQUIRED")
 
-    unmatched = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+    unmatched = unwrap_governed_export(signed_live_export(tenant="tenant-a", source_revision="rev-1"))
     _, runtime_key_id = runtime_key_material()
     forged_rows = []
     for row in unmatched["native_export"]["bundle"]["observations"]:
@@ -431,13 +433,12 @@ def test_unsigned_authorization_and_observation_bundles_fail_closed(client):
             {**row, "receipt": _dsse(receipt, acceptance.RECEIPT_TYPE, _runtime_key(), runtime_key_id)}
         )
     unmatched["native_export"]["bundle"]["observations"] = forged_rows
-    _rebind_native(unmatched)
-    rejected = _proof(client, asset, unmatched)
+    rejected = _proof(client, asset, _rebind_native(unmatched))
     assert rejected.status_code == 409, rejected.text
     assert rejected.json()["error"] == "GOVERNED_EXECUTION_PROOF_REQUIRED"
     assert rejected.json()["reason"] in {"NONCE_MISMATCH", "BOOT_ID_MISMATCH"}
 
-    foreign = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+    foreign = unwrap_governed_export(signed_live_export(tenant="tenant-a", source_revision="rev-1"))
     other = ec.generate_private_key(ec.SECP256R1())
     from test_p4_release_lifecycle import _pem_and_id
 
@@ -447,11 +448,124 @@ def test_unsigned_authorization_and_observation_bundles_fail_closed(client):
         receipt = json.loads(base64.b64decode(row["receipt"]["payload"]))
         foreign_rows.append({**row, "receipt": _dsse(receipt, acceptance.RECEIPT_TYPE, other, other_id)})
     foreign["native_export"]["bundle"]["observations"] = foreign_rows
-    _rebind_native(foreign)
-    _assert_rejected(_proof(client, asset, foreign), "RUNTIME_KEY_ID_MISMATCH")
+    _assert_rejected(_proof(client, asset, _rebind_native(foreign)), "RUNTIME_KEY_ID_MISMATCH")
 
     got = client.get(f"/api/a11oy/v1/release-lifecycle/assets/{asset}", headers=auth())
     assert states(got.json())["VERIFIED"] != "VERIFIED"
+
+
+def test_runtime_signed_outer_envelope_required_in_production(client, monkeypatch):
+    asset = "gp-" + uuid.uuid4().hex[:8]
+    _ready_for_proof(client, asset)
+    monkeypatch.setenv("A11OY_P4_PRODUCTION", "1")
+    inner = signed_live_export(tenant="tenant-a", source_revision="rev-1", wrap=False)
+    _assert_rejected(_proof(client, asset, inner), "SIGNED_EXPORT_ENVELOPE_REQUIRED")
+    wrapped = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+    tampered = dict(wrapped)
+    tampered["signatures"] = [{"keyid": wrapped["signatures"][0]["keyid"], "sig": "AA=="}]
+    rejected = _proof(client, asset, tampered)
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["reason"] in {"EXPORT_SIGNATURE_INVALID", "MALFORMED_EXPORT_SIGNATURE"}
+    ok = _proof(client, asset, wrapped)
+    assert ok.status_code == 200, ok.text
+
+
+def test_tampered_response_or_readback_bytes_fail_closed(client):
+    import base64
+
+    asset = "gp-" + uuid.uuid4().hex[:8]
+    _ready_for_proof(client, asset)
+    response_tamper = unwrap_governed_export(signed_live_export(tenant="tenant-a", source_revision="rev-1"))
+    row = dict(response_tamper["native_export"]["bundle"]["observations"][0])
+    row["response_b64"] = base64.b64encode(b'{"ok":false}').decode()
+    response_tamper["native_export"]["bundle"]["observations"][0] = row
+    _assert_rejected(_proof(client, asset, _rebind_native(response_tamper)), "RESPONSE_HASH_MISMATCH")
+    readback_tamper = unwrap_governed_export(signed_live_export(tenant="tenant-a", source_revision="rev-1"))
+    row = dict(readback_tamper["native_export"]["bundle"]["observations"][0])
+    row["readback_b64"] = base64.b64encode(b'{"ok":false}').decode()
+    readback_tamper["native_export"]["bundle"]["observations"][0] = row
+    _assert_rejected(_proof(client, asset, _rebind_native(readback_tamper)), "READBACK_HASH_MISMATCH")
+
+
+def test_native_bundle_authority_flags_fail_closed(client):
+    asset = "gp-" + uuid.uuid4().hex[:8]
+    _ready_for_proof(client, asset)
+    for field, value in (
+        ("execution_authorized", True),
+        ("publication_eligible", True),
+        ("passive_probe_modified", True),
+        ("storage_acknowledgment", False),
+    ):
+        inner = unwrap_governed_export(signed_live_export(tenant="tenant-a", source_revision="rev-1"))
+        inner["native_export"] = dict(inner["native_export"], **{field: value})
+        _assert_rejected(_proof(client, asset, _rebind_native(inner)), "NATIVE_EXPORT_CLAIMS_INVALID")
+
+
+def test_production_boot_pin_revocation_freshness_and_infra_allowlist(client, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from routers import p4_governed_proof as gp
+    from test_p4_release_lifecycle import _dsse, _test_key, test_key_material
+
+    asset = "gp-" + uuid.uuid4().hex[:8]
+    _ready_for_proof(client, asset)
+    export = signed_live_export(tenant="tenant-a", source_revision="rev-1")
+
+    monkeypatch.setenv("A11OY_P4_PRODUCTION", "1")
+    monkeypatch.delenv("A11OY_P4_RUNTIME_BOOT_ID", raising=False)
+    _assert_rejected(_proof(client, asset, export), "RUNTIME_BOOT_PIN_REQUIRED")
+    monkeypatch.setenv("A11OY_P4_RUNTIME_BOOT_ID", "p4-test-boot")
+
+    stale = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat().replace("+00:00", "Z")
+    future = (datetime.now(timezone.utc) + timedelta(minutes=6)).isoformat().replace("+00:00", "Z")
+    _assert_rejected(
+        _proof(client, asset, signed_live_export(tenant="tenant-a", source_revision="rev-1", qualified_at=stale)),
+        "QUALIFICATION_STALE",
+    )
+    _assert_rejected(
+        _proof(client, asset, signed_live_export(tenant="tenant-a", source_revision="rev-1", qualified_at=future)),
+        "QUALIFICATION_FROM_FUTURE",
+    )
+    _assert_rejected(
+        _proof(
+            client,
+            asset,
+            signed_live_export(
+                tenant="tenant-a",
+                source_revision="rev-1",
+                infrastructure_target="salad:unapproved",
+            ),
+        ),
+        "INFRASTRUCTURE_NOT_APPROVED",
+    )
+
+    inner = unwrap_governed_export(export)
+    authorization = json.loads(__import__("base64").b64decode(inner["authorization"]["payload"]))
+    _, approval_key_id = test_key_material()
+    revocation = _dsse(
+        {
+            "schema": gp.REVOCATION_SCHEMA,
+            "authorization_id": authorization["authorization_id"],
+            "approval_key_id": approval_key_id,
+            "revoked_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "reason_code": "OPERATOR_WITHDREW",
+        },
+        gp.REVOCATION_TYPE,
+        _test_key(),
+        approval_key_id,
+    )
+    monkeypatch.setenv("A11OY_P4_GOVERNED_REVOCATIONS", json.dumps([revocation]))
+    _assert_rejected(_proof(client, asset, export), "AUTHORIZATION_REVOKED")
+    monkeypatch.delenv("A11OY_P4_GOVERNED_REVOCATIONS")
+    ok = _proof(
+        client,
+        asset,
+        signed_live_export(
+            tenant="tenant-a",
+            source_revision="rev-1",
+            infrastructure_target="tailscale:forever-home/100.113.110.60",
+        ),
+    )
+    assert ok.status_code == 200, ok.text
 
 
 # ---------------------------------------------------------------- GPU probe
@@ -590,6 +704,37 @@ def test_gpu_probe_redirects_and_foreign_origins_fail_closed(client, monkeypatch
         "https://8.8.8.8/gpu",
         "http://192.168.1.10/gpu",
         "http://forever-home.evil.example/gpu",
+        "http://other-node.tail0b9937.ts.net/gpu",
+        "http://100.64.0.1/gpu",
     ):
         monkeypatch.setenv("A11OY_P4_GPU_PROBE_URL", url)
         assert _run_gpu(client).status_code == 503
+
+
+def test_gpu_probe_origin_pin_and_runtime_override_fail_closed(client, monkeypatch):
+    from routers.release_lifecycle import _probe_origin_allowed
+
+    for url in (
+        "http://127.0.0.1:9/gpu",
+        "http://localhost:9/gpu",
+        "http://forever-home/gpu",
+        "http://forever-home.tail0b9937.ts.net/gpu",
+        "http://100.113.110.60/gpu",
+    ):
+        assert _probe_origin_allowed(url) is True
+    for url in (
+        "http://other-node.tail0b9937.ts.net/gpu",
+        "http://100.64.0.1/gpu",
+        "http://100.113.110.61/gpu",
+    ):
+        assert _probe_origin_allowed(url) is False
+
+    monkeypatch.delenv("A11OY_P4_GPU_PROBE_URL", raising=False)
+    monkeypatch.setenv("A11OY_P4_GPU_AVAILABLE", "1")
+    monkeypatch.delenv("A11OY_P4_PRODUCTION", raising=False)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    r = _run_gpu(client)
+    assert r.status_code == 503 and r.json()["error"] == "GPU_UNAVAILABLE"
+    monkeypatch.setenv("A11OY_P4_PRODUCTION", "0")
+    r = _run_gpu(client)
+    assert r.status_code == 503 and r.json()["error"] == "GPU_UNAVAILABLE"

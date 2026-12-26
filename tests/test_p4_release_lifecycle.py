@@ -191,8 +191,11 @@ def signed_live_export(
     same_key_ids=False,
     boot_id=TEST_BOOT_ID,
     nonce=TEST_NONCE,
+    infrastructure_target=None,
+    qualified_at=None,
+    wrap=True,
 ):
-    """Build a #4815 szl.governed-operator-export/v1 document.
+    """Build a #4825 runtime-signed outer envelope around a governed export.
 
     LIVE/PRODUCTION here is a signed TEST fixture, not evidence of real execution.
     """
@@ -210,7 +213,10 @@ def signed_live_export(
     _, runtime_key_id = _pem_and_id(runtime_signer)
     synthetic = (not live) or provenance == "SYNTHETIC_FIXTURE"
     mode = "SYNTHETIC_FIXTURE" if synthetic else "PRODUCTION"
-    target = "synthetic-fixture:local" if synthetic else "hf-space:SZLHOLDINGS/a11oy"
+    target = infrastructure_target or (
+        "synthetic-fixture:local" if synthetic else "hf-space:SZLHOLDINGS/a11oy"
+    )
+    qualified_stamp = qualified_at or issued
     request = {
         "schema": gp.REQUEST_SCHEMA,
         "candidate_sha": source_revision,
@@ -233,7 +239,7 @@ def signed_live_export(
             "source_revision": source_revision,
             "runtime_revision": TEST_RUNTIME_REVISION,
             "qualified": True,
-            "qualified_at": issued,
+            "qualified_at": qualified_stamp,
             "approval_key_id": approval_key_id,
         }
         qualification = _dsse(qualification_payload, gp.QUALIFICATION_TYPE, approval_signer, approval_key_id)
@@ -376,7 +382,30 @@ def signed_live_export(
     }
     if tamper:
         export.update(tamper)
+    if not wrap:
+        return export
+    return wrap_runtime_export(export, runtime_signer=runtime_signer, runtime_key_id=runtime_key_id)
+
+
+def wrap_runtime_export(payload, *, runtime_signer=None, runtime_key_id=None):
+    from routers import p4_governed_proof as gp
+
+    signer = runtime_signer or _runtime_key()
+    key_id = runtime_key_id or runtime_key_material()[1]
+    return _dsse(payload, gp.EXPORT_TYPE, signer, key_id)
+
+
+def unwrap_governed_export(export):
+    import base64
+    import json
+
+    if isinstance(export, dict) and set(export) == {"payloadType", "payload", "signatures"}:
+        return json.loads(base64.b64decode(export["payload"]))
     return export
+
+
+def rewrap_governed_export(payload):
+    return wrap_runtime_export(payload)
 
 
 def test_schema_verified_on_boot(client):

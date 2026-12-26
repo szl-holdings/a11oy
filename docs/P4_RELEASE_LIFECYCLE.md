@@ -117,23 +117,32 @@ Money stages are separate fields: `price_quote`, `payment_request`,
   expired cannot record an outcome. With no `A11OY_P4_OUTBOX_SINK_URL`, the
   sink fails closed and nothing is marked `DISPATCHED`.
   Run: `python -m routers.p4_outbox_dispatcher --once`.
-- `REAL_EXECUTION` requires `governed_export`: a
-  `szl.governed-operator-export/v1` record from the P0 governed operator
-  lifecycle. The custodian `approval_key_id`
+- `REAL_EXECUTION` requires `governed_export`: the `#4825` runtime-signed
+  outer DSSE envelope whose payload is a `szl.governed-operator-export/v1`
+  record. The outer signature is verified against the pinned runtime key
+  before the inner export is unwrapped. The custodian `approval_key_id`
   (`A11OY_P4_GOVERNED_EXPORT_PUBKEY_PEM` / `A11OY_P4_GOVERNED_EXPORT_KEY_ID`)
   and the runtime `runtime_key_id` (`A11OY_P4_RUNTIME_PUBKEY_PEM` /
   `A11OY_P4_RUNTIME_KEY_ID`) must be distinct. Nested `authorization` must be
   a custodian-signed DSSE envelope; unsigned dicts or strings are refused.
   Observation receipts must be runtime-signed and bound to the same nonce and
-  boot ID. Verification checks digest bindings plus boot ID, nonce, tenant
-  and source revision. Synthetic exports
-  (`execution_mode: SYNTHETIC_FIXTURE`) are refused. The stored export is
-  re-verified at `verify`, so a revoked key blocks VERIFIED. No live governed
-  export exists yet, so VERIFIED stays unreachable in production.
-- GPU availability: production mode ignores `A11OY_P4_GPU_AVAILABLE` and
-  always probes. An explicit override is allowed only in non-production/test
-  mode. `A11OY_P4_GPU_PROBE_URL` must be a loopback, `forever-home`,
-  `*.ts.net`, or `100.64.0.0/10` origin. The GET uses
-  `follow_redirects=False` and `A11OY_P4_GPU_PROBE_TIMEOUT` (default 2 s).
-  Unconfigured, disallowed origin, redirect, unreachable, timed out, non-200,
-  malformed, or not `gpu_available: true` means `GPU_UNAVAILABLE`.
+  boot ID. Response and readback bytes must match the receipt hashes. Native
+  `execution_authorized`, `publication_eligible` and `passive_probe_modified`
+  must stay false, and `storage_acknowledgment` must not be false.
+  PRODUCTION requires `A11OY_P4_RUNTIME_BOOT_ID`, a qualification no older
+  than 24 h and no more than 5 min in the future, and an approved
+  infrastructure target (`hf-space:SZLHOLDINGS/a11oy` or
+  `tailscale:forever-home/100.113.110.60`). Signed revocations in
+  `A11OY_P4_GOVERNED_REVOCATIONS` refuse a matching authorization. Synthetic
+  exports (`execution_mode: SYNTHETIC_FIXTURE`) are refused. The stored
+  export is re-verified at `verify`, so a revoked key blocks VERIFIED. No
+  live governed export exists yet, so VERIFIED stays unreachable in
+  production.
+- GPU availability: `A11OY_P4_GPU_AVAILABLE` is honored only while pytest is
+  running a unit test. Omitting `A11OY_P4_PRODUCTION` or setting it to `0`
+  does not enable the override. `A11OY_P4_GPU_PROBE_URL` must be
+  `forever-home`, `forever-home.tail0b9937.ts.net`, `100.113.110.60`,
+  `127.0.0.1`, or `localhost`. The GET uses `follow_redirects=False` and
+  `A11OY_P4_GPU_PROBE_TIMEOUT` (default 2 s). Unconfigured, disallowed
+  origin, redirect, unreachable, timed out, non-200, malformed, or not
+  `gpu_available: true` means `GPU_UNAVAILABLE`.

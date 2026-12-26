@@ -414,36 +414,28 @@ def _err(status: int, code: str, detail: str, **extra: Any) -> JSONResponse:
     return JSONResponse(body, status_code=status)
 
 
-def _truthy_env(name: str) -> bool:
-    return (os.environ.get(name) or "").strip().lower() in {"1", "true", "yes"}
+def _gpu_unit_test_mode() -> bool:
+    """GPU override is allowed only while pytest is executing a unit test.
 
-
-def _gpu_production_mode() -> bool:
-    """Production is the fail-closed default.
-
-    Test override of the live probe is allowed only when production mode is
-    explicitly off, or when a non-production/test marker is set.
+    Production mode never honors the override. Runtime never honors it when
+    A11OY_P4_PRODUCTION is omitted or set to 0.
     """
-    flag = (os.environ.get("A11OY_P4_PRODUCTION") or "").strip().lower()
-    if flag in {"1", "true", "yes"}:
-        return True
-    if flag in {"0", "false", "no"}:
+    if (os.environ.get("A11OY_P4_PRODUCTION") or "").strip().lower() in {"1", "true", "yes"}:
         return False
-    if _truthy_env("A11OY_P4_TEST_MODE") or os.environ.get("PYTEST_CURRENT_TEST"):
-        return False
-    return True
+    return bool(os.environ.get("PYTEST_CURRENT_TEST"))
 
 
 def _gpu_available() -> bool:
-    """Probe forever-home live. Production never honors A11OY_P4_GPU_AVAILABLE.
+    """Probe forever-home live. Runtime never honors A11OY_P4_GPU_AVAILABLE.
 
-    In non-production/test mode, A11OY_P4_GPU_AVAILABLE=1/0 remains an explicit
-    override. Otherwise A11OY_P4_GPU_PROBE_URL is read with GET, redirects
-    disabled, and a bounded timeout. Unconfigured, disallowed origin,
-    unreachable, redirect, non-200, malformed, or a body that does not say
+    The override is accepted only in pytest/unit-test mode. Omitting
+    A11OY_P4_PRODUCTION or setting it to 0 does not enable the override.
+    Otherwise A11OY_P4_GPU_PROBE_URL is read with GET, redirects disabled,
+    and a bounded timeout. Unconfigured, disallowed origin, unreachable,
+    redirect, non-200, malformed, or a body that does not say
     gpu_available=true is unavailable.
     """
-    if not _gpu_production_mode():
+    if _gpu_unit_test_mode():
         override = os.environ.get("A11OY_P4_GPU_AVAILABLE")
         if override is not None and override != "":
             return override == "1"
@@ -451,25 +443,20 @@ def _gpu_available() -> bool:
 
 
 def _probe_origin_allowed(url: str) -> bool:
-    """Allow only loopback, Tailscale CGNAT, forever-home, and *.ts.net origins."""
-    from ipaddress import ip_address, ip_network
+    """Allow forever-home, its pinned Tailscale address, and local test loopback."""
     from urllib.parse import urlparse
 
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"} or parsed.username or parsed.password:
         return False
     host = (parsed.hostname or "").strip().lower().rstrip(".")
-    if not host:
-        return False
-    if host in {"localhost", "forever-home"} or host.endswith(".ts.net"):
-        return True
-    try:
-        addr = ip_address(host)
-    except ValueError:
-        return False
-    if addr.is_loopback:
-        return True
-    return addr in ip_network("100.64.0.0/10")
+    return host in {
+        "localhost",
+        "127.0.0.1",
+        "forever-home",
+        "forever-home.tail0b9937.ts.net",
+        "100.113.110.60",
+    }
 
 
 def _probe_forever_home_gpu() -> bool:
