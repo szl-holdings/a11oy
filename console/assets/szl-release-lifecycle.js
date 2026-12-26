@@ -1,0 +1,159 @@
+/* console/szl-release-lifecycle.js — distinct lifecycle state renderer.
+ * Renders PUBLISHED, RUNNING, EVALUATED, EXECUTION_AUTHORIZED and VERIFIED
+ * as five separate chips. Never collapses them into one green badge.
+ * Missing or unreachable data renders UNKNOWN, never success.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+(function (root) {
+  'use strict';
+
+  var ORDER = ['PUBLISHED', 'RUNNING', 'EVALUATED', 'EXECUTION_AUTHORIZED', 'VERIFIED'];
+
+  function chip(name, value, tone) {
+    var span = root.document.createElement('span');
+    span.className = 'chip';
+    span.setAttribute('data-state', name);
+    span.setAttribute('data-value', value);
+    span.setAttribute('data-tone', tone || 'neutral');
+    span.textContent = name + ': ' + value;
+    return span;
+  }
+
+  function unknownStates() {
+    return ORDER.map(function (name) {
+      return { name: name, value: 'UNKNOWN', tone: 'attention', reason: 'state unavailable' };
+    });
+  }
+
+  function normalize(asset) {
+    var byName = {};
+    var states = asset && Array.isArray(asset.states) ? asset.states : [];
+    states.forEach(function (s) {
+      if (s && ORDER.indexOf(s.name) !== -1) byName[s.name] = s;
+    });
+    return ORDER.map(function (name) {
+      var s = byName[name];
+      if (!s || typeof s.value !== 'string' || !s.value) {
+        return { name: name, value: 'UNKNOWN', tone: 'attention', reason: 'missing state' };
+      }
+      var tone = s.tone;
+      if (name === 'VERIFIED' && s.value !== 'VERIFIED') tone = tone === 'positive' ? 'neutral' : tone;
+      if (s.value === 'STALE' || s.value === 'ROLLED_BACK' || s.value === 'GPU_UNAVAILABLE') {
+        if (name === 'VERIFIED' || s.value !== 'VERIFIED') {
+          if (tone === 'positive') tone = 'attention';
+        }
+      }
+      if (s.value !== 'VERIFIED' && tone === 'positive' && name === 'VERIFIED') tone = 'neutral';
+      return { name: name, value: s.value, tone: tone || 'neutral', reason: s.reason || '' };
+    });
+  }
+
+  function renderAsset(asset) {
+    var wrap = root.document.createElement('section');
+    wrap.className = 'lifecycle-asset';
+    wrap.setAttribute('data-asset-id', asset && asset.asset_id ? String(asset.asset_id) : 'UNKNOWN');
+    var title = root.document.createElement('div');
+    title.className = 'meta';
+    var stale = asset && asset.stale ? ' · STALE' : '';
+    var rolled = asset && asset.rolled_back ? ' · ROLLED_BACK' : '';
+    title.textContent = (asset && asset.asset_id ? asset.asset_id : 'UNKNOWN') +
+      ' · rev ' + (asset && asset.source_revision ? asset.source_revision : 'UNKNOWN') + stale + rolled;
+    wrap.appendChild(title);
+    var row = root.document.createElement('div');
+    row.setAttribute('data-lifecycle-row', 'distinct');
+    normalize(asset).forEach(function (s) {
+      var c = chip(s.name, s.value, s.tone);
+      c.title = s.reason || '';
+      row.appendChild(c);
+      row.appendChild(root.document.createTextNode(' '));
+    });
+    wrap.appendChild(row);
+    var honesty = root.document.createElement('div');
+    honesty.className = 'meta';
+    var sci = asset && asset.scientific_status === 'UNKNOWN' ? 'UNKNOWN' : 'UNKNOWN';
+    var rev = asset && asset.revenue_status === 'UNKNOWN' ? 'UNKNOWN' : 'UNKNOWN';
+    honesty.textContent = 'scientific status: ' + sci + ' · revenue status: ' + rev +
+      ' · price quote: UNKNOWN · payment request: UNKNOWN · delivery receipt: UNKNOWN · settlement: UNKNOWN';
+    wrap.appendChild(honesty);
+    return wrap;
+  }
+
+  function renderInto(host, payload) {
+    host.textContent = '';
+    var assets = payload && Array.isArray(payload.assets) ? payload.assets : null;
+    if (!assets) {
+      host.appendChild(renderAsset({ asset_id: 'UNKNOWN', states: unknownStates(), scientific_status: 'UNKNOWN', revenue_status: 'UNKNOWN' }));
+      return;
+    }
+    if (assets.length === 0) {
+      var empty = root.document.createElement('p');
+      empty.className = 'meta';
+      empty.textContent = 'No assets for this tenant.';
+      host.appendChild(empty);
+      return;
+    }
+    assets.forEach(function (asset) { host.appendChild(renderAsset(asset)); });
+  }
+
+  function mountConsole(doc) {
+    if (!doc || doc.getElementById('szl-release-lifecycle')) return;
+    var host = doc.createElement('section');
+    host.id = 'szl-release-lifecycle';
+    host.setAttribute('aria-label', 'Release lifecycle states');
+    host.style.cssText = 'margin:1rem;padding:.8rem;border:1px solid #333;border-radius:8px;';
+    var h = doc.createElement('strong');
+    h.textContent = 'Release lifecycle';
+    host.appendChild(h);
+    var link = doc.createElement('a');
+    link.href = '/release-lifecycle';
+    link.textContent = ' open distinct states';
+    link.style.marginLeft = '.5rem';
+    host.appendChild(link);
+    var body = doc.createElement('div');
+    body.id = 'szl-release-lifecycle-body';
+    host.appendChild(body);
+    var foot = doc.querySelector('footer') || doc.body;
+    foot.appendChild(host);
+    renderInto(body, null);
+  }
+
+  function bindPage(doc) {
+    var button = doc.getElementById('load');
+    var host = doc.getElementById('host');
+    var banner = doc.getElementById('banner');
+    var token = doc.getElementById('token');
+    if (!button || !host) return;
+    button.addEventListener('click', function () {
+      banner.textContent = 'Loading…';
+      root.fetch('/api/a11oy/v1/release-lifecycle/assets', {
+        headers: { Accept: 'application/json', Authorization: 'Bearer ' + (token.value || '') }
+      }).then(function (res) {
+        return res.json().then(function (payload) { return { ok: res.ok, status: res.status, payload: payload }; });
+      }).then(function (result) {
+        if (!result.ok) {
+          banner.textContent = 'Unavailable (' + result.status + '): ' + ((result.payload && result.payload.error) || 'UNKNOWN');
+          renderInto(host, null);
+          return;
+        }
+        banner.textContent = 'Loaded ' + (result.payload.assets ? result.payload.assets.length : 0) + ' asset(s). States are shown separately.';
+        renderInto(host, result.payload);
+      }).catch(function () {
+        banner.textContent = 'API unreachable. States UNKNOWN.';
+        renderInto(host, null);
+      });
+    });
+  }
+
+  var api = { ORDER: ORDER, normalize: normalize, renderAsset: renderAsset, renderInto: renderInto, unknownStates: unknownStates };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  root.SZLReleaseLifecycle = api;
+
+  if (root.document) {
+    var start = function () {
+      if (root.document.getElementById('load') && root.document.getElementById('host')) bindPage(root.document);
+      else mountConsole(root.document);
+    };
+    if (root.document.readyState === 'loading') root.document.addEventListener('DOMContentLoaded', start);
+    else start();
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

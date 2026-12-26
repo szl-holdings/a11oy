@@ -338,10 +338,22 @@ def register(app) -> dict:
             "reason": type(exc).__name__,
         }
 
+    try:
+        from routers import release_lifecycle as _release_lifecycle
+
+        release_lifecycle = _release_lifecycle.register(app)
+    except Exception as exc:  # additive lifecycle surface must never take down A11oy
+        release_lifecycle = {
+            "ok": False,
+            "state": "UNAVAILABLE",
+            "reason": type(exc).__name__,
+        }
+
     return {
         "ok": True,
         "ns": "a11oy",
         "group": "frontier-reads",
+        "release_lifecycle": release_lifecycle,
         "series_a": series_a,
         "frontier_now": frontier_now,
         "atelier_frontier": atelier_frontier,
