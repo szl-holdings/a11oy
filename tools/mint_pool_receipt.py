@@ -30,7 +30,10 @@ import base64
 import hashlib
 import json
 import os
+import re
+import stat
 import sys
+from pathlib import Path
 import time
 import urllib.error
 import urllib.request
@@ -94,22 +97,93 @@ def _http_json(url: str, *, method: str = "GET", body: Optional[bytes] = None, t
         return 0, None
 
 
+def _json_object(raw: Optional[bytes]) -> Dict[str, Any]:
+    try:
+        value = json.loads(raw or b"")
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
 def _model_digest(base_url: str, token: str, model: str, timeout_s: float) -> Optional[str]:
     status, raw = _http_json(base_url.rstrip("/") + "/api/tags", token=token, timeout_s=timeout_s)
     if status != 200 or not raw:
         return None
-    try:
-        tags = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    models = _json_object(raw).get("models")
+    if not isinstance(models, list):
         return None
-    for entry in tags.get("models", []) or []:
-        if entry.get("model") == model or entry.get("name") == model:
-            digest = str(entry.get("digest") or "")
-            if digest.startswith("sha256:"):
-                digest = digest[len("sha256:"):]
-            if len(digest) == 64 and all(c in "0123456789abcdef" for c in digest):
-                return digest
-    return None
+    resolved = None
+    for entry in models:
+        if not isinstance(entry, dict):
+            continue
+        identities = [entry[key] for key in ("model", "name") if key in entry]
+        if model not in identities:
+            continue
+        # Never choose between contradictory aliases or duplicate tag records.
+        if any(identity != model for identity in identities):
+            return None
+        digest = entry.get("digest")
+        if not isinstance(digest, str):
+            return None
+        digest = digest.removeprefix("sha256:")
+        if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+            return None
+        if resolved is not None and digest != resolved:
+            return None
+        resolved = digest
+    return resolved
+
+
+def verify_split_model(first: Path, expected: str) -> str:
+    """Read-only file check for split GGUF deployments. Never issues a receipt."""
+    match = re.fullmatch(r"([A-Za-z0-9_.-]+)-00001-of-([0-9]{5})\.gguf", first.name)
+    if not match or not re.fullmatch("[0-9a-f]{64}", expected):
+        raise ValueError("invalid first shard or manifest pin")
+    prefix, count = match.groups()
+    if not 2 <= int(count) <= 128:
+        raise ValueError("invalid shard count")
+    parts = [first.with_name(f"{prefix}-{i:05d}-of-{count}.gguf") for i in range(1, int(count) + 1)]
+
+    def fingerprint(info):
+        if not stat.S_ISREG(info.st_mode) or not info.st_size:
+            raise ValueError("invalid shard")
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    before = [fingerprint(p.lstat()) for p in parts]
+    manifest = hashlib.sha256()
+    for part, observed in zip(parts, before):
+        with part.open("rb") as handle:
+            if fingerprint(os.fstat(handle.fileno())) != observed:
+                raise ValueError("shard changed during verification")
+            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        manifest.update(f"{digest}  {part.name}\n".encode("ascii"))
+    if before != [fingerprint(p.lstat()) for p in parts] or manifest.hexdigest() != expected:
+        raise ValueError("shard verification failed")
+    return manifest.hexdigest()
+
+
+def _valid_probe(raw: bytes, args: Any, duration_ms: float) -> bool:
+    """A gateway error or truncated generation must never become signed success."""
+    if not 0 < duration_ms <= args.timeout_ms:
+        return False
+    doc = _json_object(raw)
+    if doc.get("model") != args.model or doc.get("error") is not None:
+        return False
+    choices, usage = doc.get("choices"), doc.get("usage")
+    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(usage, dict):
+        return False
+    choice = choices[0]
+    if not isinstance(choice, dict) or choice.get("finish_reason") != "stop":
+        return False
+    message = choice.get("message")
+    if not isinstance(message, dict) or message.get("role") != "assistant":
+        return False
+    content = message.get("content")
+    if not isinstance(content, str) or content.strip() != "READY":
+        return False
+    inputs, outputs = usage.get("prompt_tokens"), usage.get("completion_tokens")
+    return (type(inputs) is int and 0 < inputs <= args.max_input_tokens
+            and type(outputs) is int and 0 < outputs <= args.max_output_tokens)
 
 
 def mint_once(args: Any, private_key: Any) -> bool:
@@ -134,16 +208,13 @@ def mint_once(args: Any, private_key: Any) -> bool:
         timeout_s=args.timeout_ms / 1000.0,
     )
     duration_ms = (time.monotonic() - started) * 1000.0
-    success = status == 200 and bool(response_body)
-    if not success:
-        print(f"mint: inference failed (status={status})", file=sys.stderr)
+    if status != 200 or not response_body or not _valid_probe(response_body, args, duration_ms):
+        print(f"mint: bounded inference unverified (status={status})", file=sys.stderr)
         return False
-    try:
-        completion = json.loads(response_body or b"")
-        choices = completion.get("choices") or []
-        serving = bool(choices) and completion.get("model") == args.model
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        serving = False
+    # The registry tag may have changed while the completion was in flight.
+    if _model_digest(args.base_url, token, args.model, args.timeout_ms / 1000.0) != digest:
+        print("mint: model digest changed or became unavailable", file=sys.stderr)
+        return False
     observed_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     payload = {
         "schema_version": RECEIPT_SCHEMA,
@@ -155,7 +226,7 @@ def mint_once(args: Any, private_key: Any) -> bool:
         "response_sha256": hashlib.sha256(response_body).hexdigest(),
         "duration_ms": round(duration_ms, 3),
         "success": True,
-        "serving": serving,
+        "serving": True,
         "bounds": {
             "timeout_ms": args.timeout_ms,
             "max_input_tokens": args.max_input_tokens,
@@ -184,14 +255,30 @@ def mint_once(args: Any, private_key: Any) -> bool:
         token=ingest_token,
         timeout_s=args.ingest_timeout_s,
     )
-    if status != 202:
-        print(f"mint: ingestion refused (status={status})", file=sys.stderr)
+    digest = hashlib.sha256(envelope).hexdigest()
+    ack = _json_object(raw)
+    if (status != 202 or ack.get("accepted") is not True or ack.get("receipt_sha256") != digest
+            or ack.get("node_id") != args.node_id or ack.get("observed_at") != observed_at):
+        print(f"mint: storage acknowledgement unconfirmed (status={status})", file=sys.stderr)
         return False
-    print("mint: accepted " + hashlib.sha256(envelope).hexdigest()[:16])
+    print("mint: accepted " + digest[:16])
     return True
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["verify-split-model"]:
+        check = argparse.ArgumentParser(description=verify_split_model.__doc__)
+        check.add_argument("--first", required=True, type=Path)
+        check.add_argument("--expected", required=True)
+        args = check.parse_args(sys.argv[2:])
+        try:
+            digest = verify_split_model(args.first, args.expected)
+        except (OSError, ValueError):
+            print("split model verification failed", file=sys.stderr)
+            return 1
+        print(json.dumps({"manifest_sha256": digest, "signed": False, "inference_verified": False}))
+        return 0
+
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--key", required=True, help="pool-attester P-256 private key (PEM, stays on this machine)")
     parser.add_argument("--token-file", required=True, help="sovereign gateway bearer token file (serving path auth)")

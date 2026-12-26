@@ -718,6 +718,9 @@ jobs:
           tests/test_ledger_receipt_records.py
           tests/test_org_lambda_sample_inputs.py
           tests/test_runtime_verifying_key_surfaces.py
+          tests/test_mint_pool_receipt.py
+          tests/test_compute_pool_contract.py
+          tests/test_pool_receipt_ingest.py
           tests/test_signing_state.py
           tests/test_signing_status_honesty.py
           tests/test_signing_workflow_isolation.py

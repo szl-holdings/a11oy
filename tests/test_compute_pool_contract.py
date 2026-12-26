@@ -358,3 +358,229 @@ def test_valid_map_with_broken_legacy_pin_fails_closed(tmp_path, two_keys, monke
     _place(tmp_path, key_b, _KEY_B, "node-b", now, "b.dsse.json")
     monkeypatch.setenv("A11OY_POOL_RECEIPT_PUBLIC_KEY_SHA256", "0" * 64)
     assert _states(now)["counts"]["ready"] == 0
+
+
+@pytest.fixture()
+def home_pin(monkeypatch):
+    bh = contract.szl_backend_hardening
+    monkeypatch.setenv(bh.BLACKWELL_PORT_ENV, "19765")
+    monkeypatch.setenv(bh.BLACKWELL_MODEL_ENV, "szl-test:exact")
+    monkeypatch.setenv(bh.BLACKWELL_DIGEST_ENV, "a" * 64)
+    monkeypatch.delenv(bh.RENTED_GPU_NODES_ENV, raising=False)
+    monkeypatch.setattr(bh, "DEFAULT_FABRIC_NODES", [])
+    return bh
+
+
+@pytest.mark.parametrize("custom_cache", [True, False])
+def test_breaker_fallback_only_reads_current_home_inventory(home_pin, monkeypatch, custom_cache):
+    import szl_resilience as resilience
+
+    bh = home_pin
+    breaker = resilience.CircuitBreaker("test_pool", failure_threshold=1, cooldown=60)
+    monkeypatch.setattr(resilience, "FABRIC_BREAKER", breaker)
+    monkeypatch.setattr(bh, "_FABRIC_CACHE", bh.TTLCache())
+    cache = bh.TTLCache() if custom_cache else bh._FABRIC_CACHE
+    kwargs = {"cache": cache} if custom_cache else {}
+    # A default-key snapshot must never leak into a pinned lookup.
+    cache.get_or_compute(lambda: {"nodes": ["other"]})
+    monkeypatch.setattr(bh, "_probe_fabric_uncached",
+                        lambda *args: {"nodes": ["fixture"], "cached_at": "prior"})
+    prior = bh.probe_fabric_pool(**kwargs)
+    breaker.record_failure()
+    monkeypatch.setattr(bh, "probe_fabric_pool", lambda **kw: pytest.fail("re-probed"))
+    fallback = resilience.protected_probe_fabric_pool(**kwargs)
+    assert fallback["breaker_open"] is True
+    assert fallback["nodes"] == ["fixture"] and fallback["cached_at"] == "prior"
+    assert "breaker_open" not in prior
+
+    for name, value in [(bh.BLACKWELL_DIGEST_ENV, "b" * 64),
+                        (bh.BLACKWELL_MODEL_ENV, "changed"),
+                        (bh.BLACKWELL_PORT_ENV, "19766")]:
+        with monkeypatch.context() as pin_change:
+            pin_change.setenv(name, value)
+            missing = resilience.protected_probe_fabric_pool(**kwargs)
+            assert missing["breaker_open"] and missing["status"] == "degraded"
+            assert "nodes" not in missing
+
+    monkeypatch.delenv(bh.BLACKWELL_PORT_ENV)
+    assert resilience.protected_probe_fabric_pool(**kwargs)["nodes"] == ["other"]
+
+
+def test_home_disabled_without_both_valid_pins(home_pin, monkeypatch):
+    bh = home_pin
+    monkeypatch.setenv(bh.BLACKWELL_DIGEST_ENV, "invalid")
+    assert bh.probe_fabric_pool(cache=bh.TTLCache())["nodes"] == []
+    monkeypatch.setenv(bh.BLACKWELL_DIGEST_ENV, "a" * 64)
+    monkeypatch.delenv(bh.BLACKWELL_MODEL_ENV)
+    assert bh.probe_fabric_pool(cache=bh.TTLCache())["nodes"] == []
+
+
+@pytest.mark.parametrize("name", ["blackwell-primary", "Blackwell-Primary"])
+def test_rental_cannot_claim_home_identity(home_pin, monkeypatch, name):
+    bh = home_pin
+    monkeypatch.delenv(bh.BLACKWELL_MODEL_ENV)
+    monkeypatch.setenv(bh.RENTED_GPU_NODES_ENV, json.dumps([
+        {"name": name, "host": "example.invalid", "port": 443, "provider": "rented"},
+    ]))
+    nodes, rejected = bh.rented_gpu_nodes()
+    assert not nodes and len(rejected) == 1
+
+
+@pytest.mark.parametrize("status,body,expected", [
+    (200, b'{"data":[{"id":"szl-test:exact"}]}', True),
+    (200, b'{"data":[{"id":"wrong"}]}', False),
+    (200, b'{"data":[{"id":"szl-test:exact"},{"id":"wrong"}]}', False),
+    (200, b'{"data":[]}', False),
+    (200, b"bad json", False),
+    (200, b'{"data":[{"id":"szl-test:exact"}]}' + b" " * 65536, False),
+    (302, b'{"data":[{"id":"szl-test:exact"}]}', False),
+    (503, b"", False),
+    (0, b"", False),
+])
+def test_home_checks_upstream_model_and_is_never_an_ollama_anchor(
+    home_pin, monkeypatch, status, body, expected,
+):
+    from email.message import Message
+    from unittest.mock import MagicMock
+
+    bh = home_pin
+    monkeypatch.delenv("A11OY_COMPUTE_POOL_RECEIPT_DIR", raising=False)
+    monkeypatch.setenv("A11OY_GPU_NODE_BLACKWELL_PRIMARY_IP", "example.invalid")
+    connection = MagicMock()
+    monkeypatch.setattr(bh.http.client, "HTTPConnection", connection)
+    conn = connection.return_value
+    if status == 0:
+        conn.getresponse.side_effect = ConnectionResetError("sensitive")
+    response = conn.getresponse.return_value.__enter__.return_value
+    response.status = status
+    response.headers = Message()
+    response.headers["Content-Type"] = "application/json"
+    response.read.return_value = body
+    cache = bh.TTLCache()
+    pool = bh.probe_fabric_pool(cache=cache, timeout=0.4)
+    connection.assert_called_once_with("127.0.0.1", 19765, timeout=0.4)
+    conn.request.assert_called_once_with("GET", "/v1/models", headers={"Accept": "application/json"})
+    conn.close.assert_called_once()
+    node, = pool["nodes"]
+    assert node["probe_kind"] == "MODEL_INVENTORY"
+    assert node["reachable"] is expected
+    assert not node["inference_verified"] and not node["ownership_verified"]
+    assert pool["counts"]["sovereign_gpu_nodes_reachable"] == int(expected)
+    assert bh.select_anchor_worker(pool)["anchor"] is None
+    assert contract.build_compute_pool_contract(pool)["counts"]["ready"] == 0
+    for private in ("127.0.0.1", "19765", "sensitive", "szl-test:exact"):
+        assert private not in json.dumps(pool)
+    monkeypatch.setenv(bh.BLACKWELL_MODEL_ENV, "changed")
+    assert not bh.probe_fabric_pool(cache=cache)["nodes"][0]["reachable"]
+
+
+@pytest.mark.parametrize("binding,model,digest,ready", [
+    (["blackwell-primary"], "szl-test:exact", "a" * 64, True),
+    (["blackwell-primary"], "changed", "a" * 64, False),
+    (["blackwell-primary"], "szl-test:exact", "b" * 64, False),
+    (["node-b"], "szl-test:exact", "a" * 64, False),
+    (["node-b", "blackwell-primary"], "szl-test:exact", "a" * 64, False),
+    (None, "szl-test:exact", "a" * 64, False),
+])
+def test_home_requires_exclusive_attester_and_matching_model(
+    home_pin, tmp_path, monkeypatch, two_keys, binding, model, digest, ready,
+):
+    bh = home_pin
+    key_a, key_b = two_keys
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    monkeypatch.setenv(bh.BLACKWELL_MODEL_ENV, model)
+    monkeypatch.setenv(bh.BLACKWELL_DIGEST_ENV, digest)
+    if binding is None:
+        _place(tmp_path, key_a, contract._POOL_KEY_ID, bh.BLACKWELL_ID, now, "home.dsse.json")
+    else:
+        monkeypatch.setenv("A11OY_POOL_RECEIPT_TRUST_ROOTS", json.dumps([
+            _root_entry(key_b, node_ids=binding),
+        ]))
+        _place(tmp_path, key_b, _KEY_B, bh.BLACKWELL_ID, now, "home.dsse.json")
+    pool = _pool()
+    pool["nodes"][0]["name"] = bh.BLACKWELL_ID
+    node, = contract.build_compute_pool_contract(pool, now)["nodes"]
+    assert node["ready"] is ready
+    assert node["inference_receipt"]["verified"] is ready
+    pool["nodes"][0]["reachable"] = False
+    assert contract.build_compute_pool_contract(pool, now)["counts"]["ready"] == 0
+
+
+@pytest.mark.parametrize("port", ["", "443", "65536", "19765/path", "localhost:19765"])
+def test_blackwell_refuses_invalid_forward_port(home_pin, monkeypatch, port):
+    monkeypatch.setenv(home_pin.BLACKWELL_PORT_ENV, port)
+    assert home_pin.blackwell_pin() is None
+
+
+@pytest.mark.parametrize("change", [
+    "ok", "invalid_json", "error", "empty", "wrong_model", "no_choices",
+    "truncated", "wrong_role", "wrong_reply", "no_usage", "over_input",
+    "over_output", "invalid_count", "timeout",
+])
+def test_minter_requires_completed_bounded_probe(monkeypatch, change):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from tools import mint_pool_receipt as mint
+
+    args = SimpleNamespace(model="test", timeout_ms=5000, max_input_tokens=128,
+                           max_output_tokens=16, token_file="unused", base_url="http://test.invalid")
+    message = {"role": "assistant", "content": "READY"}
+    choice = {"finish_reason": "stop", "message": message}
+    usage = {"prompt_tokens": 25, "completion_tokens": 2}
+    doc = {"model": "test", "choices": [choice], "usage": usage}
+    if change == "error":
+        doc["error"] = "gateway down"
+    elif change == "empty":
+        message["content"] = ""
+    elif change == "wrong_model":
+        doc["model"] = "other"
+    elif change == "no_choices":
+        doc["choices"] = []
+    elif change == "truncated":
+        choice["finish_reason"] = "length"
+    elif change == "wrong_role":
+        message["role"] = "user"
+    elif change == "wrong_reply":
+        message["content"] = "NOT READY"
+    elif change == "no_usage":
+        doc.pop("usage")
+    elif change == "over_input":
+        usage["prompt_tokens"] = 129
+    elif change == "over_output":
+        usage["completion_tokens"] = 17
+    elif change == "invalid_count":
+        usage["completion_tokens"] = True
+    raw = b"not json" if change == "invalid_json" else json.dumps(doc).encode()
+    duration = 5001 if change == "timeout" else 250
+    assert mint._valid_probe(raw, args, duration) is (change == "ok")
+    if change != "ok":
+        monkeypatch.setattr(mint, "_read_secret", lambda path: "test")
+        monkeypatch.setattr(mint, "_model_digest", lambda *args: "a" * 64)
+        monkeypatch.setattr(mint, "time", SimpleNamespace(monotonic=iter([0, duration / 1000]).__next__))
+        send = Mock(return_value=(200, raw))
+        monkeypatch.setattr(mint, "_http_json", send)
+        key = Mock()
+        assert mint.mint_once(args, key) is False
+        key.sign.assert_not_called()
+        assert send.call_count == 1
+
+
+def test_split_model_requires_all_shards_and_exact_manifest(tmp_path):
+    from tools import mint_pool_receipt as mint
+
+    first = tmp_path / "sample-00001-of-00002.gguf"
+    second = tmp_path / "sample-00002-of-00002.gguf"
+    first.write_bytes(b"first")
+    pin = hashlib.sha256("".join(
+        f"{hashlib.sha256(data).hexdigest()}  {p.name}\n"
+        for p, data in [(first, b"first"), (second, b"second")]
+    ).encode()).hexdigest()
+    with pytest.raises(FileNotFoundError):
+        mint.verify_split_model(first, pin)
+    second.write_bytes(b"second")
+    assert mint.verify_split_model(first, pin) == pin
+    with pytest.raises(ValueError):
+        mint.verify_split_model(second, pin)
+    second.write_bytes(b"altered")
+    with pytest.raises(ValueError):
+        mint.verify_split_model(first, pin)

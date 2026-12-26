@@ -56,6 +56,7 @@ Signed-off-by: Stephen P. Lutar Jr. <stephenlutar2@gmail.com>
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import socket
@@ -596,13 +597,58 @@ _RENTED_HOST_RE = _re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?
 _RENTED_PROVIDER_RE = _re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
 
 
+BLACKWELL_ID = "blackwell-primary"
+BLACKWELL_MODEL_ENV = "A11OY_BLACKWELL_MODEL_ID"
+BLACKWELL_DIGEST_ENV = "A11OY_BLACKWELL_MODEL_SHA256"
+BLACKWELL_PORT_ENV = "A11OY_BLACKWELL_FORWARD_PORT"
+
+
+def blackwell_pin() -> Optional[Tuple[str, str, int]]:
+    """Require explicit model pins before using the dedicated local SSH forward."""
+    model = os.environ.get(BLACKWELL_MODEL_ENV, "")
+    digest = os.environ.get(BLACKWELL_DIGEST_ENV, "")
+    if not _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", model):
+        return None
+    if not _re.fullmatch(r"[0-9a-f]{64}", digest):
+        return None
+    port = os.environ.get(BLACKWELL_PORT_ENV, "")
+    if not _re.fullmatch(r"[1-9][0-9]{3,4}", port) or not 1024 <= int(port) <= 65535:
+        return None
+    return model, digest, int(port)
+
+
+def _blackwell_probe(model: str, port: int, timeout: float) -> Dict[str, Any]:
+    # A local SSH listener can accept TCP even when its upstream has gone away.
+    # Operator-configured loopback port, no redirects, credentials or proxy traversal.
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    unavailable = {"reachable": False, "detail": "model inventory unavailable or mismatched"}
+    try:
+        conn.request("GET", "/v1/models", headers={"Accept": "application/json"})
+        with conn.getresponse() as response:
+            if response.status != 200 or response.headers.get_content_type() != "application/json":
+                return unavailable
+            raw = response.read(65537)
+            if len(raw) > 65536:
+                return unavailable
+            doc = json.loads(raw)
+        rows = doc.get("data") if isinstance(doc, dict) else None
+        if (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
+                and rows[0].get("id") == model):
+            return {"reachable": True, "detail": "configured model advertised over private forward"}
+    except (OSError, http.client.HTTPException, ValueError, RecursionError):
+        pass
+    finally:
+        conn.close()
+    return unavailable
+
+
 def _rented_entry_error(entry: Any, taken: set) -> Optional[str]:
     if not isinstance(entry, dict):
         return "not an object"
     name, host, port, provider = (entry.get(k) for k in ("name", "host", "port", "provider"))
     if not isinstance(name, str) or not _RENTED_NAME_RE.match(name):
         return "name missing or invalid"
-    if name in taken:
+    if name in taken or name.strip().casefold() == BLACKWELL_ID:
         return "name duplicates another fabric node"
     if not isinstance(host, str) or not _RENTED_HOST_RE.match(host):
         return "host must be a bare hostname or IPv4 address"
@@ -678,6 +724,8 @@ def _safe_endpoint_label(node: Dict[str, Any]) -> str:
     if node.get("rented") is True:
         # rented capacity — name the provider, never the configured host
         return f"rented GPU · {node.get('provider') or 'unspecified provider'}"
+    if node.get("name") == BLACKWELL_ID:
+        return "sovereign node · private forward"
     if kind == "cpu":
         # the box itself — drop the public IP, keep the honest self label
         return "host running this service"
@@ -702,6 +750,11 @@ def _scrub_detail(detail: Any) -> Any:
 _FABRIC_CACHE = TTLCache(ttl=DEFAULT_CACHE_TTL)
 
 
+def fabric_cache_key(pin: Optional[Tuple[str, str, int]]) -> Any:
+    """Scope inventory and breaker fallback to the same model, digest and forward."""
+    return (BLACKWELL_ID, pin) if pin else "_"
+
+
 def _build_node_probe(
     node: Dict[str, Any],
     timeout: float,
@@ -712,6 +765,11 @@ def _build_node_probe(
     `retries` is the number of EXTRA real connect attempts on timeout/refusal (a
     cold Windows Ollama often answers the second connect). Honest: reachable=True
     only if a real connect actually succeeded on some attempt."""
+    if node.get("name") == BLACKWELL_ID:
+        pin = blackwell_pin()
+        if pin is None:
+            return lambda: {"reachable": False, "detail": "model pins unavailable"}
+        return lambda: _blackwell_probe(pin[0], pin[2], timeout)
     target = node.get("probe")
     if not target:
         # No network target (e.g. the self host). Honest static reachability.
@@ -790,7 +848,8 @@ def _probe_fabric_uncached(
             "status_label": status_label,            # render-ready, space-clean
             "detail": _scrub_detail(detail),         # honest reason, private address stripped
             "probe_elapsed_s": env.get("elapsed_s"),
-            "probe_kind": ("TCP_CONNECT" if n.get("probe") else
+            "probe_kind": ("MODEL_INVENTORY" if n["name"] == BLACKWELL_ID else
+                           "TCP_CONNECT" if n.get("probe") else
                            "PROCESS_SELF" if n["name"] == "service-host" else
                            "STATIC_CONFIGURATION"),
             "inference_verified": False,
@@ -831,7 +890,8 @@ def _probe_fabric_uncached(
         "probe_timeout_s": timeout,
         "probe_retries": int(retries),
         "honesty": (
-            "Network reachable=True only on a real TCP probe THIS sweep; PROCESS_SELF "
+            "Network reachable=True requires a real connection this sweep. MODEL_INVENTORY "
+            "also checks the advertised model, without proving inference. PROCESS_SELF "
             "reports only that the current service process is running. A timeout/refusal "
             "(after any retries) is reachable=False with the reason. retries are extra "
             "REAL connect attempts (a cold node may answer the 2nd) — never fabricated "
@@ -867,18 +927,26 @@ def probe_fabric_pool(
     use_cache = cache if cache is not None else _FABRIC_CACHE
     if ttl is not None:
         use_cache.ttl = float(ttl)
+    pin = blackwell_pin()
+    cache_key = fabric_cache_key(pin)
     if force:
-        use_cache.invalidate()
+        use_cache.invalidate(cache_key)
 
     def _produce() -> Dict[str, Any]:
         if use_nodes is not None:
             return _probe_fabric_uncached(use_nodes, timeout, retries)
         rented, rejected = rented_gpu_nodes()
-        payload = _probe_fabric_uncached(DEFAULT_FABRIC_NODES + rented, timeout, retries)
+        inventory = DEFAULT_FABRIC_NODES + rented
+        if pin:
+            inventory.append({
+                "name": BLACKWELL_ID, "kind": "sovereign-gpu", "sovereign": True,
+                "endpoint": "private forward",
+            })
+        payload = _probe_fabric_uncached(inventory, timeout, retries)
         payload["rented_gpu_config"] = {
             "env": RENTED_GPU_NODES_ENV, "accepted": len(rented), "rejected": rejected}
         return payload
-    return use_cache.get_or_compute(_produce)
+    return use_cache.get_or_compute(_produce, key=cache_key)
 
 
 # ===========================================================================
@@ -928,7 +996,9 @@ def select_anchor_worker(
     nodes = pool.get("nodes", []) if isinstance(pool, dict) else []
     reachable_gpus = [
         n for n in nodes
-        if n.get("reachable") and "gpu" in str(n.get("kind", ""))
+        # The dedicated chat forward does not implement the Ollama anchor contract.
+        if n.get("name") != BLACKWELL_ID
+        and n.get("reachable") and "gpu" in str(n.get("kind", ""))
     ]
     reachable_sovereign = [n for n in reachable_gpus if n.get("sovereign")]
     by_name = {n.get("name"): n for n in reachable_gpus}
