@@ -40,7 +40,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: cloudflare-governed-inference-v1
+  # An environment approval can wait for hours. Keep PR validation independent
+  # while serializing pushes and manual releases in the existing production group.
+  group: ${{ github.event_name == 'pull_request' && format('cloudflare-governed-inference-pr-{0}', github.event.pull_request.number) || 'cloudflare-governed-inference-v1' }}
   cancel-in-progress: false
 
 jobs:
