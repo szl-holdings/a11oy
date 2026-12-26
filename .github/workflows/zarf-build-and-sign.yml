@@ -1,50 +1,39 @@
 name: Zarf Build and Sign (a11oy)
 
-# Real Zarf package build path for a11oy targeting uds-v0.3.1-rc.1.
+# Guarded Zarf package build path for a11oy targeting uds-v0.3.1-rc.1.
 #
-# Per founder reframe 2026-05-30 ~15:27 EDT, a11oy is the Warhacker focal demo
-# target (the governed agentic execution fabric). This workflow is the
-# v0.3.1-rc.1 build path: it builds the OCI image from the repo Dockerfile, runs a
-# real `zarf package create` against the in-repo deploy/zarf.yaml skeleton, signs the
-# resulting .tar.zst with cosign keyless (reusing the pattern proven in
-# vessels/.github/workflows/uds-sign-release.yml), and uploads the signed assets to a
-# GitHub release named uds-v0.3.1-rc.1.
+# One source SHA (github.sha) and one OCI digest bind the image, deploy/zarf.yaml,
+# and deploy/manifests/a11oy-deployment.yaml. The package version and both image
+# references are uds-v0.3.1-rc.1. The workflow does not retag a second skeleton tag.
 #
-# DELIBERATE SAFETY DESIGN (matches the founder's doctrine):
+# DELIBERATE SAFETY DESIGN:
 #   * Trigger is workflow_dispatch ONLY — never on tag push, never automatic.
-#     The founder triggers it manually after reviewing this PR. No tag is moved.
-#   * The release uds-v0.3.1-rc.1 is created BY this dispatch (a new name), not an
-#     existing tag. `gh release create … --target main` cuts it at dispatch time.
-#   * Image is pushed only when this dispatch runs. Opening/merging the PR pushes
-#     nothing.
+#   * publish defaults to false. A dry-run builds, signs, and verifies a draft
+#     artifact and never creates a release, uploads release assets, or pushes
+#     an image.
+#   * Publication is a separate job. It re-verifies the draft checksum, cosign
+#     bundle, and both receipt evidence groups before creating a release.
+#   * An existing release or an existing tag is never clobbered or retagged.
+#     The release is created at the exact checked-out commit, not at moving main.
+#   * Dispatch inputs reach bash only through env (CWE-78 hygiene; see #4739/#4765).
 #
-# Produces the four things the PhD Systems Scope-2 audit found MISSING from the
-# v0.2.0 source-archive tarballs:
-#   zarf.yaml, checksums.txt, images/ (OCI layout), components/ (compressed).
-#
-# Cosign keyless verification (no stored key; GitHub OIDC + Fulcio + Rekor):
-#   cosign verify-blob \
-#     --certificate-identity-regexp \
-#       "https://github.com/szl-holdings/a11oy/.github/workflows/zarf-build-and-sign.yml.*" \
-#     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-#     --bundle zarf-package-a11oy-amd64-uds-v0.3.1-rc.1.tar.zst.sigstore.json \
-#     zarf-package-a11oy-amd64-uds-v0.3.1-rc.1.tar.zst
-#
-# References:
-#   Zarf package create:  https://docs.zarf.dev/ref/create/
-#   UDS Core docs:         https://uds.defenseunicorns.com/core/
-#   Cosign keyless:        https://docs.sigstore.dev/cosign/signing/signing_with_blobs/
+# Source-only draft. This file does not publish, tag, or deploy by being merged.
 
-on:
+"on":
   workflow_dispatch:
     inputs:
       release_name:
-        description: 'Release name to create and upload to (founder-controlled)'
+        description: 'Release name; must equal uds-v0.3.1-rc.1'
         required: true
         default: 'uds-v0.3.1-rc.1'
         type: string
       push_image:
-        description: 'Push the OCI image to GHCR (set true only when ready)'
+        description: 'Push the OCI image to GHCR only on the publish path'
+        required: true
+        default: false
+        type: boolean
+      publish:
+        description: 'Publish the verified draft (false = dry-run only, never publishes)'
         required: true
         default: false
         type: boolean
@@ -53,56 +42,75 @@ permissions:
   contents: read
 
 jobs:
-  build-sign-release:
-    name: Build image, zarf create, sign, release
-    environment: production
+  build-sign-draft:
+    name: Build image, zarf create, sign draft
     runs-on: ubuntu-latest
     permissions:
-      contents: write      # create release + upload assets
-      packages: write      # push OCI image to GHCR (only if push_image=true)
+      contents: read
       id-token: write      # cosign keyless OIDC token
-
+    outputs:
+      source_sha: ${{ steps.bind.outputs.source_sha }}
+      image_digest: ${{ steps.bind.outputs.image_digest }}
+      release_name: ${{ steps.bind.outputs.release_name }}
     env:
       IMAGE: ghcr.io/szl-holdings/a11oy
-      # The image tag a11oy's deploy/zarf.yaml (and deploy/manifests) resolve to.
-      # NOTE: deploy/zarf.yaml currently pins ghcr.io/szl-holdings/a11oy:v1.0.0-alpha.
-      # For the rc, we build+tag rc.1 and retag :v1.0.0-alpha so `zarf package create`
-      # can vendor the layer the skeleton references without editing the skeleton.
       IMAGE_TAG: uds-v0.3.1-rc.1
-      SKELETON_TAG: v1.0.0-alpha
+      RELEASE_NAME: ${{ inputs.release_name }}
+      PUBLISH: ${{ inputs.publish }}
+      PUSH_IMAGE: ${{ inputs.push_image }}
+      ZARF_VERSION: v0.77.0
+      ZARF_SHA256: 7e335ffe9861d6ce254d75b31fde9c96c0fa83469c82cd20228b27e63d18dd85
 
     steps:
-      - name: Checkout main
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout exact source SHA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
+      - name: Bind checkout to the workflow source SHA
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          head_sha="$(git rev-parse HEAD)"
+          if [ "${head_sha}" != "${GITHUB_SHA}" ]; then
+            echo "Checked-out commit ${head_sha} != workflow source ${GITHUB_SHA}" >&2
+            exit 1
+          fi
+          if [ "${RELEASE_NAME}" != "${IMAGE_TAG}" ]; then
+            echo "Release name ${RELEASE_NAME} != bound image tag ${IMAGE_TAG}" >&2
+            exit 1
+          fi
+          echo "source_sha=${head_sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Strict YAML lint
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install "yamllint==1.37.1"
+          yamllint -s -d '{extends: default, rules: {document-start: disable, line-length: disable, key-duplicates: enable}}' \
+            .github/workflows/zarf-build-and-sign.yml \
+            deploy/zarf.yaml \
+            deploy/manifests/a11oy-deployment.yaml \
+            .github/actions/sign-receipts/action.yml
+
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
         with:
           # Pinned: the buildx v0.39.0 on runner image 20261116.202 rejects this
           # Dockerfile's build-context request with HTTP 431; v0.38.2 does not.
           version: v0.38.2
 
-      - name: Log in to GHCR
-        if: ${{ inputs.push_image }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Build OCI image from repo Dockerfile
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
           file: Dockerfile
-          # push only when explicitly requested via dispatch input
-          push: ${{ inputs.push_image }}
-          load: ${{ inputs.push_image == false }}
-          tags: |
-            ${{ env.IMAGE }}:${{ env.IMAGE_TAG }}
-            ${{ env.IMAGE }}:${{ env.SKELETON_TAG }}
+          push: false
+          load: true
+          tags: ${{ env.IMAGE }}:${{ env.IMAGE_TAG }}
           labels: |
             org.opencontainers.image.source=https://github.com/szl-holdings/a11oy
             org.opencontainers.image.description=A11oy — Brand Orchestration Layer
@@ -111,153 +119,406 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Install Zarf
-        # Download Zarf v0.77.0 binary directly from GitHub releases.
-        # Replaces defenseunicorns/setup-zarf action (not in org allowlist).
-        # Zarf v0.77.0 adds keyless signing + offline verification.
+      - name: Bind package and deployment images to the built digest
+        id: bind
+        shell: bash
         run: |
-          ZARF_VERSION=v0.77.0
+          set -euo pipefail
+          python - <<'PY'
+          import os, pathlib, subprocess, sys, yaml
+          image = os.environ["IMAGE"]
+          tag = os.environ["IMAGE_TAG"]
+          expected = f"{image}:{tag}"
+          source_sha = os.environ["GITHUB_SHA"]
+          zarf = yaml.safe_load(pathlib.Path("deploy/zarf.yaml").read_text())
+          deploy = yaml.safe_load(pathlib.Path("deploy/manifests/a11oy-deployment.yaml").read_text())
+          version = zarf["metadata"]["version"]
+          images = []
+          for component in zarf.get("components", []):
+              images.extend(component.get("images") or [])
+          deploy_image = deploy["spec"]["template"]["spec"]["containers"][0]["image"]
+          errors = []
+          if version != tag:
+              errors.append(f"zarf metadata.version {version!r} != {tag!r}")
+          if images != [expected]:
+              errors.append(f"zarf images {images!r} != [{expected!r}]")
+          if deploy_image != expected:
+              errors.append(f"deployment image {deploy_image!r} != {expected!r}")
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+          digest = subprocess.check_output(
+              ["docker", "image", "inspect", "--format", "{{.Id}}", expected],
+              text=True,
+          ).strip()
+          if not digest.startswith("sha256:") or len(digest) != 71:
+              print(f"built image digest is not a sha256 digest: {digest!r}", file=sys.stderr)
+              sys.exit(1)
+          pathlib.Path("draft-release-receipt.json").write_text(
+              __import__("json").dumps({
+                  "source_sha": source_sha,
+                  "release_name": os.environ["RELEASE_NAME"],
+                  "image": expected,
+                  "image_digest": digest,
+                  "zarf_version": version,
+                  "deployment_image": deploy_image,
+                  "publish": os.environ["PUBLISH"],
+              }, indent=2) + "\n"
+          )
+          out = pathlib.Path(os.environ["GITHUB_OUTPUT"])
+          with out.open("a") as fh:
+              fh.write(f"source_sha={source_sha}\n")
+              fh.write(f"image_digest={digest}\n")
+              fh.write(f"release_name={os.environ['RELEASE_NAME']}\n")
+          print(f"Bound {expected} to {digest} at {source_sha}")
+          PY
+
+      - name: Install Zarf
+        shell: bash
+        run: |
+          set -euo pipefail
           curl -fsSL "https://github.com/zarf-dev/zarf/releases/download/${ZARF_VERSION}/zarf_${ZARF_VERSION}_Linux_amd64" \
             -o /usr/local/bin/zarf
+          echo "${ZARF_SHA256}  /usr/local/bin/zarf" | sha256sum -c -
           chmod +x /usr/local/bin/zarf
           zarf version
 
-      - name: zarf package create (dry-run inspect of the skeleton)
+      - name: Lint Zarf package skeleton
+        shell: bash
         run: |
-          echo "Skeleton at deploy/zarf.yaml:"
-          cat deploy/zarf.yaml
-          echo "---"
-          # Confirm the package config is parseable and lists the expected refs.
-          # `zarf dev lint` validates the schema without building.
-          zarf dev lint deploy/ || echo "lint reported findings (see above)"
+          set -euo pipefail
+          zarf dev lint deploy/
 
-      - name: zarf package create (real build from deploy/ skeleton)
+      - name: zarf package create (draft build from deploy/ skeleton)
+        shell: bash
         run: |
-          # Build the real Zarf package. With the image present locally
-          # (load=true) or pushed to GHCR (push_image=true), Zarf vendors the
-          # image layer into images/ — producing a deployable package, not a
-          # source archive.
+          set -euo pipefail
           zarf package create deploy/ \
             --confirm \
             --architecture amd64 \
             --output .
-          echo "=== built artifacts ==="
           ls -la zarf-package-*.tar.zst
 
       - name: Inspect package — prove the 4 required parts exist
+        shell: bash
         run: |
+          set -euo pipefail
           PKG=$(ls zarf-package-a11oy-amd64-*.tar.zst | head -1)
-          echo "Inspecting ${PKG}"
-          # List the tarball contents and assert the four parts the PhD audit
-          # said were missing from the v0.2.0 source archives.
           tar -I zstd -tf "${PKG}" > /tmp/pkg-listing.txt || zstd -dc "${PKG}" | tar -tf - > /tmp/pkg-listing.txt
-          echo "--- listing (head) ---"; head -40 /tmp/pkg-listing.txt
           for part in "zarf.yaml" "checksums.txt" "images/" "components/"; do
             if grep -q "${part}" /tmp/pkg-listing.txt; then
               echo "PRESENT: ${part}"
             else
-              echo "MISSING: ${part}"; exit 1
+              echo "MISSING: ${part}" >&2
+              exit 1
             fi
           done
-          echo "All four required parts present."
 
       - name: Rename package to release-friendly name
         id: pkg
+        shell: bash
         run: |
+          set -euo pipefail
           SRC=$(ls zarf-package-a11oy-amd64-*.tar.zst | head -1)
-          DST="zarf-package-a11oy-amd64-${{ env.IMAGE_TAG }}.tar.zst"
+          DST="zarf-package-a11oy-amd64-${IMAGE_TAG}.tar.zst"
           [ "${SRC}" != "${DST}" ] && mv "${SRC}" "${DST}" || true
           sha256sum "${DST}" > "${DST}.sha256"
+          sha256sum -c "${DST}.sha256"
           echo "tarball=${DST}" >> "$GITHUB_OUTPUT"
           echo "sha256=${DST}.sha256" >> "$GITHUB_OUTPUT"
           echo "bundle=${DST}.sigstore.json" >> "$GITHUB_OUTPUT"
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
 
       - name: Sign tarball with cosign keyless (GitHub OIDC)
+        shell: bash
         run: |
+          set -euo pipefail
           cosign sign-blob \
             --yes \
             --bundle "${{ steps.pkg.outputs.bundle }}" \
             "${{ steps.pkg.outputs.tarball }}"
-          echo "Signed -> ${{ steps.pkg.outputs.bundle }}"
 
       - name: Verify signature (self-check)
+        shell: bash
         run: |
+          set -euo pipefail
           cosign verify-blob \
             --certificate-identity-regexp \
               "https://github.com/szl-holdings/a11oy/.github/workflows/zarf-build-and-sign.yml.*" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --bundle "${{ steps.pkg.outputs.bundle }}" \
-            "${{ steps.pkg.outputs.tarball }}" \
-          && echo "Self-verification PASSED"
+            "${{ steps.pkg.outputs.tarball }}"
 
-      - name: Create release ${{ inputs.release_name }} and upload signed assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_NAME: ${{ inputs.release_name }}
+      - name: Save built image for gated publication
+        if: ${{ inputs.publish && inputs.push_image }}
+        shell: bash
         run: |
-          REL="${RELEASE_NAME:-}"
-          # Create the release at the NEW name if it does not exist (no tag move).
-          if ! gh release view "${REL}" --repo szl-holdings/a11oy >/dev/null 2>&1; then
-            gh release create "${REL}" \
-              --repo szl-holdings/a11oy \
-              --target main \
-              --title "a11oy ${REL} — real Zarf package (signed)" \
-              --notes "Real Zarf package built from deploy/zarf.yaml. Cosign keyless signed. See zarf-build-and-sign.yml." \
-              --prerelease
-          fi
-          gh release upload "${REL}" \
-            "${{ steps.pkg.outputs.tarball }}" \
-            "${{ steps.pkg.outputs.sha256 }}" \
-            "${{ steps.pkg.outputs.bundle }}" \
-            --clobber \
-            --repo szl-holdings/a11oy
-          echo "Uploaded signed Zarf package to release ${REL}."
+          set -euo pipefail
+          docker save "${IMAGE}:${IMAGE_TAG}" -o draft-image.tar
 
-      - name: Verification instructions
-        env:
-          RELEASE_NAME: ${{ inputs.release_name }}
-        run: |
-          REL="${RELEASE_NAME:-}"
-          echo "BASE=https://github.com/szl-holdings/a11oy/releases/download/${REL}"
-          echo "cosign verify-blob \\"
-          echo "  --certificate-identity-regexp 'https://github.com/szl-holdings/a11oy/.github/workflows/zarf-build-and-sign.yml.*' \\"
-          echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com \\"
-          echo "  --bundle ${{ steps.pkg.outputs.bundle }} \\"
-          echo "  ${{ steps.pkg.outputs.tarball }}"
+      - name: Upload saved image for gated publication
+        if: ${{ inputs.publish && inputs.push_image }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: zarf-draft-image
+          path: draft-image.tar
+          if-no-files-found: error
 
-  # Issue #194: the zarf package build also mints REAL Sigstore keyless DSSE
-  # signatures over the governance decision log AND the vessels Khipu-ingest consumer
-  # receipt, uploaded to the same founder-named release. Signature-only upgrade —
-  # the SLSA claim is unchanged (still L1). Runs after the package release exists.
+      - name: Upload verified draft package evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: zarf-draft-package
+          path: |
+            zarf-package-a11oy-amd64-${{ env.IMAGE_TAG }}.tar.zst
+            zarf-package-a11oy-amd64-${{ env.IMAGE_TAG }}.tar.zst.sha256
+            zarf-package-a11oy-amd64-${{ env.IMAGE_TAG }}.tar.zst.sigstore.json
+            draft-release-receipt.json
+          if-no-files-found: error
+
   sign-receipts:
     name: Sign governance + Khipu receipts (Sigstore keyless)
-    needs: build-sign-release
-    environment: production
+    needs: build-sign-draft
     runs-on: ubuntu-latest
     permissions:
-      contents: write     # upload signed envelope to the founder-named release
-      id-token: write     # REQUIRED: mints the ambient OIDC token Fulcio exchanges for a cert
+      contents: read
+      id-token: write
     steps:
-      - name: Checkout main
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout exact source SHA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - name: Bind checkout to the workflow source SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
       - name: Sign + verify receipts
         uses: ./.github/actions/sign-receipts
-      - name: Upload signed receipts to the release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_NAME: ${{ inputs.release_name }}
+      - name: Require both receipt evidence groups
+        shell: bash
         run: |
-          REL="${RELEASE_NAME:-}"
-          mapfile -t FILES < <(ls attestations/governance/*.dsse.json attestations/khipu/*.dsse.json attestations/khipu/*.node.json 2>/dev/null)
-          echo "Uploading ${#FILES[@]} signed receipt files to release ${REL}"
-          gh release upload "${REL}" "${FILES[@]}" --clobber --repo szl-holdings/a11oy
-      - name: Upload signed receipts as a workflow artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          set -euo pipefail
+          shopt -s nullglob
+          governance=(attestations/governance/*.dsse.json)
+          khipu=(attestations/khipu/*.dsse.json)
+          if [ ${#governance[@]} -eq 0 ] || [ ${#khipu[@]} -eq 0 ]; then
+            echo "Both receipt evidence groups are required before the draft is complete" >&2
+            exit 1
+          fi
+          echo "governance=${#governance[@]} khipu=${#khipu[@]}"
+      - name: Upload signed receipts as a draft workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: signed-receipts
           path: attestations/**/*.json
           if-no-files-found: error
 
+  publish-verified-draft:
+    name: Publish verified draft (gated)
+    needs: [build-sign-draft, sign-receipts]
+    if: ${{ inputs.publish }}
+    environment: production
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      RELEASE_NAME: ${{ inputs.release_name }}
+      IMAGE_TAG: uds-v0.3.1-rc.1
+      EXPECTED_SOURCE_SHA: ${{ needs.build-sign-draft.outputs.source_sha }}
+      EXPECTED_IMAGE_DIGEST: ${{ needs.build-sign-draft.outputs.image_digest }}
+    steps:
+      - name: Checkout exact source SHA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Download draft package evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v7
+        with:
+          name: zarf-draft-package
+          path: draft-package
+
+      - name: Download draft receipt evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v7
+        with:
+          name: signed-receipts
+          path: draft-receipts
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+
+      - name: Verify draft checksum, signature, digest, and both receipt groups
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+          test "${GITHUB_SHA}" = "${EXPECTED_SOURCE_SHA}"
+          test "${RELEASE_NAME}" = "${IMAGE_TAG}"
+          cd draft-package
+          sha256sum -c "zarf-package-a11oy-amd64-${IMAGE_TAG}.tar.zst.sha256"
+          cosign verify-blob \
+            --certificate-identity-regexp \
+              "https://github.com/szl-holdings/a11oy/.github/workflows/zarf-build-and-sign.yml.*" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --bundle "zarf-package-a11oy-amd64-${IMAGE_TAG}.tar.zst.sigstore.json" \
+            "zarf-package-a11oy-amd64-${IMAGE_TAG}.tar.zst"
+          python - <<'PY'
+          import json, os, pathlib, sys
+          receipt = json.loads(pathlib.Path("draft-release-receipt.json").read_text())
+          errors = []
+          if receipt.get("source_sha") != os.environ["GITHUB_SHA"]:
+              errors.append("draft receipt source SHA mismatch")
+          if receipt.get("image_digest") != os.environ["EXPECTED_IMAGE_DIGEST"]:
+              errors.append("draft receipt OCI digest mismatch")
+          if receipt.get("release_name") != os.environ["RELEASE_NAME"]:
+              errors.append("draft receipt release name mismatch")
+          if receipt.get("image") != f"ghcr.io/szl-holdings/a11oy:{os.environ['IMAGE_TAG']}":
+              errors.append("draft receipt image binding mismatch")
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+          print("Draft receipt binds", receipt["source_sha"], receipt["image_digest"])
+          PY
+          cd ..
+          shopt -s nullglob
+          governance=(draft-receipts/attestations/governance/*.dsse.json draft-receipts/governance/*.dsse.json)
+          khipu=(draft-receipts/attestations/khipu/*.dsse.json draft-receipts/khipu/*.dsse.json)
+          if [ ${#governance[@]} -eq 0 ] || [ ${#khipu[@]} -eq 0 ]; then
+            echo "Draft is missing a receipt evidence group" >&2
+            find draft-receipts -type f -print >&2 || true
+            exit 1
+          fi
+          bundles=(draft-package/*.sigstore.json)
+          if [ ${#bundles[@]} -eq 0 ]; then
+            echo "Draft is missing the cosign bundle" >&2
+            exit 1
+          fi
+          echo "Draft receipts verified: governance=${#governance[@]} khipu=${#khipu[@]}"
+
+      - name: Refuse clobber or retag; require exact tag commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          set +e
+          release_lookup="$(gh release view "${RELEASE_NAME}" --repo szl-holdings/a11oy 2>&1)"
+          release_status=$?
+          set -e
+          if [ "${release_status}" -eq 0 ]; then
+            echo "Release ${RELEASE_NAME} already exists; refusing to clobber or upload over it" >&2
+            exit 1
+          fi
+          if ! printf '%s' "${release_lookup}" | grep -qiE 'release not found|HTTP 404|not found'; then
+            echo "Release lookup for ${RELEASE_NAME} was denied or failed; refusing to treat it as absent" >&2
+            exit 1
+          fi
+          set +e
+          tag_lookup="$(git ls-remote --exit-code --tags origin "refs/tags/${RELEASE_NAME}" 2>&1)"
+          tag_status=$?
+          set -e
+          if [ "${tag_status}" -eq 0 ]; then
+            git fetch --no-tags origin "refs/tags/${RELEASE_NAME}:refs/tags/${RELEASE_NAME}"
+            tag_commit="$(git rev-list -n 1 "refs/tags/${RELEASE_NAME}")"
+            if [ "${tag_commit}" != "${GITHUB_SHA}" ]; then
+              echo "Tag ${RELEASE_NAME} points at ${tag_commit}, not source ${GITHUB_SHA}; refusing retag" >&2
+              exit 1
+            fi
+            echo "Existing tag ${RELEASE_NAME} already points at ${GITHUB_SHA}"
+          elif [ "${tag_status}" -eq 2 ]; then
+            echo "Tag ${RELEASE_NAME} does not exist; release will be created at ${GITHUB_SHA}"
+          else
+            echo "Tag lookup for ${RELEASE_NAME} was denied or failed (status ${tag_status}); refusing to treat it as absent" >&2
+            exit 1
+          fi
+
+
+      - name: Download saved image when publication requests a GHCR push
+        if: ${{ inputs.push_image }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v7
+        with:
+          name: zarf-draft-image
+          path: draft-image
+
+      - name: Check saved image digest before any GHCR push
+        if: ${{ inputs.push_image }}
+        shell: bash
+        env:
+          IMAGE: ghcr.io/szl-holdings/a11oy
+        run: |
+          set -euo pipefail
+          docker load -i draft-image/draft-image.tar
+          local_digest="$(docker image inspect --format '{{.Id}}' "${IMAGE}:${IMAGE_TAG}")"
+          if [ "${local_digest}" != "${EXPECTED_IMAGE_DIGEST}" ]; then
+            echo "Saved image digest ${local_digest} != draft digest ${EXPECTED_IMAGE_DIGEST}" >&2
+            exit 1
+          fi
+
+      - name: Log in to GHCR
+        if: ${{ inputs.push_image }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Refuse to retag an existing GHCR image tag
+        if: ${{ inputs.push_image }}
+        shell: bash
+        env:
+          IMAGE: ghcr.io/szl-holdings/a11oy
+        run: |
+          set -euo pipefail
+          if docker manifest inspect "${IMAGE}:${IMAGE_TAG}" >/dev/null 2>&1; then
+            echo "GHCR tag ${IMAGE}:${IMAGE_TAG} already exists; refusing to retag or clobber it" >&2
+            exit 1
+          fi
+          echo "GHCR tag ${IMAGE_TAG} is absent; push is allowed after verification"
+
+      - name: Push verified image to GHCR
+        if: ${{ inputs.push_image }}
+        shell: bash
+        env:
+          IMAGE: ghcr.io/szl-holdings/a11oy
+        run: |
+          set -euo pipefail
+          docker push "${IMAGE}:${IMAGE_TAG}"
+
+      - name: Create release at the exact source SHA and upload verified draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "${RELEASE_NAME}" \
+            --repo szl-holdings/a11oy \
+            --target "${GITHUB_SHA}" \
+            --title "a11oy ${RELEASE_NAME} — real Zarf package (signed)" \
+            --notes "Zarf package bound to source ${GITHUB_SHA} and OCI digest ${EXPECTED_IMAGE_DIGEST}. Cosign keyless signed. Draft checksum and both receipt groups verified before publication." \
+            --prerelease
+          mapfile -t RECEIPTS < <(find draft-receipts -type f \( -name '*.dsse.json' -o -name '*.node.json' \) | sort)
+          if [ ${#RECEIPTS[@]} -eq 0 ]; then
+            echo "No receipt files to publish" >&2
+            exit 1
+          fi
+          gh release upload "${RELEASE_NAME}" \
+            "draft-package/zarf-package-a11oy-amd64-${IMAGE_TAG}.tar.zst" \
+            "draft-package/zarf-package-a11oy-amd64-${IMAGE_TAG}.tar.zst.sha256" \
+            "draft-package/zarf-package-a11oy-amd64-${IMAGE_TAG}.tar.zst.sigstore.json" \
+            "draft-package/draft-release-receipt.json" \
+            "${RECEIPTS[@]}" \
+            --repo szl-holdings/a11oy
+          obj_type="$(gh api "repos/szl-holdings/a11oy/git/ref/tags/${RELEASE_NAME}" --jq '.object.type')"
+          obj_sha="$(gh api "repos/szl-holdings/a11oy/git/ref/tags/${RELEASE_NAME}" --jq '.object.sha')"
+          if [ "${obj_type}" = "tag" ]; then
+            obj_sha="$(gh api "repos/szl-holdings/a11oy/git/tags/${obj_sha}" --jq '.object.sha')"
+          fi
+          if [ "${obj_sha}" != "${GITHUB_SHA}" ]; then
+            echo "Published tag ${RELEASE_NAME} resolves to ${obj_sha}, not source ${GITHUB_SHA}" >&2
+            exit 1
+          fi
+          echo "Published tag ${RELEASE_NAME} resolves to exact source ${GITHUB_SHA}"
