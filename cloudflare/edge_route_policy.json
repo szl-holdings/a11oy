@@ -1,0 +1,501 @@
+{
+  "schema": "szl.edge.route-policy/v1",
+  "title": "Consolidated edge route-policy table - SZL Holdings Cloudflare estate",
+  "provenance": {
+    "workorder": "C:/SZL/_cto_20261225/workorders/evolve-us-master-plan-20261226.md sha256 26e6de8af10cfa5536f2948b0c0f7de18dfd9bd140833431593e8782cbf12196 - Section 2 adoption #5 (edge route-policy consolidation); Section 1 deduped domain map row 2",
+    "discovery_sources": [
+      "C:/SZL/_cto_20261225/wave1/discovery/cloudflare-routes-a11oy.json (bundle wave1-discovery-a11oy-20261225)",
+      "C:/SZL/_cto_20261225/wave1/discovery/service-ownership-a11oy.json",
+      "C:/SZL/_cto_20261225/wave1/discovery/service-ownership-platform-registry-tooling.json"
+    ],
+    "capture_window_utc": "2026-12-25T19:45:39Z..2026-12-25T20:05:41Z",
+    "repo_head_at_discovery": "919a77af12c27dad1d0bcec2785dbe4fda8fab48",
+    "honesty": [
+      "Route, worker, tunnel and owner facts carry the evidence labels recorded by the wave-1 discovery deliverables (MEASURED or REPORTED there, with capture window above).",
+      "Policy blocks are MODELED target policy: design-only. Current deployed Worker header behavior was NOT measured in the discovery lane; where deployed bytes or config were NOT_DETERMINABLE_FROM_EVIDENCE there, the entry records it with settling evidence.",
+      "This table is declarative. Nothing here deploys anything, mutates Cloudflare, or contacts any provider. Inference caching is off by default on every route."
+    ]
+  },
+  "defaults": {
+    "policy_mode": "modeled",
+    "cache": {
+      "default": "off",
+      "idempotent_key_components": ["tenant", "route", "model", "input_digest"]
+    },
+    "cors": {
+      "mode": "allowlist",
+      "https_only": true,
+      "wildcard_origin_forbidden": true,
+      "note": "Exact-origin reflection only. Product-edge allowlist hosts: *.a-11-oy.com and szlholdings-*.hf.space (https, no port)."
+    },
+    "security_headers": {
+      "hsts": {"max_age": 31536000, "include_subdomains": true, "preload": false},
+      "x_content_type_options": "nosniff",
+      "referrer_policy": "strict-origin-when-cross-origin"
+    },
+    "rate_limit": {
+      "limited_status": 429,
+      "retry_after": "declarative_target",
+      "evidence_on": "route-change receipts"
+    },
+    "response_marker": "x-szl-edge",
+    "no_provider_credential_at_edge": true
+  },
+  "zones": [
+    {
+      "name": "a-11-oy.com",
+      "id": "27911fb3d5ed874fdd4e844ed7f5e248",
+      "status": "active",
+      "evidence": {"label": "REPORTED", "source": "infra-inventory-20261225.json; zone read via wrangler OAuth 2026-12-25T18:35Z (wave-1 discovery)"}
+    },
+    {
+      "name": "a11oy.net",
+      "id": "6893093cd089c9994349bc16b0906006",
+      "status": "active",
+      "routes_none_reason": "No Worker routes recorded for this zone in the wave-1 discovery; DNS records NOT_RUN there (wrangler token 403 on dns_records).",
+      "evidence": {"label": "REPORTED", "source": "infra-inventory-20261225.json (wave-1 discovery)"}
+    },
+    {
+      "name": "szlholdings.com",
+      "id": "15a4ffb456d3d37d0cd139893f233546",
+      "status": "pending",
+      "routes_none_reason": "No Worker routes recorded for this zone in the wave-1 discovery; DNS records NOT_RUN there (wrangler token 403 on dns_records).",
+      "evidence": {"label": "REPORTED", "source": "infra-inventory-20261225.json (wave-1 discovery)"}
+    }
+  ],
+  "routes": [
+    {
+      "id": "product-apex",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[0] a-11-oy.com/*",
+      "zone": "a-11-oy.com",
+      "pattern": "a-11-oy.com/*",
+      "entrypoint": "worker_route",
+      "worker": "szl-a11oy-product-edge-v4-2dde88b4595bd0e1",
+      "worker_script_prefix": "szl-a11oy-product-edge-v4-",
+      "owner": {"repo": "szl-holdings/a11oy", "path": "cloudflare/a11oy-product-root-worker.mjs", "controller": "scripts/repair_cloudflare_product_edge.py", "kind": "canonical"},
+      "upstream": "reverse proxy to https://szlholdings-a11oy.hf.space preserving the visitor host",
+      "auth": "public",
+      "policy": {
+        "mode": "modeled",
+        "cache": {"enabled": false},
+        "cors": {
+          "mode": "mirror",
+          "mirror_rules": [
+            {"scheme": "https", "host": "a-11-oy.com", "port_forbidden": true},
+            {"scheme": "https", "host_suffix": ".a-11-oy.com", "port_forbidden": true},
+            {"scheme": "https", "host_prefix": "szlholdings-", "host_suffix": ".hf.space", "port_forbidden": true}
+          ]
+        },
+        "hsts": {"max_age": 31536000, "include_subdomains": true, "preload": false},
+        "fail_closed": [
+          "421 misdirected_request on unexpected hosts; never a synthetic 2xx",
+          "502 origin_unavailable on upstream fetch failure",
+          "strip x-upstream-*, trace and provider replica headers",
+          "rebuild CORS after ASGI; reflect only allowlisted origins",
+          "cache-control no-store on error responses"
+        ]
+      },
+      "overlaps_with": ["tracker-product-v1-api", "tracker-product-v1-root", "governed-inference-v2", "receipt-gateway-estate"],
+      "legacy_exact_note": "the controller also retains the legacy exact route a-11-oy.com/ beside the wildcard",
+      "evidence": {
+        "label": "REPORTED",
+        "source": "wave-1 discovery cloudflare-routes-a11oy.json routes[0] + service-ownership-a11oy.json S2",
+        "unresolved": "Deployed v4 content-addressed script vs repo .mjs (file comment says v3): NOT_DETERMINABLE_FROM_EVIDENCE; settling evidence: Cloudflare Worker content readback vs repo file sha256"
+      }
+    },
+    {
+      "id": "product-www-redirect",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[1] www.a-11-oy.com/*",
+      "zone": "a-11-oy.com",
+      "pattern": "www.a-11-oy.com/*",
+      "entrypoint": "worker_route",
+      "worker": "szl-a11oy-product-edge-v4-2dde88b4595bd0e1",
+      "worker_script_prefix": "szl-a11oy-product-edge-v4-",
+      "owner": {"repo": "szl-holdings/a11oy", "path": "cloudflare/a11oy-product-root-worker.mjs", "controller": "scripts/repair_cloudflare_product_edge.py", "kind": "canonical"},
+      "upstream": "301 path/query-preserving redirect to the apex a-11-oy.com (same controller; DESIRED_ROUTES include www)",
+      "auth": "public",
+      "policy": {
+        "mode": "modeled",
+        "cache": {"enabled": false},
+        "response_cache_control": "public, max-age=86400 on the 301 redirect response only (repo worker source); not inference caching",
+        "cors": {
+          "mode": "mirror",
+          "mirror_rules": [
+            {"scheme": "https", "host": "a-11-oy.com", "port_forbidden": true},
+            {"scheme": "https", "host_suffix": ".a-11-oy.com", "port_forbidden": true},
+            {"scheme": "https", "host_prefix": "szlholdings-", "host_suffix": ".hf.space", "port_forbidden": true}
+          ]
+        },
+        "hsts": {"max_age": 31536000, "include_subdomains": true, "preload": false},
+        "fail_closed": ["redirect target is always the https apex", "x-szl-edge marker on every response"]
+      },
+      "evidence": {
+        "label": "MEASURED",
+        "source": "wave-1 discovery routes[1]: www 301 probe 2026-12-25T19:56:44Z + repo worker source",
+        "unresolved": "hf-sync.yml comment claims www GET / is 404 UNAVAILABLE - STALE vs the MEASURED 301; the 301 now exists"
+      }
+    },
+    {
+      "id": "tracker-product-v1-api",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[2] a-11-oy.com/api/a11oy/v1/*",
+      "zone": "a-11-oy.com",
+      "pattern": "a-11-oy.com/api/a11oy/v1/*",
+      "entrypoint": "worker_route",
+      "worker": "szl-revenue-tracker",
+      "owner": {"repo": "szl-holdings/a11oy", "path": "ops/revenue-tracker-worker/", "kind": "canonical"},
+      "upstream": "forwards every request unchanged (fetch(request)) through the product edge chain to the Space; writes one Analytics Engine point per request (dataset x402_revenue); privacy-minimized: no IP, UA, query string or cookie stored; daily-rotating HMAC visitor key",
+      "auth": "passthrough",
+      "policy": {
+        "mode": "modeled",
+        "cache": {"enabled": false},
+        "cors": {"mode": "exact", "origins": ["https://a-11-oy.com"]},
+        "hsts": {"max_age": 31536000, "include_subdomains": true, "preload": false}
+      },
+      "note": "NOT CANONICAL duplicate worker source exists at szl-holdings/szl-trust ops/revenue-tracker-worker/ (push-deploy disabled by szl-trust PR #122 2026-11-13; manual-only operator override targets the unrouted szl-revenue-tracker-trust-candidate); RETIRE NOTHING until consumers are verified",
+      "evidence": {
+        "label": "REPORTED",
+        "source": "wave-1 discovery routes[2] + service-ownership-a11oy.json S3 + repo ops/revenue-tracker-worker/wrangler.jsonc at head",
+        "unresolved": "Deployed Worker config (compat date, route set, version) not re-read from Cloudflare in the discovery lane: UNKNOWN which config is live; settling evidence: Cloudflare Worker settings readback"
+      }
+    },
+    {
+      "id": "tracker-product-v1-root",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[3] a-11-oy.com/v1/*",
+      "zone": "a-11-oy.com",
+      "pattern": "a-11-oy.com/v1/*",
+      "entrypoint": "worker_route",
+      "worker": "szl-revenue-tracker",
+      "owner": {"repo": "szl-holdings/a11oy", "path": "ops/revenue-tracker-worker/", "kind": "canonical"},
+      "upstream": "same passthrough via the product edge to the Space",
+      "auth": "passthrough",
+      "policy": {
+        "mode": "modeled",
+        "cache": {"enabled": false},
+        "cors": {"mode": "exact", "origins": ["https://a-11-oy.com"]},
+        "hsts": {"max_age": 31536000, "include_subdomains": true, "preload": false}
+      },
+      "note": "Space has no /v1/models route (probe MEASURED 404, 180 ms, 2026-12-25)",
+      "evidence": {
+        "label": "REPORTED",
+        "source": "wave-1 discovery routes[3] + repo ops/revenue-tracker-worker/wrangler.jsonc at head",
+        "unresolved": "Deployed Worker config not re-read from Cloudflare in the discovery lane: UNKNOWN which config is live; settling evidence: Cloudflare Worker settings readback"
+      }
+    },
+    {
+      "id": "governed-inference-v2",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[4] a-11-oy.com/api/v2/*",
+      "zone": "a-11-oy.com",
+      "pattern": "a-11-oy.com/api/v2/*",
+      "entrypoint": "worker_route",
+      "worker": "szl-a11oy-governed-inference-a2bbe97e2b1e6719",
+      "worker_script_prefix": "szl-a11oy-governed-inference-",
+      "owner": {"repo": "szl-holdings/a11oy", "path": "cloudflare/a11oy-governed-inference-worker.mjs", "controller": "scripts/deploy_cloudflare_governed_inference.py", "kind": "canonical"},
+      "upstream": "Cloudflare Workers AI binding {type: ai, name: AI}; model candidates @cf/deepseek-ai/deepseek-v4.1-flash-1017 and @cf/zai-org/glm-5.3",
+      "auth": "governed_admission",
+      "policy": {
+        "mode": "modeled",
+        "cache": {"enabled": false, "key_components": ["tenant", "route", "model", "input_digest"]},
+        "cors": {"mode": "exact", "origins": ["https://a-11-oy.com"]},
+        "hsts": {"max_age": 31536000, "include_subdomains": true, "preload": false},
+        "fail_closed": [
+          "deploy controller requires an exact source revision and public proof; rollback to the exact prior route owner on failed proof",
+          "route root is not a model route (probe MEASURED 404, 213 ms, 2026-12-25)"
+        ]
+      },
+      "evidence": {
+        "label": "REPORTED",
+        "source": "wave-1 discovery routes[4] + service-ownership-a11oy.json S4"
+      }
+    },
+    {
+      "id": "inference-guard-v1",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[5] inference.a-11-oy.com/v1/*",
+      "zone": "a-11-oy.com",
+      "pattern": "inference.a-11-oy.com/v1/*",
+      "entrypoint": "worker_route",
+      "worker": "szl-inference-guard",
+      "owner": {"repo": "szl-holdings/szl-ops-runbook", "path": "workers/szl-inference-guard/", "kind": "adopted"},
+      "upstream": "INTERIM: x402 payment/access guard, then DNS CNAME to tunnel szl-laptop-mesh, then laptop-local Ollama (127.0.0.1:11434 at discovery); Blackwell path (workstation 11435) DOWN at discovery",
+      "auth": "payment_guard",
+      "policy": {
+        "mode": "modeled",
+        "cache": {"enabled": false},
+        "cors": {
+          "mode": "exact",
+          "origins": ["https://a-11-oy.com", "https://pay.a-11-oy.com"],
+          "allow_headers": ["content-type", "payment-signature", "payment-context", "x-payment"]
+        },
+        "hsts": {"max_age": 31536000, "include_subdomains": true, "preload": false},
+        "fail_closed": [
+          "paid POST /v1/completions, /v1/chat/* and /v1/responses return 402 without PAYMENT-CONTEXT",
+          "Authorization is NOT in the CORS Allow-Headers (the payment flow does not accept bearer credentials)",
+          "public GET/HEAD only: /health, /v1/models, /models, /.well-known/*"
+        ]
+      },
+      "known_conflicts": [
+        {
+          "claimant": "szl-holdings/a11oy ops/revenue-tracker-worker/wrangler.jsonc declares route inference.a-11-oy.com/v1/*",
+          "status": "acknowledged_open_question",
+          "settling_evidence": "Cloudflare route readback under authorization: which of szl-revenue-tracker or szl-inference-guard wins the pattern is NOT_DETERMINABLE_FROM_EVIDENCE (route precedence and creation order)"
+        }
+      ],
+      "evidence": {
+        "label": "REPORTED",
+        "source": "wave-1 discovery routes[5] + service-ownership-a11oy.json S5 (live worker export 2026-12-13, adopted byte-for-byte)",
+        "unresolved": "Deployed byte drift since the 2026-12-13 export: NOT_DETERMINABLE_FROM_EVIDENCE; the adopted folder is the source of record and is NOT deployed from without separate approval"
+      }
+    },
+    {
+      "id": "inference-guard-subdomain",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[5] inference.a-11-oy.com/*",
+      "zone": "a-11-oy.com",
+      "pattern": "inference.a-11-oy.com/*",
+      "entrypoint": "worker_route",
+      "worker": "szl-inference-guard",
+      "owner": {"repo": "szl-holdings/szl-ops-runbook", "path": "workers/szl-inference-guard/", "kind": "adopted"},
+      "upstream": "same guard semantics for the remainder of the inference subdomain",
+      "auth": "payment_guard",
+      "policy": {
+        "mode": "modeled",
+        "cache": {"enabled": false},
+        "cors": {
+          "mode": "exact",
+          "origins": ["https://a-11-oy.com"],
+          "allow_headers": ["content-type", "payment-signature", "payment-context", "x-payment"]
+        },
+        "hsts": {"max_age": 31536000, "include_subdomains": true, "preload": false}
+      },
+      "overlaps_with": ["inference-guard-v1"],
+      "evidence": {
+        "label": "REPORTED",
+        "source": "wave-1 discovery routes[5] + service-ownership-a11oy.json S5",
+        "unresolved": "Deployed byte drift since the 2026-12-13 export: NOT_DETERMINABLE_FROM_EVIDENCE"
+      }
+    },
+    {
+      "id": "pay-alias",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[6] pay.a-11-oy.com custom domain",
+      "zone": "a-11-oy.com",
+      "pattern": "pay.a-11-oy.com",
+      "entrypoint": "worker_custom_domain",
+      "worker": "szl-pay-alias",
+      "owner": {"repo": "szl-holdings/szl-ops-runbook", "path": "workers/szl-pay-alias/", "kind": "adopted"},
+      "upstream": "rewrites the host to inference.a-11-oy.com and forwards via service binding GUARD to szl-inference-guard (production)",
+      "auth": "payment_guard",
+      "policy": {
+        "mode": "modeled",
+        "cache": {"enabled": false},
+        "cors": {
+          "mode": "exact",
+          "origins": ["https://a-11-oy.com"],
+          "allow_headers": ["content-type", "payment-signature", "payment-context", "x-payment"]
+        },
+        "hsts": {"max_age": 31536000, "include_subdomains": true, "preload": false},
+        "fail_closed": ["Authorization is NOT in the CORS Allow-Headers (inherits the guard payment policy)"]
+      },
+      "evidence": {
+        "label": "REPORTED",
+        "source": "wave-1 discovery routes[6] + service-ownership-a11oy.json S5 (live worker export 2026-12-06)",
+        "unresolved": "Deployed byte drift since the 2026-12-06 export: NOT_DETERMINABLE_FROM_EVIDENCE; probe NOT_RUN in the discovery lane"
+      }
+    },
+    {
+      "id": "receipt-gateway-estate",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[7] a-11-oy.com/api/estate/*",
+      "zone": "a-11-oy.com",
+      "pattern": "a-11-oy.com/api/estate/*",
+      "entrypoint": "worker_route",
+      "worker": "szl-receipt-gateway",
+      "owner": {"repo": "szl-holdings/a11oy", "path": "ops/receipt-gateway-worker/", "kind": "canonical"},
+      "upstream": "read-only public proxy for estate receipts in the PRIVATE HF dataset SZLHOLDINGS/wave-logs (upstream credentials required; the authored v2 source supersedes the captured sourceless v1 bundle)",
+      "auth": "read_only_public",
+      "policy": {
+        "mode": "modeled",
+        "cache": {"enabled": false},
+        "cors": {"mode": "exact", "origins": ["https://a-11-oy.com"]},
+        "hsts": {"max_age": 31536000, "include_subdomains": true, "preload": false},
+        "fail_closed": ["unauthenticated upstream fetch to the private dataset returns 502 upstream_401 (measured past root cause); v2 fixes upstream auth and the nested-layout regex"]
+      },
+      "evidence": {
+        "label": "REPORTED",
+        "source": "wave-1 discovery routes[7] + service-ownership-a11oy.json S6",
+        "unresolved": "Whether the authored v2 or the captured v1 bundle is currently deployed: UNKNOWN; settling evidence: Cloudflare Worker content readback; probe NOT_RUN in the discovery lane"
+      }
+    },
+    {
+      "id": "curation-atlas",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[8] atlas.a-11-oy.com/*",
+      "zone": "a-11-oy.com",
+      "pattern": "atlas.a-11-oy.com/*",
+      "entrypoint": "worker_route",
+      "worker": "curation-atlas",
+      "owner": {"repo": "szl-holdings/curation-atlas", "path": "backend/app.py", "kind": "foreign_expected"},
+      "upstream": "bounded public GitHub observations API (service curation-atlas-api; not a policy effector)",
+      "auth": "public",
+      "policy": {
+        "mode": "modeled",
+        "cache": {"enabled": false},
+        "cors": {"mode": "exact", "origins": ["https://a-11-oy.com"]},
+        "hsts": {"max_age": 31536000, "include_subdomains": true, "preload": false}
+      },
+      "evidence": {
+        "label": "MEASURED",
+        "source": "wave-1 discovery routes[8]: root probe 200, 2026-12-25 (service curation-atlas-api; sourceRevision a17f5afb7aa79ef89b5ca350798cc9780633c67a DECLARED)"
+      }
+    },
+    {
+      "id": "evidence-snapshot",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[9] api.a-11-oy.com/v1/evidence-snapshot",
+      "zone": "a-11-oy.com",
+      "pattern": "api.a-11-oy.com/v1/evidence-snapshot",
+      "entrypoint": "worker_route",
+      "worker": "szl-evidence-snapshot",
+      "owner": {"repo": "szl-holdings/szl-trust", "path": "ops/evidence-snapshot-worker/wrangler.jsonc", "kind": "foreign_expected"},
+      "upstream": "UNKNOWN (worker source not read in the discovery lane)",
+      "auth": "unknown",
+      "policy": {
+        "mode": "modeled",
+        "cache": {"enabled": false},
+        "cors": {"mode": "exact", "origins": ["https://a-11-oy.com"]},
+        "hsts": {"max_age": 31536000, "include_subdomains": true, "preload": false}
+      },
+      "note": "Expected route in a11oy scripts/repair_cloudflare_product_edge.py EXPECTED_FOREIGN_ROUTES; NOT present in the infra-inventory route map - GAP",
+      "evidence": {
+        "label": "UNKNOWN",
+        "source": "wave-1 discovery routes[9]: located via code search; file contents and route probe NOT_RUN",
+        "unresolved": "Route ownership, worker behavior and live binding NOT_DETERMINABLE_FROM_EVIDENCE; settling evidence: wrangler.jsonc and worker source read plus a route probe under authorization"
+      }
+    },
+    {
+      "id": "mcp-tunnel",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[10] mcp.a-11-oy.com",
+      "zone": "a-11-oy.com",
+      "pattern": "mcp.a-11-oy.com",
+      "entrypoint": "tunnel",
+      "tunnel": "szl-hatun-mcp-v3",
+      "owner": {"repo": "szl-holdings/szl-ops-runbook", "path": "runbook/own-metal-services.md", "kind": "runbook_documented"},
+      "upstream": "laptop localhost:8080 (uvicorn; the service self-identifies hatun-mcp, signer_mode ECDSA-P256)",
+      "auth": "tunnel_guard",
+      "policy": {"mode": "modeled"},
+      "evidence": {
+        "label": "MEASURED",
+        "source": "wave-1 discovery routes[10]: /healthz probe 200, 2026-12-25 (chain_verified true)",
+        "unresolved": "Service self-identifies as hatun-mcp while infra-inventory labels port 8080 szl-router uvicorn: exact process/service binding NOT_DETERMINABLE_FROM_EVIDENCE; settling evidence: process command-line readback on the laptop"
+      }
+    },
+    {
+      "id": "mesh-gateway",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[11] laptop-mesh ingress gateway.a-11-oy.com",
+      "zone": "a-11-oy.com",
+      "pattern": "gateway.a-11-oy.com",
+      "entrypoint": "tunnel",
+      "tunnel": "szl-laptop-mesh",
+      "owner": {"repo": "szl-holdings/szl-ops-runbook", "path": "runbook/own-metal-services.md", "kind": "runbook_documented"},
+      "upstream": "laptop 127.0.0.1:4000 (Sovereign-bundled ollama serve was the MEASURED binder at the 2026-12-25 port scan)",
+      "auth": "tunnel_guard",
+      "policy": {"mode": "modeled"},
+      "evidence": {
+        "label": "MEASURED",
+        "source": "wave-1 discovery routes[11] + registry ownership svc-local-gateway-4000: live probe 401 guard OK, 2026-12-25",
+        "unresolved": "Port-4000 service profile (Massed proposal gateway vs LiteLLM docs vs the measured Sovereign ollama binder): NOT_DETERMINABLE_FROM_EVIDENCE; settling evidence: parent service or scheduled-task readback plus GET /health classification"
+      }
+    },
+    {
+      "id": "mesh-gdw",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[11] laptop-mesh ingress gdw.a-11-oy.com",
+      "zone": "a-11-oy.com",
+      "pattern": "gdw.a-11-oy.com",
+      "entrypoint": "tunnel",
+      "tunnel": "szl-laptop-mesh",
+      "owner": {"repo": "szl-holdings/szl-ops-runbook", "path": "runbook/own-metal-services.md", "kind": "runbook_documented"},
+      "upstream": "laptop 127.0.0.1:8080 (python; infra-inventory attributes szl-router uvicorn, REPORTED-only)",
+      "auth": "tunnel_guard",
+      "policy": {"mode": "modeled"},
+      "evidence": {
+        "label": "REPORTED",
+        "source": "wave-1 discovery routes[11] laptop-mesh ingress map + registry ownership port-binder reads 2026-12-25T20:03Z"
+      }
+    },
+    {
+      "id": "mesh-meter2",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[11] laptop-mesh ingress meter2.a-11-oy.com",
+      "zone": "a-11-oy.com",
+      "pattern": "meter2.a-11-oy.com",
+      "entrypoint": "tunnel",
+      "tunnel": "szl-laptop-mesh",
+      "owner": {"repo": "szl-holdings/szl-ops-runbook", "path": "runbook/own-metal-services.md", "kind": "runbook_documented"},
+      "upstream": "laptop 127.0.0.1:9471 (energy meter exporter; per-client HMAC required)",
+      "auth": "tunnel_guard",
+      "policy": {"mode": "modeled"},
+      "evidence": {
+        "label": "REPORTED",
+        "source": "wave-1 discovery routes[11] + registry ownership svc-local-meter2 (port binder MEASURED 2026-12-25T20:03Z; edge inventory probe 302 Access-redirect REPORTED)"
+      }
+    },
+    {
+      "id": "mesh-gpu",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[11] laptop-mesh ingress gpu.a-11-oy.com",
+      "zone": "a-11-oy.com",
+      "pattern": "gpu.a-11-oy.com",
+      "entrypoint": "tunnel",
+      "tunnel": "szl-laptop-mesh",
+      "owner": {"repo": "szl-holdings/szl-ops-runbook", "path": "runbook/own-metal-services.md", "kind": "runbook_documented"},
+      "upstream": "laptop 127.0.0.1:11436 (sovereign_model_proxy.py; MEASURED listener)",
+      "auth": "tunnel_guard",
+      "policy": {"mode": "modeled"},
+      "evidence": {
+        "label": "REPORTED",
+        "source": "wave-1 discovery routes[11] + registry ownership svc-local-sovereign-11436",
+        "unresolved": "infra-inventory attributes gpu.a-11-oy.com to workstation 127.0.0.1:11435 via tunnel szl-blackwell-model (DOWN, 0 conns): the hostname-to-tunnel binding is NOT_DETERMINABLE_FROM_EVIDENCE; settling evidence: cloudflared ingress config readback"
+      }
+    },
+    {
+      "id": "mesh-gpu-lung",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[11] laptop-mesh ingress gpu-lung.a-11-oy.com",
+      "zone": "a-11-oy.com",
+      "pattern": "gpu-lung.a-11-oy.com",
+      "entrypoint": "tunnel",
+      "tunnel": "szl-laptop-mesh",
+      "owner": {"repo": "szl-holdings/szl-ops-runbook", "path": "runbook/own-metal-services.md", "kind": "runbook_documented"},
+      "upstream": "laptop 127.0.0.1:11434 (ollama serve; the szl-router box_gpu provider; +4001 alt not listening)",
+      "auth": "tunnel_guard",
+      "policy": {"mode": "modeled"},
+      "evidence": {
+        "label": "REPORTED",
+        "source": "wave-1 discovery routes[11] + registry ownership svc-local-ollama-fleet (port binder MEASURED 2026-12-25T20:03Z); the inference /v1/models probe (MEASURED 200, model list) traverses this rail per routes[5]"
+      }
+    },
+    {
+      "id": "mesh-gpu2",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[11] laptop-mesh ingress gpu2.a-11-oy.com",
+      "zone": "a-11-oy.com",
+      "pattern": "gpu2.a-11-oy.com",
+      "entrypoint": "tunnel",
+      "tunnel": "szl-laptop-mesh",
+      "owner": {"repo": "szl-holdings/szl-ops-runbook", "path": "runbook/own-metal-services.md", "kind": "runbook_documented"},
+      "upstream": "laptop 127.0.0.1:8081 (python -m uvicorn szl_router.app:app; MEASURED command line 2026-12-25T20:03Z)",
+      "auth": "tunnel_guard",
+      "policy": {"mode": "modeled"},
+      "evidence": {
+        "label": "MEASURED",
+        "source": "wave-1 discovery routes[11] + registry ownership svc-local-szl-router (port 8081 binder and command line MEASURED 2026-12-25T20:03Z)"
+      }
+    },
+    {
+      "id": "mesh-khipu",
+      "discovery_family": "cloudflare-routes-a11oy.json routes[11] laptop-mesh ingress khipu.a-11-oy.com",
+      "zone": "a-11-oy.com",
+      "pattern": "khipu.a-11-oy.com",
+      "entrypoint": "tunnel",
+      "tunnel": "szl-laptop-mesh",
+      "owner": {"repo": "szl-holdings/szl-ops-runbook", "path": "runbook/own-metal-services.md", "kind": "runbook_documented"},
+      "upstream": "laptop 127.0.0.1:11437 (ollama serve, khipu rail; pentagi wiring REPORTED)",
+      "auth": "tunnel_guard",
+      "policy": {"mode": "modeled"},
+      "evidence": {
+        "label": "REPORTED",
+        "source": "wave-1 discovery routes[11] + registry ownership svc-local-ollama-fleet (port binder MEASURED 2026-12-25T20:03Z)"
+      }
+    }
+  ]
+}
