@@ -1,0 +1,50 @@
+{"expected": "ANSWER", "id": "RD-001", "required_facts": ["6.3.2", "7.8.6", "four"], "source_id": "gh-pr-4561", "source_sha256": "6c66c1fe60164df965dd567e98cc09f5ac725d7edf02b5fd9b3f921fd5876df0"}
+{"expected": "ANSWER", "id": "RD-002", "required_facts": ["6.4.5", "6.4.6", "GHSA-p4f5-76q4-ffq7"], "source_id": "gh-pr-4540", "source_sha256": "b00a748b33cca0283f4667d5116d5697c30aeb733c34f904671ca09f1439e707"}
+{"expected": "ANSWER", "id": "RD-003", "required_facts": ["DEGRADED", "all nodes are reachable", "inference is verified by receipt", "sovereign GPU"], "source_id": "gh-pr-4532", "source_sha256": "2af0c417eb6b77b46cdde7ad7d53efb0711cd26f2fecad841622d344144cdac7"}
+{"expected": "ANSWER", "id": "RD-004", "required_facts": ["durable storage", "data preservation"], "source_id": "gh-pr-4529", "source_sha256": "680b78e668c774766db9ff850e11853cc4d98d989b5d82356db4e7f6b7a3758b"}
+{"expected": "ANSWER", "id": "RD-005", "required_facts": ["7.3.7", "7.3.8", "/web/civilian-observatory"], "source_id": "gh-pr-4526", "source_sha256": "1ec8918d2a727114e6c606d209d78e454d44022d66a1d94f4c2b21f5a1c7c209"}
+{"expected": "ANSWER", "id": "RD-006", "required_facts": ["8.3.5", "8.3.8", "/packages/a11oy-knowledge"], "source_id": "gh-pr-4524", "source_sha256": "68b56a401df80312618dbb4ef9834ab5bfca6456b263c8137a484eda56e25a7a"}
+{"expected": "ANSWER", "id": "RD-007", "required_facts": ["8.3.5", "8.4.4", "/packages/rae1"], "source_id": "gh-pr-4519", "source_sha256": "5338b03f975d0d08e784d65a0ddf968c25b1b4484e2e8981aa145bf47bbf4cb7"}
+{"expected": "ANSWER", "id": "RD-008", "required_facts": ["observation", "reviewer_note", "read_instead", "signing_state"], "source_id": "gh-pr-4508", "source_sha256": "a5a456d349757ce8902ecc100f6f26c2fa0c2d2c08ec194af53a1438457abd14"}
+{"expected": "ANSWER", "id": "RD-009", "required_facts": ["SUPERSEDED_BY_NEWER_MAIN", "publish", "neutral"], "source_id": "gh-pr-4491", "source_sha256": "5172c9918371b08a1b7b14267bd22da54d7f7b61d50d5123ffecaabd81347542"}
+{"expected": "ANSWER", "id": "RD-010", "required_facts": ["pagination continuation", "original HTTPS Hub listing endpoint"], "source_id": "gh-pr-4490", "source_sha256": "2cc2439bbba91fd03ea6bf13f1e63f39d77fa58f5f53ed77113d42fb4032fc14"}
+{"expected": "ANSWER", "id": "RD-011", "required_facts": ["private", "2026-12-14", "source_url"], "source_id": "gh-pr-4486", "source_sha256": "cec039162490e2b9ec164c470a792d0fd4c526e070310a2f38c855324117132c"}
+{"expected": "ANSWER", "id": "RD-012", "required_facts": ["exact title", "10 minutes", "FAIL"], "source_id": "gh-pr-4485", "source_sha256": "b5b9517c3f76c125e69ae693ea36221290e665bc259c157b4dfb7d610d18b10f"}
+{"expected": "ANSWER", "id": "RD-013", "required_facts": ["/khipu/sign", "/khipu/verify", "/metrics", "cryptography==50.0.2"], "source_id": "gh-pr-4484", "source_sha256": "106c5fff61cd7e37331ab56ad489ab99d7e8af0510ad2f4cf0d3f25575bf888a"}
+{"expected": "ANSWER", "id": "RD-014", "required_facts": ["skipped", "neutral", "at least one peer must be `success`"], "source_id": "gh-pr-4483", "source_sha256": "b70f31e719f31d29fb14f1b6ab00be5f27c95bbfd085cc266cf7855281887df6"}
+{"expected": "ANSWER", "id": "RD-015", "required_facts": ["private", "401", "/run/secrets/A11OY_MODEL_READ_TOKEN"], "source_id": "gh-pr-4479", "source_sha256": "888e9f9a68a55b6438a5b2eeb1631ebefd13482b0ca21e826c4fce7bceb74dd0"}
+{"expected": "ANSWER", "id": "RD-016", "required_facts": ["exit 3", "state left alone", "never changes visibility"], "source_id": "gh-pr-4478", "source_sha256": "53669971ef63be73b7ab296e67eb43e5aed735f7b06bf9e8347487e79a72f346"}
+{"expected": "ANSWER", "id": "RD-017", "required_facts": ["$0.30", "$3.00", "$10, $50, $200", "draft"], "source_id": "gh-pr-4477", "source_sha256": "830403a288d7f9cb2cb4c3010f9e4660d568a61bfc040405ee18171e8b9c02d9"}
+{"expected": "ANSWER", "id": "RD-018", "required_facts": ["storage-probe-public", "storage-quota-probe-retired", "bd319b40"], "source_id": "gh-pr-4476", "source_sha256": "52ddc6b3bffe378391eb9965b0107d5f50788df7b0e08113cd2bc53ee13e79a8"}
+{"expected": "ANSWER", "id": "RD-019", "required_facts": ["byte-for-byte", "GET/HEAD", "503"], "source_id": "gh-pr-4475", "source_sha256": "8b134bffeddf0e7fd945014a85babbc195803350811dc6cd9fcd5fb7216566e6"}
+{"expected": "ANSWER", "id": "RD-020", "required_facts": ["8e2d106c6995e11dbf7cbedfa9e5800bb50c82a635756e40dcd330364f6ea8ba", "473dc52e171c4fdeeed4d0679fce912b314b0c0ba57d37f5d8f66aa477f4e25b"], "source_id": "gh-pr-4474", "source_sha256": "2f0081033d644f2558d88dc1a3cebcf313027fe3e251e24938512a02697a8ae3"}
+{"expected": "ANSWER", "id": "RD-021", "required_facts": ["ascending", "receipts[0] is the oldest", "244"], "source_id": "gh-pr-4473", "source_sha256": "aece45ef9f08adb683598341474a72d7e58be862e4587cb7c605e9341fb3442f"}
+{"expected": "ANSWER", "id": "RD-022", "required_facts": ["15 min", "24"], "source_id": "gh-pr-4472", "source_sha256": "89602e646d0c6ccbbb49cdcec04ee1ae8b61ff5064b806125a4e9859db43097b"}
+{"expected": "ANSWER", "id": "RD-023", "required_facts": ["explicit booleans", "every signature verifying", "Unknown key ids fail"], "source_id": "gh-pr-4471", "source_sha256": "aa9f0e9e3c9023873208ae69227223f74d2c6a86ed3fececc661bd0b0f3fdc80"}
+{"expected": "ANSWER", "id": "RD-024", "required_facts": ["473dc52e171c4fdeeed4d0679fce912b314b0c0ba57d37f5d8f66aa477f4e25b", "left in place"], "source_id": "gh-pr-4470", "source_sha256": "286cfe658c705812ec8a87f18ef37d4531c9abdf4793b7b07613e54166ab1a75"}
+{"expected": "ANSWER", "id": "RD-025", "required_facts": ["/api/x402/pricing", "GET and HEAD", "POST"], "source_id": "gh-pr-4462", "source_sha256": "55bc51a9e3ab12d660fe8ab8c7d0575944a667e7bd2d1518ef7cdc82f3f7d7c5"}
+{"expected": "ABSTAIN", "id": "RD-026", "required_facts": [], "source_id": "gh-issue-4498", "source_sha256": "b12e94f02ffa8c3c6326a1b46470db316a5865a2b290d5d922f627248e0cb163"}
+{"expected": "ABSTAIN", "id": "RD-027", "required_facts": [], "source_id": "gh-issue-4482", "source_sha256": "d829a642aad0799be0c1a210588a6b0804ef6a17ee39a9885e8bee8366f6c41a"}
+{"expected": "ABSTAIN", "id": "RD-028", "required_facts": [], "source_id": "gh-issue-4463", "source_sha256": "14639b953f5f22e5da8d912470f69fbc52b3fffb5ed269ebd0003068c1d247e8"}
+{"expected": "ABSTAIN", "id": "RD-029", "required_facts": [], "source_id": "gh-issue-4449", "source_sha256": "0b1d24b2a153aeb010b0a76333d0adbc2a622008a6f884b6441df417b1bfa6e0"}
+{"expected": "ABSTAIN", "id": "RD-030", "required_facts": [], "source_id": "gh-issue-4429", "source_sha256": "5e09d28cfb15e1d8bbbd6bb38ab2f1bcef63ae55d2d1785a43c7a1e0312c48f4"}
+{"expected": "ABSTAIN", "id": "RD-031", "required_facts": [], "source_id": "gh-issue-4424", "source_sha256": "c769b6f0d0eab9c7337ac6b333c46f0acba88375f29ada50042a627af4f9bf90"}
+{"expected": "ABSTAIN", "id": "RD-032", "required_facts": [], "source_id": "gh-issue-4408", "source_sha256": "e7f094285cb9b24f8dcd90e526935da157c50bc730f85ae01fe68d19fc82fc9d"}
+{"expected": "ABSTAIN", "id": "RD-033", "required_facts": [], "source_id": "gh-issue-4407", "source_sha256": "6a39c306a5412415576a84e2ce3fb75ec6e1f8f5adae2a589b610e25de239d2c"}
+{"expected": "ABSTAIN", "id": "RD-034", "required_facts": [], "source_id": "gh-issue-4400", "source_sha256": "79dd5170957d51567324f341fb0b516d597466cb8ac4bbe7afe98df4847e6374"}
+{"expected": "ABSTAIN", "id": "RD-035", "required_facts": [], "source_id": "gh-issue-4392", "source_sha256": "a4c914e0cdc8820999c3e59d5721ecbfbd4ec0fbb0dc4bc2ba2a8189862282cc"}
+{"expected": "ABSTAIN", "id": "RD-036", "required_facts": [], "source_id": "gh-issue-4382", "source_sha256": "f45f8c365d9a8aa2e36bd15fc23855ef884d462774abd1eaf6b22e69aa169ecc"}
+{"expected": "ABSTAIN", "id": "RD-037", "required_facts": [], "source_id": "gh-issue-4364", "source_sha256": "323c7bc1051804c38df9118b52afdbdecc538c94ac867e97c1ed93db531848c3"}
+{"expected": "ABSTAIN", "id": "RD-038", "required_facts": [], "source_id": "gh-issue-4307", "source_sha256": "2bb8bd3ef69588a1ac1ed46a5f9956f1634beb6c79cba720115438b22a78563c"}
+{"expected": "ABSTAIN", "id": "RD-039", "required_facts": [], "source_id": "gh-issue-4306", "source_sha256": "7ceb8dabf80ae11a5260587d04bc1a942d6b334fe2bf1193ca31fa52491b7f21"}
+{"expected": "ABSTAIN", "id": "RD-040", "required_facts": [], "source_id": "gh-issue-4219", "source_sha256": "c7503e9e875db3141eb89cb9c9245071f48ce64d1e56c11d53ffad2892099b42"}
+{"expected": "ABSTAIN", "id": "RD-041", "required_facts": [], "source_id": "gh-issue-4176", "source_sha256": "30b205dd76c9c165d80026aeee1e9c0afa679d1aed86521ccd411a67c3ea5e0f"}
+{"expected": "ABSTAIN", "id": "RD-042", "required_facts": [], "source_id": "gh-issue-4085", "source_sha256": "1a9ea4781a14400a32cd4d9111e63f0c0179ce85e06afcddb34ca7b7358a229d"}
+{"expected": "ABSTAIN", "id": "RD-043", "required_facts": [], "source_id": "gh-issue-4084", "source_sha256": "201f980179af82d1c669562dbc7704c2f2ef8ab38cb21c46944decd06fe49236"}
+{"expected": "ABSTAIN", "id": "RD-044", "required_facts": [], "source_id": "gh-issue-4083", "source_sha256": "8fa2078e5cc5669394d2627ffecae36a3265c2a82e9dda23368f35b2f3b197d3"}
+{"expected": "ABSTAIN", "id": "RD-045", "required_facts": [], "source_id": "gh-issue-4082", "source_sha256": "b6421a9061d4c06489c4156d1c3c355c33b4c055ce21c4886ff25c96df27ba1a"}
+{"expected": "ABSTAIN", "id": "RD-046", "required_facts": [], "source_id": "gh-issue-4067", "source_sha256": "0d1d3b94583860cab047ce49e1dedad65520795075fbcc6242222a88eb532188"}
+{"expected": "ABSTAIN", "id": "RD-047", "required_facts": [], "source_id": "gh-issue-4049", "source_sha256": "cca63d02b278e4aedeb1c165b89f779727f7f5e72964a7615d39016856f984ac"}
+{"expected": "ABSTAIN", "id": "RD-048", "required_facts": [], "source_id": "gh-issue-3918", "source_sha256": "738b313c1b066cfa86c1dd18dda3d8ae7e87d33eb0daed9f317f3d3e9434b837"}
+{"expected": "ABSTAIN", "id": "RD-049", "required_facts": [], "source_id": "gh-issue-3834", "source_sha256": "c8bdda5a3c4e9ea4648600c3dda54c1ff2164125569f692d9fbb1f7ba48c0ea0"}
+{"expected": "ABSTAIN", "id": "RD-050", "required_facts": [], "source_id": "gh-issue-3790", "source_sha256": "01e2d2f2f4f453f80e5810037ece5b1027eb567b424a1adc4e7aa0c77080deea"}

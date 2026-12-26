@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://a-11-oy.com/schemas/szl-dojo-propose-prediction-v1.json",
+  "title": "SZL dojo-propose evaluation prediction",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "decision",
+    "answer",
+    "reason",
+    "citations"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^RD-[0-9]{3}$"
+    },
+    "decision": {
+      "type": "string",
+      "enum": [
+        "ANSWER",
+        "ABSTAIN"
+      ]
+    },
+    "answer": {
+      "type": "string"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "citations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source_id",
+          "source_sha256"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "decision": {
+            "const": "ABSTAIN"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "answer": {
+            "maxLength": 0
+          }
+        }
+      }
+    }
+  ]
+}
