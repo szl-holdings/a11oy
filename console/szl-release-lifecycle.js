@@ -72,7 +72,8 @@
     honesty.className = 'meta';
     var sci = asset && asset.scientific_status === 'UNKNOWN' ? 'UNKNOWN' : 'UNKNOWN';
     var rev = asset && asset.revenue_status === 'UNKNOWN' ? 'UNKNOWN' : 'UNKNOWN';
-    honesty.textContent = 'scientific status: ' + sci + ' · revenue status: ' + rev;
+    honesty.textContent = 'scientific status: ' + sci + ' · revenue status: ' + rev +
+      ' · price quote: UNKNOWN · payment request: UNKNOWN · delivery receipt: UNKNOWN · settlement: UNKNOWN';
     wrap.appendChild(honesty);
     return wrap;
   }

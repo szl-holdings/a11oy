@@ -68,3 +68,23 @@ node tests/p4_release_lifecycle_ui.test.js
 The tests need PostgreSQL and `psycopg`. `psycopg` is not in
 `requirements-runtime.txt`, so the deployed image reports `DB_UNAVAILABLE`
 until the database lane adds the driver.
+
+## Coordination with open platform PRs
+
+- platform#1207 (`feat/payload04-backend-foundation-20261226`) adds read-only
+  `/api/v1/version`, `/capabilities`, `/jobs/:id` and `/evidence/:id` on
+  `apps/alloy-runtime-api`, reading the existing `durable_jobs` queue. This
+  change does not add those routes and does not read or write `durable_jobs`.
+- platform#1201 fences the platform durable queue by `(job_id, worker_id)` and
+  lease heartbeat. `p4_release.jobs` is a separate lifecycle-run record in
+  a11oy with its own monotonic fence. It is not the platform queue. If the
+  lifecycle later enqueues platform jobs, completion must use the platform
+  fence, not this table.
+- platform#1205 defines six-Space startup readiness fixtures. It does not
+  define the five lifecycle states.
+- a11oy#4804 (merged) fences stale graph/workbench reads. It does not touch
+  these files; this branch merges cleanly onto that main.
+
+Money stages are separate fields: `price_quote`, `payment_request`,
+`delivery_receipt`, `settlement_record`, each `UNKNOWN`, and
+`settled_amount` null. This surface does not read a settlement ledger.

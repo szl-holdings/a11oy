@@ -114,6 +114,14 @@ def test_happy_path_real_api_keeps_states_distinct(client):
     assert created.json()["asset"]["collapsed_badge"] is None
     assert created.json()["asset"]["scientific_status"] == "UNKNOWN"
     assert created.json()["asset"]["revenue_status"] == "UNKNOWN"
+    money = created.json()["asset"]["money"]
+    assert money == {
+        "price_quote": "UNKNOWN",
+        "payment_request": "UNKNOWN",
+        "delivery_receipt": "UNKNOWN",
+        "settlement_record": "UNKNOWN",
+        "settled_amount": None,
+    }
 
     pub = post(client, asset, "publish", {"source_revision": "rev-1", "artifact_sha256": SHA_A})
     assert pub.status_code == 200, pub.text

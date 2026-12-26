@@ -247,8 +247,24 @@ class AssetView(Strict):
     stale: bool
     scientific_status: Literal["UNKNOWN"]
     revenue_status: Literal["UNKNOWN"]
+    money: "MoneyStages"
     collapsed_badge: None = None
     evidence_note: str
+
+
+class MoneyStages(Strict):
+    """Quotes, payment requests, delivery receipts and settlements stay separate.
+
+    This surface does not read a settlement ledger, so every stage is UNKNOWN
+    and no settled amount is reported. A quote, a request or a receipt is not
+    a settlement.
+    """
+
+    price_quote: Literal["UNKNOWN"] = "UNKNOWN"
+    payment_request: Literal["UNKNOWN"] = "UNKNOWN"
+    delivery_receipt: Literal["UNKNOWN"] = "UNKNOWN"
+    settlement_record: Literal["UNKNOWN"] = "UNKNOWN"
+    settled_amount: None = None
 
 
 class SchemaStatus(Strict):
@@ -532,6 +548,7 @@ def project(row: dict[str, Any]) -> AssetView:
         stale=stale,
         scientific_status="UNKNOWN",
         revenue_status="UNKNOWN",
+        money=MoneyStages(),
         collapsed_badge=None,
         evidence_note="Publication, metadata and synthetic fixtures are not production verification.",
     )
@@ -698,6 +715,7 @@ def register(app: FastAPI) -> dict[str, Any]:
                 "states": list(LIFECYCLE_ORDER),
                 "scientific_status": "UNKNOWN",
                 "revenue_status": "UNKNOWN",
+                "money": MoneyStages().model_dump(),
             },
             status_code=200 if status.ok else 503,
         )
