@@ -1087,3 +1087,42 @@ def test_whole_status_with_satisfied_predicate_stays_ready():
 
     assert ready is True
     assert reasons == []
+
+
+@pytest.mark.parametrize("case", ["rented", "external", "duplicate", "bound"])
+def test_sovereign_readiness_requires_same_unambiguous_gpu_receipt(tmp_path, monkeypatch, case):
+    import szl_backend_hardening as bh
+
+    pool = _rented_pool()
+    if case == "external":
+        pool["nodes"][0].update(kind="tailnet-gpu", rented=False)
+        pool["counts"]["rented_gpu_nodes_reachable"] = 0
+    name = _RENTED_NODE if case == "duplicate" else "sovereign-node"
+    pool["nodes"].append({
+        "name": name, "kind": "sovereign-gpu", "reachable": True, "sovereign": True,
+        "rented": False, "probe_kind": "TCP_CONNECT", "endpoint": "configured GPU",
+    })
+    pool["counts"].update(nodes_total=2, nodes_reachable=2, gpu_nodes_reachable=2,
+                          sovereign_gpu_nodes_reachable=1)
+    monkeypatch.setattr(bh, "probe_fabric_pool", lambda: pool)
+    _write_pool_receipt(tmp_path, monkeypatch,
+                        node_id=name if case == "bound" else _RENTED_NODE)
+
+    tile = manifest._tile_compute_fabric()
+    ready, reasons = manifest._tile_operational_readiness(tile)
+
+    assert ready is (case == "bound")
+    assert tile["operational_evidence"]["satisfied"] is ready
+    assert tile["sovereign_inference_verified"] is ready
+    assert tile["ownership_verified"] is False
+    if case == "duplicate":
+        assert tile["inference_verified"] is False
+        assert "fabric_node_identity_ambiguous" in reasons
+    else:
+        assert tile["inference_verified"] is True
+    if not ready:
+        assert "sovereign_gpu_inference_not_verified" in reasons
+        assert tile["status"].startswith("DEGRADED")
+    else:
+        assert reasons == []
+        assert tile["status"].startswith("OK")

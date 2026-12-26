@@ -584,3 +584,74 @@ def test_split_model_requires_all_shards_and_exact_manifest(tmp_path):
     second.write_bytes(b"altered")
     with pytest.raises(ValueError):
         mint.verify_split_model(first, pin)
+
+
+def test_home_breaker_fallback_keeps_canonical_expiry_after_private_reads(home_pin, monkeypatch):
+    from types import SimpleNamespace
+    import szl_resilience as resilience
+
+    bh = home_pin
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(bh, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    cache = bh.TTLCache(ttl=10)
+    monkeypatch.setattr(bh, "_probe_fabric_uncached", lambda nodes, *_: {"source": nodes[0]["name"]})
+    initial = bh.probe_fabric_pool(cache=cache)
+    assert initial["source"] == bh.BLACKWELL_ID
+    custom = [{"name": "private"}]
+    assert bh.probe_fabric_pool(nodes=custom, cache=cache, ttl=500)["source"] == "private"
+    monkeypatch.setattr(resilience.FABRIC_BREAKER, "call", lambda fn, fallback, **kw: fallback(**kw))
+    assert resilience.protected_probe_fabric_pool(cache=cache)["source"] == bh.BLACKWELL_ID
+    for options in ({"nodes": custom}, {"force": True}, {"ttl": 500}, {"timeout": 0.2}, {"retries": 0}):
+        result = resilience.protected_probe_fabric_pool(cache=cache, **options)
+        assert result["status"] == "degraded" and "source" not in result
+    clock.now = 10.0
+    assert resilience.protected_probe_fabric_pool(cache=cache)["status"] == "degraded"
+
+
+def test_pinned_refresh_retains_each_model_identity_during_rotation(home_pin, monkeypatch):
+    from types import SimpleNamespace
+    import threading
+
+    bh = home_pin
+    clock = SimpleNamespace(now=0.0)
+    cache = bh.TTLCache(ttl=30)
+    monkeypatch.setattr(bh, "_FABRIC_CACHE", cache)
+    monkeypatch.setattr(bh, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def probe(nodes, *_):
+        digest = bh.blackwell_pin()[1]
+        calls.append(digest)
+        if len(calls) == 2:
+            started.set()
+            assert release.wait(5)
+        return {"fixture_digest": digest}
+
+    monkeypatch.setattr(bh, "_probe_fabric_uncached", probe)
+    old = bh.fabric_cache_key(bh.blackwell_pin())
+    first = bh.probe_fabric_pool()
+    clock.now = 29.0
+    try:
+        assert bh.probe_fabric_pool() is first
+        assert started.wait(2)
+        flight = cache._inflight[old]
+        monkeypatch.setenv(bh.BLACKWELL_DIGEST_ENV, "b" * 64)
+        new = bh.fabric_cache_key(bh.blackwell_pin())
+        second = bh.probe_fabric_pool()
+        assert second["fixture_digest"] == "b" * 64
+    finally:
+        release.set()
+    flight.result(timeout=2)
+    assert cache.peek(new) is second
+    assert cache.peek(old)["fixture_digest"] == "a" * 64
+    assert cache.peek() is None
+    assert calls == ["a" * 64, "a" * 64, "b" * 64]
+
+
+def test_rotated_pin_cannot_probe_a_new_forward_under_an_old_cache_key(home_pin, monkeypatch):
+    bh = home_pin
+    pinned = {"name": bh.BLACKWELL_ID, "_inventory_pin": bh.blackwell_pin()}
+    monkeypatch.setenv(bh.BLACKWELL_PORT_ENV, "19766")
+    monkeypatch.setattr(bh, "_blackwell_probe", lambda *args: pytest.fail("probe after rotation"))
+    assert bh._build_node_probe(pinned, 0.1)()["reachable"] is False

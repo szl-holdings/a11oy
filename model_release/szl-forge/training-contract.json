@@ -101,8 +101,10 @@
       "torch": "2.10.0+cu130",
       "cuda_runtime": "13.0"
     },
-    "lock_source": "training/box/requirements-box.txt",
-    "lock_source_state": "LEGACY_CU128_ONLY_NOT_RUNTIME_AUTHORITY"
+    "lock_source": "training/box/requirements-box.txt (removed from the active tree 2026-12-25; retained in git history and named in training/QUARANTINE-legacy-box-20261225.md)",
+    "lock_source_state": "REMOVED_FROM_TREE_20261225_NOT_RUNTIME_AUTHORITY",
+    "laptop_lane_state": "QUARANTINED_20261225",
+    "superseded_by": "Forge-owned, Blackwell-qualified environment (szl-holdings/szl-forge) using supported Transformers/PEFT/TRL dependencies"
   },
   "source_control": {
     "require_clean_scope": true,

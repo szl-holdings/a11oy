@@ -113,6 +113,7 @@
   "web/sda.html",
   "web/signature-is-not-proof.html",
   "web/v4_fleet_panel.html",
-  "web/verify-receipt.html"
+  "web/verify-receipt.html",
+    "web/evidence-observatory.html"
  ]
 }
