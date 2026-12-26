@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: Apache-2.0
+# P1 release train + release barrier contract. Read-only.
+#
+# merge_group: evaluates GitHub's synthetic queue commit, which is built on the
+# real target base, and admits the batch only when every batched PR is
+# independently approved and green on its exact head, and every required
+# per-workflow check is green on the merge-group head. Checks are reported one
+# per workflow; nothing is collapsed into an aggregate.
+#
+# The release barrier ledger lives outside this workflow (release_barrier
+# package). This workflow proves the barrier contract offline and audits every
+# workflow for concurrency queue: max on delayed authorization jobs.
+#
+# Concurrency never cancels merge_group runs and never uses queue: max.
+name: P1 release train and release barrier
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - release_barrier/**
+      - tests/test_p1_release_barrier.py
+      - .github/workflows/p1-release-train.yml
+      - .github/workflows/p1-merge-group-required-checks.yml
+      - .github/workflows/*.yml
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+
+concurrency:
+  group: p1-release-train-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  contract:
+    name: P1 release barrier contract (offline)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML for workflow audit
+        run: python -m pip install --disable-pip-version-check PyYAML==6.0.3
+
+      - name: Run release barrier and release train tests
+        run: python -B -m pytest -q -p no:cacheprovider tests/test_p1_release_barrier.py
+
+      - name: Audit concurrency queue policy for delayed authorization jobs
+        run: python -B -m release_barrier audit-concurrency --workflows .github/workflows
+
+  merge-group-admission:
+    name: P1 release train merge-group admission
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout merge-group head with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.merge_group.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Admit batch built on the real target base (GET-only)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          P1_TARGET_BRANCH: main
+        run: |
+          set -euo pipefail
+          python -B -m release_barrier train-admit-github --snapshot-out p1-merge-group-snapshot.json | tee p1-merge-group-admission.json
+
+      - name: Upload admission evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: p1-merge-group-admission-${{ github.event.merge_group.head_sha }}-${{ github.run_id }}
+          path: |
+            p1-merge-group-snapshot.json
+            p1-merge-group-admission.json
+          if-no-files-found: warn
+          retention-days: 90
