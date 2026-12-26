@@ -22,11 +22,24 @@ Nothing is asserted that an ed25519 signature does not prove:
   per model:
     - eval payload.trainingReceiptSha256 must equal sha256(training canonical)
     - keyTrust: "PINNED" when the A11OY_*_OWNER_KEYID env pin matches the
-      verified keyId; with no env pin, "CODE_PINNED" when it matches the
-      model's builtinKeyId committed below; a set-but-different pin is
+      verified key; with no env pin, "CODE_PINNED" when the owner SPKI matches
+      the model's builtinSpkiSha256 (full 256-bit sha256 of the SPKI DER) and
+      builtinKeyId committed below; a set-but-different or malformed pin is
       "PIN_MISMATCH" and no pin at all is "UNPINNED_REFUSED" — both FAIL THE
       BAND CLOSED. owner_pubkey.json comes from the mutable public HF head, so
       an unset pin must never mean "trust whatever key was fetched".
+    - pin forms: an env pin may be the full 64-hex SPKI sha256 (pinStrength
+      "SPKI_SHA256_256BIT") or the legacy 16-hex keyId (pinStrength
+      "KEYID_64BIT_LEGACY"). A legacy env pin equal to the committed
+      builtinKeyId is upgraded to the full committed SPKI sha256 check, so the
+      64-bit prefix alone can never admit a colliding key for a pinned model.
+    - owner key registry (ReceiptAgent): the committed
+      model_release/receipt-agent/owner-key-registry.v1.json is validated on
+      every request and must carry the committed source pin; the presented
+      owner SPKI (committed key or an env-pinned rotation key) must equal an
+      active entry's full spkiSha256. It fails closed: a duplicate keyId or
+      SPKI is "TRUST_ROOT_AMBIGUOUS", any other defect is "TRUST_ROOT_INVALID",
+      and a key absent or not active is "REGISTRY_MISMATCH".
 
 Counts (planValid / grounding / abstain / hallucinatedCitations) are DERIVED
 from the verified eval payload — never hand-typed. Failures are loud: a band
@@ -42,6 +55,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -63,6 +77,16 @@ _RECONCILIATION_PATH = (
     / "receipt-agent-artifact-reconciliation.v1.json"
 )
 
+_OWNER_KEY_REGISTRY_PATH = (
+    Path(__file__).resolve().parent
+    / "model_release"
+    / "receipt-agent"
+    / "owner-key-registry.v1.json"
+)
+_OWNER_KEY_REGISTRY_SCHEMA = "szl-owner-key-registry/v1"
+_HEX16 = re.compile(r"[0-9a-f]{16}")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+
 _MODELS = (
     {
         "model": "receiptagent",
@@ -70,6 +94,9 @@ _MODELS = (
         "hfRepo": "SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent",
         "pinEnv": "A11OY_OWNER_KEYID",
         "builtinKeyId": "e7f01810aaa97394",
+        # full sha256(SPKI DER); builtinKeyId is its first 16 hex
+        "builtinSpkiSha256": "e7f01810aaa97394bd97a292349c9e3b0199d3ae6fece931c1f86a3101ad453d",
+        "ownerKeyRegistry": True,
         "artifactReconciliation": True,
     },
     {
@@ -78,8 +105,121 @@ _MODELS = (
         "hfRepo": "SZLHOLDINGS/SZL-Khipu-1.5B-BrainNavigator",
         "pinEnv": "A11OY_KHIPU_OWNER_KEYID",
         "builtinKeyId": "89540347a69b789e",
+        "builtinSpkiSha256": "89540347a69b789ee2d6ba1b8b6ed962b89c933578e5bb2f2d7778d58ce80750",
     },
 )
+
+
+class TrustRootError(ValueError):
+    """Owner key registry defect. code is TRUST_ROOT_AMBIGUOUS or TRUST_ROOT_INVALID."""
+
+    def __init__(self, code: str, detail: str):
+        super().__init__(f"{code}: {detail}")
+        self.code = code
+        self.detail = detail
+
+
+def load_owner_key_registry(path: Path | None = None) -> dict:
+    """Load and validate the committed owner key registry; FAIL CLOSED.
+
+    Returns {keyId: entry}. Raises TrustRootError("TRUST_ROOT_AMBIGUOUS") when a
+    keyId or SPKI appears more than once (the answer would depend on entry
+    order), and TrustRootError("TRUST_ROOT_INVALID") for any other defect:
+    unreadable file, wrong schema, non-ed25519 key, undecodable SPKI, a
+    spkiSha256 that does not recompute from the SPKI bytes, or a keyId that is
+    not the first 16 hex of spkiSha256.
+    """
+    target = path or _OWNER_KEY_REGISTRY_PATH
+    try:
+        doc = json.loads(Path(target).read_text(encoding="utf-8"))
+    except Exception as exc:  # missing / unreadable / not JSON
+        raise TrustRootError("TRUST_ROOT_INVALID", f"registry unreadable: {type(exc).__name__}") from None
+    if not isinstance(doc, dict) or doc.get("schema") != _OWNER_KEY_REGISTRY_SCHEMA:
+        raise TrustRootError("TRUST_ROOT_INVALID", "unexpected registry schema")
+    keys = doc.get("keys")
+    if not isinstance(keys, list) or not keys:
+        raise TrustRootError("TRUST_ROOT_INVALID", "registry has no keys")
+    # pass 0: structural shape of the whole list; pass 1: ambiguity over the
+    # WHOLE list before any per-entry verdict, so the outcome (and its code)
+    # can never depend on entry order
+    if not all(isinstance(entry, dict) for entry in keys):
+        raise TrustRootError("TRUST_ROOT_INVALID", "registry entry is not an object")
+    seen_key_ids: set = set()
+    seen_spki: set = set()
+    for entry in keys:
+        key_id, spki_sha = entry.get("keyId"), entry.get("spkiSha256")
+        if isinstance(key_id, str) and key_id.lower() in seen_key_ids:
+            raise TrustRootError("TRUST_ROOT_AMBIGUOUS", f"duplicate keyId {key_id}")
+        if isinstance(spki_sha, str) and spki_sha.lower() in seen_spki:
+            raise TrustRootError("TRUST_ROOT_AMBIGUOUS", f"duplicate spkiSha256 for {key_id}")
+        if isinstance(key_id, str):
+            seen_key_ids.add(key_id.lower())
+        if isinstance(spki_sha, str):
+            seen_spki.add(spki_sha.lower())
+    # pass 2: every entry must be internally consistent
+    by_key_id: dict = {}
+    for entry in keys:
+        key_id = entry.get("keyId")
+        spki_sha = entry.get("spkiSha256")
+        spki_b64 = entry.get("publicKeySpkiBase64")
+        if not (isinstance(key_id, str) and _HEX16.fullmatch(key_id)):
+            raise TrustRootError("TRUST_ROOT_INVALID", "keyId must be 16 lowercase hex")
+        if not (isinstance(spki_sha, str) and _HEX64.fullmatch(spki_sha)):
+            raise TrustRootError("TRUST_ROOT_INVALID", f"{key_id}: spkiSha256 must be 64 lowercase hex")
+        if entry.get("algo") != "ed25519":
+            raise TrustRootError("TRUST_ROOT_INVALID", f"{key_id}: algo must be ed25519")
+        try:
+            spki_der = base64.b64decode(spki_b64 or "", validate=True)
+            if not isinstance(load_der_public_key(spki_der), Ed25519PublicKey):
+                raise ValueError("not ed25519")
+        except Exception:
+            raise TrustRootError("TRUST_ROOT_INVALID", f"{key_id}: SPKI does not decode as ed25519") from None
+        if _sha256_hex(spki_der) != spki_sha:
+            raise TrustRootError("TRUST_ROOT_INVALID", f"{key_id}: spkiSha256 does not recompute")
+        if spki_sha[:16] != key_id:
+            raise TrustRootError("TRUST_ROOT_INVALID", f"{key_id}: keyId is not spkiSha256[:16]")
+        by_key_id[key_id] = dict(entry)
+    return by_key_id
+
+
+def _owner_spki_sha256(owner_spki_b64: str) -> str:
+    """Full sha256 of the owner SPKI DER, or "" when it does not decode."""
+    if not owner_spki_b64:
+        return ""
+    try:
+        return _sha256_hex(base64.b64decode(owner_spki_b64, validate=True))
+    except Exception:
+        return ""
+
+
+def _evaluate_pin(cfg: dict, owner_key_id: str, owner_spki_sha256: str) -> tuple[str, bool, str | None]:
+    """Return (keyTrust, pin_ok, pinStrength). Fails closed on any doubt."""
+    pinned_value = os.environ.get(cfg["pinEnv"], "").strip()
+    builtin_key_id = cfg.get("builtinKeyId", "")
+    builtin_spki = cfg.get("builtinSpkiSha256", "")
+    if builtin_spki and (not builtin_key_id or builtin_spki[:16] != builtin_key_id):
+        return "PIN_MISMATCH", False, None  # inconsistent committed pins fail CLOSED, env pin or not
+    if pinned_value:
+        if _HEX64.fullmatch(pinned_value):
+            ok = bool(owner_spki_sha256) and owner_spki_sha256 == pinned_value
+            strength = "SPKI_SHA256_256BIT"
+        elif _HEX16.fullmatch(pinned_value):
+            ok = owner_key_id == pinned_value
+            strength = "KEYID_64BIT_LEGACY"
+            if builtin_spki and pinned_value == builtin_key_id:
+                # same key as committed: never let the 64-bit prefix stand alone
+                ok = ok and owner_spki_sha256 == builtin_spki
+                strength = "SPKI_SHA256_256BIT"
+        else:
+            return "PIN_MISMATCH", False, None  # malformed pin fails CLOSED
+        return ("PINNED" if ok else "PIN_MISMATCH"), ok, strength
+    if builtin_spki:
+        ok = owner_spki_sha256 == builtin_spki and (not builtin_key_id or owner_key_id == builtin_key_id)
+        return ("CODE_PINNED" if ok else "PIN_MISMATCH"), ok, "SPKI_SHA256_256BIT"
+    if builtin_key_id:
+        ok = owner_key_id == builtin_key_id
+        return ("CODE_PINNED" if ok else "PIN_MISMATCH"), ok, "KEYID_64BIT_LEGACY"
+    return "UNPINNED_REFUSED", False, None
 
 # (repo, immutable revision) -> {"at": epoch, "files": {name: bytes}}
 _byte_cache: dict[tuple[str, str], dict] = {}
@@ -222,17 +362,32 @@ def _band_for_model(
     )
 
     pin_env = cfg["pinEnv"]
-    pinned_value = os.environ.get(pin_env, "").strip()
-    expected_key_id = pinned_value or cfg.get("builtinKeyId", "")
-    if not expected_key_id:
-        key_trust = "UNPINNED_REFUSED"  # fail CLOSED
-        pin_ok = False
-    elif owner_key_id == expected_key_id:
-        key_trust = "PINNED" if pinned_value else "CODE_PINNED"
-        pin_ok = True
-    else:
-        key_trust = "PIN_MISMATCH"  # fail CLOSED
-        pin_ok = False
+    owner_spki_sha256 = _owner_spki_sha256(owner_spki_b64)
+    key_trust, pin_ok, pin_strength = _evaluate_pin(cfg, owner_key_id, owner_spki_sha256)
+    registry_state = None
+    if cfg.get("ownerKeyRegistry"):
+        # The registry is validated on every request, whatever the pin said, and
+        # must carry the committed source pin; any presented key (committed or an
+        # env-pinned rotation key) is admitted only by exact full-SPKI equality
+        # with an active entry. There is no env-pin bypass for this model.
+        try:
+            registry = load_owner_key_registry()
+            committed = registry.get(cfg.get("builtinKeyId", ""))
+            if not committed or committed.get("spkiSha256") != cfg.get("builtinSpkiSha256"):
+                raise TrustRootError("TRUST_ROOT_INVALID", "registry does not carry the committed source pin")
+        except TrustRootError as exc:
+            key_trust, pin_ok, registry_state = exc.code, False, exc.code
+        else:
+            if pin_ok:
+                entry = registry.get(owner_key_id)
+                if entry and owner_spki_sha256 and entry.get("spkiSha256") == owner_spki_sha256 \
+                        and entry.get("status") == "active":
+                    registry_state = "REGISTRY_ADMITTED"
+                    pin_strength = "SPKI_SHA256_256BIT"  # admission was full-SPKI equality
+                else:
+                    key_trust, pin_ok, registry_state = "REGISTRY_MISMATCH", False, "REGISTRY_MISMATCH"
+            else:
+                registry_state = "REGISTRY_VALID_PIN_REFUSED"
 
     training_verified = owner_checks["ownerAlgoIsEd25519"] and owner_checks["ownerKeyIdDerivesFromSpki"] and training_result["allPassed"] and pin_ok
     eval_verified = owner_checks["ownerAlgoIsEd25519"] and owner_checks["ownerKeyIdDerivesFromSpki"] and eval_result["allPassed"] and chain_ok and pin_ok
@@ -247,7 +402,12 @@ def _band_for_model(
                 "CODE_PINNED": "CODE_PINNED_OWNER_KEY",
                 "PIN_MISMATCH": "PIN_MISMATCH_FAIL_CLOSED",
                 "UNPINNED_REFUSED": "UNPINNED_OWNER_KEY_FAIL_CLOSED",
+                "REGISTRY_MISMATCH": "REGISTRY_MISMATCH_FAIL_CLOSED",
+                "TRUST_ROOT_AMBIGUOUS": "TRUST_ROOT_AMBIGUOUS_FAIL_CLOSED",
+                "TRUST_ROOT_INVALID": "TRUST_ROOT_INVALID_FAIL_CLOSED",
             }[key_trust],
+            "pinStrength": pin_strength,
+            "ownerKeyRegistry": registry_state,
         },
         "exactQualifiedArtifactBinding": {
             "verified": None,
@@ -308,7 +468,9 @@ def _band_for_model(
         "displayName": cfg["displayName"],
         "hfRepo": cfg["hfRepo"],
         "keyId": owner_key_id,
+        "spkiSha256": owner_spki_sha256 or None,
         "keyTrust": key_trust,
+        "pinStrength": pin_strength,
         "pinEnv": pin_env,
         "verified": fully_verified,
         "profileState": profile_state,

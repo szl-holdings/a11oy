@@ -4678,6 +4678,39 @@ try:
     app.add_api_route("/a11oy/verify", _ptg_serve("verify-receipt.html"), methods=["GET", "HEAD"], include_in_schema=False)
     app.add_api_route("/verify-receipt", _ptg_serve("verify-receipt.html"), methods=["GET", "HEAD"], include_in_schema=False)
 
+    # Evidence Observatory: accessible 2D graph of the returned CEG snapshot,
+    # optional 3D presentation, proof drawer. Missing file is 404, not the SPA shell.
+    async def _evidence_observatory():
+        from fastapi.responses import FileResponse, JSONResponse
+        page = _PTG_WEB / "evidence-observatory.html"
+        if not page.is_file():
+            return JSONResponse(
+                {"status": "UNAVAILABLE", "reason": "evidence observatory page is not installed"},
+                status_code=404,
+                headers={"Cache-Control": "no-store"},
+            )
+        return FileResponse(str(page), media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+    app.add_api_route("/observatory", _evidence_observatory, methods=["GET", "HEAD"], include_in_schema=False)
+    app.add_api_route("/evidence-observatory", _evidence_observatory, methods=["GET", "HEAD"], include_in_schema=False)
+
+    # Decision Evidence Workbench: read-only page over the live evidence graph,
+    # policy decision feed and ledger. Missing file is 404, not the SPA shell.
+    async def _decision_workbench():
+        from fastapi.responses import FileResponse, JSONResponse
+        local = Path(__file__).resolve().parent / "pages" / "decision-workbench.html"
+        page = local if local.is_file() else Path("/app/pages/decision-workbench.html")
+        if not page.is_file():
+            return JSONResponse(
+                {"status": "UNAVAILABLE", "reason": "decision workbench page is not installed"},
+                status_code=404,
+                headers={"Cache-Control": "no-store"},
+            )
+        return FileResponse(str(page), media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+    app.add_api_route("/workbench", _decision_workbench, methods=["GET", "HEAD"], include_in_schema=False)
+    app.add_api_route("/decision-workbench", _decision_workbench, methods=["GET", "HEAD"], include_in_schema=False)
+
     # /code GOVERNED RUN-LOOP surface (2026-07-06, founder: "code orchestration needs
     # to be fully operational"). The prior band-aid 307-redirected /code -> /console
     # because the missing a11oy_code_v4.py guarded import (serve.py ~3989) left /code
@@ -5703,20 +5736,19 @@ def _brain_health_signal(ttl: float = 30.0) -> dict:
 
 @app.api_route("/api/a11oy/healthz", methods=["GET", "HEAD"])
 async def healthz() -> JSONResponse:
-    from starlette.concurrency import run_in_threadpool
+    from szl_backend_hardening import health_probe_snapshot
     from szl_brain import mcp_inventory_snapshot
     _mcp_inventory = mcp_inventory_snapshot("a11oy")
     # QHAPAQ 2026-08-28: this rollup.signer is the only health JSON that may
     # stamp DSSE-LIVE (pure status of the actual a11oy runtime key). Other /healthz
     # bodies must stay ABSENT/UNAVAILABLE — never copy this stamp.
-    dep = await _healthz_dep_ping()
+    dep, _frontier, _sovereign, _brain = await health_probe_snapshot(
+        app, _healthz_dep_ping, _frontier_liveness_signal,
+        _sovereign_health_signal, _brain_health_signal,
+    )
     _ca = dep.get("checked_at")
     _storage = _ledger_storage_signal()
     _signer = _signer_availability_signal()
-    # These cached rollups may perform bounded synchronous probes on a miss.
-    _frontier = await run_in_threadpool(_frontier_liveness_signal)
-    _sovereign = await run_in_threadpool(_sovereign_health_signal)
-    _brain = _brain_health_signal()
     _preflight = _preflight_signal()
     # Source/image identity is diagnostic evidence, never an attestation.  The
     # build-info reader is captured by szl_runtime_contracts at process startup;
@@ -5773,6 +5805,11 @@ async def healthz() -> JSONResponse:
         _degraded_reasons.append("signer-probe-unavailable")
     if str(_frontier.get("status")) == "unavailable":
         _degraded_reasons.append("frontier-probe-unavailable")
+    # A completed report of an offline optional node is distinct from a
+    # missing observation. Never present a partial snapshot as fully ready.
+    for _name, _result in (("sovereign", _sovereign), ("brain", _brain)):
+        if _result.get("error") in ("HEALTH_PROBE_DEADLINE", "HEALTH_PROBE_FAILED"):
+            _degraded_reasons.append(f"{_name}-probe-unavailable")
     # Preflight: a DEGRADED preflight (optional secret absent) is EXPECTED on a
     # stock CPU Space and does NOT flip overall (mirrors signer UNSIGNED-LOCAL).
     # Only an UNAVAILABLE preflight — a hard-required env missing or the module
@@ -11291,6 +11328,35 @@ async def a11oy_cosign_pub_v2() -> Response:
         media_type="text/plain",
         headers={"cache-control": "no-store"},
     )
+
+
+# ---- /api/a11oy/v1/govern/verifying-key — JSON metadata for the same public key ----
+# The verifier page links here, but the route was never registered, so the
+# local-only v1/govern/ prefix returned 404. Serves public metadata only.
+try:
+    import a11oy_govern_verifying_key as _gvk
+
+    _gvk_info = _gvk.register(
+        app,
+        ns="a11oy",
+        public_pem_fn=lambda: _A11OY_PUB_PEM,
+        key_source_fn=lambda: _A11OY_KEY_SOURCE,
+    )
+    print(f"[a11oy] Verifying-key metadata registered: {_gvk_info['route']}", file=sys.stderr)
+except Exception as _gvk_e:  # pragma: no cover - additive, defensive
+    print(f"[a11oy] Verifying-key metadata NOT registered ({_gvk_e!r}); existing routes unaffected", file=sys.stderr)
+
+
+# ---- /api/a11oy/v1/release-admission/status + /release-admission ----------
+# Release Admission & Evidence Factory vNext (P0-P6). Read-only GET status and
+# the console panel. No write routes; missing ledger/registry -> NOT_RUN.
+try:
+    import a11oy_release_admission as _ra
+
+    _ra_info = _ra.register(app)
+    print(f"[a11oy] Release admission registered: {_ra_info['route']} {_ra_info['page']}", file=sys.stderr)
+except Exception as _ra_e:  # pragma: no cover - additive, defensive
+    print(f"[a11oy] Release admission NOT registered ({_ra_e!r}); existing routes unaffected", file=sys.stderr)
 
 
 # ---- /demo-cosign.pub — DEMO-ONLY public key (PEM, text/plain) -------------

@@ -13,8 +13,8 @@ MODEL_FILE = "SZL-Khipu-1.5B-Q4_K_M.gguf"
 MODEL_SHA256 = "13c1a1993063e1dff92f7413ccf48eaca6d48efc8801ae9af35961ae3396623a"
 MODEL_SIZE = "986047904"
 NEMO_REVISION = "810231a531188bb569e3faa17396386eb0a5e260"
-WHEEL = "llama_cpp_python-0.3.35-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
-WHEEL_SHA256 = "d172f3d3c8cdd194c3c47c71cb077ed6e61354a2d0f939ceeac0c8fd29999596"
+WHEEL = "llama_cpp_python-0.3.38-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+WHEEL_SHA256 = "9a27213ff2b65614f3a25d87cf1721829588ed475650e84ded16a8dedb033426"
 # The stage selector falls back to the fail-closed default (1) when the global
 # ARG reaches the FROM line empty or unset; an empty value would otherwise make
 # the reference "llama-build-" and fail the build before any log line.
@@ -24,8 +24,18 @@ LLAMA_STAGE_SELECTOR = "FROM llama-build-${A11OY_REQUIRE_LOCAL_LLM:-1} AS llama-
 def test_dockerfile_uses_pinned_prebuilt_cpu_wheel_not_source_compile() -> None:
     text = DOCKERFILE.read_text(encoding="utf-8")
     assert "ARG A11OY_REQUIRE_LOCAL_LLM=1" in text
-    assert WHEEL in text
-    assert WHEEL_SHA256 in text
+    from scripts import fetch_owned_khipu_wheel as transport
+
+    assert transport.WHEEL == WHEEL
+    assert transport.EXPECTED_SHA256 == WHEEL_SHA256
+    assert transport.EXPECTED_SIZE == 33067224
+    assert transport.URL == f"https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.38/{WHEEL}"
+    assert f"ARG LLAMA_CPP_WHEEL={WHEEL}" in text.splitlines()
+    assert "RUN python3 /tmp/fetch_owned_khipu_wheel.py && rm /tmp/fetch_owned_khipu_wheel.py" in text.splitlines()
+    verify = text.split("RUN python3 <<'WHEELCHK'\n", 1)[1].split("\nWHEELCHK", 1)[0]
+    assert f'path = "/wheels/{WHEEL}"' in verify.splitlines()
+    assert f'assert digest == "{WHEEL_SHA256}", digest' in verify.splitlines()
+    assert "assert os.path.getsize(path) == 33067224, os.path.getsize(path)" in verify.splitlines()
     assert "pip wheel --no-cache-dir --no-binary llama-cpp-python" not in text
     assert text.count(LLAMA_STAGE_SELECTOR) == 1
     builder = text.split(LLAMA_STAGE_SELECTOR, 1)[0]

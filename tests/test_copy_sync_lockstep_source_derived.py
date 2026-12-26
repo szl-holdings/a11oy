@@ -540,15 +540,17 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
 
     def test_handoff_cannot_gain_credentials_execute_or_skip_independent_admission(self) -> None:
         job = self.fixture_job("execution-handoff")
-        # Ruling SZL-KIMI-LAP119-HFSYNC-PIN-ORDERING: only the reviewed
-        # fresh-read pin step may hold the scoped org PAT; every other part
-        # of the handoff job stays secret-free.
+        # The scoped org PAT and HF reader must stay in separate steps.
         head, rest = job.split("      - name: Fresh-read execution pins from repository configuration", 1)
         fresh, tail = rest.split("\n      # Expected context is selected before this run.", 1)
         self.assertIn("GITHUB_TOKEN: ${{ secrets.SZL_ORG_PAT }}", fresh)
-        self.assertNotIn("secrets.", head + tail)
+        metadata = "HF_METADATA_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN }}"
+        self.assertIn("        id: context\n        env:\n          " + metadata + "\n", tail)
+        self.assertEqual(job.count(metadata), 1)
+        self.assertNotIn("secrets.", head + tail.replace(metadata, ""))
         self.assertNotIn("HF_TOKEN", job)
         mutations = (
+            (metadata, "HF_METADATA_TOKEN: ${{ secrets.HF_ORG_TOKEN }}"),
             ("    needs: [source-admission, runtime-config, execution-pin-refresh]\n", "    needs: source-admission\n"),
             ("needs.runtime-config.result == 'skipped'", "needs.runtime-config.result != 'success'"),
             ("needs.source-admission.result == 'success'", "true"),

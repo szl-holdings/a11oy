@@ -194,6 +194,54 @@ class ExecutionHandoffTests(unittest.TestCase):
                 self.assertIn(name, summary_text)
             self.assertIn("cannot select these values", summary_text)
 
+    def test_pin_failure_receipt_retains_only_a_fixed_reader_reason(self):
+        env = {"HANDOFF_OWNER_BEFORE_OUTCOME": "success", "HANDOFF_PINS_OUTCOME": "failure",
+               "HANDOFF_CONTEXT_OUTCOME": "skipped", "HANDOFF_OWNER_AFTER_OUTCOME": "skipped"}
+        cases = (
+            (b"PIN_VARIABLE_READ_FAILED\n", "PIN_VARIABLE_READ_FAILED"),
+            (b"PIN_VARIABLE_READ_FAILED HTTP_403\n", "PIN_VARIABLE_READ_FAILED_HTTP_403"),
+            (b"PIN_VARIABLE_READ_FAILED TRANSPORT\n", "PIN_VARIABLE_READ_FAILED_TRANSPORT"),
+            (b"PIN_VARIABLE_MISSING\n", "PIN_VARIABLE_MISSING"),
+            (b"PIN_CREDENTIAL_MISSING\n", "PIN_CREDENTIAL_MISSING"),
+            (b"PIN_VARIABLE_INVALID\n", "PIN_VARIABLE_INVALID"),
+            (b"PIN_VARIABLE_READ_FAILED HTTP_999\n", "PIN_READ_UNAVAILABLE"),
+            (b"PIN_VARIABLE_READ_FAILED HTTP_403\nFIXTURE_SECRET\n", "PIN_READ_UNAVAILABLE"),
+            (b"PIN_VARIABLE_READ_FAILED FIXTURE_SECRET\n", "PIN_READ_UNAVAILABLE"),
+            (b"PIN_READ_GREEN 3\n", "PIN_READ_UNAVAILABLE"),
+            (b"\xff" * 512, "PIN_READ_UNAVAILABLE"),
+            (None, "PIN_READ_UNAVAILABLE"),
+        )
+        for data, expected in cases:
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                failure, summary, result = root / "failure.json", root / "summary", root / "result"
+                if data is not None:
+                    result.write_bytes(data)
+                with mock.patch.dict(os.environ, env, clear=True), redirect_stdout(io.StringIO()) as out:
+                    rc = HANDOFF.main([
+                        "--record-workflow-failure", "--source-sha", "a" * 40,
+                        "--failure-output", str(failure), "--summary-output", str(summary),
+                        "--pin-result", str(result),
+                    ])
+                self.assertEqual(rc, 0)
+                report = HANDOFF.read_failure(failure)
+                self.assertEqual(report["stage"], "EXECUTION_PIN_READ")
+                self.assertEqual(report["error"], expected)
+                self.assertIn(expected, summary.read_text())
+                self.assertFalse(report["execution_authorized"])
+                self.assertFalse(report["context_frozen"])
+                self.assertNotIn("FIXTURE_SECRET", failure.read_text() + summary.read_text() + out.getvalue())
+
+    def test_metadata_denial_stops_before_retry(self):
+        read = HANDOFF.collector()
+        for code in ("HF_METADATA_CREDENTIALS_REQUIRED", "HF_METADATA_ACCESS_DENIED"):
+            def refused(*args, **kwargs):
+                raise read.CollectionBlocked(code)
+            report, bracket, sleeper = self._run_runtime_failure(refused)
+            self.assertEqual(report["error"], code)
+            bracket.assert_called_once()
+            sleeper.assert_not_called()
+
     def test_run_2162_supersession_retains_distinct_failure_and_summary(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

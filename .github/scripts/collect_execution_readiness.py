@@ -76,13 +76,18 @@ def _relock():
     return module
 
 
-def fetch_json(client, url, *, authorization=None, tenant=None):
+def fetch_json(client, url, *, authorization=None, tenant=None, hf_token=None):
     allowed = {HF_INFO, ORIGIN + "/api/build-info", ORIGIN + "/api/a11oy/v1/series-a/status",
                ORIGIN + "/api/a11oy/v1/storage/status"}
     export = url.startswith(ORIGIN + EXPORT_PREFIX)
     require(url in allowed or (export and gate.acceptance.HEX64.fullmatch(url[len(ORIGIN + EXPORT_PREFIX):]) is not None),
             "FIXED_READ_ROUTE_REQUIRED")
     headers = {"Accept": "application/json", "Accept-Encoding": "identity", "Cache-Control": "no-store"}
+    if url == HF_INFO and hf_token is not None:
+        require(type(hf_token) is str and bool(hf_token)
+                and not any(character in hf_token for character in "\r\n"),
+                "HF_METADATA_CREDENTIALS_REQUIRED")
+        headers["Authorization"] = "Bearer " + hf_token
     if authorization is not None or tenant is not None:
         require(export and type(authorization) is str and type(tenant) is str
                 and bool(authorization) and bool(tenant)
@@ -97,6 +102,9 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
         try:
             with client.stream("GET", url, headers=headers, follow_redirects=False) as response:
                 require(str(response.url) == url, "READ_RESPONSE_UNAVAILABLE")
+                if url == HF_INFO and response.status_code in (401, 403):
+                    raise CollectionBlocked("HF_METADATA_CREDENTIALS_REQUIRED" if hf_token is None
+                                            else "HF_METADATA_ACCESS_DENIED")
                 if export and authorization is not None:
                     require(response.status_code not in (401, 403), "EXPORT_ACCESS_DENIED")
                     require(response.status_code != 404, "EXPORT_NOT_FOUND")
@@ -154,8 +162,8 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
     raise CollectionBlocked("READ_TRANSPORT_OR_BODY_UNAVAILABLE")
 
 
-def bracket(client, context):
-    hf = fetch_json(client, HF_INFO)
+def bracket(client, context, *, hf_token=None):
+    hf = fetch_json(client, HF_INFO, hf_token=hf_token)
     runtime = hf.get("runtime")
     # Diagnostic split of the former single HF_IDENTITY_MISMATCH check: the
     # exact same fail-closed predicate set, but runtime revision, internal
@@ -257,7 +265,7 @@ def bracket_drift_reason(before, after):
     }[involved[0]]
 
 
-def collect(client, context, *, operator_token, tenant, now=None):
+def collect(client, context, *, operator_token, tenant, hf_token=None, now=None):
     """Collect readiness evidence, waiting out a bounded deploy restart.
 
     The retry is scoped to codes that mean the runtime is not serving yet.
@@ -268,7 +276,7 @@ def collect(client, context, *, operator_token, tenant, now=None):
     while True:
         try:
             return _collect_once(client, context, operator_token=operator_token,
-                                 tenant=tenant, now=now)
+                                 tenant=tenant, hf_token=hf_token, now=now)
         except CollectionBlocked as exc:
             if (str(exc) not in SERVING_RETRY_CODES
                     or time.monotonic() + SERVING_POLL_SECONDS > deadline):
@@ -276,17 +284,17 @@ def collect(client, context, *, operator_token, tenant, now=None):
         time.sleep(SERVING_POLL_SECONDS)
 
 
-def _collect_once(client, context, *, operator_token, tenant, now=None):
+def _collect_once(client, context, *, operator_token, tenant, hf_token=None, now=None):
     gate._context(context, context.source_revision)
     require(type(operator_token) is str and bool(operator_token) and type(tenant) is str and bool(tenant)
             and not any(character in operator_token + tenant for character in "\r\n"),
             "EXISTING_EXPORT_CREDENTIALS_REQUIRED")
     gate.canonical_matrix()  # exact deployed source owns passive coverage scope
-    before = bracket(client, context)
+    before = bracket(client, context, hf_token=hf_token)
     export = fetch_json(client, ORIGIN + EXPORT_PREFIX + context.run_nonce,
                         authorization=operator_token, tenant=tenant)
     bundle, coverage = validate_current_export(export, context, now=now)
-    after = bracket(client, context)
+    after = bracket(client, context, hf_token=hf_token)
     drift = bracket_drift_reason(before, after)
     require(drift is None, drift or "SOURCE_RUNTIME_OR_STORAGE_CHANGED")
     return bundle, {"schema": "szl.execution-readiness-collection/v1", "method": "GET_ONLY",
@@ -320,7 +328,8 @@ def main():
             pins["runtime_public_pem"].encode(), pins["runtime_key_id"])
         with httpx.Client(timeout=httpx.Timeout(20, connect=10), follow_redirects=False, trust_env=True) as client:
             bundle, report = collect(client, context, operator_token=os.environ.get("A11OY_CODE_ADMIN_KEY", ""),
-                                     tenant=os.environ.get("A11OY_CODE_TENANT", ""))
+                                     tenant=os.environ.get("A11OY_CODE_TENANT", ""),
+                                     hf_token=os.environ.get("HF_METADATA_TOKEN") or None)
         folder = Path(args.out_dir)
         folder.mkdir(parents=True, exist_ok=False)
         for name, value in (("execution-observations.json", bundle), ("execution-collection.json", report),
@@ -331,7 +340,9 @@ def main():
                           "execution_authorized": False, "provider_state_changed": False}))
         return 0
     except Exception as exc:
-        code = _safe_reason(exc, (os.environ.get("A11OY_CODE_ADMIN_KEY", ""), os.environ.get("A11OY_CODE_TENANT", "")))
+        code = _safe_reason(exc, (os.environ.get("A11OY_CODE_ADMIN_KEY", ""),
+                                  os.environ.get("A11OY_CODE_TENANT", ""),
+                                  os.environ.get("HF_METADATA_TOKEN", "")))
         print(json.dumps({"collected": False, "error": code, "execution_authorized": False}), file=sys.stderr)
         return 2
 
