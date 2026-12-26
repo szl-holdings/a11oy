@@ -735,3 +735,34 @@ def test_github_file_bytes_requires_the_matching_blob_sha(monkeypatch):
     with pytest.raises(witness.ContractError, match="blob proof mismatch"):
         witness.github_file_bytes(None, "szl-holdings/a11oy", "Dockerfile", A11OY_TIP,
                                   timeout=1, token=None)
+
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+def test_witness_ci_tracks_real_dockerfile_and_its_parser(event):
+    """A wheel verification change must be caught before the next schedule."""
+    workflow = ROOT / ".github" / "workflows" / "public-estate-live-witness.yml"
+    # The witness job only installs pytest. Inspect the pinned block-list
+    # format directly so this contract does not depend on a YAML dependency.
+    lines = workflow.read_text(encoding="utf-8").splitlines()
+    start = lines.index(f"  {event}:") + 1
+    block = []
+    for line in lines[start:]:
+        if line.strip() and not line.startswith("    "):
+            break
+        block.append(line)
+    paths = block.index("    paths:") + 1
+    included = set()
+    for line in block[paths:]:
+        if not line.startswith("      - "):
+            break
+        included.add(line[8:])
+    assert {
+        "Dockerfile",
+        "scripts/build_gdw_installed_source_manifest.py",
+        "scripts/public_estate_live_witness.py",
+        "governance/public-estate.v1.json",
+        "tests/test_public_estate_live_witness.py",
+        "tests/test_public_estate_availability_readiness_boundary.py",
+        ".github/workflows/public-estate-live-witness.yml",
+    } <= included

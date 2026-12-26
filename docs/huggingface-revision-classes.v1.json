@@ -251,6 +251,11 @@
       "path": "model_release/szl-nemo/release-manifest.schema.json",
       "pointer": "/properties/hub/properties/repository/const",
       "rationale": "JSON Schema constant that restates a binding declared in the matching data file; it is not a binding itself."
+    },
+    {
+      "path": "model_release/receipt-agent/owner-key-registry.v1.json",
+      "pointer": "/keys/*/hfRepo",
+      "rationale": "Owner key registry names the ReceiptAgent repository whose owner key it records; it is key provenance, not a revision binding."
     }
   ],
   "entries": [

@@ -157,14 +157,14 @@ def test_official_https_release_redirect_is_accepted():
 
 def test_release_identity_remains_pinned():
     module = load()
-    assert module.EXPECTED_SIZE == 23912624
+    assert module.EXPECTED_SIZE == 33067224
     assert (
         module.EXPECTED_SHA256
-        == "d172f3d3c8cdd194c3c47c71cb077ed6e61354a2d0f939ceeac0c8fd29999596"
+        == "9a27213ff2b65614f3a25d87cf1721829588ed475650e84ded16a8dedb033426"
     )
     assert module.URL == (
-        "https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.35/"
-        "llama_cpp_python-0.3.35-py3-none-manylinux2014_x86_64."
+        "https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.38/"
+        "llama_cpp_python-0.3.38-py3-none-manylinux2014_x86_64."
         "manylinux_2_17_x86_64.whl"
     )
 
@@ -178,7 +178,7 @@ def test_dockerfile_ships_transport_without_remote_add():
     assert "RUN python3 /tmp/fetch_owned_khipu_wheel.py" in text
     assert "ADD --checksum=" not in text
     assert "RUN python3 <<'WHEELCHK'" in text
-    assert "23912624" in text and "libc.so.6" in text
+    assert "33067224" in text and "libc.so.6" in text
     assert "COPY a11oy_governed_cortex.py" in text
 
 

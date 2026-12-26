@@ -388,3 +388,24 @@ test("flavin spin preview is an explicitly modeled link, never a passive route p
   assert.equal(h.calls.length,before);
   assert.equal(h.calls.filter(c=>c.url==="/api/a11oy/v1/qbio/flavin-spin-research").length,0);
 });
+
+test("storage separates HEAD object, selected restore, coverage and pending ages", async () => {
+  const h=await harness();
+  const store=values=>({schema:"szl.a11oy-storage-status/v2",mode:"FENCED",role:"WRITER",stores:{gdw:{health:"OK",...values}}});
+  setSource(h,"storage",store({snapshot_object_age_s:600,restored_snapshot_object_age_s:900,
+    local_coverage_progress_age_s:3,pending_dirty_age_s:2,last_snapshot_age_s:1,unsnapshotted_change_age_s:4}));
+  h.run('openRoom("evidence")');
+  let text=h.elements.get("content").textContent;
+  assert.match(text,/Recorded HEAD object 600s · restored object 900s · local coverage 3s · unsnapshotted changes 2s/);
+  assert.match(text,/not a fresh remote check/);
+  assert.match(text,/not a measured RPO/);
+  setSource(h,"storage",store({last_snapshot_age_s:1,unsnapshotted_change_age_s:4}));
+  h.run('openRoom("evidence")');
+  text=h.elements.get("content").textContent;
+  assert.match(text,/Recorded HEAD object UNAVAILABLE · restored object UNAVAILABLE · local coverage 1s · unsnapshotted changes 4s/);
+  setSource(h,"storage",store({snapshot_object_age_s:-1,restored_snapshot_object_age_s:"1",
+    local_coverage_progress_age_s:null,pending_dirty_age_s:null,last_snapshot_age_s:1,unsnapshotted_change_age_s:4}));
+  h.run('openRoom("evidence")');
+  text=h.elements.get("content").textContent;
+  assert.match(text,/Recorded HEAD object UNAVAILABLE · restored object UNAVAILABLE · local coverage UNAVAILABLE · unsnapshotted changes UNAVAILABLE/);
+});
