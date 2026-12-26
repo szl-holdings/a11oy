@@ -68,6 +68,8 @@ AUP_COPY_ADDITIONS = {"static/aup.html"}
 OBSERVATORY_COPY_ADDITIONS = {"web/evidence-observatory.html"}
 # Govern verifying-key metadata module is batched into the existing root COPY line.
 VERIFYING_KEY_COPY_ADDITIONS = {"a11oy_govern_verifying_key.py"}
+# Release admission controller is batched into the same root COPY line.
+RELEASE_ADMISSION_COPY_ADDITIONS = {"a11oy_release_admission.py"}
 # The master implementation workcell adds one module to the root COPY batch and
 # one DAG artifact to the genome data COPY. All three historical counts and
 # digests stay unchanged.
@@ -295,6 +297,7 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
     assert AUP_COPY_ADDITIONS <= copy_sources
     assert OBSERVATORY_COPY_ADDITIONS <= copy_sources
     assert VERIFYING_KEY_COPY_ADDITIONS <= copy_sources
+    assert RELEASE_ADMISSION_COPY_ADDITIONS <= copy_sources
     assert MASTER_WORKCELL_COPY_ADDITIONS <= copy_sources
     assert RAG_SYNTHESIS_CONTROLLER_COPY_ADDITIONS <= copy_sources
     assert X402_MANIFEST_COPY_ADDITIONS <= copy_sources
@@ -341,6 +344,7 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
         | AUP_COPY_ADDITIONS
         | OBSERVATORY_COPY_ADDITIONS
         | VERIFYING_KEY_COPY_ADDITIONS
+        | RELEASE_ADMISSION_COPY_ADDITIONS
         | API_CONTRACT_COPY_ADDITIONS
         | HOLO_V2_COPY_ADDITIONS
     )
@@ -420,8 +424,10 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
         - AUP_COPY_ADDITIONS
         - OBSERVATORY_COPY_ADDITIONS
         - VERIFYING_KEY_COPY_ADDITIONS
+        - RELEASE_ADMISSION_COPY_ADDITIONS
         - OBSERVATORY_COPY_ADDITIONS
         - VERIFYING_KEY_COPY_ADDITIONS
+        - RELEASE_ADMISSION_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
         - HOLO_V2_COPY_ADDITIONS
         - ENTROPY_ABSTENTION_COPY_ADDITIONS
@@ -500,6 +506,7 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
         - AUP_COPY_ADDITIONS
         - OBSERVATORY_COPY_ADDITIONS
         - VERIFYING_KEY_COPY_ADDITIONS
+        - RELEASE_ADMISSION_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
         - HOLO_V2_COPY_ADDITIONS
         - ENTROPY_ABSTENTION_COPY_ADDITIONS

@@ -24,8 +24,18 @@ LLAMA_STAGE_SELECTOR = "FROM llama-build-${A11OY_REQUIRE_LOCAL_LLM:-1} AS llama-
 def test_dockerfile_uses_pinned_prebuilt_cpu_wheel_not_source_compile() -> None:
     text = DOCKERFILE.read_text(encoding="utf-8")
     assert "ARG A11OY_REQUIRE_LOCAL_LLM=1" in text
-    assert WHEEL in text
-    assert WHEEL_SHA256 in text
+    from scripts import fetch_owned_khipu_wheel as transport
+
+    assert transport.WHEEL == WHEEL
+    assert transport.EXPECTED_SHA256 == WHEEL_SHA256
+    assert transport.EXPECTED_SIZE == 33067224
+    assert transport.URL == f"https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.38/{WHEEL}"
+    assert f"ARG LLAMA_CPP_WHEEL={WHEEL}" in text.splitlines()
+    assert "RUN python3 /tmp/fetch_owned_khipu_wheel.py && rm /tmp/fetch_owned_khipu_wheel.py" in text.splitlines()
+    verify = text.split("RUN python3 <<'WHEELCHK'\n", 1)[1].split("\nWHEELCHK", 1)[0]
+    assert f'path = "/wheels/{WHEEL}"' in verify.splitlines()
+    assert f'assert digest == "{WHEEL_SHA256}", digest' in verify.splitlines()
+    assert "assert os.path.getsize(path) == 33067224, os.path.getsize(path)" in verify.splitlines()
     assert "pip wheel --no-cache-dir --no-binary llama-cpp-python" not in text
     assert text.count(LLAMA_STAGE_SELECTOR) == 1
     builder = text.split(LLAMA_STAGE_SELECTOR, 1)[0]
