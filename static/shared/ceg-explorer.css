@@ -185,3 +185,14 @@
   }
   #evidence-inspector .ceg-facts dd { margin-block-end: var(--space-2); }
 }
+
+/* Declared parent relationships table (W24 draft 2026-12-26) */
+#evidence-inspector .ceg-relationships { margin-block-start: var(--space-4, 1rem); }
+#evidence-inspector .ceg-rel-scroll { overflow-x: auto; max-width: 100%; }
+#evidence-inspector .ceg-rel-scroll:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+#evidence-inspector .ceg-rel-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+#evidence-inspector .ceg-rel-table caption { text-align: left; padding-block: 0.25rem; }
+#evidence-inspector .ceg-rel-table th, #evidence-inspector .ceg-rel-table td {
+  text-align: left; vertical-align: top; padding: 0.5rem; border-block-end: 1px solid var(--border, GrayText);
+}
+#evidence-inspector .ceg-rel-link { min-height: 24px; overflow-wrap: anywhere; text-align: left; }

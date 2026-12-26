@@ -198,12 +198,20 @@ _LIVE_UPSTREAM_BOUND = (
     '                else {**result,"status":"UNAVAILABLE","reason":reason,"evidence_state":state})\n'
     '    return result,accepted,reason,result,state\n'
     '\n'
+    'def observation_headers(body,unavailable):\n'
+    '    headers={"Cache-Control":"no-store"}\n'
+    '    if unavailable and CFG.get("slug")=="sentra" and isinstance(body,dict) and body.get("http_status")==429:\n'
+    '        delay=body.get("retry_after_seconds")\n'
+    '        if type(delay) in (int,float) and 0<delay<=SENTRA_MAX_BACKOFF_SECONDS:\n'
+    '            headers["Retry-After"]=str(_sentra_math.ceil(delay))\n'
+    '    return headers\n'
+    '\n'
     '@app.get("/api/live")\n'
     'def live():\n'
     '    result,accepted,reason,body,state=upstream_observation()\n'
     '    if isinstance(result,JSONResponse):\n'
     '        return result\n'
-    '    return JSONResponse(result,status_code=200 if accepted else 503,headers={"Cache-Control":"no-store"})\n'
+    '    return JSONResponse(result,status_code=200 if accepted else 503,headers=observation_headers(body,not accepted))\n'
 )
 _READYZ_LOCAL_ONLY = (
     '@app.get("/readyz")\ndef readyz():\n'
@@ -224,7 +232,8 @@ _READYZ_UPSTREAM_BOUND = (
     '("observation","last_attempt","retry_after_seconds","receipt_verified")})\n'
     '    status["ready"]=bool(local_ready and accepted)\n'
     '    status["state"]="MEASURED" if status["ready"] else ("UPSTREAM_UNAVAILABLE" if local_ready else "INVALID")\n'
-    '    return JSONResponse(status,status_code=200 if status["ready"] else 503,headers={"Cache-Control":"no-store"})\n'
+    '    return JSONResponse(status,status_code=200 if status["ready"] else 503,\n'
+    '                        headers=observation_headers(body,local_ready and not accepted))\n'
 )
 
 _LIVEBAR_OPEN = (
@@ -256,7 +265,7 @@ _BASE.FLAGSHIPS = tuple(
     {
         **row,
         "source": "https://github.com/szl-holdings/a11oy/tree/main/verticals/puriq-markets",
-        "upstream": "https://szlholdings-a11oy.hf.space/api/a11oy/v1/finance/overview",
+        "upstream": "https://a-11-oy.com/api/a11oy/v1/finance/overview",
     } if row.get("slug") == "finance" else row
     for row in _BASE.FLAGSHIPS
 )

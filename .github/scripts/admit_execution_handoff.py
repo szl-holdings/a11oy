@@ -161,6 +161,7 @@ def admit(client, context, pins):
     # is declared still changing and admission fail-closes with the last
     # observed diagnostic (never fake readiness).
     stable = None
+    hf_token = os.environ.get("HF_METADATA_TOKEN") or None
     last_code = None
     transients = 0
     deadline = time.monotonic() + READBACK_RETRY_BUDGET_S
@@ -169,10 +170,12 @@ def admit(client, context, pins):
     try:
         for _ in range(BRACKET_ROUNDS):
             try:
-                before = read.bracket(client, context)
-                after = read.bracket(client, context)
+                before = read.bracket(client, context, hf_token=hf_token)
+                after = read.bracket(client, context, hf_token=hf_token)
             except read.CollectionBlocked as exc:
                 code = str(exc)
+                if code in {"HF_METADATA_CREDENTIALS_REQUIRED", "HF_METADATA_ACCESS_DENIED"}:
+                    raise HandoffBlocked(code) from exc
                 if code not in RUNTIME_FAILURE_CODES:
                     raise HandoffBlocked("EXECUTION_HANDOFF_UNAVAILABLE") from exc
                 transients += 1
@@ -289,17 +292,37 @@ def read_failure(path):
     return report
 
 
-def workflow_failure(env, source):
+def pin_failure_code(path):
+    """Only retain a single fixed diagnostic from the isolated reader."""
+    if not path:
+        return "PIN_READ_UNAVAILABLE"
+    try:
+        with Path(path).open("rb") as stream:
+            raw = stream.read(129)
+    except OSError:
+        return "PIN_READ_UNAVAILABLE"
+    if len(raw) > 128 or not re.fullmatch(
+            rb"(?:PIN_CREDENTIAL_MISSING|PIN_VARIABLE_(?:MISSING|INVALID)|"
+            rb"PIN_VARIABLE_READ_FAILED(?: (?:HTTP_[1-5][0-9]{2}|TIMEOUT|DEADLINE|"
+            rb"TRANSPORT|URL|RESPONSE))?)\n", raw):
+        return "PIN_READ_UNAVAILABLE"
+    return raw[:-1].decode("ascii").replace(" ", "_")
+
+
+def workflow_failure(env, source, pin_result=None):
     before = env.get("HANDOFF_OWNER_BEFORE_OUTCOME", "")
+    pins = env.get("HANDOFF_PINS_OUTCOME", "")
     context = env.get("HANDOFF_CONTEXT_OUTCOME", "")
     after = env.get("HANDOFF_OWNER_AFTER_OUTCOME", "")
-    require(all(value in STEP_OUTCOMES or value == "" for value in (before, context, after)),
+    require(all(value in STEP_OUTCOMES or value == "" for value in (before, pins, context, after)),
             "WORKFLOW_OUTCOME_INVALID")
     if before == "failure":
         status = env.get("HANDOFF_OWNER_BEFORE_STATUS", "")
         code = ("SUPERSEDED_BY_NEWER_MAIN" if status == "SUPERSEDED_BY_NEWER_MAIN"
                 else "SOURCE_OWNERSHIP_UNAVAILABLE")
         return failure_report(source, code, "SOURCE_OWNERSHIP_BEFORE")
+    if pins == "failure":
+        return failure_report(source, pin_failure_code(pin_result), "EXECUTION_PIN_READ")
     if context == "failure":
         return failure_report(source, "EXECUTION_HANDOFF_UNAVAILABLE", "RUNTIME_READBACK")
     if after == "failure":
@@ -312,6 +335,10 @@ def workflow_failure(env, source):
 
 def summary(report):
     code = report["error"]
+    if report["stage"] == "EXECUTION_PIN_READ":
+        return (f"Execution handoff stopped during `EXECUTION_PIN_READ` with `{code}`. "
+                "Check repository variable access and the independently configured pins. "
+                "Runtime admission did not run. No execution was authorized.\n")
     if code == "EXECUTION_CONTEXT_REQUIRED":
         names = ", ".join("`" + name + "`" for name in report.get("missing_variables", []))
         return ("Execution handoff blocked: independently admitted context is missing. "
@@ -341,7 +368,7 @@ def record_workflow_failure(args):
     if path.exists():
         report = read_failure(path)
     else:
-        report = workflow_failure(os.environ, args.source_sha)
+        report = workflow_failure(os.environ, args.source_sha, args.pin_result)
         write_failure(path, report)
     with Path(args.summary_output).open("a", encoding="utf-8", newline="\n") as stream:
         stream.write(summary(report))
@@ -359,6 +386,7 @@ def main(argv=None):
     parser.add_argument("--failure-output")
     parser.add_argument("--github-output")
     parser.add_argument("--summary-output")
+    parser.add_argument("--pin-result")
     args = parser.parse_args(argv)
     if args.record_workflow_failure:
         require(bool(args.source_sha) and bool(args.failure_output) and bool(args.summary_output),

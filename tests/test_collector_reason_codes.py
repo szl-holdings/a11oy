@@ -98,6 +98,76 @@ class CollectorReasonCodes(unittest.TestCase):
                 self.assertEqual(str(caught.exception), reason)
                 self.assertEqual(self.c._safe_reason(caught.exception, ("fixture-auth", "fixture-tenant")), reason)
 
+    def test_hf_metadata_token_is_scoped_to_hf_metadata_route(self):
+        requests = []
+
+        def handler(request):
+            requests.append(request)
+            return self.c.httpx.Response(200, json={"id": "SZLHOLDINGS/a11oy"})
+
+        with self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler)) as client:
+            result = self.c.fetch_json(client, self.c.HF_INFO, hf_token="fixture-hf-read")
+
+        self.assertEqual(result, {"id": "SZLHOLDINGS/a11oy"})
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0].headers["authorization"], "Bearer fixture-hf-read")
+        self.assertNotIn("x-a11oy-tenant", requests[0].headers)
+
+    def test_metadata_denial_distinguishes_anonymous_and_authenticated_reads(self):
+        for status in (401, 403):
+            for token, expected in ((None, "HF_METADATA_CREDENTIALS_REQUIRED"),
+                                    ("fixture-read", "HF_METADATA_ACCESS_DENIED")):
+                with self.subTest(status=status, expected=expected):
+                    handler = mock.Mock(return_value=self.c.httpx.Response(status, text="private"))
+                    with self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler)) as client:
+                        with self.assertRaises(self.c.CollectionBlocked) as caught:
+                            self.c.fetch_json(client, self.c.HF_INFO, hf_token=token)
+                    self.assertEqual(str(caught.exception), expected)
+                    self.assertNotIn(expected, self.c.SERVING_RETRY_CODES)
+                    handler.assert_called_once()
+
+    def test_metadata_reader_never_reaches_app_or_export_routes(self):
+        requests = []
+
+        def handler(request):
+            requests.append(request)
+            return self.c.httpx.Response(200, json={})
+
+        with self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler)) as client:
+            self.c.fetch_json(client, self.c.HF_INFO)
+            self.c.fetch_json(client, self.c.ORIGIN + "/api/build-info", hf_token="fixture-read")
+            self.c.fetch_json(client, self.c.ORIGIN + self.c.EXPORT_PREFIX + "a" * 64,
+                              authorization="fixture-admin", tenant="fixture-tenant", hf_token="fixture-read")
+        self.assertEqual(len(requests), 3)
+        for request in requests[:2]:
+            self.assertNotIn("authorization", request.headers)
+        self.assertEqual(requests[2].headers["authorization"], "Bearer fixture-admin")
+        self.assertEqual(requests[2].headers["x-a11oy-tenant"], "fixture-tenant")
+
+    def test_metadata_reader_rejects_header_injection_and_redirects(self):
+        requests = []
+
+        def handler(request):
+            requests.append(request)
+            return self.c.httpx.Response(302, headers={"Location": self.c.ORIGIN + "/api/build-info"})
+
+        with self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler), follow_redirects=True) as client:
+            for token in ("", "fixture\rread", "fixture\nread"):
+                with self.assertRaisesRegex(self.c.CollectionBlocked, "HF_METADATA_CREDENTIALS_REQUIRED"):
+                    self.c.fetch_json(client, self.c.HF_INFO, hf_token=token)
+            self.assertEqual(requests, [])
+            with self.assertRaisesRegex(self.c.CollectionBlocked, "READ_RESPONSE_UNAVAILABLE"):
+                self.c.fetch_json(client, self.c.HF_INFO, hf_token="fixture-read")
+            self.assertEqual(len(requests), 1)
+
+    def test_metadata_reader_is_passed_and_redacted_by_cli(self):
+        secret = "FIXTURE_HF_SECRET"
+        with mock.patch.object(self.c, "collect", side_effect=self.c.CollectionBlocked(secret)) as collect:
+            out = self.run_main("b" * 40, "boot", "c" * 64,
+                                {"A11OY_EXECUTION_AUTHORITY_PINS_JSON": PINS, "HF_METADATA_TOKEN": secret})
+        self.assertEqual(collect.call_args.kwargs["hf_token"], secret)
+        self.assertEqual(out["error"], "EXECUTION_EXPORT_COLLECTION_UNAVAILABLE")
+
     def test_export_unavailable_conflict_is_named_and_fails_closed(self):
         export_url = self.c.ORIGIN + self.c.EXPORT_PREFIX + "a" * 64
         def handler(request):
@@ -156,6 +226,54 @@ class CollectorReasonCodes(unittest.TestCase):
                 self.assertEqual(calls, ["GET"])
                 self.assertEqual(str(caught.exception), expected)
                 self.assertEqual(self.c._safe_reason(caught.exception), expected)
+
+    def test_interrupted_conflict_diagnostic_never_retries_the_export(self):
+        httpx = self.c.httpx
+        export_url = self.c.ORIGIN + self.c.EXPORT_PREFIX + "a" * 64
+        for failure in (httpx.RemoteProtocolError, httpx.ReadError, httpx.ReadTimeout):
+            with self.subTest(failure=failure.__name__):
+                calls = []
+
+                class Interrupted(httpx.SyncByteStream):
+                    def __iter__(self):
+                        yield b"{"
+                        raise failure("fixture-private-detail")
+
+                def handler(request):
+                    calls.append(request.method)
+                    return httpx.Response(409, stream=Interrupted(), headers={
+                        "Content-Type": "application/json", "Content-Length": "25"})
+
+                with (
+                    httpx.Client(transport=httpx.MockTransport(handler)) as client,
+                    mock.patch.object(self.c.time, "sleep") as sleep,
+                    self.assertRaises(self.c.CollectionBlocked) as caught,
+                ):
+                    self.c.fetch_json(client, export_url, authorization="fixture-auth", tenant="fixture-tenant")
+                self.assertEqual(calls, ["GET"])
+                sleep.assert_not_called()
+                self.assertEqual(str(caught.exception), "EXPORT_CONFLICT")
+
+    def test_export_transport_failure_before_response_remains_retryable(self):
+        httpx = self.c.httpx
+        export_url = self.c.ORIGIN + self.c.EXPORT_PREFIX + "a" * 64
+        calls = []
+
+        def handler(request):
+            calls.append(request.method)
+            if len(calls) == 1:
+                raise httpx.ConnectError("fixture-private-detail")
+            return httpx.Response(409, json={"error": "OPERATOR_REQUIRED"})
+
+        with (
+            httpx.Client(transport=httpx.MockTransport(handler)) as client,
+            mock.patch.object(self.c.time, "sleep") as sleep,
+            self.assertRaises(self.c.CollectionBlocked) as caught,
+        ):
+            self.c.fetch_json(client, export_url, authorization="fixture-auth", tenant="fixture-tenant")
+        self.assertEqual(calls, ["GET", "GET"])
+        sleep.assert_called_once_with(0.5)
+        self.assertEqual(str(caught.exception), "OPERATOR_REQUIRED")
 
     def test_bracket_movement_has_fixed_classes_without_releasing_state(self):
         base = {
@@ -232,7 +350,7 @@ class CollectorReasonCodes(unittest.TestCase):
     def test_collect_waits_on_a_not_yet_served_code_and_reraises_a_refusal(self):
         calls = {"n": 0}
 
-        def flaky(client, context, *, operator_token, tenant, now=None):
+        def flaky(client, context, *, operator_token, tenant, hf_token=None, now=None):
             calls["n"] += 1
             if calls["n"] == 1:
                 raise self.c.CollectionBlocked("RUNTIME_STAGE_NOT_RUNNING")
@@ -247,7 +365,7 @@ class CollectorReasonCodes(unittest.TestCase):
     def test_collect_does_not_wait_on_a_verified_refusal(self):
         calls = {"n": 0}
 
-        def refusing(client, context, *, operator_token, tenant, now=None):
+        def refusing(client, context, *, operator_token, tenant, hf_token=None, now=None):
             calls["n"] += 1
             raise self.c.CollectionBlocked("FENCED_STORAGE_UNAVAILABLE")
 
@@ -259,7 +377,7 @@ class CollectorReasonCodes(unittest.TestCase):
         self.assertEqual(calls["n"], 1)
 
     def test_collect_gives_up_after_the_bounded_window(self):
-        def never(client, context, *, operator_token, tenant, now=None):
+        def never(client, context, *, operator_token, tenant, hf_token=None, now=None):
             raise self.c.CollectionBlocked("READ_RESPONSE_UNAVAILABLE")
 
         with mock.patch.object(self.c, "_collect_once", never):
