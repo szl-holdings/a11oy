@@ -4678,6 +4678,22 @@ try:
     app.add_api_route("/a11oy/verify", _ptg_serve("verify-receipt.html"), methods=["GET", "HEAD"], include_in_schema=False)
     app.add_api_route("/verify-receipt", _ptg_serve("verify-receipt.html"), methods=["GET", "HEAD"], include_in_schema=False)
 
+    # Evidence Observatory: accessible 2D graph of the returned CEG snapshot,
+    # optional 3D presentation, proof drawer. Missing file is 404, not the SPA shell.
+    async def _evidence_observatory():
+        from fastapi.responses import FileResponse, JSONResponse
+        page = _PTG_WEB / "evidence-observatory.html"
+        if not page.is_file():
+            return JSONResponse(
+                {"status": "UNAVAILABLE", "reason": "evidence observatory page is not installed"},
+                status_code=404,
+                headers={"Cache-Control": "no-store"},
+            )
+        return FileResponse(str(page), media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+    app.add_api_route("/observatory", _evidence_observatory, methods=["GET", "HEAD"], include_in_schema=False)
+    app.add_api_route("/evidence-observatory", _evidence_observatory, methods=["GET", "HEAD"], include_in_schema=False)
+
     # /code GOVERNED RUN-LOOP surface (2026-07-06, founder: "code orchestration needs
     # to be fully operational"). The prior band-aid 307-redirected /code -> /console
     # because the missing a11oy_code_v4.py guarded import (serve.py ~3989) left /code
