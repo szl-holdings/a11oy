@@ -511,4 +511,99 @@ def test_generated_live_and_readiness_share_the_budget(tmp_path, monkeypatch):
     assert ready.json()["ready"] is False
     assert ready.json()["state"] == "UPSTREAM_UNAVAILABLE"
     assert ready.json()["upstream"]["http_status"] == 429
+    for response in (live, ready, again):
+        assert response.headers["retry-after"] == "30"
+        assert response.headers["cache-control"] == "no-store"
+    assert "retry-after" not in health.headers
     assert health.status_code == 200 and health.json()["ok"] is True
+
+
+@pytest.mark.parametrize(("quota", "retry_after", "expected"), [
+    ('"api";r=0;t=137', None, 137),
+    ('"pages"; r=0; t=53', "84", 84),
+    ('"resolvers";r=0;t=80', "21", 80),
+    ('"api";r=0;t=390', None, 300),
+    ('"api";r=0;t=1', None, 30),
+    ('"api";r=9;t=101', None, 30),
+    ('"api";r=0;t=101, "pages";r=0;t=199', None, 30),
+    ('"private";r=0;t=100', None, 30),
+    ('"api";r=0;t=-1', None, 30),
+    ('"api";r=0;t=101;secret=private', None, 30),
+    ('"api";r=0;t=' + "7" * 5000, None, 30),
+    (None, None, 30),
+])
+def test_429_honors_bounded_quota_reset_without_echoing_headers(quota, retry_after, expected):
+    headers = {"ratelimit": quota, "retry-after": retry_after}
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        return Response(429, {}, headers) if len(calls) == 1 else Response()
+
+    ns, clock, _ = runtime(get)
+    limited = ns["probe"]()
+    assert limited["retry_after_seconds"] == expected
+    assert limited["status"] == "UNAVAILABLE"
+    assert limited["receipt_verified"] is False
+    assert limited["last_attempt"]["rate_limit"]["fingerprint"] is None
+    if quota:
+        assert quota not in json.dumps(limited)
+    clock.advance(expected - 0.25)
+    assert ns["probe"]()["status"] == "UNAVAILABLE"
+    assert calls == [SOURCE]
+    clock.advance(0.25)
+    assert ns["probe"]()["status"] == "REACHABLE"
+    assert calls == [SOURCE, SOURCE]
+
+
+def test_quota_reset_is_ignored_when_not_rate_limited():
+    ns, _, _ = runtime(lambda *args, **kwargs: Response(503, {}, {"ratelimit": '"api";r=0;t=113'}))
+    result = ns["probe"]()
+    assert result["retry_after_seconds"] == 30
+    assert result["status"] == "UNAVAILABLE"
+
+
+def test_generated_retry_header_tracks_cooldown_and_disappears_on_recovery(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import httpx
+
+    spec = importlib.util.spec_from_file_location(
+        "sentra_cooldown_fixture", ROOT / "tests/test_vertical_shell_healthz_process_scoped.py"
+    )
+    fixture = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fixture)
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        if len(calls) == 1:
+            return Response(429, {}, {"ratelimit": '"api";r=0;t=93'})
+        return Response()
+
+    monkeypatch.setattr(httpx, "get", get)
+    app = fixture._serve(tmp_path, monkeypatch, "sentra")
+    probe = next(route.endpoint for route in app.routes if route.path == "/readyz")
+    clock = Clock()
+    monkeypatch.setitem(probe.__globals__, "time", clock)
+    with TestClient(app) as client:
+        paused = client.get("/readyz")
+        assert paused.status_code == 503 and paused.headers["retry-after"] == "93"
+        assert paused.json()["upstream"]["last_attempt"]["quota_reset_seconds"] == 93
+        clock.advance(12.25)
+        live = client.get("/api/live")
+        assert live.status_code == 503 and live.headers["retry-after"] == "81"
+        assert len(calls) == 1
+        clock.advance(80.75)
+        for path in ("/readyz", "/api/live"):
+            recovered = client.get(path)
+            assert recovered.status_code == 200
+            assert "retry-after" not in recovered.headers
+            assert recovered.headers["cache-control"] == "no-store"
+        assert len(calls) == 2
+        clock.advance(30)
+        monkeypatch.setattr(httpx, "get", lambda *a, **kw: Response(429, {}, {"retry-after": "75"}))
+        snapshot = client.get("/readyz")
+        assert snapshot.status_code == 200
+        assert snapshot.json()["upstream"]["state"] == "SNAPSHOT"
+        assert snapshot.json()["upstream"]["receipt_verified"] is False
+        assert "retry-after" not in snapshot.headers

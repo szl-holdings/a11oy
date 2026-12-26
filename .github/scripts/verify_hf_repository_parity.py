@@ -21,6 +21,7 @@ import hashlib
 import json
 import math
 import os
+import random
 import re
 import shlex
 import subprocess
@@ -28,6 +29,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -67,6 +69,43 @@ class ParityError(RuntimeError):
     """Raised when immutable repository parity cannot be proved."""
 
 
+_IMMUTABLE_SOURCE = re.compile(
+    r"https://(?:raw\.githubusercontent\.com/[^/?#]+/[^/?#]+"
+    r"|huggingface\.co/spaces/[^/?#]+/[^/?#]+/resolve)/[0-9a-f]{40}/[^?#]+"
+)
+
+
+def _open_source(request: urllib.request.Request, opener: Callable[..., Any]) -> Any:
+    """Retry a saturated immutable source without repeating admission or metadata reads."""
+    timeout = 30.0
+    deadline = time.monotonic() + timeout
+    retries = 0
+    while True:
+        try:
+            return opener(request, timeout=timeout)
+        except urllib.error.HTTPError as error:
+            error.close()
+            if (error.code != 503 or retries >= 2 or request.get_method() != "GET"
+                    or not _IMMUTABLE_SOURCE.fullmatch(request.full_url)):
+                raise
+            delay = 2**retries + random.uniform(0, 0.5)
+            retry_after = (error.headers or {}).get("Retry-After")
+            if retry_after is not None:
+                # Unsupported hints (including dates) fail closed instead of retrying early.
+                if not re.fullmatch(r"[0-9]{1,2}", retry_after):
+                    raise
+                delay = max(delay, int(retry_after))
+            if delay >= deadline - time.monotonic():
+                raise
+            retries += 1
+            print(f"HTTP 503 on pinned source GET, retry {retries}/2 in {delay:.2f}s",
+                  file=sys.stderr)
+            time.sleep(delay)
+            timeout = deadline - time.monotonic()
+            if timeout <= 0:
+                raise
+
+
 def _read_url(
     url: str,
     *,
@@ -79,7 +118,7 @@ def _read_url(
         headers["Authorization"] = f"Bearer {token}"
         headers["Accept"] = "application/vnd.github+json"
     request = urllib.request.Request(url, headers=headers)
-    with opener(request, timeout=30) as response:
+    with _open_source(request, opener) as response:
         body = response.read() if max_bytes is None else response.read(max_bytes + 1)
         if max_bytes is not None and len(body) > max_bytes:
             raise ParityError("immutable derived-artifact input exceeds byte bound")

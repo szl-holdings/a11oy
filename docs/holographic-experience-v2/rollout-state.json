@@ -63,6 +63,7 @@
     "pages/pinn.html",
     "pages/pnt.html",
     "pages/pricing.html",
+    "pages/release-admission.html",
     "pages/run-all.html",
     "pages/sdk.html",
     "pages/second-brain.html",
@@ -124,9 +125,9 @@
     "web/v4_fleet_panel.html",
     "web/verify-receipt.html"
   ],
-  "bound_documents": 119,
+  "bound_documents": 120,
   "decorative_motion_is_measured_telemetry": false,
-  "examined_documents": 121,
+  "examined_documents": 122,
   "opt_out_documents": [
     "pages/anatomy-v6.html",
     "pages/oac.html"
