@@ -69,6 +69,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, UploadFile, File
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 
 import szl_operator_auth as _opauth
+import szl_model_access as _model_access
 
 # ---------------------------------------------------------------------------
 # Additive agentic core (NEW shared modules). Guarded so a missing module can
@@ -170,12 +171,18 @@ def _local_endpoint_reachable(base: str, timeout: float = 2.0) -> bool:
     SSRF guard as model identity reads; metadata redirects are refused. This reflects
     ENDPOINT liveness; the chat-serving path
     wiring to this endpoint is tracked separately (see #324)."""
+    # The legacy adapter cannot carry the protected Forge contract. A positive
+    # catalog read there must never activate legacy GPU headers or streaming.
+    if _model_access.model_access_configured():
+        return False
     state, _models = _local_model_catalog_observation(base, timeout=timeout)
     return state == "MODEL_CATALOG_OBSERVED"
 
 
 def _sovereign_inference_state() -> dict:
-    base = (_sovereign_base_url() or os.environ.get("HF_ROUTER_BASE")
+    # Generic (non-profile) routing stays separate from protected Forge turns.
+    local = "" if _model_access.model_access_configured() else _sovereign_base_url()
+    base = (local or os.environ.get("HF_ROUTER_BASE")
             or "https://router.huggingface.co/v1").rstrip("/")
     gpu = (os.environ.get("A11OY_GPU_LABEL") or "").strip()
     is_local = "router.huggingface.co" not in base
@@ -354,6 +361,8 @@ def _endpoint_json(url: str, *, body: dict[str, Any] | None = None,
 def _local_metadata_headers(base: str) -> dict[str, str]:
     from urllib.parse import urlsplit
 
+    if _model_access.model_access_configured():
+        raise _ProviderDocumentError("LOCAL_BASE_UNAVAILABLE")
     configured = _sovereign_base_url().rstrip("/")
     hostname = (urlsplit(configured).hostname or "").encode("idna").decode("ascii")
     if (not configured or base.rstrip("/") != configured
@@ -363,18 +372,40 @@ def _local_metadata_headers(base: str) -> dict[str, str]:
     return _inference_headers(is_local=True)
 
 
+def _protected_forge_request(base: str) -> tuple[str, dict[str, str]]:
+    """Validate the raw configured base before normalizing any path bytes."""
+    raw = os.environ.get("A11OY_BRAIN_URL")
+    if raw is None:
+        raw = os.environ.get("A11OY_MODEL_BASE_URL", "")
+    if base.rstrip("/") != raw.rstrip("/"):
+        raise _model_access.ModelAccessConfigurationError("MODEL_ACCESS_BASE_MISMATCH")
+    return _model_access.model_access_catalog_request(raw)
+
+
 def _read_local_model_catalog(
     base: str, timeout: float = 2.0,
 ) -> tuple[str, list[str] | None, int | None]:
     """Observe only the configured provider; failure is never an empty inventory."""
     try:
+        if _model_access.model_access_configured():
+            url, headers = _protected_forge_request(base)
+            return _observe_catalog(url, headers, timeout, protected=True)
         headers = _local_metadata_headers(base)
+    except _ProviderDocumentError:
+        return "LOCAL_ENDPOINT_UNAVAILABLE", None, None
+    except Exception:
+        return "MODEL_CATALOG_UNAVAILABLE", None, None
+    return _observe_catalog(base.rstrip("/") + "/models", headers, timeout, protected=False)
+
+
+def _observe_catalog(
+    url: str, headers: dict[str, str], timeout: float, *, protected: bool,
+) -> tuple[str, list[str] | None, int | None]:
+    try:
         payload = _endpoint_json(
-            base.rstrip("/") + "/models", timeout=timeout, allow_private=True,
+            url, timeout=timeout, allow_private=not protected,
             headers=headers, max_redirects=0)
     except _ProviderDocumentError as exc:
-        if exc.code == "LOCAL_BASE_UNAVAILABLE":
-            return "LOCAL_ENDPOINT_UNAVAILABLE", None, None
         if exc.code == "HTTP_STATUS:401":
             return "MODEL_CATALOG_UNAUTHORIZED", None, 401
         if exc.code == "HTTP_STATUS:403":
@@ -387,12 +418,15 @@ def _read_local_model_catalog(
 
     if not isinstance(payload, dict):
         return "MODEL_CATALOG_MALFORMED", None, None
-    rows = payload.get("data") if "data" in payload else payload.get("models")
+    rows = payload.get("data") if protected or "data" in payload else payload.get("models")
     if not isinstance(rows, list):
         return "MODEL_CATALOG_MALFORMED", None, None
     models: list[str] = []
     for row in rows:
         value = row.get("id") if isinstance(row, dict) else row
+        if protected and (not isinstance(row, dict) or not isinstance(value, str)
+                          or value != value.strip()):
+            return "MODEL_CATALOG_MALFORMED", None, None
         if not isinstance(value, str) or not value.strip():
             return "MODEL_CATALOG_MALFORMED", None, None
         # Whitespace and case remain identity bytes; do not repair provider tags.
@@ -429,15 +463,24 @@ def attest_local_model(profile_id: str, *, timeout: float = 2.0) -> dict[str, An
     ``ARTIFACT_UNBOUND`` until a release manifest supplies and matches an expected
     immutable blob digest; this deliberately prevents a same-name model swap.
     """
-    models = forge_profile_model_map()
-    expected = models.get(profile_id)
     base = _sovereign_base_url().rstrip("/")
-    catalog_state, served, denial_status = _read_local_model_catalog(base, timeout=timeout)
+    observation = _read_local_model_catalog(base, timeout=timeout)
+    return _attest_catalog(profile_id, base, observation, timeout,
+                           protected=_model_access.model_access_configured())
+
+
+def _attest_catalog(
+    profile_id: str, base: str, observation: tuple[str, list[str] | None, int | None],
+    timeout: float, *, protected: bool,
+) -> dict[str, Any]:
+    expected = forge_profile_model_map().get(profile_id)
+    catalog_state, served, denial_status = observation
     result: dict[str, Any] = {
         "schema": "szl.forge.local-model-attestation/v1",
         "profile_id": profile_id,
         "expected_model": expected,
-        "base_url": base if catalog_state == "MODEL_CATALOG_OBSERVED" else HF_ROUTER_BASE,
+        "base_url": (None if protected else
+                     base if catalog_state == "MODEL_CATALOG_OBSERVED" else HF_ROUTER_BASE),
         "local_endpoint": catalog_state == "MODEL_CATALOG_OBSERVED",
         "catalog_state": catalog_state,
         "catalog_scope": "CONFIGURED_LOCAL_PROVIDER",
@@ -475,6 +518,9 @@ def attest_local_model(profile_id: str, *, timeout: float = 2.0) -> dict[str, An
     try:
         from urllib.parse import urlsplit
 
+        if protected:
+            # Access is scoped to the two OpenAI paths. Never probe native APIs.
+            raise _ProviderDocumentError("OLLAMA_METADATA_PATH_UNAVAILABLE")
         parts = urlsplit(base)
         if (parts.path.rstrip("/") not in {"", "/v1"}
                 or parts.query or parts.fragment):
@@ -555,6 +601,7 @@ def attest_local_model(profile_id: str, *, timeout: float = 2.0) -> dict[str, An
 def forge_profile_runtime_status() -> dict[str, Any]:
     """Shallow exact-tag inventory for status/UI surfaces (one /models read)."""
     base = _sovereign_base_url().rstrip("/")
+    protected = _model_access.model_access_configured()
     catalog_state, served, denial_status = _read_local_model_catalog(base)
     exact_served = set(served or [])
     profiles = {}
@@ -573,7 +620,9 @@ def forge_profile_runtime_status() -> dict[str, Any]:
         }
     result = {
         "schema": "szl.forge.profile-runtime-status/v1",
-        "base_url": base if catalog_state == "MODEL_CATALOG_OBSERVED" else HF_ROUTER_BASE,
+        "protected_catalog": protected,
+        "base_url": (None if protected else
+                     base if catalog_state == "MODEL_CATALOG_OBSERVED" else HF_ROUTER_BASE),
         "local_endpoint": catalog_state == "MODEL_CATALOG_OBSERVED",
         "catalog_state": catalog_state,
         "catalog_scope": "CONFIGURED_LOCAL_PROVIDER",
@@ -1546,6 +1595,76 @@ async def _call_model(client: httpx.AsyncClient, model: str, payload: dict[str, 
     return resp.json()
 
 
+def _checked_forge_text(data: dict[str, Any], tag: str, limit: int) -> str:
+    """Accept exactly one complete assistant answer from the attested tag."""
+    if data.get("model") != tag:
+        raise _ProviderDocumentError("RESPONSE_TAG_MISMATCH")
+    choices = data.get("choices")
+    if (data.get("error") is not None or not isinstance(choices, list)
+            or len(choices) != 1 or not isinstance(choices[0], dict)):
+        raise _ProviderDocumentError("MODEL_RESPONSE_INVALID")
+    choice = choices[0]
+    msg = choice.get("message")
+    if (choice.get("finish_reason") != "stop" or not isinstance(msg, dict)
+            or msg.get("role") != "assistant" or msg.get("refusal")
+            or msg.get("function_call") or msg.get("tool_calls")
+            or not isinstance(msg.get("content"), str) or not msg["content"].strip()):
+        raise _ProviderDocumentError("MODEL_RESPONSE_INVALID")
+    usage = data.get("usage")
+    count = usage.get("completion_tokens") if isinstance(usage, dict) else None
+    if type(count) is not int or not 1 <= count <= limit:
+        raise _ProviderDocumentError("MODEL_USAGE_INVALID")
+    if "prompt_tokens" in usage or "total_tokens" in usage:
+        if (type(usage.get("prompt_tokens")) is not int or usage["prompt_tokens"] < 0
+                or type(usage.get("total_tokens")) is not int
+                or usage["total_tokens"] != usage["prompt_tokens"] + count):
+            raise _ProviderDocumentError("MODEL_USAGE_INVALID")
+    return msg["content"]
+
+
+async def _protected_forge_complete(messages: list[dict], profile: str,
+                                    limit: int, temperature: float) -> dict[str, Any]:
+    """Bind both operations to one validated origin and one credential snapshot."""
+    tag = forge_profile_model_map().get(profile) if isinstance(profile, str) else None
+    out: dict[str, Any] = {"text": None, "model": None, "stub": True,
+                           "honesty": "Protected Forge request refused before dispatch."}
+    try:
+        if (not tag or type(limit) is not int or not 1 <= limit <= 2048
+                or type(temperature) not in (int, float) or not 0 <= temperature <= 2):
+            raise _ProviderDocumentError("MODEL_REQUEST_INVALID")
+        from szl_provider_http import cancellable_call
+
+        url, headers = _protected_forge_request(_sovereign_base_url())
+        observation = await cancellable_call(
+            _observe_catalog, url, headers, 2.0, protected=True)
+        att = _attest_catalog(profile, "", observation, 2.0, protected=True)
+        out["model_attestation"] = att
+        if not att.get("available") or att.get("served_model") != tag:
+            out["honesty"] = "Protected catalog did not confirm the exact Forge tag."
+        else:
+            out["honesty"] = "Protected Forge completion unavailable or invalid."
+            data = await cancellable_call(
+                _endpoint_json, url.removesuffix("/models") + "/chat/completions",
+                body={"model": tag, "messages": messages, "stream": False,
+                      "max_tokens": limit, "temperature": temperature},
+                timeout=30.0, headers=headers, allow_private=False, max_redirects=0)
+            answer = _checked_forge_text(data, tag, limit)
+            out.update(text=answer, model=tag, stub=False, honesty=None,
+                       model_identity_state="EXACT_ATTESTED_TAG")
+    except _ProviderDocumentError as exc:
+        if exc.code == "RESPONSE_TAG_MISMATCH":
+            out["model_identity_state"] = "RESPONSE_TAG_MISMATCH"
+    except Exception:
+        # Never return a transport message, provider body, endpoint or secret.
+        pass
+    # Access authenticates a destination. It cannot prove local GPU execution.
+    rcpt = _emit_turn_receipt(out["text"] or out["honesty"],
+                              out["model"] or "unavailable", False, out["stub"])
+    if rcpt is not None:
+        out["energy_receipt"] = rcpt
+    return out
+
+
 async def agent_model_complete(messages: list[dict], **kw) -> dict[str, Any]:
     """model_complete callable injected into the agent loop's FINALIZE step.
 
@@ -1553,6 +1672,9 @@ async def agent_model_complete(messages: list[dict], **kw) -> dict[str, Any]:
     calls the live model (resilient fallback walk). Otherwise returns the
     CLEARLY-LABELED deterministic stub — the agentic control-flow already ran
     for real (Zero-Bandaid Law)."""
+    if "local_profile" in kw and _model_access.model_access_configured():
+        return await _protected_forge_complete(
+            messages, kw["local_profile"], kw.get("max_tokens", 1200), kw.get("temperature", 0.4))
     if not inference_backend_ready():
         last = next((m.get("content") for m in reversed(messages)
                      if m.get("role") == "user"), "")

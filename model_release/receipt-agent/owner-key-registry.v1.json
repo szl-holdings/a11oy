@@ -1,0 +1,33 @@
+{
+  "schema": "szl-owner-key-registry/v1",
+  "family": "SZL-Forge-1.5B-ReceiptAgent",
+  "status": "PUBLISHED_IN_SOURCE",
+  "admission": "Each entry is admitted only because sha256(SPKI DER) recomputes to spkiSha256 and spkiSha256[:16] equals the keyId pinned out of band in a11oy_forge_family.py (builtinKeyId). The public HF owner_pubkey.json is never a trust source on its own.",
+  "failClosed": {
+    "duplicateKeyIdOrSpki": "TRUST_ROOT_AMBIGUOUS",
+    "otherDefect": "TRUST_ROOT_INVALID",
+    "keyAbsent": "REGISTRY_MISMATCH"
+  },
+  "keys": [
+    {
+      "keyId": "e7f01810aaa97394",
+      "spkiSha256": "e7f01810aaa97394bd97a292349c9e3b0199d3ae6fece931c1f86a3101ad453d",
+      "publicKeySpkiBase64": "MCowBQYDK2VwAyEA0hrzlPL52zi3yA9Wj1uKL1CJMr12dTwKeIXYfJCg3a8=",
+      "algo": "ed25519",
+      "status": "active",
+      "model": "receiptagent",
+      "hfRepo": "SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent",
+      "owner": "SZLHOLDINGS (SZL-Forge-1.5B-ReceiptAgent owner key)",
+      "validFrom": null,
+      "pinProvenance": {
+        "repo": "szl-holdings/a11oy",
+        "file": "a11oy_forge_family.py",
+        "sourceCommitObserved": "9fa6603ba99df83cdf8f75f649726c48b631e454",
+        "fileSha256AtThatCommit": "3570cf369ca753a76ce9cdce635a34b313095731fadcd7fe7b0418bb026303d3",
+        "originalPinCommit": "46fcbe14273e1c1f70c21dcfd52d390202178acd",
+        "hfRepoRevisionObserved": "ef4846e52ee8b9a9e4d2014a1339fb14781e54c8",
+        "observedAt": "2026-12-26"
+      }
+    }
+  ]
+}
