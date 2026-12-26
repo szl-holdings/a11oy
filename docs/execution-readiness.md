@@ -30,6 +30,8 @@ The runtime additionally requires the persistent signer, native storage owners, 
 
 A newly deployed boot invalidates old execution evidence. An independently approved completed bounded run must exist on the exact new boot before the workflow's GET-only collection stage. Missing configuration or completed evidence remains unavailable. Local fixture tests prove implementation behavior; they do not claim that the external prerequisites or live deployment are complete.
 
+The separate governed operator lifecycle is documented in [governed-operator-lifecycle.md](governed-operator-lifecycle.md). It does not replace this collector, does not grant CI approval authority, and does not treat a synthetic fixture as live re-admission.
+
 ## Handoff after the final restart
 
 The normal publisher still deploys and converges configuration before it verifies

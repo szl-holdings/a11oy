@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - governed operator lifecycle for execution readiness
+- Add a separate fail-closed operator lifecycle: request, independent signed
+  authorization, bounded execution gate, immutable export, GET-only collection
+  and offline verification. Synthetic fixtures stay labeled synthetic and do
+  not re-admit protected main. The existing `OPERATOR_REQUIRED` collector guard
+  is unchanged.
+
 ### Fixed - restore the SPA front door in the runtime image
 - Drop `COPY index.html szl-holo-v2.css szl-holo-v2.js ./static/`. It overwrote
   `static/index.html` — the shell that `INDEX_HTML` and the `/*` history fallback
