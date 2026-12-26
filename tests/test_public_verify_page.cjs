@@ -16,6 +16,7 @@ class Element {
   insertAdjacentHTML(_, value) { this.innerHTML += value; }
   appendChild(child) { this.children.push(child); }
   scrollIntoView() {}
+  focus() { this.focused=true; }
 }
 function setup(fetcher=()=>Promise.reject(new Error('offline')), search='') {
   const elements=new Map(), timers=new Map(), replaced=[]; let timerId=0;
@@ -229,4 +230,76 @@ test('pinned public conformance sample verifies offline and detects tampering',a
   await h.click('go');assert.equal(h.result().verdict,'PARTIAL');assert.equal(h.result().checks[0].status,'VERIFIED');
   assert.equal(h.result().checks[2].status,'UNAVAILABLE');assert.equal(h.result().checks[3].status,'UNAVAILABLE');
   h.click('tamper');await h.click('go');assert.equal(h.result().verdict,'FAIL');assert.equal(h.result().checks[0].status,'MISMATCH');assert.equal(calls,0);
+  await h.click('runSample');
+  const [displayed,key]=h.get('sampleData').textContent.split('\n\n');
+  assert.deepEqual(JSON.parse(displayed),{payloadType:env.payloadType,payload:env.payload,signatures:env.signatures});
+  assert.equal(key,pub.trim());
+  assert.equal(h.result().verdict,'PARTIAL');
+  assert.equal(h.result().evidence.evidenceClass,'SAMPLE');
+  assert.equal(h.result().evidence.sampleModified,false);
+  assert.equal(h.result().evidence.runtimeState,'NOT_PROBED');
+  assert.equal(h.result().evidence.authorization,'UNKNOWN');
+  assert.deepEqual(h.result().checks.map(c=>c.status),['VERIFIED','UNAVAILABLE','UNAVAILABLE','UNAVAILABLE','UNAVAILABLE']);
+  assert.match(h.get('resultScope').textContent,/1 of 5/);
+  await h.click('compareSample');
+  const modified=JSON.parse(h.get('sampleData').textContent.split('\n\n')[0]);
+  const before=Buffer.from(env.payload,'base64'),after=Buffer.from(modified.payload,'base64');
+  assert.equal(after.length,before.length);
+  assert.equal(after.filter((b,i)=>b!==before[i]).length,1);
+  assert.deepEqual(modified.signatures,env.signatures);
+  assert.equal(h.result().verdict,'FAIL');
+  assert.equal(h.result().checks[0].status,'MISMATCH');
+  assert.equal(h.result().evidence.sampleModified,true);
+  await h.click('compareSample');
+  assert.equal(h.result().verdict,'PARTIAL');
+  assert.equal(h.result().evidence.sampleModified,false);
+  assert.equal(calls,0);
+});
+
+test('sample isolates form values, survives invalid inputs and never populates an online request',async()=>{
+  const calls=[];
+  const h=setup(async(_,request)=>{calls.push(JSON.parse(request.body));return {ok:true,json:async()=>onlineResult()};});
+  const form={env:'unparsed user data',rid:'invalid id',publicKey:'unrelated key',expectedKeyId:'different',expectedDigest:'bad'};
+  for (const [id,value] of Object.entries(form)) h.edit(id,value);
+  await h.click('runSample');await h.click('compareSample');
+  for (const [id,value] of Object.entries(form)) assert.equal(h.get(id).value,value);
+  assert.equal(h.get('verdict').focused,true);
+  h.click('returnToReceipt');
+  assert.equal(h.get('env').focused,true);
+  assert.equal(h.hidden(),true);
+  assert.equal(h.get('sampleData').textContent,'');
+  assert.equal(h.get('sampleStatus').textContent,'');
+  assert.equal(calls.length,0);
+  h.click('clear');await h.click('runSample');await h.click('goOnline');
+  assert.equal(calls.length,0);
+  assert.equal(h.hidden(),true);
+  h.edit('rid','only-this-id');await h.click('runSample');await h.click('goOnline');
+  assert.deepEqual(calls,[{receipt_id:'only-this-id'}]);
+  assert.equal(h.get('sampleData').textContent,'');
+  assert.match(h.get('sourceLabel').textContent,/runtime response/);
+});
+
+test('sample supersedes pending online work and is itself invalidated by edits',async()=>{
+  let respond;
+  const h=setup(()=>new Promise(r=>respond=r));fill(h);
+  const online=h.click('goOnline');
+  await h.click('runSample');
+  respond({ok:true,json:async()=>onlineResult(['VERIFIED','VERIFIED','VERIFIED'],'PASS')});
+  await online;
+  assert.equal(h.result().verdict,'PARTIAL');
+  assert.equal(h.result().evidence.evidenceClass,'SAMPLE');
+  const changed=h.click('compareSample');
+  h.edit('env','new input');
+  await changed;
+  assert.equal(h.hidden(),true);
+  assert.equal(h.get('sampleData').textContent,'');
+  assert.equal(h.get('raw').textContent,'');
+  assert.equal(h.get('runSample').disabled,false);
+});
+
+test('invalid online-only lookup id cannot block a separate offline check',async()=>{
+  const h=setup();fill(h);h.edit('rid','invalid id');
+  await h.click('go');assert.equal(h.result().verdict,'PARTIAL');
+  await h.click('goOnline');assert.equal(h.hidden(),true);
+  assert.match(h.get('status').textContent,/Invalid receipt id/);
 });
