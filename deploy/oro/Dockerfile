@@ -21,11 +21,8 @@ LABEL org.opencontainers.image.title="A11oy ORO Control Plane" \
       org.opencontainers.image.licenses="Apache-2.0"
 
 WORKDIR /app
-RUN pip install --no-cache-dir \
-      "fastapi==0.137.1" \
-      "uvicorn[standard]==0.49.0" \
-      "starlette==1.3.1" \
-      "cryptography==50.0.0" && \
+COPY oro-runtime.txt /tmp/oro-runtime.txt
+RUN pip install --no-cache-dir --require-hashes -r /tmp/oro-runtime.txt && \
     groupadd --gid 10001 oro && \
     useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin oro && \
     install -d -m 0700 -o oro -g oro /data
