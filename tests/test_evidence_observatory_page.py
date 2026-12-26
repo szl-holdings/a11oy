@@ -32,3 +32,4 @@ def test_landing_primary_action_opens_observatory() -> None:
     landing = (ROOT / "a11oy_landing.html").read_text(encoding="utf-8")
     assert 'href="/observatory"' in landing
     assert "Inspect a decision" in landing
+    assert landing.count('class="hero-artifact"') >= 1
