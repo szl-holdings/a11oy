@@ -736,11 +736,18 @@ def _rejected_public(snapshot: Mapping[str, Any]) -> bool:
     )
 
 
-def _source_trailer(body: str) -> str | None:
-    found = re.findall(r"Brain-Frontier-Source-SHA: ([0-9a-f]{40})", body)
-    if not found:
-        return None
-    return found[-1]
+def _unique_trailer(body: str, key: str, expected: str) -> bool:
+    entries = [line for line in body.splitlines() if line.startswith(key + ":")]
+    return entries == [f"{key}: {expected}"]
+
+
+def _bound_review(number: Any, url: Any, branch: Any, digest: Any) -> bool:
+    return (
+        type(number) is int and number > 0
+        and url == f"https://github.com/{REPOSITORY}/pull/{number}"
+        and isinstance(digest, str) and HEX64.fullmatch(digest) is not None
+        and branch == expected_branch(digest)
+    )
 
 
 def _open_automation_reviews(runner: Runner) -> list[dict[str, Any]]:
@@ -748,11 +755,14 @@ def _open_automation_reviews(runner: Runner) -> list[dict[str, Any]]:
         (
             "gh", "pr", "list", "--repo", REPOSITORY, "--state", "open",
             "--base", BASE_BRANCH, "--limit", "200",
-            "--json", "number,state,url,headRefName,baseRefName,headRefOid",
+            "--json", "number,state,url,headRefName,baseRefName,headRefOid,isCrossRepository",
         )
     )
+    items = parse_prs(listed.stdout)
+    if len(items) >= 200:
+        return []  # Inventory could be truncated. Do not infer a sole review.
     reviews = []
-    for item in parse_prs(listed.stdout):
+    for item in items:
         branch = str(item.get("headRefName") or "")
         if (
             item.get("state") == "OPEN"
@@ -837,10 +847,10 @@ def _expected_from_snapshot(snapshot: Mapping[str, Any], retained: Mapping[str, 
     }
 
 
-def _fetch_run(runner: Runner, run_id: int) -> dict[str, Any] | None:
+def _fetch_run(runner: Runner, run_id: int, token: str) -> dict[str, Any] | None:
     result = runner.run(
         ("gh", "api", f"repos/szl-holdings/szl-ouroboros/actions/runs/{run_id}"),
-        check=False,
+        check=False, env={**os.environ, "GH_TOKEN": token},
     )
     if result.returncode != 0:
         return None
@@ -851,7 +861,7 @@ def _fetch_run(runner: Runner, run_id: int) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
-def _fetch_artifact(runner: Runner, run: Mapping[str, Any]) -> dict[str, Any] | None:
+def _fetch_artifact(runner: Runner, run: Mapping[str, Any], token: str) -> dict[str, Any] | None:
     run_id, attempt = run.get("id"), run.get("run_attempt")
     if type(run_id) is not int or type(attempt) is not int:
         return None
@@ -860,7 +870,7 @@ def _fetch_artifact(runner: Runner, run: Mapping[str, Any]) -> dict[str, Any] | 
             "gh", "api",
             f"repos/szl-holdings/szl-ouroboros/actions/runs/{run_id}/artifacts?per_page=100",
         ),
-        check=False,
+        check=False, env={**os.environ, "GH_TOKEN": token},
     )
     if result.returncode != 0:
         return None
@@ -906,10 +916,10 @@ def _authenticated_archive(
     run_summary = observation.get("run") if isinstance(observation, Mapping) else None
     if not isinstance(run_summary, Mapping) or type(run_summary.get("id")) is not int:
         return None
-    run = _fetch_run(runner, run_summary["id"])
+    run = _fetch_run(runner, run_summary["id"], token)
     if run is None:
         return None
-    artifact = _fetch_artifact(runner, run)
+    artifact = _fetch_artifact(runner, run, token)
     if artifact is None:
         return None
     archive = None
@@ -964,8 +974,10 @@ def evaluate_audit_only(
         url = str(review.get("url") or "")
         if (
             HEX40.fullmatch(head) is None
-            or re.fullmatch(r"[1-9][0-9]*", number) is None
-            or PR_URL.fullmatch(url) is None
+            or review.get("isCrossRepository") is not False
+            or type(review.get("number")) is not int or review["number"] < 1
+            or url != f"https://github.com/{REPOSITORY}/pull/{number}"
+            or re.fullmatch(re.escape(BRANCH_PREFIX) + r"[0-9a-f]{16}", branch) is None
             or branch == expected_branch(snapshot_digest)
         ):
             return None
@@ -977,18 +989,25 @@ def evaluate_audit_only(
             "chore(holographic): refresh Brain Frontier "
         ):
             return None
-        old_base = _source_trailer(body)
-        if old_base is None or old_base != source_sha:
+        if not _unique_trailer(body, "Brain-Frontier-Source-SHA", source_sha):
             return None
         merge_base = exact_sha(git_text(runner, "merge-base", head, source_sha), "review branch merge base")
-        if merge_base != old_base:
+        if merge_base != source_sha:
             return None
         if changed_paths(runner, merge_base, head) != {SNAPSHOT_PATH}:
             return None
         old_snapshot = snapshot_from_revision(runner, head)
         if not _snapshot_digest_valid(old_snapshot) or not _rejected_public(old_snapshot):
             return None
-        if old_snapshot.get("snapshot_sha256") == snapshot_digest:
+        old_digest = old_snapshot["snapshot_sha256"]
+        candidate_set = snapshot["sources"]["second_brain"]["candidate_set_sha256"]
+        if (
+            old_digest == snapshot_digest
+            or not _bound_review(review["number"], url, branch, old_digest)
+            or subject != f"chore(holographic): refresh Brain Frontier {old_digest[:16]}"
+            or not _unique_trailer(body, "Brain-Frontier-Snapshot-SHA256", old_digest)
+            or not _unique_trailer(body, "Brain-Frontier-Candidate-Set-SHA256", candidate_set)
+        ):
             return None
 
         retained = _load_private_diagnostics(private_dir)
@@ -1022,7 +1041,7 @@ def evaluate_audit_only(
             old_artifact=old_artifact,
             new_artifact=new_artifact,
             expected=new_expected,
-            old_base=old_base,
+            old_base=merge_base,
             new_base=source_sha,
             now=clock,
         )
@@ -1035,13 +1054,16 @@ def evaluate_audit_only(
         reread = runner.run(
             (
                 "gh", "pr", "view", number, "--repo", REPOSITORY,
-                "--json", "number,state,url,headRefName,baseRefName,headRefOid",
+                "--json", "number,state,url,headRefName,baseRefName,headRefOid,isCrossRepository",
             )
         )
         viewed = _json_object(reread.stdout, "open review PR reread")
         reread_head = remote_branch_head(runner, branch)
         if (
             viewed.get("state") != "OPEN"
+            or viewed.get("isCrossRepository") is not False
+            or type(viewed.get("number")) is not int
+            or viewed["number"] != review["number"]
             or viewed.get("baseRefName") != BASE_BRANCH
             or viewed.get("headRefName") != branch
             or str(viewed.get("headRefOid") or "").lower() != head
@@ -1050,9 +1072,9 @@ def evaluate_audit_only(
             or current_main_sha(runner, BASE_BRANCH) != source_sha
         ):
             return None
-        old_digest = hashlib.sha256(old_archive).hexdigest()
-        new_digest = hashlib.sha256(new_archive).hexdigest()
-        if old_digest != new_digest:
+        old_archive_digest = hashlib.sha256(old_archive).hexdigest()
+        new_archive_digest = hashlib.sha256(new_archive).hexdigest()
+        if old_archive_digest != new_archive_digest:
             return None
         return {
             "schema": "szl.a11oy.brain-frontier-v7-proposal/v1",
@@ -1063,14 +1085,14 @@ def evaluate_audit_only(
             "head_sha": head,
             "source_sha": source_sha,
             "snapshot_sha256": snapshot_digest,
-            "candidate_set_sha256": snapshot.get("sources", {}).get("second_brain", {}).get("candidate_set_sha256"),
+            "candidate_set_sha256": candidate_set,
             "preserved_open_pr": True,
             "writes": [],
             "classification": "AUDIT_ONLY_CANDIDATE",
             "input_snapshot_sha256": snapshot_digest,
-            "old_snapshot_sha256": old_snapshot.get("snapshot_sha256"),
-            "old_archive_sha256": old_digest,
-            "new_archive_sha256": new_digest,
+            "old_snapshot_sha256": old_digest,
+            "old_archive_sha256": old_archive_digest,
+            "new_archive_sha256": new_archive_digest,
             "old_pr_number": int(number),
             "ci_approval": False,
             "no_change": False,
@@ -1310,12 +1332,13 @@ def build_receipt(args: argparse.Namespace) -> dict[str, Any]:
             failures.append("audit_only_old_snapshot_invalid")
         if proposal.get("old_snapshot_sha256") == snapshot_digest:
             failures.append("audit_only_snapshot_not_rolled")
-        if PR_URL.fullmatch(str(proposal_record["url"] or "")) is None:
+        if not _bound_review(
+            proposal.get("old_pr_number"), proposal.get("url"),
+            proposal.get("branch"), proposal.get("old_snapshot_sha256"),
+        ):
             failures.append("audit_only_preserved_pr_invalid")
         if HEX40.fullmatch(str(proposal_record["head_sha"] or "")) is None:
             failures.append("audit_only_preserved_head_invalid")
-        if not str(proposal_record["branch"] or "").startswith(BRANCH_PREFIX):
-            failures.append("audit_only_preserved_branch_invalid")
         if proposal_record["branch"] == expected_branch(snapshot_digest):
             failures.append("audit_only_opened_new_content_branch")
         if any(
@@ -1537,9 +1560,11 @@ def verify_receipt(path: Path, require_terminal: bool = True) -> dict[str, Any]:
                 or old_archive != new_archive
                 or HEX64.fullmatch(str(proposal.get("old_snapshot_sha256") or "")) is None
                 or proposal.get("old_snapshot_sha256") == materialization.get("snapshot_sha256")
-                or PR_URL.fullmatch(str(proposal.get("url") or "")) is None
+                or not _bound_review(
+                    proposal.get("old_pr_number"), proposal.get("url"),
+                    proposal.get("branch"), proposal.get("old_snapshot_sha256"),
+                )
                 or HEX40.fullmatch(str(proposal.get("head_sha") or "")) is None
-                or not str(proposal.get("branch") or "").startswith(BRANCH_PREFIX)
                 or proposal.get("branch") == expected_branch(materialization["snapshot_sha256"])
                 or proposal.get("source_sha") != source.get("revision")
                 or proposal.get("snapshot_sha256") != materialization.get("snapshot_sha256")
@@ -1624,7 +1649,7 @@ def parser() -> argparse.ArgumentParser:
     reconcile_parser.add_argument("--evidence", required=True)
     reconcile_parser.add_argument("--github-output")
     reconcile_parser.add_argument("--credential-kind", choices=("github-token", "automation-token"), default="github-token")
-    reconcile_parser.add_argument("--private-diagnostics-dir", default="reports/brain-frontier-private")
+    reconcile_parser.add_argument("--private-diagnostics-dir", default=None)
     reconcile_parser.set_defaults(handler=reconcile)
 
     receipt_parser = commands.add_parser("receipt")

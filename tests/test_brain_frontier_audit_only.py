@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts import brain_frontier_v7_refresh as refresh
 from scripts import observe_ouroboros_frontier as observer
@@ -78,7 +79,7 @@ def _world(*, drift=False, old_base=SOURCE, missing_artifact=False, expired=Fals
             return 0, f"{sha}\trefs/heads/main\n"
         if argv[:2] == ("gh", "pr") and argv[2] == "list":
             return 0, [{
-                "number": 4777, "state": "OPEN",
+                "number": 4777, "state": "OPEN", "isCrossRepository": False,
                 "url": "https://github.com/szl-holdings/a11oy/pull/4777",
                 "headRefName": old_branch, "baseRefName": "main", "headRefOid": OLD_HEAD,
             }]
@@ -89,11 +90,12 @@ def _world(*, drift=False, old_base=SOURCE, missing_artifact=False, expired=Fals
             head = MOVED_HEAD if drift and reads["head"] > 1 else OLD_HEAD
             return 0, head + "\n"
         if argv[:3] == ("git", "show", "-s"):
-            body = (
-                "chore(holographic): refresh Brain Frontier old\n\n"
-                f"Brain-Frontier-Source-SHA: {old_base}\n"
+            body = refresh.commit_message(
+                old_base, old["snapshot_sha256"], expected["candidate_set_sha256"],
+                "https://github.com/szl-holdings/a11oy/actions/runs/100",
             )
-            return 0, "41898282+github-actions[bot]@users.noreply.github.com\x00chore(holographic): refresh Brain Frontier old\x00" + body
+            subject = body.splitlines()[0]
+            return 0, f"41898282+github-actions[bot]@users.noreply.github.com\x00{subject}\x00{body}"
         if argv[:2] == ("git", "merge-base") and "--is-ancestor" not in argv:
             return 0, old_base + "\n"
         if argv[:3] == ("git", "diff", "--name-only"):
@@ -114,7 +116,7 @@ def _world(*, drift=False, old_base=SOURCE, missing_artifact=False, expired=Fals
         if argv[:3] == ("gh", "pr", "view"):
             head = MOVED_HEAD if drift and reads["head"] > 1 else OLD_HEAD
             return 0, {
-                "number": 4777, "state": "OPEN",
+                "number": 4777, "state": "OPEN", "isCrossRepository": False,
                 "url": "https://github.com/szl-holdings/a11oy/pull/4777",
                 "headRefName": old_branch, "baseRefName": "main", "headRefOid": head,
             }
@@ -277,9 +279,9 @@ def test_accepted_observation_uses_normal_review_path(tmp_path, monkeypatch):
     assert world["runner"].calls == []
 
 
-def test_audit_only_receipt_is_explicit_and_not_no_change(tmp_path):
+def _audit_receipt_args(tmp_path):
     proposal = {
-        "state": "AUDIT_ONLY", "terminal": True,
+        "state": "AUDIT_ONLY", "terminal": True, "old_pr_number": 4777,
         "url": "https://github.com/szl-holdings/a11oy/pull/4777",
         "branch": refresh.expected_branch("e" * 64),
         "head_sha": OLD_HEAD,
@@ -304,6 +306,11 @@ def test_audit_only_receipt_is_explicit_and_not_no_change(tmp_path):
         materialize_result="success", proposal_result="success", changed="true",
         source_sha=SOURCE, snapshot_digest="b" * 64, candidate_set="c" * 64,
     )
+    return args
+
+
+def test_audit_only_receipt_is_explicit_and_not_no_change(tmp_path):
+    args = _audit_receipt_args(tmp_path)
     receipt = refresh.build_receipt(args)
     assert receipt["outcome"] == "AUDIT_ONLY"
     assert receipt["outcome"] != "NO_CHANGE"
@@ -349,3 +356,112 @@ def test_changed_base_stays_normal_review(tmp_path, monkeypatch):
     world["download"] = world["archive"]
     assert _evaluate(world, tmp_path, monkeypatch=monkeypatch) is None
     assert _writes(world["runner"]) == []
+
+
+@pytest.mark.parametrize("field,value", [
+    ("old_pr_number", None), ("old_pr_number", 4778), ("old_pr_number", "4777"),
+    ("url", "https://github.com/szl-holdings/a11oy/pull/4778"),
+    ("branch", refresh.expected_branch("f" * 64)),
+    ("old_snapshot_sha256", "d" * 64),
+])
+def test_audit_receipt_binds_exact_preserved_review(tmp_path, field, value):
+    args = _audit_receipt_args(tmp_path)
+    receipt = refresh.build_receipt(args)
+    proposal = json.loads(Path(args.proposal).read_text())
+    proposal[field] = value
+    refresh.write_json(Path(args.proposal), proposal)
+    assert refresh.build_receipt(args)["outcome"] == "FAILED_CLOSED"
+
+    receipt["proposal"][field] = value
+    del receipt["receipt_sha256"]
+    receipt["receipt_sha256"] = refresh.sha256(refresh.canonical_bytes(receipt))
+    path = tmp_path / "receipt.json"
+    refresh.write_json(path, receipt)
+    with pytest.raises(refresh.RefreshError, match="audit-only"):
+        refresh.verify_receipt(path)
+
+
+@pytest.mark.parametrize("change", [
+    "different-branch", "cross-repo", "other-number", "reread-number",
+    "reread-fork", "truncated", "ambiguous-source", "snapshot-trailer",
+])
+def test_unbound_review_stays_review(tmp_path, monkeypatch, change):
+    world = _world()
+    world["download"] = world["archive"]
+    original = world["runner"].state
+
+    def state(argv, n):
+        code, payload = original(argv, n)
+        if argv[:3] == ("gh", "pr", "list"):
+            if change == "cross-repo":
+                payload[0]["isCrossRepository"] = True
+            if change == "other-number":
+                payload[0]["number"] = 4778
+            if change == "truncated":
+                payload.extend({"state": "OPEN", "headRefName": "unrelated"} for _ in range(199))
+        if argv[:3] == ("gh", "pr", "view"):
+            if change == "reread-number":
+                payload["number"] = 4778
+            if change == "reread-fork":
+                payload["isCrossRepository"] = True
+        if argv[:2] == ("gh", "pr") and change == "different-branch":
+            (payload[0] if isinstance(payload, list) else payload)["headRefName"] = refresh.expected_branch("d" * 64)
+        if argv[:3] == ("git", "show", "-s"):
+            if change == "ambiguous-source":
+                payload += f"Brain-Frontier-Source-SHA: {SOURCE}\n"
+            if change == "snapshot-trailer":
+                payload = payload.replace(world["old"]["snapshot_sha256"], "a" * 64)
+        return code, payload
+
+    world["runner"].state = state
+    assert _evaluate(world, tmp_path, monkeypatch=monkeypatch) is None
+    assert _writes(world["runner"]) == []
+
+
+def test_workflow_never_publishes_private_rejection_inputs():
+    path = Path(__file__).resolve().parents[1] / ".github/workflows/brain-frontier-v7-refresh.yml"
+    jobs = yaml.safe_load(path.read_text())["jobs"]
+    for job in jobs.values():
+        for step in job["steps"]:
+            if step.get("uses", "").startswith("actions/upload-artifact@"):
+                paths = set(step["with"]["path"].splitlines())
+                assert paths <= {
+                    "console/assets/brain-frontier-v7.json",
+                    "reports/brain-frontier-v7-materialization.json",
+                    "${{ env.RECEIPT }}",
+                    "${{ env.PROPOSAL }}",
+                }
+
+
+def test_readback_replays_both_inputs_without_private_artifact_transfer(monkeypatch):
+    world = _world()
+    runner = world["runner"]
+    run_command = runner.run
+    monkeypatch.setenv("GH_READ_TOKEN", "read-fixture")
+    monkeypatch.setenv("GH_TOKEN", "proposal-fixture")
+    downloaded = []
+
+    def scoped_run(argv, **kwargs):
+        if tuple(argv[:2]) == ("gh", "api"):
+            assert kwargs["env"]["GH_TOKEN"] == "read-fixture"
+        return run_command(argv, **kwargs)
+
+    def download(artifact_id, token):
+        assert token == "read-fixture"
+        downloaded.append(artifact_id)
+        return world["archive"]
+
+    def expected(snapshot, retained):
+        assert retained is None
+        return copy.deepcopy(world["expected"])
+
+    monkeypatch.setattr(runner, "run", scoped_run)
+    monkeypatch.setattr(refresh, "_download_archive", download)
+    evidence = refresh.evaluate_audit_only(
+        runner, source_sha=SOURCE, snapshot=world["new"],
+        snapshot_digest=world["new"]["snapshot_sha256"],
+        private_dir=None, now=NOW, expected_loader=expected,
+    )
+    assert evidence["state"] == "AUDIT_ONLY"
+    assert len(downloaded) == 2
+    assert _writes(runner) == []
