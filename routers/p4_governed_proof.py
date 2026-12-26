@@ -252,11 +252,8 @@ def _decode_b64(value: Any) -> bytes:
 
 
 def _storage_acknowledged(value: Any) -> bool:
-    if not isinstance(value, dict):
-        return False
-    if value.get("snapshot_confirmed") is False:
-        return False
-    return True
+    # An absent or truthy acknowledgment is not evidence of a completed snapshot.
+    return isinstance(value, dict) and value.get("snapshot_confirmed") is True
 
 
 def _check_revocations(authorization_id: str, approval: Any, approval_key_id: str) -> None:

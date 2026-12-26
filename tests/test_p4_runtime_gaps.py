@@ -223,10 +223,10 @@ def test_outbox_http_sink_sends_idempotency_key(client):
 # ---------------------------------------------------------------- governed proof
 
 
-def _ready_for_proof(client, asset):
+def _ready_for_proof(client, asset, *, gpu_required=True):
     assert create(client, asset).status_code == 201
     assert post(client, asset, "publish", {"source_revision": "rev-1", "artifact_sha256": SHA_A}).status_code == 200
-    finish_run(client, post(client, asset, "runs", {"source_revision": "rev-1"}))
+    finish_run(client, post(client, asset, "runs", {"source_revision": "rev-1", "gpu_required": gpu_required}))
     assert post(
         client,
         asset,
@@ -884,3 +884,28 @@ def test_outbox_crash_loop_stops_before_over_budget_delivery(client):
     assert not sent
     assert counts["dead_lettered"] == 1
     assert _outbox_rows(asset)[0][1] == "DEAD_LETTER"
+
+
+@pytest.mark.parametrize(
+    "ack",
+    [
+        {},
+        {"unrelated": True},
+        {"snapshot_confirmed": None},
+        {"snapshot_confirmed": False},
+        {"snapshot_confirmed": 0},
+        {"snapshot_confirmed": 1},
+        {"snapshot_confirmed": ""},
+        {"snapshot_confirmed": "true"},
+        [],
+        None,
+        True,
+    ],
+)
+def test_native_bundle_requires_positive_storage_confirmation(client, ack):
+    """A correctly signed export cannot substitute missing/truthy storage evidence."""
+    asset = "gp-" + uuid.uuid4().hex[:8]
+    _ready_for_proof(client, asset, gpu_required=False)
+    inner = unwrap_governed_export(signed_live_export(tenant="tenant-a", source_revision="rev-1"))
+    inner["native_export"]["storage_acknowledgment"] = ack
+    _assert_rejected(_proof(client, asset, _rebind_native(inner)), "NATIVE_EXPORT_CLAIMS_INVALID")
