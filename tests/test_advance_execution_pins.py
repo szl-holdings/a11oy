@@ -204,6 +204,76 @@ class AdvanceExecutionPinsTests(unittest.TestCase):
         self.assertEqual(self.receipt_json()["outcome"], "PIN_VERIFY_MISMATCH")
 
 
+class MetadataReadTests(unittest.TestCase):
+    def test_optional_read_credential_is_scoped_to_canonical_metadata(self):
+        for value in ("", "read-fixture"):
+            seen = []
+
+            def opened(request, timeout):
+                seen.append(request)
+                response = io.BytesIO(b"{}")
+                response.geturl = lambda: request.full_url
+                return response
+
+            with self.subTest(configured=bool(value)), mock.patch.dict(
+                    os.environ, {"HF_SPACE_METADATA_TOKEN": value,
+                                 "GITHUB_TOKEN": "writer-fixture",
+                                 "HF_TOKEN": "publisher-fixture"}, clear=True), \
+                    mock.patch.object(advance.urllib.request, "urlopen", opened):
+                advance.measure("SZLHOLDINGS/a11oy", "https://example.invalid", 3)
+                advance.fetch_json(advance.HF_METADATA_URL + "-other", 3)
+                self.assertEqual(len(seen), 4)
+                self.assertEqual(seen[0].get_header("Authorization"),
+                                 "Bearer " + value if value else None)
+                self.assertNotIn("Authorization", seen[0].headers)
+                for request in seen[1:]:
+                    self.assertFalse(request.has_header("Authorization"))
+
+    def test_metadata_denial_is_terminal_and_never_reaches_writer(self):
+        for code in (401, 403):
+            denied = urllib.error.HTTPError(advance.HF_METADATA_URL, code,
+                                            "private response", {}, None)
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.dict(os.environ, {"GITHUB_TOKEN": "writer-fixture",
+                                                 "HF_SPACE_METADATA_TOKEN": "read-fixture"}, clear=True), \
+                    mock.patch.object(advance.urllib.request, "urlopen", side_effect=denied) as read, \
+                    mock.patch.object(advance, "api_request") as writer, \
+                    redirect_stdout(io.StringIO()) as output:
+                receipt = Path(tmp) / "refresh.json"
+                rc = advance.main(["--repository", "szl-holdings/a11oy",
+                                   "--expected-sha", SHA, "--space", "SZLHOLDINGS/a11oy",
+                                   "--origin", "https://example.invalid",
+                                   "--receipt", str(receipt), "--budget-seconds", "1"])
+                self.assertEqual(rc, 3)
+                self.assertEqual(json.loads(receipt.read_text())["outcome"], "PIN_HF_METADATA_DENIED")
+                for private in ("writer-fixture", "read-fixture", "private response"):
+                    self.assertNotIn(private, receipt.read_text() + output.getvalue())
+                read.assert_called_once()
+                writer.assert_not_called()
+
+    def test_redirect_does_not_receive_credentials_or_establish_identity(self):
+        def redirected(request, timeout):
+            target = "https://example.invalid/metadata"
+            follow = advance.urllib.request.HTTPRedirectHandler().redirect_request(
+                request, None, 302, "redirect", {}, target)
+            self.assertFalse(follow.has_header("Authorization"))
+            response = io.BytesIO(b"{}")
+            response.geturl = lambda: target
+            return response
+
+        with mock.patch.dict(os.environ, {"HF_SPACE_METADATA_TOKEN": "read-fixture"}), \
+                mock.patch.object(advance.urllib.request, "urlopen", redirected), \
+                self.assertRaisesRegex(advance.PinRefreshFailure, "PIN_HF_METADATA_REDIRECT"):
+            advance.fetch_json(advance.HF_METADATA_URL, 3)
+
+    def test_pin_writer_only_uses_the_inventory_read_secret_for_metadata(self):
+        workflow = (ROOT / ".github/workflows/hf-sync.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  execution-pin-refresh:", 1)[1].split("\n  execution-handoff:", 1)[0]
+        secrets = [line.strip() for line in job.splitlines() if "secrets." in line]
+        self.assertEqual(secrets, ["GITHUB_TOKEN: ${{ secrets.SZL_ORG_PAT }}",
+                                   "HF_SPACE_METADATA_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN }}"])
+
+
 class ReadExecutionPinsTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -232,6 +302,70 @@ class ReadExecutionPinsTests(unittest.TestCase):
                 redirect_stdout(io.StringIO()) as captured:
             rc = reader.main(argv)
         return rc, captured.getvalue()
+
+    def test_quota_wait_restarts_complete_group(self):
+        limited = urllib.error.HTTPError("https://api.github.com/", 403, "private", {
+            "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1020", "Retry-After": "6"}, None)
+        sequence = [self.FakeResponse({"name": "A", "value": "old"}), limited,
+                    self.FakeResponse({"name": "A", "value": "current"}),
+                    self.FakeResponse({"name": "B", "value": "new"})]
+        with mock.patch.object(reader.urllib.request, "urlopen", side_effect=sequence) as get, \
+                mock.patch.object(reader.time, "time", return_value=1000.5), \
+                mock.patch.object(reader.time, "sleep") as wait:
+            rc, stdout = self.run_reader(names="A,B")
+        self.assertEqual(rc, 0)
+        self.assertEqual(get.call_count, 4)
+        wait.assert_called_once_with(21)
+        self.assertEqual(Path(self.envfile).read_text(), "A=current\nB=new\n")
+        self.assertNotIn("private", stdout)
+        self.assertNotIn("Authorization", get.call_args.args[0].headers)
+
+    def test_permanent_or_long_wait_never_retries(self):
+        for status, hdr, code in (
+            (403, {}, "PIN_READER_DENIED"), (401, {}, "PIN_READER_DENIED"),
+            (403, {"X-RateLimit-Remaining": "0"}, "PIN_READER_RATE_LIMITED"),
+            (429, {"Retry-After": "3610"}, "PIN_READER_RATE_LIMITED"),
+            (429, {"Retry-After": "not-numeric"}, "PIN_READER_RATE_LIMITED"),
+            (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "9999999999",
+                   "Retry-After": "2"}, "PIN_READER_RATE_LIMITED"),
+        ):
+            error = urllib.error.HTTPError("https://api.github.com/", status, "private", hdr, None)
+            with self.subTest(status=status, hdr=hdr), \
+                    mock.patch.object(reader.urllib.request, "urlopen", side_effect=error) as get, \
+                    mock.patch.object(reader.time, "sleep") as wait:
+                rc, stdout = self.run_reader()
+                self.assertEqual(rc, 3)
+                self.assertEqual(stdout.strip(), code)
+                self.assertFalse(Path(self.envfile).exists())
+                get.assert_called_once()
+                wait.assert_not_called()
+
+    def test_retry_is_bounded_and_no_partial_assignment(self):
+        for status, hdr, seconds in ((429, {}, 60), (503, {"Retry-After": "9"}, 9),
+                                     (502, {}, 3)):
+            failures = [urllib.error.HTTPError("https://api.github.com/", status, "private",
+                                               hdr, None) for _ in range(2)]
+            with self.subTest(status=status), \
+                    mock.patch.object(reader.urllib.request, "urlopen", side_effect=failures) as get, \
+                    mock.patch.object(reader.time, "sleep") as wait:
+                rc, stdout = self.run_reader()
+                self.assertEqual(rc, 3)
+                self.assertEqual(get.call_count, 2)
+                wait.assert_called_once_with(seconds)
+                self.assertFalse(Path(self.envfile).exists())
+                self.assertNotIn("private", stdout)
+
+    def test_invalid_response_or_assignment_never_persists(self):
+        for payload in ([], {"name": "A", "value": "tail\n"}, {"name": "B", "value": "good"}):
+            with mock.patch.object(reader.urllib.request, "urlopen",
+                                   return_value=self.FakeResponse(payload)):
+                rc, stdout = self.run_reader("A")
+                self.assertEqual((rc, stdout.strip()), (3, "PIN_VARIABLE_INVALID"))
+                self.assertFalse(Path(self.envfile).exists())
+        for names in ("X=Y", "", "A,A", "A\nB"):
+            with mock.patch.object(reader.urllib.request, "urlopen") as get:
+                self.assertEqual(self.run_reader(names)[0], 3)
+                get.assert_not_called()
 
     def test_green_read_writes_safe_assignments(self):
         variables = {"A11OY_EXECUTION_HF_REVISION": SHA,

@@ -13,6 +13,8 @@ SZL-KIMI-LAP119-RUNNONCE-DEVIATION (ruling A).
 
 Fail-closed typed failure codes:
   PIN_CREDENTIAL_MISSING          the dedicated pin-writer identity is absent
+  PIN_HF_METADATA_DENIED          the Hub denied access to canonical metadata
+  PIN_HF_METADATA_REDIRECT        the canonical metadata endpoint redirected
   PIN_RUNTIME_NOT_RUNNING         the live Space never reached RUNNING
   PIN_BRACKET_UNSTABLE            bracketed reads disagreed within the budget
   PIN_ATTESTED_REVISION_MISMATCH  live runtime does not prove the deployed SHA
@@ -42,10 +44,27 @@ class PinRefreshFailure(Exception):
         self.rollback = rollback
 
 
+HF_METADATA_URL = "https://huggingface.co/api/spaces/SZLHOLDINGS/a11oy"
+
+
 def fetch_json(url, timeout):
     request = urllib.request.Request(url, headers={"User-Agent": "szl-estate-pin-refresh"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
+    # Public Spaces need no token. Never send the read credential to an
+    # application route, a caller-selected Space or a redirect target.
+    metadata = url == HF_METADATA_URL
+    if metadata:
+        token = os.environ.get("HF_SPACE_METADATA_TOKEN", "").strip()
+        if token:
+            request.add_unredirected_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            if metadata and response.geturl() != HF_METADATA_URL:
+                raise PinRefreshFailure("PIN_HF_METADATA_REDIRECT")
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        if metadata and error.code in (401, 403):
+            raise PinRefreshFailure("PIN_HF_METADATA_DENIED") from None
+        raise
 
 
 def measure(space, origin, timeout):
