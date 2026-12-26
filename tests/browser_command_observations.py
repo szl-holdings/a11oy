@@ -154,7 +154,10 @@ class CommandBrowserTests(unittest.TestCase):
                 content = self.page.locator("#content").inner_text()
                 self.assertIn("SOURCE-REPORTED MATCH", content)
                 self.assertIn("software-qa-", content)
-                self.assertIn("Snapshot age UNAVAILABLE", content)
+                self.assertIn("Recorded HEAD object UNAVAILABLE · restored object UNAVAILABLE "
+                              "· local coverage UNAVAILABLE · unsnapshotted changes 5s", content)
+                self.assertIn("Recorded HEAD object 600s · restored object 900s "
+                              "· local coverage 12s · unsnapshotted changes UNAVAILABLE", content)
                 self.assertIn("Source-reported storage alert: YES", content)
                 self.assertFalse(self.page.evaluate("document.documentElement.scrollWidth > innerWidth"))
                 self.page.locator("#canvas").evaluate("element => element.scrollTop = 0")
