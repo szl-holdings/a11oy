@@ -44,6 +44,62 @@ class LivingCommandFabricContract(unittest.TestCase):
                 self.assertIn(literal, self.html)
         self.assertEqual(self.html.count('class="card product-card"'), 3)
 
+    def test_category_first_legibility_copy_and_public_proof_action(self) -> None:
+        description = (
+            "a11oy governs AI agents with policy gates, human approval, "
+            "honest UNKNOWN states and verifiable receipts. "
+            "Control before action. Evidence after."
+        )
+        head = self.html.split("<head>", 1)[1].split("</head>", 1)[0]
+        hero = self.html.split('<section class="hero"', 1)[1].split(
+            "</section>", 1
+        )[0]
+
+        self.assertEqual(head.count('<meta name="description"'), 1)
+        self.assertIn(
+            f'<meta name="description" content="{description}" />',
+            head,
+        )
+        self.assertIn(
+            '<meta property="og:title" '
+            'content="a11oy — AI agents, under governed control." />',
+            head,
+        )
+        self.assertIn(
+            f'<meta property="og:description" content="{description}" />',
+            head,
+        )
+        self.assertIn(
+            "<title>a11oy — The Living Command Fabric</title>",
+            head,
+        )
+
+        self.assertIn(
+            '<h1 class="title" id="hero-title">'
+            "AI agents, under <em>governed control.</em></h1>",
+            hero,
+        )
+        self.assertIn("A11OY / AI AGENT CONTROL PLANE", hero)
+        self.assertIn(
+            "One living command fabric for qualified inference, policy gates, "
+            "human approval, and independently verifiable receipts.",
+            hero,
+        )
+        self.assertIn("The Living Command Fabric", hero)
+        self.assertIn("Control before action. Evidence after.", hero)
+        self.assertIn("Make AI decisions <em>inspectable.</em>", hero)
+
+        cta_row = hero.split('<div class="cta-row">', 1)[1].split(
+            "</div>", 1
+        )[0]
+        self.assertEqual(cta_row.count("<a "), 2)
+        self.assertIn(
+            '<a class="hero-tool" href="https://a11oy.net" rel="noopener">'
+            "Verify a receipt</a>",
+            cta_row,
+        )
+        self.assertNotIn('class="hero-tool" href="/verify"', cta_row)
+
     def test_living_fabric_contract_is_exposed(self) -> None:
         for literal in (
             'data-szl-living-command-fabric-v1="true"',

@@ -22,7 +22,7 @@ REVIEWED_SUCCESSOR_MARKERS = (
     'data-szl-public-experience-v3="true"',
     'data-szl-living-command-fabric-v1="true"',
     '<title>a11oy — The Living Command Fabric</title>',
-    '<meta name="description" content="One governed intelligence fabric',
+    '<meta name="description" content="a11oy governs AI agents with policy gates',
 )
 
 
