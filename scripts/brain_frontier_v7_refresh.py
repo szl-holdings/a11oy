@@ -26,6 +26,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 
 REPOSITORY = "szl-holdings/a11oy"
 BASE_BRANCH = "main"
@@ -697,6 +700,386 @@ def close_superseded_review_prs(
     return closed, kept
 
 
+
+def _read_token() -> str | None:
+    for key in ("GH_READ_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"):
+        value = os.environ.get(key, "").strip()
+        if value:
+            return value
+    return None
+
+
+def _json_object(raw: str, label: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise RefreshError(f"{label} returned invalid JSON") from exc
+    if not isinstance(payload, dict):
+        raise RefreshError(f"{label} is not a JSON object")
+    return payload
+
+
+def _snapshot_digest_valid(snapshot: Mapping[str, Any]) -> bool:
+    observed = snapshot.get("snapshot_sha256")
+    if not isinstance(observed, str) or HEX64.fullmatch(observed) is None:
+        return False
+    body = {key: value for key, value in snapshot.items() if key != "snapshot_sha256"}
+    return sha256(canonical_bytes(body)) == observed
+
+
+def _rejected_public(snapshot: Mapping[str, Any]) -> bool:
+    observation = snapshot.get("ouroboros_observation")
+    return (
+        isinstance(observation, Mapping)
+        and observation.get("state") == "REJECTED"
+        and observation.get("reason") == "REVIEW_RECEIPT_REJECTED"
+    )
+
+
+def _source_trailer(body: str) -> str | None:
+    found = re.findall(r"Brain-Frontier-Source-SHA: ([0-9a-f]{40})", body)
+    if not found:
+        return None
+    return found[-1]
+
+
+def _open_automation_reviews(runner: Runner) -> list[dict[str, Any]]:
+    listed = runner.run(
+        (
+            "gh", "pr", "list", "--repo", REPOSITORY, "--state", "open",
+            "--base", BASE_BRANCH, "--limit", "200",
+            "--json", "number,state,url,headRefName,baseRefName,headRefOid",
+        )
+    )
+    reviews = []
+    for item in parse_prs(listed.stdout):
+        branch = str(item.get("headRefName") or "")
+        if (
+            item.get("state") == "OPEN"
+            and item.get("baseRefName") == BASE_BRANCH
+            and branch.startswith(BRANCH_PREFIX)
+        ):
+            reviews.append(item)
+    return reviews
+
+
+def _load_private_diagnostics(directory: Path | None) -> dict[str, Any] | None:
+    if directory is None:
+        return None
+    path = directory / "diagnostics.json"
+    if not path.is_file():
+        return None
+    try:
+        payload = load_object(path, "private diagnostics")
+    except RefreshError:
+        return None
+    return payload
+
+
+def _load_private_archive(directory: Path | None) -> bytes | None:
+    if directory is None:
+        return None
+    path = directory / "ouroboros-archive.zip"
+    if not path.is_file():
+        return None
+    try:
+        payload = path.read_bytes()
+    except OSError:
+        return None
+    return payload or None
+
+
+def _expected_from_snapshot(snapshot: Mapping[str, Any], retained: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if isinstance(retained, Mapping) and isinstance(retained.get("expected"), dict):
+        if retained.get("snapshot_sha256") == snapshot.get("snapshot_sha256"):
+            return dict(retained["expected"])
+    sources = snapshot.get("sources")
+    second = sources.get("second_brain") if isinstance(sources, Mapping) else None
+    if not isinstance(second, Mapping):
+        return None
+    revision = str(second.get("revision") or "")
+    if HEX40.fullmatch(revision) is None:
+        return None
+    token = _read_token()
+    if not token:
+        return None
+    try:
+        from scripts import materialize_brain_frontier_v7 as materializer
+        base = f"{materializer.RAW_ORIGIN}/{materializer.SECOND_BRAIN_REPOSITORY}/{revision}"
+        state_raw = materializer.request_bytes(
+            f"{base}/{materializer.STATE_PATH}", limit=materializer.MAX_JSON_BYTES
+        )
+        candidates_raw = materializer.request_bytes(
+            f"{base}/{materializer.CANDIDATES_PATH}", limit=materializer.MAX_JSON_BYTES
+        )
+        state, rows = materializer.validate_frontier(state_raw, candidates_raw)
+    except Exception:
+        return None
+    if (
+        state.get("candidate_set_sha256") != second.get("candidate_set_sha256")
+        or materializer.sha256_bytes(state_raw) != second.get("state_sha256")
+        or materializer.sha256_bytes(candidates_raw) != second.get("candidate_file_sha256")
+        or state.get("candidate_count") != second.get("candidate_count")
+    ):
+        return None
+    observation = snapshot.get("ouroboros_observation")
+    source = observation.get("source") if isinstance(observation, Mapping) else None
+    if not isinstance(source, Mapping):
+        return None
+    return {
+        "controller_revision": source.get("controller_revision"),
+        "second_brain_revision": revision,
+        "state_file_sha256": second.get("state_sha256"),
+        "candidate_file_sha256": second.get("candidate_file_sha256"),
+        "candidate_set_sha256": second.get("candidate_set_sha256"),
+        "candidate_count": second.get("candidate_count"),
+        "candidate_ids": [row["id"] for row in rows],
+    }
+
+
+def _fetch_run(runner: Runner, run_id: int) -> dict[str, Any] | None:
+    result = runner.run(
+        ("gh", "api", f"repos/szl-holdings/szl-ouroboros/actions/runs/{run_id}"),
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _fetch_artifact(runner: Runner, run: Mapping[str, Any]) -> dict[str, Any] | None:
+    run_id, attempt = run.get("id"), run.get("run_attempt")
+    if type(run_id) is not int or type(attempt) is not int:
+        return None
+    result = runner.run(
+        (
+            "gh", "api",
+            f"repos/szl-holdings/szl-ouroboros/actions/runs/{run_id}/artifacts?per_page=100",
+        ),
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    try:
+        listing = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None
+    if (
+        not isinstance(listing, dict)
+        or type(listing.get("total_count")) is not int
+        or not isinstance(listing.get("artifacts"), list)
+        or len(listing["artifacts"]) != listing["total_count"]
+    ):
+        return None
+    name = f"ouroboros-frontier-{run_id}-{attempt}"
+    matches = [item for item in listing["artifacts"] if isinstance(item, dict) and item.get("name") == name]
+    if len(matches) != 1 or matches[0].get("expired") is True:
+        return None
+    return matches[0]
+
+
+def _download_archive(artifact_id: Any, token: str) -> bytes | None:
+    if type(artifact_id) is not int or artifact_id <= 0:
+        return None
+    try:
+        from scripts import materialize_brain_frontier_v7 as materializer
+        return materializer.download_ouroboros_artifact(artifact_id, token)
+    except Exception:
+        return None
+
+
+def _authenticated_archive(
+    runner: Runner,
+    snapshot: Mapping[str, Any],
+    *,
+    retained_diagnostics: Mapping[str, Any] | None,
+    retained_archive: bytes | None,
+) -> tuple[bytes, dict[str, Any], dict[str, Any]] | None:
+    token = _read_token()
+    if not token:
+        return None
+    observation = snapshot.get("ouroboros_observation")
+    run_summary = observation.get("run") if isinstance(observation, Mapping) else None
+    if not isinstance(run_summary, Mapping) or type(run_summary.get("id")) is not int:
+        return None
+    run = _fetch_run(runner, run_summary["id"])
+    if run is None:
+        return None
+    artifact = _fetch_artifact(runner, run)
+    if artifact is None:
+        return None
+    archive = None
+    if (
+        isinstance(retained_archive, bytes)
+        and isinstance(retained_diagnostics, Mapping)
+        and retained_diagnostics.get("snapshot_sha256") == snapshot.get("snapshot_sha256")
+        and retained_diagnostics.get("archive_sha256") == hashlib.sha256(retained_archive).hexdigest()
+    ):
+        archive = retained_archive
+    if archive is None:
+        archive = _download_archive(artifact.get("id"), token)
+    if not isinstance(archive, bytes) or not archive:
+        return None
+    if artifact.get("size_in_bytes") != len(archive):
+        return None
+    digest = artifact.get("digest")
+    if not isinstance(digest, str) or digest != "sha256:" + hashlib.sha256(archive).hexdigest():
+        return None
+    return archive, run, artifact
+
+
+def evaluate_audit_only(
+    runner: Runner,
+    *,
+    source_sha: str,
+    snapshot: Mapping[str, Any],
+    snapshot_digest: str,
+    private_dir: Path | None,
+    now: datetime | None = None,
+    expected_loader=None,
+    archive_loader=None,
+) -> dict[str, Any] | None:
+    """Return audit-only evidence only for a fully qualified rejected rollover.
+
+    Any missing, expired, drifted or unqualified evidence returns None so the
+    caller continues the normal review proposal. This function never writes.
+    """
+    try:
+        clock = now or datetime.now(timezone.utc)
+        if not _snapshot_digest_valid(snapshot) or snapshot.get("snapshot_sha256") != snapshot_digest:
+            return None
+        if not _rejected_public(snapshot):
+            return None
+        reviews = _open_automation_reviews(runner)
+        if len(reviews) != 1:
+            return None
+        review = reviews[0]
+        branch = str(review.get("headRefName") or "")
+        head = str(review.get("headRefOid") or "").lower()
+        number = str(review.get("number") or "")
+        url = str(review.get("url") or "")
+        if (
+            HEX40.fullmatch(head) is None
+            or re.fullmatch(r"[1-9][0-9]*", number) is None
+            or PR_URL.fullmatch(url) is None
+            or branch == expected_branch(snapshot_digest)
+        ):
+            return None
+        remote_head = remote_branch_head(runner, branch)
+        if remote_head != head:
+            return None
+        email, subject, body = commit_metadata(runner, head)
+        if email not in AUTOMATION_AUTHORS or not subject.startswith(
+            "chore(holographic): refresh Brain Frontier "
+        ):
+            return None
+        old_base = _source_trailer(body)
+        if old_base is None or old_base != source_sha:
+            return None
+        merge_base = exact_sha(git_text(runner, "merge-base", head, source_sha), "review branch merge base")
+        if merge_base != old_base:
+            return None
+        if changed_paths(runner, merge_base, head) != {SNAPSHOT_PATH}:
+            return None
+        old_snapshot = snapshot_from_revision(runner, head)
+        if not _snapshot_digest_valid(old_snapshot) or not _rejected_public(old_snapshot):
+            return None
+        if old_snapshot.get("snapshot_sha256") == snapshot_digest:
+            return None
+
+        retained = _load_private_diagnostics(private_dir)
+        retained_archive = _load_private_archive(private_dir)
+        loader = expected_loader or _expected_from_snapshot
+        old_expected = loader(old_snapshot, None)
+        new_expected = loader(snapshot, retained)
+        if not isinstance(old_expected, dict) or not isinstance(new_expected, dict):
+            return None
+        if old_expected != new_expected:
+            return None
+
+        archive_fn = archive_loader or _authenticated_archive
+        old_evidence = archive_fn(runner, old_snapshot, retained_diagnostics=None, retained_archive=None)
+        new_evidence = archive_fn(
+            runner, snapshot, retained_diagnostics=retained, retained_archive=retained_archive
+        )
+        if old_evidence is None or new_evidence is None:
+            return None
+        old_archive, old_run, old_artifact = old_evidence
+        new_archive, new_run, new_artifact = new_evidence
+
+        from scripts.brain_frontier_private_rejection import classify_pair
+        verdict = classify_pair(
+            old_snapshot,
+            dict(snapshot),
+            old_archive=old_archive,
+            new_archive=new_archive,
+            old_run=old_run,
+            new_run=new_run,
+            old_artifact=old_artifact,
+            new_artifact=new_artifact,
+            expected=new_expected,
+            old_base=old_base,
+            new_base=source_sha,
+            now=clock,
+        )
+        if verdict != "AUDIT_ONLY_CANDIDATE":
+            return None
+
+        # Re-read remote main and the open PR head before deciding.
+        if current_main_sha(runner, BASE_BRANCH) != source_sha:
+            return None
+        reread = runner.run(
+            (
+                "gh", "pr", "view", number, "--repo", REPOSITORY,
+                "--json", "number,state,url,headRefName,baseRefName,headRefOid",
+            )
+        )
+        viewed = _json_object(reread.stdout, "open review PR reread")
+        reread_head = remote_branch_head(runner, branch)
+        if (
+            viewed.get("state") != "OPEN"
+            or viewed.get("baseRefName") != BASE_BRANCH
+            or viewed.get("headRefName") != branch
+            or str(viewed.get("headRefOid") or "").lower() != head
+            or viewed.get("url") != url
+            or reread_head != head
+            or current_main_sha(runner, BASE_BRANCH) != source_sha
+        ):
+            return None
+        old_digest = hashlib.sha256(old_archive).hexdigest()
+        new_digest = hashlib.sha256(new_archive).hexdigest()
+        if old_digest != new_digest:
+            return None
+        return {
+            "schema": "szl.a11oy.brain-frontier-v7-proposal/v1",
+            "terminal": True,
+            "state": "AUDIT_ONLY",
+            "url": url,
+            "branch": branch,
+            "head_sha": head,
+            "source_sha": source_sha,
+            "snapshot_sha256": snapshot_digest,
+            "candidate_set_sha256": snapshot.get("sources", {}).get("second_brain", {}).get("candidate_set_sha256"),
+            "preserved_open_pr": True,
+            "writes": [],
+            "classification": "AUDIT_ONLY_CANDIDATE",
+            "input_snapshot_sha256": snapshot_digest,
+            "old_snapshot_sha256": old_snapshot.get("snapshot_sha256"),
+            "old_archive_sha256": old_digest,
+            "new_archive_sha256": new_digest,
+            "old_pr_number": int(number),
+            "ci_approval": False,
+            "no_change": False,
+            "signature_state": "UNSIGNED",
+        }
+    except (RefreshError, KeyError, TypeError, ValueError, OSError, AttributeError):
+        return None
+
+
 def reconcile(args: argparse.Namespace) -> int:
     evidence_path = Path(args.evidence)
     output_path = Path(args.github_output) if args.github_output else None
@@ -714,6 +1097,28 @@ def reconcile(args: argparse.Namespace) -> int:
         validate_snapshot(Path(args.snapshot), snapshot_digest, candidate_set)
         runner = Runner()
         require_exact_main(runner, source_sha, BASE_BRANCH)
+        private_dir = Path(args.private_diagnostics_dir) if getattr(args, "private_diagnostics_dir", None) else None
+        try:
+            new_snapshot = load_object(Path(args.snapshot), "Brain Frontier snapshot")
+        except RefreshError:
+            new_snapshot = None
+        audit = None
+        if isinstance(new_snapshot, dict):
+            audit = evaluate_audit_only(
+                runner,
+                source_sha=source_sha,
+                snapshot=new_snapshot,
+                snapshot_digest=snapshot_digest,
+                private_dir=private_dir,
+            )
+        if audit is not None:
+            write_json(evidence_path, audit)
+            append_outputs(
+                output_path,
+                {key: str(audit[key]) for key in ("state", "url", "branch", "head_sha")},
+            )
+            print(json.dumps({key: audit[key] for key in audit if key != "run"}, sort_keys=True))
+            return 0
         preflight = permissions_preflight(runner, args.credential_kind)
         tree = prepare_target_tree(runner)
         run_url = one_line(args.run_url)
@@ -865,7 +1270,64 @@ def build_receipt(args: argparse.Namespace) -> dict[str, Any]:
             proposal_record["failure"] = proposal.get("failure")
             proposal_record["authorization"] = proposal.get("authorization")
 
-    if changed is True:
+    audit_only = (
+        changed is True
+        and proposal is not None
+        and proposal.get("terminal") is True
+        and proposal.get("state") == "AUDIT_ONLY"
+    )
+    if audit_only:
+        proposal_record.update({
+            "preserved_open_pr": proposal.get("preserved_open_pr"),
+            "writes": proposal.get("writes"),
+            "classification": proposal.get("classification"),
+            "input_snapshot_sha256": proposal.get("input_snapshot_sha256"),
+            "old_snapshot_sha256": proposal.get("old_snapshot_sha256"),
+            "old_archive_sha256": proposal.get("old_archive_sha256"),
+            "new_archive_sha256": proposal.get("new_archive_sha256"),
+            "old_pr_number": proposal.get("old_pr_number"),
+            "ci_approval": proposal.get("ci_approval"),
+            "no_change": proposal.get("no_change"),
+            "source_sha": proposal.get("source_sha"),
+            "snapshot_sha256": proposal.get("snapshot_sha256"),
+            "candidate_set_sha256": proposal.get("candidate_set_sha256"),
+        })
+        if args.proposal_result != "success":
+            failures.append("audit_only_proposal_job_not_successful")
+        if proposal.get("preserved_open_pr") is not True or proposal.get("writes") != []:
+            failures.append("audit_only_write_evidence_invalid")
+        if proposal.get("classification") != "AUDIT_ONLY_CANDIDATE":
+            failures.append("audit_only_classification_invalid")
+        if proposal.get("ci_approval") is not False or proposal.get("no_change") is not False:
+            failures.append("audit_only_claimed_approval_or_no_change")
+        if proposal.get("input_snapshot_sha256") != snapshot_digest:
+            failures.append("audit_only_input_digest_mismatch")
+        old_archive = str(proposal.get("old_archive_sha256") or "")
+        new_archive = str(proposal.get("new_archive_sha256") or "")
+        if HEX64.fullmatch(old_archive) is None or old_archive != new_archive:
+            failures.append("audit_only_archive_digest_invalid")
+        if HEX64.fullmatch(str(proposal.get("old_snapshot_sha256") or "")) is None:
+            failures.append("audit_only_old_snapshot_invalid")
+        if proposal.get("old_snapshot_sha256") == snapshot_digest:
+            failures.append("audit_only_snapshot_not_rolled")
+        if PR_URL.fullmatch(str(proposal_record["url"] or "")) is None:
+            failures.append("audit_only_preserved_pr_invalid")
+        if HEX40.fullmatch(str(proposal_record["head_sha"] or "")) is None:
+            failures.append("audit_only_preserved_head_invalid")
+        if not str(proposal_record["branch"] or "").startswith(BRANCH_PREFIX):
+            failures.append("audit_only_preserved_branch_invalid")
+        if proposal_record["branch"] == expected_branch(snapshot_digest):
+            failures.append("audit_only_opened_new_content_branch")
+        if any(
+            proposal.get(key) != expected_value
+            for key, expected_value in (
+                ("source_sha", source_sha),
+                ("snapshot_sha256", snapshot_digest),
+                ("candidate_set_sha256", candidate_set),
+            )
+        ):
+            failures.append("proposal_binding_mismatch")
+    elif changed is True:
         expected = expected_branch(snapshot_digest) if HEX64.fullmatch(snapshot_digest) else None
         blocked_authorization = (
             proposal is not None
@@ -940,6 +1402,9 @@ def build_receipt(args: argparse.Namespace) -> dict[str, Any]:
     elif unique_failures:
         outcome = "FAILED_CLOSED"
         terminal = False
+    elif audit_only:
+        outcome = "AUDIT_ONLY"
+        terminal = True
     elif changed:
         outcome = "REVIEW_PR_OPEN"
         terminal = True
@@ -1011,7 +1476,7 @@ def verify_receipt(path: Path, require_terminal: bool = True) -> dict[str, Any]:
         raise RefreshError("refresh receipt digest is invalid")
     if require_terminal and (
         receipt.get("terminal") is not True
-        or receipt.get("outcome") not in {"NO_CHANGE", "REVIEW_PR_OPEN", BLOCKED_RECEIPT_OUTCOME}
+        or receipt.get("outcome") not in {"NO_CHANGE", "REVIEW_PR_OPEN", "AUDIT_ONLY", BLOCKED_RECEIPT_OUTCOME}
     ):
         failures = receipt.get("failures")
         raise RefreshError(f"refresh transaction failed closed: {failures}")
@@ -1056,7 +1521,32 @@ def verify_receipt(path: Path, require_terminal: bool = True) -> dict[str, Any]:
         }:
             raise RefreshError("refresh receipt authority boundary is invalid")
         changed = materialization.get("changed")
-        if changed is True:
+        if changed is True and receipt.get("outcome") == "AUDIT_ONLY":
+            old_archive = str(proposal.get("old_archive_sha256") or "")
+            new_archive = str(proposal.get("new_archive_sha256") or "")
+            if (
+                receipt.get("proposal_job_result") != "success"
+                or proposal.get("state") != "AUDIT_ONLY"
+                or proposal.get("preserved_open_pr") is not True
+                or proposal.get("writes") != []
+                or proposal.get("classification") != "AUDIT_ONLY_CANDIDATE"
+                or proposal.get("ci_approval") is not False
+                or proposal.get("no_change") is not False
+                or proposal.get("input_snapshot_sha256") != materialization.get("snapshot_sha256")
+                or HEX64.fullmatch(old_archive) is None
+                or old_archive != new_archive
+                or HEX64.fullmatch(str(proposal.get("old_snapshot_sha256") or "")) is None
+                or proposal.get("old_snapshot_sha256") == materialization.get("snapshot_sha256")
+                or PR_URL.fullmatch(str(proposal.get("url") or "")) is None
+                or HEX40.fullmatch(str(proposal.get("head_sha") or "")) is None
+                or not str(proposal.get("branch") or "").startswith(BRANCH_PREFIX)
+                or proposal.get("branch") == expected_branch(materialization["snapshot_sha256"])
+                or proposal.get("source_sha") != source.get("revision")
+                or proposal.get("snapshot_sha256") != materialization.get("snapshot_sha256")
+                or proposal.get("candidate_set_sha256") != materialization.get("candidate_set_sha256")
+            ):
+                raise RefreshError("refresh receipt audit-only outcome is inconsistent")
+        elif changed is True:
             if receipt.get("outcome") == BLOCKED_RECEIPT_OUTCOME:
                 authorization = proposal.get("authorization")
                 if (
@@ -1134,6 +1624,7 @@ def parser() -> argparse.ArgumentParser:
     reconcile_parser.add_argument("--evidence", required=True)
     reconcile_parser.add_argument("--github-output")
     reconcile_parser.add_argument("--credential-kind", choices=("github-token", "automation-token"), default="github-token")
+    reconcile_parser.add_argument("--private-diagnostics-dir", default="reports/brain-frontier-private")
     reconcile_parser.set_defaults(handler=reconcile)
 
     receipt_parser = commands.add_parser("receipt")

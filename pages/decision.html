@@ -68,6 +68,17 @@ pre { background:var(--ink-3); border-radius:10px; padding:1rem; overflow:auto; 
 .card small { color:var(--muted); font-family:var(--font-mono); font-size:11px; }
 footer { margin-top:3rem; font-size:.8rem; color:var(--muted); }
 @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation:none !important; } }
+.panel, footer, button { min-width:0; overflow-wrap:anywhere; }
+button { max-width:100%; }
+button:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+#review table { width:100%; table-layout:fixed; border-collapse:collapse; }
+#review th, #review td, #review caption { padding:.5rem; text-align:left; vertical-align:top; border-bottom:1px solid var(--line); }
+#review caption { color:var(--paper-dim); }
+#status { margin-bottom:1rem; }
+@media (max-width:520px) {
+  .rail { grid-template-columns:1fr; }
+  #review th, #review td { padding:.25rem; font-size:.85rem; }
+}
 </style>
   <link rel="stylesheet" href="/assets/szl-flow.css" data-szl-flow-asset="style" />
   <link rel="stylesheet" href="/assets/szl-holo-v2.css" data-szl-holo-asset="style-v2" />
@@ -102,7 +113,7 @@ footer { margin-top:3rem; font-size:.8rem; color:var(--muted); }
       <h2>Queue</h2>
       <p id="vwedge"></p>
       <div class="cases" id="cases"></div>
-      <div id="status"></div>
+
     </section>
     <section class="panel">
       <h2 id="vtitle">Operator path</h2>
@@ -112,8 +123,11 @@ footer { margin-top:3rem; font-size:.8rem; color:var(--muted); }
         <li data-step="2"><b>03 Receipt</b> Replayable. Formula authority NONE.</li>
       </ol>
       <p>One primary action. Execute is not offered on this desk. The kernel evaluates and refuses. It does not stamp LIVE.</p>
+      <div id="review"></div>
       <p><button class="primary" id="primary" type="button" disabled>Select a frozen case</button></p>
+      <div id="status" role="status" aria-atomic="true"></div>
       <h2>Receipt</h2>
+      <p>Replay compares the frozen case with the same service. It provides no independent verification or execution authority.</p>
       <pre id="out">Select a frozen case. The kernel is fail-closed. Licensed AIS is CLOSED. AIS standards are CITATION_ONLY. AIS lattice digest f931b485. No Hugging Face Space is required for this desk.</pre>
     </section>
   </div>
@@ -245,7 +259,7 @@ async function bootHeartbeat() {
 }
 
 async function boot() {
-  const cat = await fetch("/api/a11oy/v1/decision").then((r) => r.json());
+  const cat = await requestJSON("/api/a11oy/v1/decision");
   const vessels = (cat.verticals || []).find((item) => item.id === "vessels") || {};
   meta.replaceChildren(
     chip(cat.status || "ROADMAP"),
@@ -267,7 +281,7 @@ async function boot() {
     tabs.appendChild(b);
   });
   const want = verticalFromLocation();
-  const first = tabs.querySelector('button[data-id="' + want + '"]') || tabs.querySelector("button");
+  const first = [...tabs.children].find(button => button.dataset.id === want) || tabs.querySelector("button");
   if (first) show(first.dataset.id, first, false);
 }
 
@@ -388,82 +402,179 @@ function renderPublicLists(data) {
   }
 }
 
+const review = document.getElementById("review");
+let revision = 0;
+
+async function requestJSON(url, body) {
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(15000),
+    cache: "no-store",
+    ...(body === undefined ? {} : {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body)
+    })
+  });
+  if (!response.ok) throw new Error("Unavailable");
+  return response.json();
+}
+
+function renderReview(input) {
+  review.replaceChildren();
+  const summary = document.createElement("p");
+  const conflicts = Array.isArray(input.contradictions) ? input.contradictions.length : "UNKNOWN";
+  summary.textContent = "Proposed action · " + (input.proposed_action || "UNKNOWN") +
+    " · Contradictions · " + conflicts + " · Prior approval in sample · " +
+    (typeof input.prior_approval === "boolean" ? (input.prior_approval ? "Yes" : "No") : "UNKNOWN");
+  review.appendChild(summary);
+  if (!Array.isArray(input.evidence) || !input.evidence.length) {
+    review.append("Evidence UNAVAILABLE");
+    return;
+  }
+  const table = document.createElement("table");
+  table.createCaption().textContent = "Frozen SAMPLE · Source status at capture";
+  const header = table.createTHead().insertRow();
+  for (const title of ["Claim", "Citation", "Source snapshot"]) {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.textContent = title;
+    header.appendChild(th);
+  }
+  review.appendChild(table);
+  const body = table.createTBody();
+  for (const item of input.evidence) {
+    const row = body.insertRow();
+    const sources = Array.isArray(input.sources) && item?.source_id
+      ? input.sources.filter(source => source?.id === item.source_id) : [];
+    const source = sources.length === 1 ? sources[0] : null;
+    row.append(cell(item?.claim || "UNKNOWN"), cell(item?.citation || "UNKNOWN"),
+      cell(source ? [source.name, source.revision, source.captured_at, source.freshness]
+        .map(value => value || "UNKNOWN").join(" · ") : "UNAVAILABLE"));
+  }
+}
+
 async function show(id, btn, push) {
+  const ticket = ++revision;
   current = id;
   selected = null;
-  tabs.querySelectorAll("button").forEach((el) => el.classList.toggle("on", el === btn));
-  if (push) syncPath(id);
-  const data = await fetch("/api/a11oy/v1/decision/" + encodeURIComponent(id)).then((r) => r.json());
-  vtitle.textContent = data.display_name || id;
-  vwedge.textContent = data.wedge || "";
-  renderAis(data);
-  renderLattice(data);
-  casesEl.replaceChildren();
-  (data.cases || []).forEach((item) => {
-    const b = document.createElement("button");
-    const title = document.createElement("span");
-    title.textContent = item.eval_id || item.case_id || "";
-    const small = document.createElement("small");
-    small.textContent = item.expected_state || "";
-    b.appendChild(title);
-    b.appendChild(small);
-    b.addEventListener("click", () => pick(item, b));
-    casesEl.appendChild(b);
+  tabs.querySelectorAll("button").forEach(el => {
+    el.classList.toggle("on", el === btn);
+    el.setAttribute("aria-pressed", String(el === btn));
   });
-  out.textContent = "Select a frozen case.";
-  status.replaceChildren();
+  if (push) syncPath(id);
   primary.disabled = true;
   primary.textContent = "Select a frozen case";
+  vtitle.textContent = id;
+  vwedge.textContent = "";
+  casesEl.replaceChildren();
+  review.replaceChildren();
+  renderAis(null);
+  renderLattice(null);
   setRail(0);
+  status.textContent = "Loading cases…";
+  out.textContent = "";
+  try {
+    const data = await requestJSON("/api/a11oy/v1/decision/" + encodeURIComponent(id));
+    if (ticket !== revision) return;
+    if (data.id !== id || data.data_label !== "SAMPLE" || !Array.isArray(data.cases) ||
+        !data.cases.length || !data.cases.every(item => typeof item?.eval_id === "string" && item.eval_id)) {
+      throw new Error("Missing cases");
+    }
+    vtitle.textContent = data.display_name || id;
+    vwedge.textContent = data.wedge || "";
+    renderAis(data);
+    renderLattice(data);
+    data.cases.forEach(item => {
+      const b = document.createElement("button");
+      const title = document.createElement("span");
+      title.textContent = item.eval_id;
+      const small = document.createElement("small");
+      small.textContent = "Expected · " + (item.expected_state || "UNKNOWN");
+      b.append(title, small);
+      b.addEventListener("click", () => pick(item, b));
+      casesEl.appendChild(b);
+    });
+    status.textContent = "Select a frozen case.";
+  } catch {
+    if (ticket !== revision) return;
+    renderAis(null);
+    renderLattice(null);
+    status.textContent = "Cases UNAVAILABLE. Select the desk to retry.";
+  }
 }
 
 function pick(item, btn) {
+  ++revision;
   selected = item;
-  casesEl.querySelectorAll("button").forEach((el) => el.classList.toggle("on", el === btn));
+  casesEl.querySelectorAll("button").forEach(el => {
+    el.classList.toggle("on", el === btn);
+    el.setAttribute("aria-pressed", String(el === btn));
+  });
   primary.disabled = false;
-  primary.textContent = "Evaluate " + (item.eval_id || "case");
+  primary.textContent = "Evaluate " + item.eval_id;
   setRail(0);
-  out.textContent = "Ready. Formula authority NONE. Execute is not offered.";
+  renderReview(item.payload || item);
+  out.textContent = "";
+  status.textContent = "SAMPLE · Receipt NOT_VERIFIED";
 }
 
 async function run() {
-  if (!selected) return;
+  if (!selected || primary.disabled) return;
+  const ticket = ++revision;
+  const desk = current;
+  const key = selected.eval_id;
+  const input = selected.payload || selected;
+  const path = "/api/a11oy/v1/decision/" + encodeURIComponent(desk);
   primary.disabled = true;
   primary.textContent = "Evaluating…";
   setRail(1);
-  out.textContent = "Evaluating " + (selected.eval_id || "") + "…";
-  const body = selected.payload || selected;
-  const res = await fetch("/api/a11oy/v1/decision/" + encodeURIComponent(current) + "/evaluate", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body)
-  });
-  const data = await res.json();
-  const state = data.state || "UNKNOWN";
-  status.replaceChildren(chip(state, state), chip((data.reason_codes || []).join(", ") || "no reason", "mute"));
-  const digest = data.receipt && data.receipt.digest;
-  if (digest) status.appendChild(chip("digest " + String(digest).slice(0, 12), "mute"));
-  const bound = selected.eval_id && BOUND_DIGESTS[selected.eval_id];
-  if (bound && digest) {
-    status.appendChild(chip(digest === bound ? "receipt MATCH" : "receipt MISMATCH", "mute"));
+  status.textContent = "Evaluating " + key + "…";
+  out.textContent = "";
+  try {
+    const data = await requestJSON(path + "/evaluate", input);
+    if (ticket !== revision) return;
+    const receipt = data.receipt;
+    if (data.ok !== true || data.vertical_id !== desk || data.data_label !== "SAMPLE" ||
+        !receipt || receipt.vertical_id !== desk || !input.case_id || receipt.case_id !== input.case_id ||
+        receipt.state !== data.state || receipt.formula_authority !== "NONE" ||
+        !Array.isArray(data.reason_codes) || JSON.stringify(receipt.reason_codes) !== JSON.stringify(data.reason_codes) ||
+        !/^[a-f0-9]{64}$/.test(receipt.digest)) {
+      status.textContent = "HOLD · Invalid case or receipt. NOT_VERIFIED";
+      return;
+    }
+    status.textContent = "Checking the frozen input and receipt…";
+    const replay = await requestJSON(path + "/replay?eval_id=" + encodeURIComponent(key), { input, receipt });
+    if (ticket !== revision) return;
+    const bound = desk === "vessels" && BOUND_DIGESTS[key];
+    if (replay.schema !== "szl.frozen-replay/v1" || replay.matches !== true || replay.hold !== true ||
+        replay.eval_id !== key || replay.vertical_id !== desk || replay.data_label !== "SAMPLE" ||
+        replay.stored !== receipt.digest || replay.computed !== receipt.digest ||
+        (bound && bound !== receipt.digest)) {
+      status.textContent = "HOLD · Receipt NOT_VERIFIED. Check the frozen case and digest.";
+      return;
+    }
+    status.replaceChildren(chip("SAMPLE · " + receipt.state), chip(receipt.reason_codes.join(", ") || "UNKNOWN", "mute"),
+      chip("Frozen input and receipt match · same service", "mute"));
+    out.textContent = JSON.stringify(receipt, null, 2);
+    setRail(2);
+  } catch {
+    if (ticket === revision) status.textContent = "Evaluation or replay UNAVAILABLE · Receipt NOT_VERIFIED";
+  } finally {
+    if (ticket === revision) {
+      primary.disabled = false;
+      primary.textContent = "Evaluate again";
+    }
   }
-  if (data.ais_lattice && data.ais_lattice.digest) {
-    status.appendChild(chip("lattice " + String(data.ais_lattice.digest).slice(0, 8), "mute"));
-  }
-  out.textContent = JSON.stringify(data, null, 2);
-  setRail(2);
-  primary.disabled = false;
-  primary.textContent = "Evaluate again";
 }
 
-primary.addEventListener("click", () => run().catch((err) => { out.textContent = String(err); primary.disabled = false; }));
+primary.addEventListener("click", run);
 window.addEventListener("popstate", () => {
   const id = verticalFromLocation();
-  const btn = tabs.querySelector('button[data-id="' + id + '"]');
+  const btn = [...tabs.children].find(button => button.dataset.id === id) || tabs.querySelector("button");
   if (btn) show(id, btn, false);
 });
 bootHeartbeat().catch(() => { heartbeatEl.textContent = "UNAVAILABLE"; });
-boot().catch((err) => { out.textContent = String(err); });
+boot().catch(() => { status.textContent = "Desk catalog UNAVAILABLE. Reload to retry."; });
 </script>
   <script src="/assets/szl-flow.js" defer data-szl-flow-asset="script"></script>
   <script src="/assets/szl-holo-v2.js" defer data-szl-holo-asset="script-v2"></script>

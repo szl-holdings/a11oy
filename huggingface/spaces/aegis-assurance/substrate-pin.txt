@@ -1,0 +1,5 @@
+szl-substrate @ https://github.com/szl-holdings/szl-substrate/archive/ad2e04374717ef79dbf7dbb91aea5a8480ed10c3.tar.gz --hash=sha256:bbecf44c25f63047fc4a725ec1bf9aa6f2fe833d1e65d522eb1dbc0716370f07
+# GitHub archive streams are regenerated per request; the commit sha in the URL
+# pins the content. This sha256 pins today's stream — if the HF build fails the
+# hash check after a GitHub encoder change, re-measure with:
+#   curl -sL <url> | sha256sum

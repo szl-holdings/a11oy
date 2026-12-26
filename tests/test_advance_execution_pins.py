@@ -262,6 +262,78 @@ class ReadExecutionPinsTests(unittest.TestCase):
         self.assertIn("PIN_VARIABLE_MISSING", stdout)
         self.assertFalse(Path(self.envfile).exists())
 
+    def test_retry_is_bounded_and_shares_the_request_deadline(self):
+        name = "A11OY_EXECUTION_HF_REVISION"
+        fault = urllib.error.HTTPError("https://example.org", 503, "internal", {}, None)
+        with (
+            mock.patch.object(reader.time, "monotonic", side_effect=[0, 0, 1, 2, 3]),
+            mock.patch.object(reader.time, "sleep") as pause,
+            mock.patch.object(reader.urllib.request, "urlopen", side_effect=[
+                fault, self.FakeResponse({"name": name, "value": SHA}),
+            ]) as get,
+        ):
+            rc, stdout = self.run_reader(names=name)
+        self.assertEqual(rc, 0)
+        self.assertEqual(stdout, "PIN_READ_GREEN 1\n")
+        self.assertEqual([call.kwargs["timeout"] for call in get.call_args_list], [30, 28])
+        pause.assert_called_once_with(1.0)
+
+    def test_no_retry_for_denial_rate_limit_or_server_backoff(self):
+        for status, headers in [(401, {}), (403, {}), (429, {}), (503, {"Retry-After": "60"})]:
+            error = urllib.error.HTTPError("https://example.org", status, "private", headers, None)
+            with self.subTest(status=status), mock.patch.object(
+                reader.urllib.request, "urlopen", side_effect=error
+            ) as get:
+                rc, stdout = self.run_reader()
+                self.assertEqual(rc, 3)
+                self.assertEqual(stdout, f"PIN_VARIABLE_READ_FAILED HTTP_{status}\n")
+                self.assertEqual(get.call_count, 1)
+                self.assertFalse(Path(self.envfile).exists())
+
+    def test_timeout_never_emits_a_partial_environment(self):
+        ok = self.FakeResponse({"name": "A11OY_EXECUTION_HF_REVISION", "value": SHA})
+        with mock.patch.object(reader.time, "sleep"), mock.patch.object(
+            reader.urllib.request, "urlopen", side_effect=[ok, TimeoutError(), TimeoutError()]
+        ) as get:
+            rc, stdout = self.run_reader()
+        self.assertEqual(get.call_count, 3)
+        self.assertEqual(rc, 3)
+        self.assertEqual(stdout, "PIN_VARIABLE_READ_FAILED TIMEOUT\n")
+        self.assertFalse(Path(self.envfile).exists())
+
+    def test_expired_request_cannot_retry_or_write(self):
+        with (
+            mock.patch.object(reader.time, "monotonic", side_effect=[0, 1, 31]),
+            mock.patch.object(reader.time, "sleep") as pause,
+            mock.patch.object(reader.urllib.request, "urlopen", side_effect=TimeoutError()) as get,
+        ):
+            rc, stdout = self.run_reader()
+        self.assertEqual(rc, 3)
+        self.assertEqual(stdout, "PIN_VARIABLE_READ_FAILED TIMEOUT\n")
+        pause.assert_not_called()
+        self.assertEqual(get.call_count, 1)
+        self.assertFalse(Path(self.envfile).exists())
+
+    def test_invalid_name_cannot_reach_the_api(self):
+        with mock.patch.object(reader.urllib.request, "urlopen") as get:
+            rc, stdout = self.run_reader(names="BAD=NAME")
+        self.assertEqual(rc, 3)
+        self.assertEqual(stdout, "PIN_VARIABLE_INVALID\n")
+        get.assert_not_called()
+        self.assertFalse(Path(self.envfile).exists())
+
+    def test_wrong_binding_and_malformed_responses_stay_terminal(self):
+        name = "A11OY_EXECUTION_HF_REVISION"
+        for payload in ([], {"name": "other", "value": SHA}, {"name": name, "value": SHA + "\n"}):
+            with self.subTest(payload=payload), mock.patch.object(
+                reader.urllib.request, "urlopen", return_value=self.FakeResponse(payload)
+            ) as get:
+                rc, stdout = self.run_reader()
+                self.assertEqual(rc, 3)
+                self.assertEqual(stdout, "PIN_VARIABLE_INVALID\n")
+                self.assertEqual(get.call_count, 1)
+                self.assertFalse(Path(self.envfile).exists())
+
     def test_injected_value_fails_closed(self):
         def fake_urlopen(request, timeout=None):
             return self.FakeResponse({"name": "x", "value": "safe\ninjected=true"})

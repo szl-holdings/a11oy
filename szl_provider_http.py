@@ -13,11 +13,14 @@ including cloud metadata ranges, remain forbidden even with that opt-in.
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import http.client
 import ipaddress
 import json
 import math
 import queue
+import selectors
 import socket
 import ssl
 import threading
@@ -60,6 +63,43 @@ class _Target:
     addresses: tuple[str, ...]
 
 
+class _CallCancellation:
+    """One worker invocation, including DNS, TLS, and the response body."""
+
+    def __init__(self) -> None:
+        self.stopped = threading.Event()
+        self.active: _SocketDeadline | None = None
+
+    def register(self, guard: _SocketDeadline) -> None:
+        self.active = guard
+        if self.stopped.is_set():
+            guard._interrupt()
+
+    def stop(self) -> None:
+        self.stopped.set()
+        guard = self.active
+        if guard is not None:
+            guard._interrupt()
+
+
+_cancellation: contextvars.ContextVar[_CallCancellation | None] = contextvars.ContextVar(
+    "provider_call_cancellation", default=None)
+
+
+async def cancellable_call(fn, /, *args, **kwargs):
+    """Run a bounded provider call off-loop and wake its socket on task cancellation."""
+    scope = _CallCancellation()
+    token = _cancellation.set(scope)
+    try:
+        # to_thread copies this task's context into the worker.
+        return await asyncio.to_thread(fn, *args, **kwargs)
+    except asyncio.CancelledError:
+        scope.stop()
+        raise
+    finally:
+        _cancellation.reset(token)
+
+
 class _SocketDeadline:
     """Interrupt socket I/O at the absolute deadline, including buffered framing.
 
@@ -77,6 +117,9 @@ class _SocketDeadline:
         self._timer.name = "provider-http-deadline"
         self._timer.daemon = True
         self._timer.start()
+        scope = _cancellation.get()
+        if scope is not None:
+            scope.register(self)
 
     def _interrupt(self) -> None:
         if self._cancelled.is_set():
@@ -126,11 +169,33 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
         remaining = _remaining(self._absolute_deadline)
         if remaining <= 0:
             raise TimeoutError("provider deadline exceeded")
-        self.sock = socket.create_connection(
-            (self._validated_address, self.port),
-            remaining,
-            self.source_address,
-        )
+        if _cancellation.get() is None:
+            self.sock = socket.create_connection(
+                (self._validated_address, self.port),
+                remaining,
+                self.source_address,
+            )
+        else:
+            # Numeric, already validated address only. Poll for cancellation
+            # while TCP connects, before there is a TLS socket to interrupt.
+            family = socket.AF_INET6 if ":" in self._validated_address else socket.AF_INET
+            self.sock = socket.socket(family, socket.SOCK_STREAM)
+            self.sock.setblocking(False)
+            try:
+                self.sock.connect((self._validated_address, self.port))
+            except BlockingIOError:
+                with selectors.DefaultSelector() as selector:
+                    selector.register(self.sock, selectors.EVENT_WRITE)
+                    while (left := _remaining(self._absolute_deadline)) > 0:
+                        if selector.select(min(left, 0.05)):
+                            if self.sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR):
+                                raise OSError("provider connect failed")
+                            break
+                    else:
+                        raise TimeoutError("provider deadline exceeded")
+            if _remaining(self._absolute_deadline) <= 0:
+                raise TimeoutError("provider deadline exceeded")
+            self.sock.settimeout(_remaining(self._absolute_deadline))
         # Assign the SSL socket before its handshake so the timer can interrupt
         # it, and retain hostname verification against the original URL host.
         self.sock = self._context.wrap_socket(
@@ -146,6 +211,9 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
 
 
 def _remaining(deadline: float) -> float:
+    scope = _cancellation.get()
+    if scope is not None and scope.stopped.is_set():
+        return 0.0
     return max(0.0, deadline - time.monotonic())
 
 
@@ -179,10 +247,13 @@ def _resolve_bounded(hostname: str, port: int, deadline: float) -> tuple[Any, st
             pass
 
     threading.Thread(target=_worker, name="provider-dns", daemon=True).start()
-    try:
-        return result.get(timeout=remaining)
-    except queue.Empty:
-        return None, "TIMEOUT"
+    while (remaining := _remaining(deadline)) > 0:
+        try:
+            delay = min(remaining, 0.05) if _cancellation.get() is not None else remaining
+            return result.get(timeout=delay)
+        except queue.Empty:
+            continue
+    return None, "TIMEOUT"
 
 
 def _classify_address(value: str, *, allow_private: bool) -> str | None:
@@ -588,5 +659,6 @@ __all__ = [
     "MAX_REDIRECTS",
     "MAX_RESPONSE_BYTES",
     "MAX_TIMEOUT_S",
+    "cancellable_call",
     "http_json",
 ]

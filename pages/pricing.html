@@ -143,7 +143,7 @@ footer a{color:var(--muted)} footer a:hover{color:var(--text)}
       <a href="/verify">Verify</a>
     </nav>
     <span class="spacer"></span>
-    <a class="btn primary" href="mailto:hello@a-11-oy.com?subject=a11oy%20pricing">Talk to us</a>
+    <a class="btn primary" href="#pilot-request" data-szl-intake="mailto">Request the pilot</a>
   </div>
 </header>
 
@@ -184,7 +184,7 @@ footer a{color:var(--muted)} footer a:hover{color:var(--text)}
         <li>10 controls mapped to ISO/IEC 42001, EU AI Act &amp; NIST AI RMF (in design / pilot-scoped; no independent review yet)</li>
         <li>Auditor export bundle (in design / pilot-scoped)</li>
       </ul>
-      <div class="cta"><a class="btn" href="mailto:hello@a-11-oy.com?subject=a11oy%20Team%20plan">Start a conversation</a></div>
+      <div class="cta"><a class="btn" href="#pilot-request" data-szl-intake="mailto">Start a conversation</a></div>
     </div>
 
     <div class="tier feature">
@@ -199,7 +199,7 @@ footer a{color:var(--muted)} footer a:hover{color:var(--text)}
         <li>Measurable acceptance: chain verifies offline, zero unlogged decisions</li>
         <li>Fixed price, fixed scope, fixed calendar</li>
       </ul>
-      <div class="cta"><a class="btn primary" href="mailto:hello@a-11-oy.com?subject=Governed%20Evidence%20Pilot">Book the pilot</a></div>
+      <div class="cta"><a class="btn primary" href="#pilot-request" data-szl-intake="mailto">Request the pilot</a></div>
     </div>
 
     <div class="tier">
@@ -213,7 +213,7 @@ footer a{color:var(--muted)} footer a:hover{color:var(--text)}
         <li>Air-gap / UDS deployment target (not yet demonstrated at a customer site)</li>
         <li>Support and response terms written into the signed agreement</li>
       </ul>
-      <div class="cta"><a class="btn" href="mailto:hello@a-11-oy.com?subject=a11oy%20Enterprise">Talk to the founder</a></div>
+      <div class="cta"><a class="btn" href="#pilot-request" data-szl-intake="mailto">Talk to the founder</a></div>
     </div>
   </section>
 
@@ -449,9 +449,25 @@ footer a{color:var(--muted)} footer a:hover{color:var(--text)}
         <div class="t">Not sure which tier fits?</div>
         <div class="s">Tell us your agent workflow and deployment constraints — we'll size it with you.</div>
       </div>
-      <a class="btn primary" href="mailto:hello@a-11-oy.com?subject=a11oy%20pricing%20question">Talk to us →</a>
+      <a class="btn primary" href="#pilot-request" data-szl-intake="mailto">Request the pilot →</a>
     </div>
   </div>
+
+  <!-- Pilot intake opens the visitor's mail client addressed to stephen@szlholdings.com.
+       No server-side intake, booking tool, or payment is wired. A request is not a payment. -->
+  <section class="wrap" id="pilot-request" aria-labelledby="pilot-request-title" data-szl-intake="mailto">
+    <h2 id="pilot-request-title">Request the 30-day Governed Evidence Pilot</h2>
+    <p>Send a pilot request to <a href="mailto:stephen@szlholdings.com?subject=Governed%20Evidence%20Pilot">stephen@szlholdings.com</a>. This form opens your email client. It does not store the request on this site, and no booking link is set.</p>
+    <form method="get" action="mailto:stephen@szlholdings.com" enctype="text/plain" aria-describedby="pilot-request-note">
+      <input type="hidden" name="subject" value="Governed Evidence Pilot request">
+      <label>Name <input name="name" type="text" autocomplete="name" required></label>
+      <label>Work email <input name="email" type="email" autocomplete="email" required></label>
+      <label>Organization <input name="organization" type="text" autocomplete="organization"></label>
+      <label>Agent workflow and deployment constraints <textarea name="workflow" rows="4"></textarea></label>
+      <button type="submit">Open email to stephen@szlholdings.com</button>
+    </form>
+    <p id="pilot-request-note">A request is not a payment. This page does not collect payment details. Receipts are not yet independently verifiable.</p>
+  </section>
 </main>
 
 <footer>

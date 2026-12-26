@@ -27,6 +27,33 @@ COMPANION_TEST = "tests/test_model_companion_boundary.py"
 ACTIVE = ".github/shared-source-payload-manifest.json"
 STRICT_KEYID = ".github/shared-source-payloads/dsse-strict-keyid-20261214-v1.json"
 
+PREVIOUS_ACTIVE = ".github/shared-source-payloads/dsse-strict-keyid-20261214-v1-active-7a3857207ea9.json"
+PREVIOUS_ACTIVE_SHA256 = "7a3857207ea9b3162b21158dc3a382b0e37481f32f80bb49c0f0222a1eed1801"
+# Exact bytes extracted from 919a77af12c27dad1d0bcec2785dbe4fda8fab48.
+# These nonexecuting fixtures retain the source named by the October receipts.
+VENDOR_SOURCE_FIXTURES = {
+    "scripts/sync_from_monorepo.sh": (
+        "tests/fixtures/shared-source-payloads/vendor-source-20261017/sync_from_monorepo.sh.txt",
+        "fdd0775f1c57e79e091b6d7a8b25e116ba6d06010d230cb271dacdb78ebc1c73",
+    ),
+    "tests/test_vendor_sync_contract.py": (
+        "tests/fixtures/shared-source-payloads/vendor-source-20261017/test_vendor_sync_contract.py.txt",
+        "44b3d28b669abd479b3b9dd9817d827bf03b09e6e0227987d8e8fb7d00056cba",
+    ),
+}
+
+
+def _retained_vendor_bytes(root, relative, expected):
+    """Resolve only the two retained vendor sources; never use current bytes."""
+    assert relative in VENDOR_SOURCE_FIXTURES
+    fixture, digest = VENDOR_SOURCE_FIXTURES[relative]
+    assert expected == digest
+    path = root / fixture
+    assert path.is_file() and not path.is_symlink()
+    raw = path.read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == digest
+    return raw
+
 
 def test_snapshot_replication_payload_preserves_prior_manifest_and_source():
     archive = ".github/shared-source-payloads/bonsai-model-catalog-20261017-v1.json"
@@ -52,6 +79,8 @@ def test_snapshot_replication_payload_preserves_prior_manifest_and_source():
     for relative, expected in manifest["files"].items():
         if relative in historical:
             assert expected == historical[relative]
+        elif relative in VENDOR_SOURCE_FIXTURES:
+            _retained_vendor_bytes(ROOT, relative, expected)
         else:
             assert hashlib.sha256((ROOT / relative).read_bytes()).hexdigest() == expected
 
@@ -218,7 +247,9 @@ def _assert_current_shared_payload(root):
         if anatomy["files"][relative] != inspection["files"][relative]
     } == {"szl_operator_auth.py", "tests/test_replication_shared_payload.py"}
 
-    manifest = json.loads((root / ACTIVE).read_bytes())
+    previous_raw = (root / PREVIOUS_ACTIVE).read_bytes()
+    assert hashlib.sha256(previous_raw).hexdigest() == PREVIOUS_ACTIVE_SHA256
+    manifest = json.loads(previous_raw)
     assert manifest["schema"] == "szl-shared-source-payload/v1"
     assert manifest["payload_id"] == "dsse-strict-keyid-20261214-v1"
     assert set(manifest["files"]) == set(model["files"]) | set(anatomy["files"]) | {
@@ -243,6 +274,24 @@ def _assert_current_shared_payload(root):
     for relative, expected in anatomy["files"].items():
         if relative not in {"tests/test_replication_shared_payload.py", "szl_dsse.py"}:
             assert manifest["files"][relative] == expected
+    # Retain the complete prior generation and change only this verifier among
+    # inherited entries. Archived sources are explicit dependencies of the new
+    # payload; they never replace the current CLI's behavioral tests.
+    previous = manifest
+    manifest = json.loads((root / ACTIVE).read_bytes())
+    assert manifest["schema"] == previous["schema"]
+    assert manifest["payload_id"] == "vendor-source-history-20261225-v1"
+    assert set(manifest["files"]) == set(previous["files"]) | {
+        PREVIOUS_ACTIVE,
+        *(fixture for fixture, _digest in VENDOR_SOURCE_FIXTURES.values()),
+    }
+    assert manifest["files"][PREVIOUS_ACTIVE] == PREVIOUS_ACTIVE_SHA256
+    for relative, expected in previous["files"].items():
+        if relative != "tests/test_replication_shared_payload.py":
+            assert manifest["files"][relative] == expected
+    for relative, (fixture, digest) in VENDOR_SOURCE_FIXTURES.items():
+        assert manifest["files"][fixture] == digest
+        _retained_vendor_bytes(root, relative, digest)
     # Verify all current bytes; predecessor receipts above stay immutable.
     for relative, expected in manifest["files"].items():
         assert hashlib.sha256((root / relative).read_bytes()).hexdigest() == expected
@@ -269,6 +318,10 @@ def test_current_shared_payload_manifest_matches_current_peer():
     "missing_model_entry", "provenance_source_and_digest", "anatomy_auth_rollback",
     "model_predecessor_generation", "anatomy_predecessor_generation",
     "mesh_source", "mesh_source_and_digest",
+    "previous_active_bytes", "previous_active_bytes_and_digest",
+    "missing_previous_active_entry", "previous_active_generation",
+    "script_fixture_bytes_and_digest", "test_fixture_bytes_and_digest",
+    "missing_script_fixture_entry", "missing_test_fixture_entry",
 ])
 def test_current_payload_rejects_tampering(tmp_path, change):
     manifest = json.loads((ROOT / ACTIVE).read_bytes())
@@ -276,7 +329,27 @@ def test_current_payload_rejects_tampering(tmp_path, change):
         target = tmp_path / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / relative, target)
-    if change in {"source", "source_and_digest"}:
+    if change == "previous_active_generation":
+        manifest["payload_id"] = "dsse-strict-keyid-20261214-v1"
+    elif change == "missing_previous_active_entry":
+        del manifest["files"][PREVIOUS_ACTIVE]
+    elif change in {"previous_active_bytes", "previous_active_bytes_and_digest"}:
+        source = tmp_path / PREVIOUS_ACTIVE
+        source.write_bytes(source.read_bytes() + b"\n")
+        if change == "previous_active_bytes_and_digest":
+            manifest["files"][PREVIOUS_ACTIVE] = hashlib.sha256(source.read_bytes()).hexdigest()
+    elif change in {"script_fixture_bytes_and_digest", "test_fixture_bytes_and_digest",
+                    "missing_script_fixture_entry", "missing_test_fixture_entry"}:
+        relative = ("scripts/sync_from_monorepo.sh" if "script_fixture" in change
+                    else "tests/test_vendor_sync_contract.py")
+        fixture, _digest = VENDOR_SOURCE_FIXTURES[relative]
+        if change.startswith("missing_"):
+            del manifest["files"][fixture]
+        else:
+            source = tmp_path / fixture
+            source.write_bytes(source.read_bytes() + b"\n")
+            manifest["files"][fixture] = hashlib.sha256(source.read_bytes()).hexdigest()
+    elif change in {"source", "source_and_digest"}:
         source = tmp_path / "szl_operator_auth.py"
         source.write_bytes(source.read_bytes() + b"\n")
         if change == "source_and_digest":
@@ -354,3 +427,33 @@ def test_current_payload_rejects_tampering(tmp_path, change):
     (tmp_path / ACTIVE).write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(AssertionError):
         _assert_current_shared_payload(tmp_path)
+
+
+@pytest.mark.parametrize("relative", sorted(VENDOR_SOURCE_FIXTURES))
+@pytest.mark.parametrize("change", [
+    "missing", "corrupt", "declared_digest", "unknown_source", "wrong_mapping", "symlink",
+])
+def test_retained_vendor_source_rejects_tampering(tmp_path, monkeypatch, relative, change):
+    for fixture, _digest in VENDOR_SOURCE_FIXTURES.values():
+        target = tmp_path / fixture
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / fixture, target)
+    fixture, expected = VENDOR_SOURCE_FIXTURES[relative]
+    target = tmp_path / fixture
+    if change == "missing":
+        target.unlink()
+    elif change == "corrupt":
+        target.write_bytes(target.read_bytes() + b"\n")
+    elif change == "declared_digest":
+        expected = "0" * 64
+    elif change == "unknown_source":
+        relative = "unlisted/" + relative
+    elif change == "wrong_mapping":
+        other = next(path for path in VENDOR_SOURCE_FIXTURES if path != relative)
+        other_fixture, _digest = VENDOR_SOURCE_FIXTURES[other]
+        monkeypatch.setitem(VENDOR_SOURCE_FIXTURES, relative, (other_fixture, expected))
+    elif change == "symlink":
+        target.unlink()
+        target.symlink_to(ROOT / fixture)
+    with pytest.raises(AssertionError):
+        _retained_vendor_bytes(tmp_path, relative, expected)

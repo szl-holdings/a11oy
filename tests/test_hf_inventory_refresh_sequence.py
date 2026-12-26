@@ -54,6 +54,9 @@ class SequenceTests(unittest.TestCase):
         old=json.loads(json.dumps(value)); old['priorRecord']=True
         if controls.get('empty'):
             value['inventory']['models']=[]; value['counts']['models']=0
+        for plural in controls.get('absent', ()):
+            value['inventory'][plural]=[]
+            value['counts'][plural]=0
         candidate=(json.dumps(value,indent=2)+'\n').encode()
         memory=io.BytesIO()
         with zipfile.ZipFile(memory,'w') as z: z.writestr('huggingface-ecosystem-manifest.candidate.json',candidate)
@@ -122,6 +125,8 @@ class SequenceTests(unittest.TestCase):
                     with patch.dict(sys.modules,{'render_public_estate_alignment':alignment}), \
                             patch.object(alignment,'load_json',return_value={}):
                         return estate_preflight(observed,report)
+                if controls.get('absence_details'):
+                    report['publicSpaceClassification']={'unobserved':['SZLHOLDINGS/private-space']}
                 if controls.get('classification_fail'):
                     raise M.PreparationError('public estate classification or policy contract requires source review')
             def model_support_preflight(observed,report):
@@ -129,6 +134,10 @@ class SequenceTests(unittest.TestCase):
                 report['modelInferenceSupport']={'state':'VALIDATED'}
             def governed_preflight(old,observed,report):
                 report['preparationStep']='GOVERNED_REVISION_PREFLIGHT'
+                if controls.get('absence_details'):
+                    report['governedRevisions']={'changed':[{
+                        'id':'SZLHOLDINGS/private-model','policySource':'private-source-path'
+                    }]}
                 if controls.get('governed_change'):
                     report['state']='SOURCE_REVIEW_REQUIRED'
                     raise M.PreparationError('governed Hugging Face revision changed; source review required, no routine refresh branch')
@@ -424,6 +433,37 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(self.report['governedRevisions']['state'],'VALIDATED')
         self.assertNotIn('sourceReview',self.report)
         self.assertEqual(self.writes(),[])
+
+    def test_absence_batches_all_preflights_and_never_publishes_missing_names(self):
+        with self.assertRaisesRegex(M.PreparationError,'explicit inventory review required') as stop:
+            self.run_case(absent=('models','datasets','spaces'),same=True,
+                          absence_details=True,governed_change=True,
+                          classification_fail=True,model_support_mismatch=True)
+        self.assertEqual(self.report['state'],'SOURCE_REVIEW_REQUIRED')
+        self.assertEqual(self.report['preparationStep'],'PUBLIC_ROW_LOSS_PREFLIGHT')
+        self.assertEqual(self.report['publicRowLoss']['absentCounts'],
+                         {'models':1,'datasets':1,'spaces':1,'kernels':0})
+        self.assertEqual(self.report['sourceReview']['failedSteps'],[
+            'PUBLIC_ROW_LOSS_PREFLIGHT','GOVERNED_REVISION_PREFLIGHT',
+            'PUBLIC_ESTATE_PREFLIGHT','INFERENCE_SUPPORT_PREFLIGHT'])
+        self.assertEqual(self.report['counts'],{'models':0,'datasets':0,'spaces':0,'kernels':1})
+        self.assertRegex(self.report['candidateSha256'],r'^[a-f0-9]{64}$')
+        emitted=json.dumps(self.report)+str(stop.exception)
+        self.assertNotIn('SZLHOLDINGS/',emitted)
+        self.assertNotIn('private-source-path',emitted)
+        for kind in ('models','datasets','spaces'):
+            self.assertIn(f'1 tracked {kind} left',str(stop.exception))
+        self.assertEqual(self.writes(),[])
+        self.assertEqual(self.manifest_after,self.manifest_before)
+        self.assertEqual(self.support_after,self.support_before)
+        self.assertTrue(all('/git/matching-refs/' not in path for path,_ in self.calls))
+
+    def test_kernel_loss_alone_still_stops_before_the_semantic_shortcut(self):
+        with self.assertRaisesRegex(M.PreparationError,'1 tracked kernels left'):
+            self.run_case(absent=('kernels',),same=True)
+        self.assertEqual(self.report['sourceReview']['failedSteps'],['PUBLIC_ROW_LOSS_PREFLIGHT'])
+        self.assertEqual(self.writes(),[])
+        self.assertEqual(self.manifest_after,self.manifest_before)
 
     def test_empty_scope_replacement_needs_review(self):
         with self.assertRaises(M.PreparationError): self.run_case(empty=True)

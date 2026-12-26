@@ -387,8 +387,66 @@ def download_ouroboros_artifact(artifact_id: int, token: str | None) -> bytes:
     raise MaterializationError("artifact redirect bound exceeded")
 
 
+PRIVATE_DIAGNOSTIC_SCHEMA = "szl.a11oy.brain-frontier-private-rejection/v1"
+PRIVATE_REASON = re.compile(r"[A-Z][A-Z0-9_]{2,80}")
+
+
+def _bounded_internal_reason(exc: BaseException) -> str | None:
+    """Keep only a fixed observer reason code. Never copy exception text."""
+    if len(exc.args) != 1 or type(exc.args[0]) is not str:
+        return None
+    if PRIVATE_REASON.fullmatch(exc.args[0]) is None:
+        return None
+    return exc.args[0]
+
+
+def _capture_private_rejection(
+    private_diagnostics: dict[str, Any] | None,
+    exc: ObservationError,
+    *,
+    archive: bytes,
+    expected: dict[str, Any],
+    run: dict[str, Any],
+    artifact: dict[str, Any],
+) -> None:
+    """Record bounded private rejection evidence. Does not alter the public projection."""
+    if private_diagnostics is None:
+        return
+    archive_sha = hashlib.sha256(archive).hexdigest() if isinstance(archive, bytes) else None
+    artifact_meta = None
+    if isinstance(artifact, dict):
+        workflow_run = artifact.get("workflow_run")
+        artifact_meta = {
+            "id": artifact.get("id"),
+            "name": artifact.get("name"),
+            "size_in_bytes": artifact.get("size_in_bytes"),
+            "digest": artifact.get("digest"),
+            "expired": artifact.get("expired"),
+            "workflow_run": {
+                key: workflow_run.get(key)
+                for key in (
+                    "id", "repository_id", "head_repository_id", "head_branch", "head_sha",
+                )
+            } if isinstance(workflow_run, dict) else None,
+        }
+    private_diagnostics.clear()
+    private_diagnostics.update({
+        "schema": PRIVATE_DIAGNOSTIC_SCHEMA,
+        "public_state": "REJECTED",
+        "public_reason": "REVIEW_RECEIPT_REJECTED",
+        "internal_reason": _bounded_internal_reason(exc),
+        "archive_sha256": archive_sha,
+        "archive_size": len(archive) if isinstance(archive, bytes) else None,
+        "artifact": artifact_meta,
+        "run": run if isinstance(run, dict) else None,
+        "expected": expected if isinstance(expected, dict) else None,
+        "archive": archive if isinstance(archive, bytes) else None,
+    })
+
+
 def fetch_ouroboros_observation(
     expected: dict[str, Any], token: str | None, *, now: datetime | None = None,
+    private_diagnostics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Observe only the latest fixed workflow; an older success is never a fallback."""
     run = None
@@ -447,7 +505,15 @@ def fetch_ouroboros_observation(
         return unavailable("UNAVAILABLE", "ARTIFACT_DOWNLOAD_UNAVAILABLE")
     try:
         return observe_receipt(archive, expected=expected, run=run, artifact=artifact, now=now)
-    except ObservationError:
+    except ObservationError as exc:
+        _capture_private_rejection(
+            private_diagnostics,
+            exc,
+            archive=archive,
+            expected=expected,
+            run=run,
+            artifact=artifact,
+        )
         return unavailable("REJECTED", "REVIEW_RECEIPT_REJECTED")
 
 
@@ -689,6 +755,7 @@ def build_snapshot(
     observe_ouroboros: bool = False,
     token: str | None = None,
     now: datetime | None = None,
+    private_diagnostics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if not isinstance(second_brain_revision, str) or not HEX_40.fullmatch(second_brain_revision):
         raise MaterializationError("second brain revision is not exact")
@@ -709,7 +776,9 @@ def build_snapshot(
     }
     handles = select_handles(rows)
     observation = (
-        fetch_ouroboros_observation(expected_review, token, now=now)
+        fetch_ouroboros_observation(
+            expected_review, token, now=now, private_diagnostics=private_diagnostics,
+        )
         if observe_ouroboros
         else unavailable_observation(expected_review, state="UNAVAILABLE", reason="REVIEW_NOT_OBSERVED")
     )
@@ -792,12 +861,67 @@ def atomic_write(path: Path, payload: bytes) -> None:
     os.replace(temporary, path)
 
 
+
+def write_private_diagnostics(
+    directory: Path,
+    snapshot: dict[str, Any],
+    private_diagnostics: dict[str, Any],
+) -> None:
+    """Retain bounded private rejection evidence beside the run, never on stdout."""
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        archive = private_diagnostics.get("archive")
+        observation = snapshot.get("ouroboros_observation")
+        record = {
+            key: value
+            for key, value in private_diagnostics.items()
+            if key != "archive"
+        }
+        if not record:
+            record = {
+                "schema": PRIVATE_DIAGNOSTIC_SCHEMA,
+                "public_state": observation.get("state") if isinstance(observation, dict) else None,
+                "public_reason": observation.get("reason") if isinstance(observation, dict) else None,
+                "internal_reason": None,
+                "archive_sha256": None,
+                "archive_size": None,
+                "artifact": None,
+                "run": None,
+                "expected": None,
+            }
+        record["snapshot_sha256"] = snapshot.get("snapshot_sha256")
+        record["observation_sha256"] = (
+            observation.get("observation_sha256") if isinstance(observation, dict) else None
+        )
+        if isinstance(observation, dict):
+            record["public_state"] = observation.get("state")
+            record["public_reason"] = observation.get("reason")
+        atomic_write(
+            directory / "diagnostics.json",
+            (json.dumps(record, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8"),
+        )
+        archive_path = directory / "ouroboros-archive.zip"
+        if isinstance(archive, bytes) and archive:
+            atomic_write(archive_path, archive)
+        elif archive_path.exists():
+            archive_path.unlink()
+    except OSError:
+        # Missing private retention cannot change the public snapshot. Later
+        # audit-only classification fails closed to normal REVIEW.
+        return
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--output",
         type=Path,
         default=Path("console/assets/brain-frontier-v7.json"),
+    )
+    parser.add_argument(
+        "--private-diagnostics-dir",
+        type=Path,
+        default=Path("reports/brain-frontier-private"),
     )
     args = parser.parse_args()
     token = token_from_environment()
@@ -807,6 +931,7 @@ def main() -> int:
         FORMULA_REPOSITORY: resolve_revision(FORMULA_REPOSITORY, token),
         OUROBOROS_REPOSITORY: resolve_revision(OUROBOROS_REPOSITORY, token),
     }
+    private_diagnostics: dict[str, Any] = {}
     snapshot = build_snapshot(
         second_brain_revision,
         state_raw,
@@ -814,6 +939,7 @@ def main() -> int:
         dependencies,
         observe_ouroboros=True,
         token=token,
+        private_diagnostics=private_diagnostics,
     )
     atomic_write(
         args.output,
@@ -821,6 +947,7 @@ def main() -> int:
             "utf-8"
         ),
     )
+    write_private_diagnostics(args.private_diagnostics_dir, snapshot, private_diagnostics)
     print(
         json.dumps(
             {
