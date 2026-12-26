@@ -12,6 +12,19 @@ repo** — there is no GPU here, nothing here is imported by `serve.py`, and not
 is `COPY`-ed into the Dockerfile image. Training is run by the operator on the
 sovereign tower (the `omen` / `betterwithage` GPU boxes).
 
+> **Quarantine note (2026-12-25).** The unsloth-cascade laptop lane
+> (`training/box/`, the RTX 5050 instructions and its admission path) is
+> QUARANTINED — removed from the tree and fail-closed; see
+> `QUARANTINE-legacy-box-20261225.md` in this directory. The unsloth-based
+> roadmap driver below carries the same constraint: every current unsloth
+> release caps transformers below the GHSA-p9cj-vqc4-6qf6 patched floor
+> (5.25.0), so it must not be used to relaunch training until unsloth
+> publishes supported versions or a separately qualified alternative is
+> admitted by review. Legitimate training work migrates to the
+> Forge-owned, Blackwell-qualified environment with supported
+> Transformers/PEFT/TRL dependencies (the `sovereign-weights/` Stage B
+> lane already uses supported floors without unsloth).
+
 Doctrine v11 governs the content: honest labels, `Λ = Conjecture 1`, locked-8 =
 exactly `{F1, F4, F7, F11, F12, F18, F19, F22}` @ kernel `c7c0ba17`, trust ceiling
 `0.97`, and never a fabricated `MEASURED` value. The produced weights' provenance
