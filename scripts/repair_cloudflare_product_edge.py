@@ -108,6 +108,10 @@ BLOCKED_PUBLIC_RESPONSE_HEADERS = (
 class EdgeError(RuntimeError):
     """Fail-closed provider or public-proof error."""
 
+    def __init__(self, message: str, *, uncertain: bool = False) -> None:
+        super().__init__(message)
+        self.uncertain = uncertain
+
 
 class DnsMutationError(EdgeError):
     """DNS activation failed after one or more bounded mutations."""
@@ -118,10 +122,16 @@ class DnsMutationError(EdgeError):
         *,
         results: list[dict[str, Any]],
         rollback: list[dict[str, Any]],
+        attempted: dict[str, Any] | None = None,
+        request_sent: bool = False,
+        uncertain: bool = False,
     ) -> None:
         super().__init__(message)
         self.results = results
         self.rollback = rollback
+        self.attempted = attempted
+        self.request_sent = request_sent
+        self.uncertain = uncertain
 
 
 class RouteMutationError(EdgeError):
@@ -202,15 +212,17 @@ def request_json(
         with urllib.request.urlopen(request, timeout=45) as response:
             value = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        text = exc.read().decode("utf-8", "replace")[:4000]
-        raise EdgeError(f"Cloudflare HTTP {exc.code}: {text}") from exc
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        raise EdgeError(f"Cloudflare request failed: {exc}") from exc
-    if value.get("success") is not True:
+        # Do not copy provider response bodies into receipts: they can contain
+        # full route/DNS identifiers or other provider-controlled content.
         raise EdgeError(
-            "Cloudflare rejected request: "
-            + json.dumps(value.get("errors") or value, sort_keys=True)[:4000]
-        )
+            f"Cloudflare HTTP {exc.code}", uncertain=exc.code >= 500
+        ) from exc
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise EdgeError("Cloudflare request failed or returned invalid JSON", uncertain=True) from exc
+    if not isinstance(value, dict):
+        raise EdgeError("Cloudflare returned a non-object JSON response", uncertain=True)
+    if value.get("success") is not True:
+        raise EdgeError("Cloudflare rejected request", uncertain=True)
     return value
 
 
@@ -267,15 +279,13 @@ def upload_worker(
         with urllib.request.urlopen(request, timeout=60) as response:
             value = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        text = exc.read().decode("utf-8", "replace")[:4000]
-        raise EdgeError(f"Worker upload HTTP {exc.code}: {text}") from exc
+        raise EdgeError(f"Worker upload HTTP {exc.code}", uncertain=exc.code >= 500) from exc
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        raise EdgeError(f"Worker upload failed: {exc}") from exc
+        raise EdgeError("Worker upload failed or returned invalid JSON", uncertain=True) from exc
+    if not isinstance(value, dict):
+        raise EdgeError("Worker upload returned a non-object JSON response", uncertain=True)
     if value.get("success") is not True:
-        raise EdgeError(
-            "Worker upload rejected: "
-            + json.dumps(value.get("errors") or value, sort_keys=True)[:4000]
-        )
+        raise EdgeError("Worker upload rejected", uncertain=True)
     return value
 
 
@@ -913,10 +923,12 @@ def apply_dns_proxy_plan(
     *,
     dry_run: bool,
 ) -> list[dict[str, Any]]:
-    """Enable only the proxy flag; rollback partial activation on any error."""
+    """Enable only the proxy flag; reconcile uncertain writes before rollback."""
     results: list[dict[str, Any]] = []
+    attempted: dict[str, Any] | None = None
     try:
         for item in plan:
+            attempted = None
             action = item["action"]
             if action == "verify-proxied":
                 results.append({**item, "state": "already-proxied"})
@@ -927,6 +939,7 @@ def apply_dns_proxy_plan(
                 results.append({**item, "state": "would-enable-proxy"})
                 continue
 
+            attempted = item
             value = request_json(
                 "PATCH",
                 f"/zones/{zone_id}/dns_records/{item['record_id']}",
@@ -936,7 +949,8 @@ def apply_dns_proxy_plan(
             result = value.get("result") or {}
             if result.get("proxied") is not True:
                 raise EdgeError(
-                    f"DNS_PROXY_ENABLE_NOT_CONFIRMED: {item['host']} {item['type']}"
+                    f"DNS_PROXY_ENABLE_NOT_CONFIRMED: {item['host']} {item['type']}",
+                    uncertain=True,
                 )
             applied = {**item, "state": "enabled"}
             results.append(applied)
@@ -948,12 +962,41 @@ def apply_dns_proxy_plan(
                 raise EdgeError(
                     f"DNS_RECORD_IDENTITY_DRIFT: {item['host']} type changed"
                 )
+            attempted = None
     except EdgeError as exc:
+        uncertain = bool(getattr(exc, "uncertain", False))
+        if attempted is not None and uncertain:
+            # A lost acknowledgement may hide an applied PATCH. Read the exact
+            # records back; only a confirmed proxied row joins rollback results.
+            try:
+                current = fetch_dns_records(zone_id, bearer)
+                row = next(
+                    (
+                        candidate
+                        for candidate in current
+                        if str(candidate.get("id") or "")
+                        == str(attempted.get("record_id") or "")
+                    ),
+                    None,
+                )
+                if row is not None and isinstance(row.get("proxied"), bool):
+                    if row["proxied"]:
+                        results.append(
+                            {**attempted, "state": "enabled", "confirmation": "readback"}
+                        )
+                    uncertain = False
+                else:
+                    uncertain = True
+            except EdgeError:
+                uncertain = True
         rollback = rollback_dns_proxy_plan(zone_id, bearer, results)
         raise DnsMutationError(
             f"DNS_PROXY_ACTIVATION_FAILED: {exc}",
             results=results,
             rollback=rollback,
+            attempted=attempted,
+            request_sent=attempted is not None,
+            uncertain=uncertain,
         ) from exc
     return results
 
@@ -978,14 +1021,36 @@ def rollback_dns_proxy_plan(
             result = value.get("result") or {}
             if result.get("proxied") is not False:
                 raise EdgeError(
-                    f"DNS_PROXY_ROLLBACK_NOT_CONFIRMED: {item['host']} {item['type']}"
+                    f"DNS_PROXY_ROLLBACK_NOT_CONFIRMED: {item['host']} {item['type']}",
+                    uncertain=True,
                 )
             rollback.append({**item, "state": "restored-dns-only"})
         except EdgeError as exc:
+            state = "rollback-failed"
+            if getattr(exc, "uncertain", False):
+                try:
+                    current = fetch_dns_records(zone_id, bearer)
+                    row = next(
+                        (
+                            candidate
+                            for candidate in current
+                            if str(candidate.get("id") or "")
+                            == str(item.get("record_id") or "")
+                        ),
+                        None,
+                    )
+                    if row is not None and row.get("proxied") is False:
+                        state = "restored-dns-only"
+                    elif row is not None and row.get("proxied") is True:
+                        state = "rollback-failed"
+                    else:
+                        state = "rollback-unknown"
+                except EdgeError:
+                    state = "rollback-unknown"
             rollback.append(
                 {
                     **item,
-                    "state": "rollback-failed",
+                    "state": state,
                     "error": _safe_error(exc, bearer),
                 }
             )
@@ -1448,10 +1513,10 @@ def main() -> int:
                 guard_live_create=live_creates and not args.dry_run,
             )
         except RouteMutationError as exc:
-            if not dns_is_proxied:
-                raise
             # A matching post-error route could belong to a concurrent writer.
             # Never infer authorship from pattern/script or delete it on rollback.
+            # DNS-only writes are included too: an uncertain acknowledgement is
+            # UNKNOWN, never a misleading BLOCKED/no-op receipt.
             route_results = list(exc.results)
             rollback = rollback_created_routes(zone_id, bearer, route_results)
             report["route_results"] = _public_provider_items(route_results)
@@ -1534,19 +1599,29 @@ def main() -> int:
         report["dns_mutated"] = any(
             item.get("state") == "enabled" for item in exc.results
         )
+        if exc.attempted is not None:
+            report["dns_attempted"] = _public_provider_item(exc.attempted)
+        report["dns_write_request_sent"] = exc.request_sent
+        report["dns_uncertain"] = exc.uncertain or any(
+            row.get("state") == "rollback-unknown" for row in exc.rollback
+        )
         report["dns_rollback"] = _public_provider_items(exc.rollback)
         if report["dns_mutated"]:
             report["dns_rollback_succeeded"] = _rollback_succeeded(
                 exc.results,
                 exc.rollback,
             )
+        else:
+            report["dns_rollback_succeeded"] = None
+        if report["dns_uncertain"]:
+            report["status"] = "UNKNOWN"
+        elif report["dns_mutated"]:
             report["status"] = (
                 "ROLLED_BACK"
                 if report["dns_rollback_succeeded"]
                 else "ROLLBACK_FAILED"
             )
         else:
-            report["dns_rollback_succeeded"] = None
             report["status"] = "BLOCKED"
         report["error"] = _safe_error(exc, bearer)
         write_report(args.report, report)

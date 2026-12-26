@@ -1944,6 +1944,198 @@ class ProductEdgeContract(unittest.TestCase):
         self.assertEqual(raised.exception.results, [])
         self.assertEqual(len(expected), 1)
 
+    def test_non_object_json_response_is_uncertain_edge_error(self) -> None:
+        with mock.patch.object(
+            edge.urllib.request, "urlopen", return_value=io.BytesIO(b"[]")
+        ):
+            with self.assertRaises(edge.EdgeError) as raised:
+                edge.request_json("GET", "/test", bearer="secret")
+        self.assertTrue(raised.exception.uncertain)
+        self.assertIn("non-object", str(raised.exception))
+
+    def test_provider_http_error_does_not_leak_response_body(self) -> None:
+        error = edge.urllib.error.HTTPError(
+            "https://api.cloudflare.com/test",
+            500,
+            "server error",
+            {},
+            io.BytesIO(b'{"id":"0123456789abcdef","content":"192.0.2.10"}'),
+        )
+        with mock.patch.object(edge.urllib.request, "urlopen", side_effect=error):
+            with self.assertRaises(edge.EdgeError) as raised:
+                edge.request_json("GET", "/test", bearer="secret")
+        rendered = str(raised.exception)
+        self.assertNotIn("0123456789abcdef", rendered)
+        self.assertNotIn("192.0.2.10", rendered)
+        self.assertNotIn("server error", rendered)
+        self.assertTrue(raised.exception.uncertain)
+
+    def test_lost_dns_ack_is_read_back_and_rolled_back(self) -> None:
+        plan, _ = edge.dns_proxy_plan(
+            [
+                dns_record("apex", edge.ZONE_NAME, "A", proxied=False),
+                dns_record("www", f"www.{edge.ZONE_NAME}", "CNAME", proxied=False),
+            ]
+        )
+        current = [
+            dns_record("apex", edge.ZONE_NAME, "A", proxied=True),
+            dns_record("www", f"www.{edge.ZONE_NAME}", "CNAME", proxied=True),
+        ]
+        with (
+            mock.patch.object(
+                edge,
+                "request_json",
+                side_effect=[
+                    {"success": True, "result": {"proxied": True}},
+                    edge.EdgeError("lost www acknowledgement", uncertain=True),
+                    {"success": True, "result": {"proxied": False}},
+                    {"success": True, "result": {"proxied": False}},
+                ],
+            ),
+            mock.patch.object(edge, "fetch_dns_records", return_value=current),
+        ):
+            with self.assertRaises(edge.DnsMutationError) as raised:
+                edge.apply_dns_proxy_plan("zone", "secret", plan, dry_run=False)
+        self.assertEqual(
+            [item["state"] for item in raised.exception.results],
+            ["enabled", "enabled"],
+        )
+        self.assertEqual(
+            [item["state"] for item in raised.exception.rollback],
+            ["restored-dns-only", "restored-dns-only"],
+        )
+        self.assertFalse(raised.exception.uncertain)
+        self.assertEqual(raised.exception.attempted["record_id"], "www")
+        self.assertTrue(raised.exception.request_sent)
+
+    def test_unresolved_dns_readback_preserves_uncertainty(self) -> None:
+        plan, _ = edge.dns_proxy_plan(
+            [
+                dns_record("apex", edge.ZONE_NAME, "A", proxied=False),
+                dns_record("www", f"www.{edge.ZONE_NAME}", "CNAME", proxied=False),
+            ]
+        )
+        with (
+            mock.patch.object(
+                edge,
+                "request_json",
+                side_effect=edge.EdgeError("lost acknowledgement", uncertain=True),
+            ),
+            mock.patch.object(
+                edge, "fetch_dns_records", side_effect=edge.EdgeError("unavailable")
+            ),
+        ):
+            with self.assertRaises(edge.DnsMutationError) as raised:
+                edge.apply_dns_proxy_plan("zone", "secret", plan, dry_run=False)
+        self.assertTrue(raised.exception.uncertain)
+        self.assertTrue(raised.exception.request_sent)
+        self.assertEqual(raised.exception.attempted["record_id"], "apex")
+        self.assertEqual(raised.exception.results, [])
+
+    def test_dns_only_route_mutation_is_unknown_in_receipt(self) -> None:
+        records = [
+            dns_record("apex", edge.ZONE_NAME, "A", proxied=False),
+            dns_record("www", f"www.{edge.ZONE_NAME}", "CNAME", proxied=False),
+        ]
+        attempted = {
+            "action": "create-apex-route",
+            "pattern": edge.APEX_ROUTE,
+            "script": edge.SCRIPT_NAME,
+        }
+        error = edge.RouteMutationError(
+            "lost route acknowledgement",
+            results=[],
+            attempted=attempted,
+            request_sent=True,
+        )
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": "secret"}, clear=True),
+            mock.patch.object(
+                edge,
+                "request_json",
+                side_effect=[
+                    {"success": True, "result": {"status": "active"}},
+                    {"success": True, "result": [{"id": "zone-id", "account": {"id": "account-id"}}]},
+                ],
+            ),
+            mock.patch.object(edge, "fetch_dns_records", return_value=records),
+            mock.patch.object(edge, "fetch_routes", return_value=[]),
+            mock.patch.object(edge, "inspect_worker_script", return_value="identical"),
+            mock.patch.object(edge, "apply_route_plan", side_effect=error),
+            mock.patch("sys.argv", [str(SCRIPT), "--report", str(Path(tmp) / "report.json")]),
+            mock.patch("builtins.print"),
+        ):
+            self.assertEqual(edge.main(), 1)
+            report = json.loads((Path(tmp) / "report.json").read_text())
+        self.assertEqual(report["status"], "UNKNOWN")
+        self.assertTrue(report["route_write_request_sent"])
+        self.assertEqual(report["route_attempted"]["pattern"], edge.APEX_ROUTE)
+        self.assertEqual(report["route_rollback"], [])
+
+    def test_dns_uncertainty_is_unknown_in_receipt(self) -> None:
+        records = [
+            dns_record("apex", edge.ZONE_NAME, "A", proxied=False),
+            dns_record("www", f"www.{edge.ZONE_NAME}", "CNAME", proxied=False),
+        ]
+        dns_item = edge.dns_proxy_plan(records)[0][0]
+        error = edge.DnsMutationError(
+            "lost DNS acknowledgement",
+            results=[],
+            rollback=[],
+            attempted=dns_item,
+            request_sent=True,
+            uncertain=True,
+        )
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": "secret"}, clear=True),
+            mock.patch.object(
+                edge,
+                "request_json",
+                side_effect=[
+                    {"success": True, "result": {"status": "active"}},
+                    {"success": True, "result": [{"id": "zone-id", "account": {"id": "account-id"}}]},
+                ],
+            ),
+            mock.patch.object(edge, "fetch_dns_records", return_value=records),
+            mock.patch.object(edge, "fetch_routes", return_value=[]),
+            mock.patch.object(edge, "inspect_worker_script", return_value="identical"),
+            mock.patch.object(edge, "apply_route_plan", return_value=[]),
+            mock.patch.object(edge, "apply_dns_proxy_plan", side_effect=error),
+            mock.patch("sys.argv", [str(SCRIPT), "--report", str(Path(tmp) / "report.json")]),
+            mock.patch("builtins.print"),
+        ):
+            self.assertEqual(edge.main(), 1)
+            report = json.loads((Path(tmp) / "report.json").read_text())
+        self.assertEqual(report["status"], "UNKNOWN")
+        self.assertTrue(report["dns_uncertain"])
+        self.assertTrue(report["dns_write_request_sent"])
+        self.assertEqual(report["dns_attempted"]["host"], edge.ZONE_NAME)
+        self.assertFalse(report["dns_mutated"])
+
+    def test_lost_dns_rollback_ack_uses_readback(self) -> None:
+        item = {
+            "record_id": "apex",
+            "host": edge.ZONE_NAME,
+            "type": "A",
+            "state": "enabled",
+        }
+        with (
+            mock.patch.object(
+                edge,
+                "request_json",
+                side_effect=edge.EdgeError("lost rollback acknowledgement", uncertain=True),
+            ),
+            mock.patch.object(
+                edge,
+                "fetch_dns_records",
+                return_value=[dns_record("apex", edge.ZONE_NAME, "A", proxied=False)],
+            ),
+        ):
+            result = edge.rollback_dns_proxy_plan("zone", "secret", [item])
+        self.assertEqual(result[0]["state"], "restored-dns-only")
+
     def test_controller_source_has_no_utf8_mojibake(self) -> None:
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("field—``proxied``—", text)
