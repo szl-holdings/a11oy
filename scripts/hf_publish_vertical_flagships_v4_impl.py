@@ -256,7 +256,7 @@ _BASE.FLAGSHIPS = tuple(
     {
         **row,
         "source": "https://github.com/szl-holdings/a11oy/tree/main/verticals/puriq-markets",
-        "upstream": "https://szlholdings-a11oy.hf.space/api/a11oy/v1/finance/overview",
+        "upstream": "https://a-11-oy.com/api/a11oy/v1/finance/overview",
     } if row.get("slug") == "finance" else row
     for row in _BASE.FLAGSHIPS
 )
