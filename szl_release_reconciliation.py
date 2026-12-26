@@ -73,6 +73,7 @@ _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
 _SERVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 _REVISION_RELATIONS = frozenset({"same", "older", "newer", "diverged", "different"})
+_PROVENANCE_KINDS = frozenset({"SLSA", "SIGSTORE", "GITHUB", "DSSE"})
 _VOLATILE_DIFFERENCE_FIELDS = frozenset({
     "observed_hub_revision_before_binding",
     "hub_files",
@@ -161,6 +162,27 @@ def _service(value: Any) -> str | None:
     if isinstance(value, str) and _SERVICE_RE.fullmatch(value):
         return value
     return None
+
+
+def _text(value: Any, max_length: int = 256) -> str | None:
+    if not isinstance(value, str) or not value.strip() or len(value) > max_length:
+        return None
+    text = value.strip()
+    if any(ord(char) < 32 for char in text):
+        return None
+    return text
+
+
+def _criteria(value: Any) -> list[str] | None:
+    if not isinstance(value, list) or not value or len(value) > 100:
+        return None
+    result: list[str] = []
+    for item in value:
+        text = _text(item, 32)
+        if text is None or text in result:
+            return None
+        result.append(text)
+    return result
 
 
 def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -394,6 +416,103 @@ def _rollback_status(record: dict[str, Any]) -> bool | None:
     return all(statuses)
 
 
+def _accessibility_view(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    result = _text(raw.get("automated_result"), 16)
+    result = result.upper() if result else None
+    if result not in {"PASS", "FAIL"}:
+        return None
+    approved_at = _timestamp(raw.get("approved_at"))
+    view = {
+        "wcag_version": _text(raw.get("wcag_version"), 32),
+        "criteria": _criteria(raw.get("criteria")),
+        "automated_result": result,
+        "automated_evidence_link": _link(raw.get("automated_evidence_link")),
+        "manual_audit_link": _link(raw.get("manual_audit_link")),
+        "monitoring_link": _link(raw.get("monitoring_link")),
+        "owner": _text(raw.get("owner"), 128),
+        "approved_by": _text(raw.get("approved_by"), 256),
+        "approved_at": _iso(approved_at) if approved_at is not None else None,
+    }
+    required = (
+        "wcag_version", "criteria", "automated_evidence_link", "manual_audit_link",
+        "monitoring_link", "owner", "approved_by", "approved_at",
+    )
+    if any(view[key] is None for key in required):
+        return None
+    return view
+
+
+def _accessibility_state(view: dict[str, Any] | None, current: datetime) -> str:
+    if view is None:
+        return "UNKNOWN"
+    if view["automated_result"] == "FAIL":
+        return "FAIL"
+    approved_at = _timestamp(view["approved_at"])
+    if approved_at is None or approved_at > current:
+        return "UNKNOWN"
+    return "PASS"
+
+
+def _provenance_view(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict) or not isinstance(raw.get("attestation"), dict):
+        return None
+    attestation = raw["attestation"]
+    kind = _text(attestation.get("kind"), 32)
+    kind = kind.upper() if kind else None
+    if kind not in _PROVENANCE_KINDS:
+        return None
+    published_at = _timestamp(raw.get("published_at"))
+    human_approved_at = _timestamp(raw.get("human_approved_at"))
+    view = {
+        "commit_sha": _revision(raw.get("commit_sha")),
+        "artifact_sha256": _sha256(raw.get("artifact_sha256")),
+        "attestation": {
+            "kind": kind,
+            "bundle_link": _link(attestation.get("bundle_link")),
+            "bundle_sha256": _sha256(attestation.get("bundle_sha256")),
+            "workflow_run_link": _link(attestation.get("workflow_run_link")),
+            "sbom_sha256": _sha256(attestation.get("sbom_sha256")),
+        },
+        "published_by": _text(raw.get("published_by"), 256),
+        "published_at": _iso(published_at) if published_at is not None else None,
+        "human_approved_by": _text(raw.get("human_approved_by"), 256),
+        "human_approved_at": _iso(human_approved_at) if human_approved_at is not None else None,
+    }
+    required = (
+        "commit_sha", "artifact_sha256", "published_by", "published_at",
+        "human_approved_by", "human_approved_at",
+    )
+    if any(view[key] is None for key in required):
+        return None
+    if any(value is None for value in view["attestation"].values()):
+        return None
+    return view
+
+
+def _provenance_state(
+    view: dict[str, Any] | None,
+    expected: str,
+    expected_hash: str,
+    expected_publisher: str,
+    current: datetime,
+) -> str:
+    if view is None:
+        return "UNKNOWN"
+    for key in ("published_at", "human_approved_at"):
+        timestamp = _timestamp(view[key])
+        if timestamp is None or timestamp > current:
+            return "UNKNOWN"
+    if expected == "UNKNOWN" or expected_hash == "UNKNOWN" or expected_publisher == "UNKNOWN":
+        return "UNKNOWN"
+    if view["commit_sha"] != expected or view["artifact_sha256"] != expected_hash:
+        return "FAIL"
+    if view["published_by"] != expected_publisher:
+        return "DENIED"
+    return "PASS"
+
+
 def _publication_idempotency(record: dict[str, Any]) -> dict[str, Any]:
     receipts = record.get("publication_receipts")
     receipts = receipts if isinstance(receipts, list) else []
@@ -520,6 +639,20 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
     if not isinstance(dependencies, list):
         dependencies = []
     dependencies = [dep for dep in dependencies if _service(dep)]
+    accessibility_view = _accessibility_view(record.get("accessibility"))
+    accessibility_state = _accessibility_state(accessibility_view, current)
+    provenance_view = _provenance_view(record.get("provenance"))
+    provenance_state = _provenance_state(
+        provenance_view,
+        expected,
+        expected_hash,
+        expected_publisher,
+        current,
+    )
+    accessibility_output = dict(accessibility_view or {})
+    accessibility_output["state"] = accessibility_state
+    provenance_output = dict(provenance_view or {})
+    provenance_output["state"] = provenance_state
 
     base = {
         "service": service,
@@ -553,6 +686,8 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
         "stages": stages,
         "dependencies": dependencies,
         "proofs": {"verified": proofs_verified if proofs_verified is not None else "UNKNOWN"},
+        "accessibility": accessibility_output,
+        "provenance": provenance_output,
         "rollback": {
             "migration_compatible": rollback_compatible,
             "state": (
@@ -579,6 +714,30 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
                     "state": stage["state"],
                     "link": stage["evidence_link"],
                 })
+        if accessibility_view:
+            for key, kind in (
+                ("automated_evidence_link", "ACCESSIBILITY_AUTOMATED"),
+                ("manual_audit_link", "ACCESSIBILITY_MANUAL"),
+                ("monitoring_link", "ACCESSIBILITY_MONITORING"),
+            ):
+                if accessibility_view.get(key):
+                    evidence.append({
+                        "kind": kind,
+                        "state": accessibility_state,
+                        "link": accessibility_view[key],
+                    })
+        if provenance_view:
+            attestation = provenance_view["attestation"]
+            for key, kind in (
+                ("bundle_link", "PROVENANCE_ATTESTATION"),
+                ("workflow_run_link", "PROVENANCE_WORKFLOW"),
+            ):
+                if attestation.get(key):
+                    evidence.append({
+                        "kind": kind,
+                        "state": provenance_state,
+                        "link": attestation[key],
+                    })
         result["evidence"] = evidence
         return result
 
@@ -683,7 +842,17 @@ def reconcile_release_record(record: Any, *, now: Any = None) -> dict[str, Any]:
         return finish("UNKNOWN", "VERIFICATION_INCOMPLETE", "last successful verification timestamp is missing, invalid, or in the future")
     if freshness_state != "FRESH":
         return finish("UNKNOWN", "FRESHNESS_UNKNOWN", "registry freshness cannot be established")
-    return finish("PRODUCTION_READY", "PRODUCTION_READY", "all registry, artifact, stage, rollback, and proof checks passed")
+    if provenance_state == "DENIED":
+        return finish("DENIED", "DENIED", "provenance publisher is not the authorized release publisher")
+    if accessibility_state == "FAIL":
+        return finish("DEGRADED", "NOT_READY", "accessibility automated evidence failed")
+    if provenance_state == "FAIL":
+        return finish("DEGRADED", "INTEGRITY_FAILURE", "provenance commit or artifact does not match the approved release")
+    if accessibility_state != "PASS":
+        return finish("UNKNOWN", "VERIFICATION_INCOMPLETE", "accessibility evidence is missing, malformed, or not approved")
+    if provenance_state != "PASS":
+        return finish("UNKNOWN", "VERIFICATION_INCOMPLETE", "signed provenance or human publication approval is missing or invalid")
+    return finish("PRODUCTION_READY", "PRODUCTION_READY", "all registry, artifact, stage, rollback, accessibility, provenance, and proof checks passed")
 
 
 def _default_registry_verifier(
@@ -762,6 +931,10 @@ def _validate_record(record: Any) -> None:
     relation = record.get("revision_relation")
     if not isinstance(relation, str) or relation not in _REVISION_RELATIONS:
         raise ValueError("record revision_relation is invalid")
+    if "accessibility" in record and _accessibility_view(record.get("accessibility")) is None:
+        raise ValueError("record accessibility evidence is invalid")
+    if "provenance" in record and _provenance_view(record.get("provenance")) is None:
+        raise ValueError("record provenance evidence is invalid")
     if not isinstance(record.get("expected_publisher"), str) or not record.get("expected_publisher"):
         raise ValueError("record expected_publisher is required")
     if not _link(record.get("evidence_link")):

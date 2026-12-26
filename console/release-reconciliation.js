@@ -57,6 +57,15 @@
         (stage.evidence_link ? ' ' + link(stage.evidence_link, 'evidence') : '');
     }).join(' ');
   }
+  function evidenceSummary(item) {
+    var accessibility = item.accessibility || {};
+    var provenance = item.provenance || {};
+    return '<div class="mono dim" style="font-size:10px;margin-top:.25rem">Accessibility: ' +
+      esc(accessibility.state || 'UNKNOWN') +
+      (accessibility.wcag_version ? ' · WCAG ' + esc(accessibility.wcag_version) : '') +
+      '<br>Provenance: ' + esc(provenance.state || 'UNKNOWN') +
+      (provenance.commit_sha ? ' · ' + esc(provenance.commit_sha) : '') + '</div>';
+  }
   function evidenceDetails(item) {
     var evidence = Array.isArray(item.evidence) ? item.evidence : [];
     var rows = evidence.map(function (entry) {
@@ -73,6 +82,19 @@
           ' · intended=' + esc(valueText(difference.intended)) + '</li>';
       }).join('');
     }
+    var accessibility = item.accessibility || {};
+    var provenance = item.provenance || {};
+    var attestation = provenance.attestation || {};
+    rows += '<li>Accessibility: ' + badge(accessibility.state || 'UNKNOWN') +
+      ' · WCAG ' + esc(accessibility.wcag_version || 'UNKNOWN') +
+      ' · automated ' + esc(accessibility.automated_result || 'UNKNOWN') +
+      ' · owner ' + esc(accessibility.owner || 'UNKNOWN') + '</li>';
+    rows += '<li>Provenance: ' + badge(provenance.state || 'UNKNOWN') +
+      ' · commit ' + esc(provenance.commit_sha || 'UNKNOWN') +
+      ' · artifact ' + esc(provenance.artifact_sha256 || 'UNKNOWN') + '</li>';
+    rows += '<li>Attestation: ' + esc(attestation.kind || 'UNKNOWN') +
+      ' · SBOM ' + esc(attestation.sbom_sha256 || 'UNKNOWN') +
+      ' · human approval ' + esc(provenance.human_approved_by || 'UNKNOWN') + '</li>';
     return '<details class="raw"><summary>Evidence drill-down</summary>' +
       '<ul style="margin:.5rem 0;padding-left:1.2rem">' + rows + '</ul>' +
       '<div class="mono dim" style="font-size:10px">Registry record: ' + esc(item.registry_record_id || 'UNKNOWN') +
@@ -89,7 +111,7 @@
       '<td>' + esc(age(item.age_seconds)) + '<br><span class="mono dim">' + esc(freshness.state || 'UNKNOWN') + '</span></td>' +
       '<td>' + esc(item.last_successful_verification || 'UNKNOWN') + '</td>' +
       '<td>' + stageBadges(item) + '</td>' +
-      '<td>' + link(item.evidence_link, 'registry evidence') + evidenceDetails(item) + '</td></tr>';
+      '<td>' + link(item.evidence_link, 'registry evidence') + evidenceSummary(item) + evidenceDetails(item) + '</td></tr>';
   }
   function unresolvedFooter(payload) {
     var graph = payload.graph || {};

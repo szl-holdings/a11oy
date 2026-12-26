@@ -79,6 +79,32 @@ def make_record(service="a11oy", **overrides):
         }],
         "rollback_migration_compatible": True,
         "proofs_verified": True,
+        "accessibility": {
+            "wcag_version": "2.2",
+            "criteria": ["1.1.1", "1.4.3"],
+            "automated_result": "PASS",
+            "automated_evidence_link": "https://github.com/szl-holdings/a11oy/blob/" + REV_A + "/evidence/accessibility-automated.json",
+            "manual_audit_link": "https://github.com/szl-holdings/a11oy/blob/" + REV_A + "/evidence/accessibility-manual.json",
+            "monitoring_link": "https://github.com/szl-holdings/a11oy/blob/" + REV_A + "/evidence/accessibility-monitoring.json",
+            "owner": "a11y-team",
+            "approved_by": "accessibility-owner",
+            "approved_at": "2026-12-25T11:54:00Z",
+        },
+        "provenance": {
+            "commit_sha": REV_A,
+            "artifact_sha256": HASH_A,
+            "attestation": {
+                "kind": "SLSA",
+                "bundle_link": "https://github.com/szl-holdings/a11oy/blob/" + REV_A + "/evidence/provenance-bundle.json",
+                "bundle_sha256": HASH_B,
+                "workflow_run_link": "https://github.com/szl-holdings/a11oy/actions/runs/12345",
+                "sbom_sha256": HASH_B,
+            },
+            "published_by": PUBLISHER,
+            "published_at": "2026-12-25T11:52:00Z",
+            "human_approved_by": "release-owner",
+            "human_approved_at": "2026-12-25T11:53:00Z",
+        },
         "approval": {
             "status": "APPROVED",
             "visibility": "public",
@@ -286,6 +312,62 @@ class QualificationMatrixTests(unittest.TestCase):
         self.assertEqual(result["last_successful_verification"], "2026-12-25T11:55:00Z")
         self.assertEqual(set(result["stages"]), set(srr.STAGES))
         self.assertTrue(all(stage["state"] == "PASS" for stage in result["stages"].values()))
+        self.assertEqual(result["accessibility"]["state"], "PASS")
+        self.assertEqual(result["provenance"]["state"], "PASS")
+
+    def test_ready_requires_accessibility_evidence(self):
+        record = make_record()
+        record.pop("accessibility")
+        _seal(record)
+        result = self.reconcile(record)
+        self.assertEqual(result["state"], "UNKNOWN")
+        self.assertEqual(result["reason_code"], "VERIFICATION_INCOMPLETE")
+        self.assertEqual(result["accessibility"]["state"], "UNKNOWN")
+
+    def test_accessibility_failure_is_not_ready(self):
+        record = make_record()
+        record["accessibility"]["automated_result"] = "FAIL"
+        _seal(record)
+        result = self.reconcile(record)
+        self.assertEqual(result["state"], "DEGRADED")
+        self.assertEqual(result["reason_code"], "NOT_READY")
+        self.assertEqual(result["accessibility"]["state"], "FAIL")
+
+    def test_provenance_commit_mismatch_is_integrity_failure(self):
+        record = make_record()
+        record["provenance"]["commit_sha"] = REV_B
+        _seal(record)
+        result = self.reconcile(record)
+        self.assertEqual(result["state"], "DEGRADED")
+        self.assertEqual(result["reason_code"], "INTEGRITY_FAILURE")
+        self.assertEqual(result["provenance"]["state"], "FAIL")
+
+    def test_provenance_publisher_is_denied(self):
+        record = make_record()
+        record["provenance"]["published_by"] = "unauthorized-publisher"
+        _seal(record)
+        result = self.reconcile(record)
+        self.assertEqual(result["state"], "DENIED")
+        self.assertEqual(result["reason_code"], "DENIED")
+        self.assertEqual(result["provenance"]["state"], "DENIED")
+
+    def test_ready_requires_signed_provenance(self):
+        record = make_record()
+        record.pop("provenance")
+        _seal(record)
+        result = self.reconcile(record)
+        self.assertEqual(result["state"], "UNKNOWN")
+        self.assertEqual(result["reason_code"], "VERIFICATION_INCOMPLETE")
+        self.assertEqual(result["provenance"]["state"], "UNKNOWN")
+
+    def test_future_provenance_approval_is_unknown(self):
+        record = make_record()
+        record["provenance"]["human_approved_at"] = "2026-12-26T12:00:00Z"
+        _seal(record)
+        result = self.reconcile(record)
+        self.assertEqual(result["state"], "UNKNOWN")
+        self.assertEqual(result["reason_code"], "VERIFICATION_INCOMPLETE")
+        self.assertEqual(result["provenance"]["state"], "UNKNOWN")
 
     def test_passing_stage_without_revision_is_unknown(self):
         stages = copy.deepcopy(make_record()["stages"])
@@ -482,6 +564,18 @@ class RegistryAndPaginationTests(unittest.TestCase):
         self.assertEqual(registry["status"], "VERIFIED")
         self.assertEqual(registry["records"], [record])
         self.assertEqual(registry["registry_id"], "synthetic-test-registry")
+
+    def test_loader_rejects_malformed_accessibility_evidence(self):
+        record = make_record()
+        record["accessibility"].pop("manual_audit_link")
+        _seal(record)
+        outer = make_envelope([record])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "registry.json"
+            path.write_text(json.dumps(outer), encoding="utf-8")
+            registry = srr.load_verified_release_registry(path, verifier=verified_verifier)
+        self.assertEqual(registry["status"], "DENIED")
+        self.assertEqual(registry["reason_code"], "REGISTRY_RECORD_INVALID")
 
     def test_loader_denies_unsigned_envelope(self):
         outer = make_envelope([make_record()])

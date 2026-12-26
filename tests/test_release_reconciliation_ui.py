@@ -31,6 +31,8 @@ def test_dashboard_uses_real_endpoint_and_accessible_fallback():
         assert stage in script
     for state in ("DEGRADED", "STALE", "UNKNOWN", "DENIED", "PRODUCTION_READY"):
         assert state in script
+    for label in ("Accessibility:", "Provenance:", "WCAG", "Attestation:", "SBOM"):
+        assert label in script
     # No synthetic production service or vendored release rows are embedded.
     assert "service-a" not in script
     assert "Spring Data Grid Refresh" not in script

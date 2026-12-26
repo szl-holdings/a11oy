@@ -51,6 +51,9 @@ def test_reconciliation_route_is_paginated_read_only_and_no_store(monkeypatch):
     assert payload["pagination"]["total"] == 2
     assert payload["pagination"]["count"] == 1
     assert payload["items"][0]["service"] == "service-b"
+    assert payload["items"][0]["accessibility"]["state"] == "PASS"
+    assert payload["items"][0]["provenance"]["state"] == "PASS"
+    assert payload["items"][0]["provenance"]["attestation"]["kind"] == "SLSA"
     assert payload["graph"]["verified_only"] is True
     assert client.post("/api/a11oy/v1/release/reconciliation", json={}).status_code == 405
 

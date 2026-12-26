@@ -48,6 +48,24 @@ this loader itself. Revision relations are required and restricted to `same`,
 Malformed proof, publication-conflict, stable-content, and rollback evidence
 fails closed instead of being treated as verified or compatible.
 
+## Accessibility and provenance evidence
+
+When present, `accessibility` must contain a WCAG version, a non-empty unique
+`criteria` list, `automated_result` (`PASS` or `FAIL`), HTTPS automated/manual/
+monitoring evidence links, an owner, and an accessibility approver/timestamp.
+`provenance` must contain an immutable `commit_sha`, `artifact_sha256`, an
+`attestation` object (`kind` is `SLSA`, `SIGSTORE`, `GITHUB`, or `DSSE`), an
+HTTPS bundle link and bundle digest, an HTTPS workflow-run link, an SBOM digest,
+and publisher/human-approval identities and timestamps.
+
+These objects are optional for backward-compatible registry loading, but complete
+valid objects are required for `PRODUCTION_READY`. Missing or malformed evidence
+returns `UNKNOWN / VERIFICATION_INCOMPLETE`; failed accessibility automation is
+`DEGRADED / NOT_READY`; commit or artifact mismatch is `DEGRADED /
+INTEGRITY_FAILURE`; and a provenance publisher mismatch is `DENIED / DENIED`.
+Future approval timestamps also fail closed. The console renders these fields
+and their evidence links without inventing values.
+
 ## States and reason codes
 
 The per-service state is one of `PRODUCTION_READY`, `DEGRADED`, `STALE`,
