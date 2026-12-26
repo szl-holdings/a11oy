@@ -56,6 +56,7 @@ Signed-off-by: Stephen P. Lutar Jr. <stephenlutar2@gmail.com>
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import socket
@@ -78,6 +79,70 @@ DOCTRINE: Dict[str, Any] = {
     "reachability": "real probe only — never fabricated",
     "key_committed": False,
 }
+
+# The fabric sweep and model metadata probe may each outlast a monitor's
+# request. Bound the wait, not the evidence. Underlying cache refreshes keep
+# their own transport timeouts and only one worker per probe can be outstanding
+# for an application on this event loop.
+HEALTH_PROBE_BUDGET_S = 2.5
+_HEALTH_FLIGHTS: dict[tuple, asyncio.Task] = {}
+_HEALTH_FLIGHTS_LOCK = threading.Lock()
+
+
+async def health_probe_snapshot(app, dependency, frontier, sovereign, brain):
+    """Read independent rollups concurrently without queuing workers per caller."""
+    loop = asyncio.get_running_loop()
+
+    async def observe(name, read):
+        try:
+            if name == "node":
+                value = await asyncio.wait_for(read(), timeout=HEALTH_PROBE_BUDGET_S)
+            else:
+                value = await asyncio.to_thread(read)
+            return value if isinstance(value, dict) else None
+        except Exception:
+            # Never propagate internal transport details to a public health endpoint.
+            return None
+
+    def flight(name, read):
+        key = (loop, id(app), name)
+
+        def forget(done):
+            with _HEALTH_FLIGHTS_LOCK:
+                if _HEALTH_FLIGHTS.get(key) is done:
+                    del _HEALTH_FLIGHTS[key]
+
+        with _HEALTH_FLIGHTS_LOCK:
+            task = _HEALTH_FLIGHTS.get(key)
+            if task is None or task.done():
+                task = loop.create_task(observe(name, read))
+                _HEALTH_FLIGHTS[key] = task
+                task.add_done_callback(forget)
+            return task
+
+    tasks = (flight("node", dependency), flight("frontier", frontier),
+             flight("sovereign", sovereign), flight("brain", brain))
+    # asyncio.wait leaves unfinished tasks running. A timeout or disconnected
+    # monitor must not cancel a shared refresh or permit duplicate cold sweeps.
+    done, _ = await asyncio.wait(tasks, timeout=HEALTH_PROBE_BUDGET_S)
+
+    def observation(task, fallback):
+        if task not in done:
+            return {**fallback, "error": "HEALTH_PROBE_DEADLINE"}
+        value = None if task.cancelled() else task.result()
+        return value if value is not None else {**fallback, "error": "HEALTH_PROBE_FAILED"}
+
+    return (
+        observation(tasks[0], {"status": "unreachable", "backend_alive": False}),
+        observation(tasks[1], {"status": "unavailable", "endpoints_total": None,
+                               "endpoints_live": None}),
+        observation(tasks[2], {"reachable": False, "model": "szl-sovereign-local",
+                               "label": "UNAVAILABLE", "gpu_verified": False,
+                               "ownership_proof": "UNAVAILABLE"}),
+        observation(tasks[3], {"knowledge_nodes": None, "energy_label": "UNAVAILABLE",
+                               "surfaces_lit": None, "pulse_ok": False}),
+    )
+
 
 def _env_float(name: str, default: float, lo: float, hi: float) -> float:
     """Read a float env var, clamped to [lo, hi]. Honest fail-safe: a missing or
