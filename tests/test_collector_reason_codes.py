@@ -125,7 +125,37 @@ class CollectorReasonCodes(unittest.TestCase):
         with self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler)) as client:
             with self.assertRaises(self.c.CollectionBlocked) as caught:
                 self.c.fetch_json(client, export_url, authorization="fixture-auth", tenant="fixture-tenant")
-        self.assertEqual(str(caught.exception), "READ_RESPONSE_UNAVAILABLE")
+        self.assertEqual(str(caught.exception), "EXPORT_CONFLICT")
+
+    def test_authenticated_export_conflicts_never_enter_the_boot_wait(self):
+        for reason in (
+            "OPERATOR_REQUIRED", "TENANT_REQUIRED", "OPERATOR_BINDING_CHANGED",
+            "OBSERVATION_EXPORT_UNAVAILABLE", "OBSERVATION_CHALLENGE_EXPIRED",
+            "OBSERVATION_CANCELLED", "RUNTIME_IDENTITY_CHANGED", "STATE_MANAGER_REPLACED",
+            "UNTRUSTED_PROVIDER_DETAIL", ["invalid"],
+        ):
+            with self.subTest(reason=reason):
+                calls = []
+
+                def handler(request):
+                    calls.append(request.method)
+                    return self.c.httpx.Response(409, json={"status": "BLOCKED", "error": reason})
+
+                context = mock.Mock(run_nonce="a" * 64, source_revision="b" * 40)
+                expected = ("EXPORT_CONFLICT" if reason in ("UNTRUSTED_PROVIDER_DETAIL", ["invalid"])
+                            else reason)
+                with (
+                    self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler)) as client,
+                    mock.patch.object(self.c.gate, "_context"),
+                    mock.patch.object(self.c.gate, "canonical_matrix"),
+                    mock.patch.object(self.c, "bracket", return_value={}),
+                    mock.patch.object(self.c.time, "sleep", side_effect=AssertionError("retry")),
+                    self.assertRaises(self.c.CollectionBlocked) as caught,
+                ):
+                    self.c.collect(client, context, operator_token="fixture-auth", tenant="fixture-tenant")
+                self.assertEqual(calls, ["GET"])
+                self.assertEqual(str(caught.exception), expected)
+                self.assertEqual(self.c._safe_reason(caught.exception), expected)
 
     def test_bracket_movement_has_fixed_classes_without_releasing_state(self):
         base = {
