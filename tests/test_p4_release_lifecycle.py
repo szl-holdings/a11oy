@@ -43,6 +43,11 @@ def client(db, monkeypatch):
         json.dumps({"token-a": "tenant-a", "token-b": "tenant-b"}),
     )
     monkeypatch.setenv("A11OY_P4_GPU_AVAILABLE", "1")
+    pem, key_id = test_key_material()
+    monkeypatch.setenv("A11OY_P4_GOVERNED_EXPORT_PUBKEY_PEM", pem)
+    monkeypatch.setenv("A11OY_P4_GOVERNED_EXPORT_KEY_ID", key_id)
+    monkeypatch.delenv("A11OY_P4_GOVERNED_REVOKED_KEY_IDS", raising=False)
+    monkeypatch.delenv("A11OY_P4_GPU_PROBE_URL", raising=False)
     monkeypatch.setenv("A11OY_P4_MAX_ASSETS", "50")
     monkeypatch.setenv("A11OY_P4_MAX_OPEN_JOBS", "10")
     monkeypatch.setenv("A11OY_P4_MAX_GPU_UNITS", "4")
@@ -107,6 +112,80 @@ def finish_run(client, run_response, worker="worker-finish"):
     assert done.status_code == 200, done.text
     return done
 
+# --- governed export fixture (TEST ONLY; signed by an ephemeral test key) ---
+_TEST_KEY = None
+
+
+def _test_key():
+    global _TEST_KEY
+    if _TEST_KEY is None:
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        _TEST_KEY = ec.generate_private_key(ec.SECP256R1())
+    return _TEST_KEY
+
+
+def test_key_material():
+    from cryptography.hazmat.primitives import serialization
+
+    pem = _test_key().public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    import hashlib
+
+    return pem.decode(), hashlib.sha256(pem.strip()).hexdigest()
+
+
+def signed_live_export(*, tenant, source_revision, provenance="LIVE", live=True, key=None, tamper=None):
+    """Build a governed-export shaped document. LIVE here is a signed TEST fixture,
+    not evidence of real execution."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    import base64
+    from routers import p4_governed_proof as gp
+
+    signer = key or _test_key()
+    _, key_id = test_key_material()
+    if key is not None:
+        from cryptography.hazmat.primitives import serialization
+        import hashlib
+
+        pem = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        key_id = hashlib.sha256(pem.strip()).hexdigest()
+    request = {"schema": "szl.governed-execution-request/v1", "tenant_id": tenant, "source_revision": source_revision}
+    observation = {"schema": "szl.execution-observation-export/v1", "bundle": {"label": provenance}}
+    export = {
+        "schema": gp.EXPORT_SCHEMA,
+        "request": request,
+        "request_sha256": gp.request_digest(request),
+        "authorization": {"fixture": True},
+        "authorization_key_id": key_id,
+        "approval_id": "approval-test",
+        "execution": {"status": "COMPLETED", "provenance": provenance, "live_execution": live},
+        "observation_export": observation,
+        "storage_sha256": gp._sha(gp._canonical(observation)),
+        "tenant_id": tenant,
+        "provenance": provenance,
+        "live_execution": live,
+        "publication_eligible": False,
+        "execution_authorized": False,
+        "protected_main_readmitted": False,
+    }
+    signed = {name: export[name] for name in gp.EXPORT_SIGNED_FIELDS}
+    raw = gp._canonical(signed)
+    kind = gp.EXPORT_TYPE.encode()
+    pae = b"DSSEv1 " + str(len(kind)).encode() + b" " + kind + b" " + str(len(raw)).encode() + b" " + raw
+    sig = signer.sign(pae, ec.ECDSA(hashes.SHA256()))
+    export["export_signature"] = {
+        "payloadType": gp.EXPORT_TYPE,
+        "payload": base64.b64encode(raw).decode(),
+        "signatures": [{"keyid": key_id, "sig": base64.b64encode(sig).decode()}],
+    }
+    export["export_sha256"] = gp.export_digest(export)
+    if tamper:
+        export.update(tamper)
+    return export
+
 
 def test_schema_verified_on_boot(client):
     r = client.get("/api/a11oy/v1/release-lifecycle/schema")
@@ -114,7 +193,7 @@ def test_schema_verified_on_boot(client):
     body = r.json()
     assert body["ok"] is True
     assert body["state"] == "SCHEMA_CURRENT"
-    assert body["applied_versions"] == ["0001_release_lifecycle", "0002_queued_run_state"]
+    assert body["applied_versions"] == ["0001_release_lifecycle", "0002_queued_run_state", "0003_outbox_dispatch_and_governed_proof"]
 
 
 def test_happy_path_real_api_keeps_states_distinct(client):
@@ -184,6 +263,19 @@ def test_happy_path_real_api_keeps_states_distinct(client):
     assert states(au.json())["EXECUTION_AUTHORIZED"] == "AUTHORIZED"
     assert states(au.json())["VERIFIED"] == "NOT_VERIFIED"
 
+    self_asserted = post(
+        client,
+        asset,
+        "execution-proof",
+        {
+            "source_revision": "rev-1",
+            "artifact_sha256": SHA_A,
+            "evidence_class": "REAL_EXECUTION",
+            "proof_sha256": SHA_P,
+        },
+    )
+    assert self_asserted.status_code == 409, self_asserted.text
+    assert self_asserted.json()["error"] == "GOVERNED_EXECUTION_PROOF_REQUIRED"
     proof = post(
         client,
         asset,
@@ -193,6 +285,7 @@ def test_happy_path_real_api_keeps_states_distinct(client):
             "artifact_sha256": SHA_A,
             "evidence_class": "REAL_EXECUTION",
             "proof_sha256": SHA_P,
+            "governed_export": signed_live_export(tenant="tenant-a", source_revision="rev-1"),
         },
     )
     assert proof.status_code == 200, proof.text
@@ -277,6 +370,7 @@ def test_stale_asset_detected_not_verified(client):
             "artifact_sha256": SHA_A,
             "evidence_class": "REAL_EXECUTION",
             "proof_sha256": SHA_P,
+            "governed_export": signed_live_export(tenant="tenant-a", source_revision="rev-1"),
         },
     ).status_code == 200
     assert post(client, asset, "verify", {"source_revision": "rev-1", "artifact_sha256": SHA_A}).status_code == 200
