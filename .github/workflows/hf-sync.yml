@@ -656,6 +656,7 @@ jobs:
         if: ${{ steps.owner.outputs.publish == 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.SZL_ORG_PAT }}
+          HF_SPACE_METADATA_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN }}
           CANONICAL_SPACE: ${{ env.CANONICAL_SPACE }}
           CANONICAL_ORIGIN: ${{ env.CANONICAL_ORIGIN }}
         shell: bash
@@ -664,7 +665,7 @@ jobs:
           python3 -I -B .github/scripts/advance_execution_pins.py --repository "$GITHUB_REPOSITORY" --expected-sha "$GITHUB_SHA" --space "$CANONICAL_SPACE" --origin "$CANONICAL_ORIGIN" --receipt "$RUNNER_TEMP/execution-pin-refresh.json" --github-output "$GITHUB_OUTPUT"
 
       - name: Retain pin refresh evidence
-        if: ${{ steps.owner.outputs.publish == 'true' }}
+        if: ${{ !cancelled() && steps.owner.outputs.publish == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: canonical-a11oy-pin-refresh-${{ github.run_id }}-${{ github.run_attempt }}

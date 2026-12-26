@@ -204,6 +204,76 @@ class AdvanceExecutionPinsTests(unittest.TestCase):
         self.assertEqual(self.receipt_json()["outcome"], "PIN_VERIFY_MISMATCH")
 
 
+class MetadataReadTests(unittest.TestCase):
+    def test_optional_read_credential_is_scoped_to_canonical_metadata(self):
+        for value in ("", "read-fixture"):
+            seen = []
+
+            def opened(request, timeout):
+                seen.append(request)
+                response = io.BytesIO(b"{}")
+                response.geturl = lambda: request.full_url
+                return response
+
+            with self.subTest(configured=bool(value)), mock.patch.dict(
+                    os.environ, {"HF_SPACE_METADATA_TOKEN": value,
+                                 "GITHUB_TOKEN": "writer-fixture",
+                                 "HF_TOKEN": "publisher-fixture"}, clear=True), \
+                    mock.patch.object(advance.urllib.request, "urlopen", opened):
+                advance.measure("SZLHOLDINGS/a11oy", "https://example.invalid", 3)
+                advance.fetch_json(advance.HF_METADATA_URL + "-other", 3)
+                self.assertEqual(len(seen), 4)
+                self.assertEqual(seen[0].get_header("Authorization"),
+                                 "Bearer " + value if value else None)
+                self.assertNotIn("Authorization", seen[0].headers)
+                for request in seen[1:]:
+                    self.assertFalse(request.has_header("Authorization"))
+
+    def test_metadata_denial_is_terminal_and_never_reaches_writer(self):
+        for code in (401, 403):
+            denied = urllib.error.HTTPError(advance.HF_METADATA_URL, code,
+                                            "private response", {}, None)
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.dict(os.environ, {"GITHUB_TOKEN": "writer-fixture",
+                                                 "HF_SPACE_METADATA_TOKEN": "read-fixture"}, clear=True), \
+                    mock.patch.object(advance.urllib.request, "urlopen", side_effect=denied) as read, \
+                    mock.patch.object(advance, "api_request") as writer, \
+                    redirect_stdout(io.StringIO()) as output:
+                receipt = Path(tmp) / "refresh.json"
+                rc = advance.main(["--repository", "szl-holdings/a11oy",
+                                   "--expected-sha", SHA, "--space", "SZLHOLDINGS/a11oy",
+                                   "--origin", "https://example.invalid",
+                                   "--receipt", str(receipt), "--budget-seconds", "1"])
+                self.assertEqual(rc, 3)
+                self.assertEqual(json.loads(receipt.read_text())["outcome"], "PIN_HF_METADATA_DENIED")
+                for private in ("writer-fixture", "read-fixture", "private response"):
+                    self.assertNotIn(private, receipt.read_text() + output.getvalue())
+                read.assert_called_once()
+                writer.assert_not_called()
+
+    def test_redirect_does_not_receive_credentials_or_establish_identity(self):
+        def redirected(request, timeout):
+            target = "https://example.invalid/metadata"
+            follow = advance.urllib.request.HTTPRedirectHandler().redirect_request(
+                request, None, 302, "redirect", {}, target)
+            self.assertFalse(follow.has_header("Authorization"))
+            response = io.BytesIO(b"{}")
+            response.geturl = lambda: target
+            return response
+
+        with mock.patch.dict(os.environ, {"HF_SPACE_METADATA_TOKEN": "read-fixture"}), \
+                mock.patch.object(advance.urllib.request, "urlopen", redirected), \
+                self.assertRaisesRegex(advance.PinRefreshFailure, "PIN_HF_METADATA_REDIRECT"):
+            advance.fetch_json(advance.HF_METADATA_URL, 3)
+
+    def test_pin_writer_only_uses_the_inventory_read_secret_for_metadata(self):
+        workflow = (ROOT / ".github/workflows/hf-sync.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  execution-pin-refresh:", 1)[1].split("\n  execution-handoff:", 1)[0]
+        secrets = [line.strip() for line in job.splitlines() if "secrets." in line]
+        self.assertEqual(secrets, ["GITHUB_TOKEN: ${{ secrets.SZL_ORG_PAT }}",
+                                   "HF_SPACE_METADATA_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN }}"])
+
+
 class ReadExecutionPinsTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
