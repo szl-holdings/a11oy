@@ -21,6 +21,8 @@ import hashlib
 import os
 from typing import Any, Callable, Optional
 
+from fastapi.responses import JSONResponse
+
 SCHEMA = "szl.verifying-key/v1"
 ROUTE_SUFFIX = "/govern/verifying-key"
 
@@ -75,8 +77,6 @@ def register(
     public_pem_fn: Optional[Callable[[], Optional[str]]] = None,
     key_source_fn: Optional[Callable[[], Optional[str]]] = None,
 ) -> dict[str, Any]:
-    from fastapi.responses import JSONResponse
-
     base = f"/api/{ns}/v1"
 
     def _pem() -> Optional[str]:
