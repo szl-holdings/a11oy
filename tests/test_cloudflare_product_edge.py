@@ -2,6 +2,7 @@
 """Network-free checks for the bounded A11oy Cloudflare product edge."""
 from __future__ import annotations
 
+import http.client
 import importlib.util
 import io
 import json
@@ -16,6 +17,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "repair_cloudflare_product_edge.py"
 WORKER = ROOT / "cloudflare" / "a11oy-product-root-worker.mjs"
 WORKFLOW = ROOT / ".github" / "workflows" / "repair-cloudflare-product-edge-production.yml"
+class IncompleteReadBytes(io.BytesIO):
+    def read(self, *args: object) -> bytes:
+        raise http.client.IncompleteRead(b"partial")
+
+
 spec = importlib.util.spec_from_file_location("edge", SCRIPT)
 assert spec and spec.loader
 edge = importlib.util.module_from_spec(spec)
@@ -84,6 +90,7 @@ def clean_public_probe_observations() -> list[dict[str, object]]:
             "edge": edge.EDGE_MARKER,
             "alias": "/spectral->/static/3d/holographic.html",
             "content_type": "text/html",
+            "final_url": "https://a-11-oy.com/spectral",
             "body": "<title>A11oy holographic</title>",
         },
         {
@@ -91,6 +98,7 @@ def clean_public_probe_observations() -> list[dict[str, object]]:
             "edge": edge.EDGE_MARKER,
             "alias": "/controller->/api/a11oy/v1/honest",
             "content_type": "application/json",
+            "final_url": "https://a-11-oy.com/controller",
             "body": json.dumps(
                 {"organ": "a11oy", "locked_formula_count": 8}
             ),
@@ -99,6 +107,7 @@ def clean_public_probe_observations() -> list[dict[str, object]]:
             "status": 400,
             "edge": edge.EDGE_MARKER,
             "content_type": "text/plain",
+            "final_url": "https://a-11-oy.com/api/a11oy/healthz",
             "body": "Disallowed CORS origin",
             "canonical_links": [edge.HEALTH_CANONICAL_LINK],
             "canonical_link_count": 1,
@@ -317,15 +326,67 @@ class ProductEdgeContract(unittest.TestCase):
             with self.assertRaisesRegex(edge.EdgeError, "AMBIGUOUS_WORKER_ROUTE"):
                 edge.fetch_routes("zone", "secret")
 
+    def test_route_listing_requires_complete_metadata_and_rows(self) -> None:
+        responses = [
+            {"success": True, "result": []},
+            {"success": True, "result": [], "result_info": "invalid"},
+            {"success": True, "result": [], "result_info": {}},
+            {
+                "success": True,
+                "result": [{}],
+                "result_info": {"total_pages": 1},
+            },
+        ]
+        for response in responses:
+            with self.subTest(response=response):
+                with mock.patch.object(
+                    edge, "request_json", return_value=response
+                ):
+                    with self.assertRaises(edge.EdgeError):
+                        edge.fetch_routes("zone", "secret")
+
+    def test_provider_path_segments_cannot_inject_url_syntax(self) -> None:
+        self.assertEqual(edge._path_segment("zone-id"), "zone-id")
+        self.assertEqual(edge._path_segment("A_b-9"), "A_b-9")
+        for value in (
+            "victim?record=other",
+            "a/b#c%d",
+            "",
+            ".",
+            "..",
+            "bad\n",
+            123,
+            "\ud800",
+        ):
+            with self.subTest(value=repr(value)):
+                with self.assertRaises(edge.EdgeError) as raised:
+                    edge._path_segment(value)
+                self.assertTrue(raised.exception.uncertain)
+
+    def test_provider_path_segment_rejects_surrogates(self) -> None:
+        with self.assertRaises(edge.EdgeError) as raised:
+            edge._path_segment("\ud800")
+        self.assertTrue(raised.exception.uncertain)
+
+    def test_route_listing_rejects_unsafe_zone_id(self) -> None:
+        with mock.patch.object(edge, "request_json") as request:
+            with self.assertRaises(edge.EdgeError):
+                edge.fetch_routes("victim?record=other", "secret")
+        request.assert_not_called()
+
     def test_account_script_name_is_absent_or_exact_bytes_only(self) -> None:
         source = WORKER.read_bytes()
         script = edge.immutable_script_name(WORKER)
         with (
             mock.patch.object(
                 edge, "request_json",
-                return_value={"success": True, "result": []},
+                return_value={
+                    "success": True,
+                    "result": [],
+                    "result_info": {"total_pages": 1},
+                },
             ),
-            mock.patch.object(edge.urllib.request, "urlopen") as read,
+            mock.patch.object(edge, "_provider_open") as read,
         ):
             self.assertEqual(
                 edge.inspect_worker_script("account", "secret", script, source),
@@ -336,10 +397,14 @@ class ProductEdgeContract(unittest.TestCase):
         with (
             mock.patch.object(
                 edge, "request_json",
-                return_value={"success": True, "result": [{"id": script}]},
+                return_value={
+                    "success": True,
+                    "result": [{"id": script}],
+                    "result_info": {"total_pages": 1},
+                },
             ),
             mock.patch.object(
-                edge.urllib.request, "urlopen", return_value=io.BytesIO(source)
+                edge, "_provider_open", return_value=io.BytesIO(source)
             ),
         ):
             self.assertEqual(
@@ -349,10 +414,14 @@ class ProductEdgeContract(unittest.TestCase):
         with (
             mock.patch.object(
                 edge, "request_json",
-                return_value={"success": True, "result": [{"id": script}]},
+                return_value={
+                    "success": True,
+                    "result": [{"id": script}],
+                    "result_info": {"total_pages": 1},
+                },
             ),
             mock.patch.object(
-                edge.urllib.request, "urlopen", return_value=io.BytesIO(b"foreign")
+                edge, "_provider_open", return_value=io.BytesIO(b"foreign")
             ),
         ):
             with self.assertRaisesRegex(edge.EdgeError, "WORKER_SCRIPT_NAME_COLLISION"):
@@ -380,10 +449,14 @@ class ProductEdgeContract(unittest.TestCase):
         with (
             mock.patch.object(
                 edge, "request_json",
-                return_value={"success": True, "result": [{"id": script}]},
+                return_value={
+                    "success": True,
+                    "result": [{"id": script}],
+                    "result_info": {"total_pages": 1},
+                },
             ),
             mock.patch.object(
-                edge.urllib.request, "urlopen", return_value=Readback(source)
+                edge, "_provider_open", return_value=Readback(source)
             ),
         ):
             self.assertEqual(
@@ -393,10 +466,14 @@ class ProductEdgeContract(unittest.TestCase):
         with (
             mock.patch.object(
                 edge, "request_json",
-                return_value={"success": True, "result": [{"id": script}]},
+                return_value={
+                    "success": True,
+                    "result": [{"id": script}],
+                    "result_info": {"total_pages": 1},
+                },
             ),
             mock.patch.object(
-                edge.urllib.request, "urlopen",
+                edge, "_provider_open",
                 return_value=Readback(b"tampered" + source[8:]),
             ),
         ):
@@ -424,16 +501,29 @@ class ProductEdgeContract(unittest.TestCase):
         with (
             mock.patch.object(
                 edge, "request_json",
-                return_value={"success": True, "result": [{"id": script}]},
+                return_value={
+                    "success": True,
+                    "result": [{"id": script}],
+                    "result_info": {"total_pages": 1},
+                },
             ),
             mock.patch.object(
-                edge.urllib.request, "urlopen", return_value=Readback(body)
+                edge, "_provider_open", return_value=Readback(body)
             ),
         ):
             with self.assertRaisesRegex(
                 edge.EdgeError, "WORKER_SCRIPT_READBACK_UNPARSEABLE"
             ):
                 edge.inspect_worker_script("account", "secret", script, source)
+
+    def test_script_listing_rejects_missing_metadata(self) -> None:
+        with mock.patch.object(
+            edge, "request_json", return_value={"success": True, "result": []}
+        ):
+            with self.assertRaisesRegex(
+                edge.EdgeError, "INVALID_WORKER_SCRIPT_PAGINATION"
+            ):
+                edge.inspect_worker_script("account", "secret", "script", b"source")
 
     def test_incomplete_script_listing_blocks_upload(self) -> None:
         with mock.patch.object(
@@ -448,7 +538,7 @@ class ProductEdgeContract(unittest.TestCase):
     def test_new_script_upload_is_conditional_create_only(self) -> None:
         response = io.BytesIO(b'{"success":true,"result":{"id":"new"}}')
         with mock.patch.object(
-            edge.urllib.request, "urlopen", return_value=response
+            edge, "_provider_open", return_value=response
         ) as send:
             edge.upload_worker(
                 "account", "secret", WORKER,
@@ -458,6 +548,14 @@ class ProductEdgeContract(unittest.TestCase):
         request = send.call_args.args[0]
         self.assertEqual(request.get_method(), "PUT")
         self.assertEqual(request.get_header("If-none-match"), "*")
+
+    def test_upload_rejects_non_object_result(self) -> None:
+        response = io.BytesIO(b'{"success":true,"result":[]}')
+        with mock.patch.object(
+            edge, "_provider_open", return_value=response
+        ):
+            with self.assertRaisesRegex(edge.EdgeError, "WORKER_UPLOAD"):
+                edge.upload_worker("account", "secret", WORKER)
 
     def test_route_drift_preflight_sends_no_post(self) -> None:
         script = edge.immutable_script_name(WORKER)
@@ -515,8 +613,11 @@ class ProductEdgeContract(unittest.TestCase):
                 side_effect=[
                     {"success": True, "result": {"status": "active"}},
                     {"success": True, "result": [{
-                        "id": "zone-id", "account": {"id": "account-id"}
-                    }]},
+                        "id": "zone-id",
+                        "name": edge.ZONE_NAME,
+                        "status": "active",
+                        "account": {"id": "account-id"},
+                    }], "result_info": {"total_pages": 1}},
                 ],
             ) as request,
             mock.patch.object(edge, "fetch_dns_records", return_value=records),
@@ -553,8 +654,11 @@ class ProductEdgeContract(unittest.TestCase):
                 side_effect=[
                     {"success": True, "result": {"status": "active"}},
                     {"success": True, "result": [{
-                        "id": "zone-id", "account": {"id": "account-id"}
-                    }]},
+                        "id": "zone-id",
+                        "name": edge.ZONE_NAME,
+                        "status": "active",
+                        "account": {"id": "account-id"},
+                    }], "result_info": {"total_pages": 1}},
                 ],
             ) as request,
             mock.patch.object(edge, "fetch_dns_records", return_value=records),
@@ -589,8 +693,11 @@ class ProductEdgeContract(unittest.TestCase):
                 side_effect=[
                     {"success": True, "result": {"status": "active"}},
                     {"success": True, "result": [{
-                        "id": "zone-id", "account": {"id": "account-id"}
-                    }]},
+                        "id": "zone-id",
+                        "name": edge.ZONE_NAME,
+                        "status": "active",
+                        "account": {"id": "account-id"},
+                    }], "result_info": {"total_pages": 1}},
                 ],
             ) as request,
             mock.patch.object(edge, "fetch_dns_records", return_value=records),
@@ -632,8 +739,11 @@ class ProductEdgeContract(unittest.TestCase):
                 side_effect=[
                     {"success": True, "result": {"status": "active"}},
                     {"success": True, "result": [{
-                        "id": "zone-id", "account": {"id": "account-id"}
-                    }]},
+                        "id": "zone-id",
+                        "name": edge.ZONE_NAME,
+                        "status": "active",
+                        "account": {"id": "account-id"},
+                    }], "result_info": {"total_pages": 1}},
                 ],
             ) as request,
             mock.patch.object(edge, "fetch_dns_records", return_value=records),
@@ -675,8 +785,11 @@ class ProductEdgeContract(unittest.TestCase):
                 side_effect=[
                     {"success": True, "result": {"status": "active"}},
                     {"success": True, "result": [{
-                        "id": "zone-id", "account": {"id": "account-id"}
-                    }]},
+                        "id": "zone-id",
+                        "name": edge.ZONE_NAME,
+                        "status": "active",
+                        "account": {"id": "account-id"},
+                    }], "result_info": {"total_pages": 1}},
                 ],
             ) as request,
             mock.patch.object(edge, "fetch_dns_records", return_value=records),
@@ -717,8 +830,11 @@ class ProductEdgeContract(unittest.TestCase):
                 side_effect=[
                     {"success": True, "result": {"status": "active"}},
                     {"success": True, "result": [{
-                        "id": "zone-id", "account": {"id": "account-id"}
-                    }]},
+                        "id": "zone-id",
+                        "name": edge.ZONE_NAME,
+                        "status": "active",
+                        "account": {"id": "account-id"},
+                    }], "result_info": {"total_pages": 1}},
                     {"success": True, "result": apex},
                     edge.EdgeError("SECOND_POST_ACK_LOST"),
                     {"success": True, "result": {}},
@@ -728,7 +844,7 @@ class ProductEdgeContract(unittest.TestCase):
             mock.patch.object(
                 edge, "fetch_routes",
                 side_effect=[
-                    [], [], [], [], [apex],
+                    [], [], [], [], [apex], [apex],
                     [apex, same_script_www], [same_script_www],
                 ],
             ),
@@ -767,8 +883,11 @@ class ProductEdgeContract(unittest.TestCase):
                 side_effect=[
                     {"success": True, "result": {"status": "active"}},
                     {"success": True, "result": [{
-                        "id": "zone-id", "account": {"id": "account-id"}
-                    }]},
+                        "id": "zone-id",
+                        "name": edge.ZONE_NAME,
+                        "status": "active",
+                        "account": {"id": "account-id"},
+                    }], "result_info": {"total_pages": 1}},
                     {"success": True, "result": apex},
                     {"success": True, "result": www},
                     {"success": True, "result": {"id": "www-route"}},
@@ -778,7 +897,10 @@ class ProductEdgeContract(unittest.TestCase):
             mock.patch.object(edge, "fetch_dns_records", return_value=records),
             mock.patch.object(
                 edge, "fetch_routes",
-                side_effect=[[], [], [], [], [apex], [apex, www], [apex], [apex], [], []],
+                side_effect=[
+                    [], [], [], [], [apex], [apex], [apex, www],
+                    [apex, www], [apex], [apex], [], [],
+                ],
             ),
             mock.patch.object(
                 edge, "inspect_worker_script", side_effect=["absent", "identical"]
@@ -902,13 +1024,30 @@ class ProductEdgeContract(unittest.TestCase):
                     "result": {"id": "www-route", "script": edge.SCRIPT_NAME},
                 },
             ],
-        ) as request:
+        ) as request, mock.patch.object(
+            edge,
+            "fetch_routes",
+            side_effect=[
+                [],
+                [{
+                    "id": "apex-created",
+                    "pattern": edge.APEX_ROUTE,
+                    "script": edge.SCRIPT_NAME,
+                }],
+                [{
+                    "id": "www-route",
+                    "pattern": edge.WWW_ROUTE,
+                    "script": edge.SCRIPT_NAME,
+                }],
+            ],
+        ) as routes:
             results = edge.apply_route_plan(
                 "zone",
                 "secret",
                 plan,
                 dry_run=False,
             )
+        self.assertEqual(routes.call_count, 3)
         self.assertEqual(
             [row["state"] for row in results],
             ["deleted", "created", "updated"],
@@ -1034,6 +1173,77 @@ class ProductEdgeContract(unittest.TestCase):
                 ]
             )
 
+    def test_dns_mutation_rejects_unsafe_ids(self) -> None:
+        item = {
+            "action": "enable-proxy",
+            "record_id": "dns/1?x#",
+            "host": edge.ZONE_NAME,
+            "type": "A",
+            "prior_proxied": False,
+        }
+        with mock.patch.object(edge, "request_json") as send:
+            with self.assertRaises(edge.DnsMutationError) as raised:
+                edge.apply_dns_proxy_plan(
+                    "zone/1?x#", "secret", [item], dry_run=False
+                )
+        self.assertFalse(raised.exception.request_sent)
+        send.assert_not_called()
+
+    def test_surrogate_dns_id_rolls_back_confirmed_prior_write(self) -> None:
+        first = {
+            "action": "enable-proxy",
+            "record_id": "apex",
+            "host": edge.ZONE_NAME,
+            "type": "A",
+            "prior_proxied": False,
+        }
+        second = {
+            **first,
+            "record_id": "\ud800",
+            "host": f"www.{edge.ZONE_NAME}",
+            "type": "CNAME",
+        }
+        responses = [
+            {
+                "success": True,
+                "result": {
+                    "id": "apex",
+                    "name": edge.ZONE_NAME,
+                    "type": "A",
+                    "proxied": True,
+                },
+            },
+            {
+                "success": True,
+                "result": {
+                    "id": "apex",
+                    "name": edge.ZONE_NAME,
+                    "type": "A",
+                    "proxied": False,
+                },
+            },
+        ]
+        with mock.patch.object(
+            edge, "request_json", side_effect=responses
+        ) as send:
+            with self.assertRaises(edge.DnsMutationError) as raised:
+                edge.apply_dns_proxy_plan(
+                    "zone", "secret", [first, second], dry_run=False
+                )
+        self.assertEqual(
+            [item["state"] for item in raised.exception.results], ["enabled"]
+        )
+        self.assertEqual(
+            [item["state"] for item in raised.exception.rollback],
+            ["restored-dns-only"],
+        )
+        self.assertFalse(raised.exception.request_sent)
+        self.assertTrue(raised.exception.uncertain)
+        self.assertEqual(send.call_count, 2)
+        self.assertTrue(
+            all(call.args[1].endswith("/apex") for call in send.call_args_list)
+        )
+
     def test_dns_application_patches_only_the_proxy_flag(self) -> None:
         plan, _ = edge.dns_proxy_plan(
             [
@@ -1158,7 +1368,7 @@ class ProductEdgeContract(unittest.TestCase):
             ),
         )
 
-    def test_dns_identity_drift_after_enable_is_rolled_back(self) -> None:
+    def test_dns_identity_drift_leaves_attempted_record_unknown(self) -> None:
         plan, _ = edge.dns_proxy_plan(
             [
                 dns_record("apex", edge.ZONE_NAME, "A", proxied=False),
@@ -1195,17 +1405,31 @@ class ProductEdgeContract(unittest.TestCase):
             ],
         ):
             with self.assertRaises(edge.DnsMutationError) as raised:
-                edge.apply_dns_proxy_plan(
-                    "zone",
-                    "secret",
-                    plan,
-                    dry_run=False,
-                )
+                with mock.patch.object(
+                    edge,
+                    "fetch_dns_records",
+                    return_value=[
+                        dns_record(
+                            "apex", edge.ZONE_NAME, "A", proxied=True
+                        ),
+                        dns_record(
+                            "www",
+                            f"www.{edge.ZONE_NAME}",
+                            "CNAME",
+                            proxied=False,
+                        ),
+                    ],
+                ):
+                    edge.apply_dns_proxy_plan(
+                        "zone",
+                        "secret",
+                        plan,
+                        dry_run=False,
+                    )
         self.assertIn("DNS_RECORD_IDENTITY_DRIFT", str(raised.exception))
-        self.assertEqual(
-            [item["state"] for item in raised.exception.rollback],
-            ["restored-dns-only"],
-        )
+        self.assertEqual(raised.exception.results, [])
+        self.assertEqual(raised.exception.rollback, [])
+        self.assertTrue(raised.exception.uncertain)
 
     def test_fetch_dns_records_queries_only_exact_hosts(self) -> None:
         with mock.patch.object(
@@ -1243,6 +1467,16 @@ class ProductEdgeContract(unittest.TestCase):
                 call.args[1].replace(".", "%2E"),
             )
             self.assertEqual(call.kwargs["bearer"], "secret")
+
+    def test_dns_listing_rejects_malformed_rows(self) -> None:
+        response = {
+            "success": True,
+            "result": [{}],
+            "result_info": {"total_pages": 1},
+        }
+        with mock.patch.object(edge, "request_json", return_value=response):
+            with self.assertRaisesRegex(edge.EdgeError, "INVALID_DNS_RESULT"):
+                edge.fetch_dns_records("zone", "secret")
 
     def test_failed_public_proof_restores_dns_and_records_rolled_back_status(self) -> None:
         dns_actions, _ = edge.dns_proxy_plan(
@@ -1284,11 +1518,18 @@ class ProductEdgeContract(unittest.TestCase):
                         "result": [
                             {
                                 "id": "zone-id",
+                                "name": edge.ZONE_NAME,
+                                "status": "active",
                                 "account": {"id": "account-id"},
                             }
                         ],
+                        "result_info": {"total_pages": 1},
                     },
-                    {"success": True, "result": []},
+                    {
+                        "success": True,
+                        "result": [],
+                        "result_info": {"total_pages": 1},
+                    },
                 ],
             ),
             mock.patch.object(
@@ -1513,6 +1754,26 @@ class ProductEdgeContract(unittest.TestCase):
         self.assertNotIn("body", result["health"])
         self.assertNotIn("body", result["spectral"])
 
+    def test_public_probe_rejects_followed_foreign_redirects(self) -> None:
+        for index in range(6):
+            with self.subTest(index=index):
+                observations = clean_public_probe_observations()
+                observations[index]["final_url"] = "https://foreign.invalid/"
+                with (
+                    mock.patch.object(
+                        edge, "_observation", side_effect=observations
+                    ) as observe,
+                    mock.patch.object(edge.time, "sleep"),
+                ):
+                    with self.assertRaisesRegex(edge.EdgeError, "PUBLIC_PROBE_FAILED"):
+                        edge.public_probe(attempts=1)
+                self.assertTrue(
+                    all(
+                        call.kwargs.get("follow_redirects") is False
+                        for call in observe.call_args_list
+                    )
+                )
+
     def test_public_probe_accepts_expected_foreign_honest_without_edge_marker(self) -> None:
         # /api/a11oy/v1/* is expected foreign territory (revenue-tracker
         # precedence): the direct honest probe proves the served contract
@@ -1723,6 +1984,57 @@ class ProductEdgeContract(unittest.TestCase):
             ["verify-apex-route", "verify-www-route"],
         )
 
+    def test_create_ack_rejects_surrogate_route_id(self) -> None:
+        plan = [
+            {
+                "action": "create-apex-route",
+                "pattern": edge.APEX_ROUTE,
+                "script": edge.SCRIPT_NAME,
+            }
+        ]
+        response = {
+            "success": True,
+            "result": {"id": "\ud800", "script": edge.SCRIPT_NAME},
+        }
+        with (
+            mock.patch.object(edge, "request_json", return_value=response) as send,
+            mock.patch.object(edge, "fetch_routes") as routes,
+        ):
+            with self.assertRaises(edge.RouteMutationError) as raised:
+                edge.apply_route_plan("zone", "secret", plan, dry_run=False)
+        self.assertTrue(raised.exception.request_sent)
+        self.assertEqual(raised.exception.results[-1]["state"], "unknown")
+        send.assert_called_once()
+        routes.assert_not_called()
+
+    def test_invalid_route_id_fails_before_request(self) -> None:
+        item = {
+            "action": "update-apex-route",
+            "pattern": edge.APEX_ROUTE,
+            "route_id": "\ud800",
+            "from_script": edge.RETIRED_ROOT_SCRIPT,
+            "script": edge.SCRIPT_NAME,
+        }
+        with mock.patch.object(edge, "request_json") as send:
+            with self.assertRaises(edge.RouteMutationError) as raised:
+                edge.apply_route_plan("zone", "secret", [item], dry_run=False)
+        self.assertFalse(raised.exception.request_sent)
+        send.assert_not_called()
+
+    def test_route_mutation_rejects_unsafe_ids(self) -> None:
+        item = {
+            "action": "update-apex-route",
+            "pattern": edge.APEX_ROUTE,
+            "route_id": "route/1?x#",
+            "from_script": edge.RETIRED_ROOT_SCRIPT,
+            "script": edge.SCRIPT_NAME,
+        }
+        with mock.patch.object(edge, "request_json") as send:
+            with self.assertRaises(edge.RouteMutationError) as raised:
+                edge.apply_route_plan("zone/1?x#", "secret", [item], dry_run=False)
+        self.assertFalse(raised.exception.request_sent)
+        send.assert_not_called()
+
     def test_update_then_create_advances_expected_route_baseline(self) -> None:
         prior = edge.RETIRED_ROOT_SCRIPT
         target = edge.SCRIPT_NAME
@@ -1747,6 +2059,9 @@ class ProductEdgeContract(unittest.TestCase):
             if method == "PUT":
                 return {"success": True, "result": {"id": "apex", "script": target}}
             if method == "POST":
+                observed.append(
+                    {"id": "www", "pattern": edge.WWW_ROUTE, "script": target}
+                )
                 return {"success": True, "result": {"id": "www", "script": target}}
             raise AssertionError(method)
 
@@ -1944,9 +2259,85 @@ class ProductEdgeContract(unittest.TestCase):
         self.assertEqual(raised.exception.results, [])
         self.assertEqual(len(expected), 1)
 
+    def test_provider_open_installs_no_redirect_handler(self) -> None:
+        request = edge.urllib.request.Request(
+            "https://api.cloudflare.com/test",
+            headers={"Authorization": "secret"},
+        )
+        opener = mock.Mock()
+        with mock.patch.object(
+            edge.urllib.request, "build_opener", return_value=opener
+        ) as build:
+            edge._provider_open(request, timeout=45)
+        handlers = build.call_args.args
+        self.assertTrue(
+            any(isinstance(handler, edge.NoRedirect) for handler in handlers)
+        )
+        opener.open.assert_called_once_with(request, timeout=45)
+        self.assertIsNone(
+            edge.NoRedirect().redirect_request(
+                request, None, 302, "Found", {}, "https://other.invalid/"
+            )
+        )
+
+    def test_incomplete_provider_read_is_uncertain_edge_error(self) -> None:
+        calls = {
+            "request": lambda: edge.request_json("GET", "/test", bearer="secret"),
+            "upload": lambda: edge.upload_worker("account", "secret", WORKER),
+        }
+        for name, call in calls.items():
+            with self.subTest(name=name):
+                with mock.patch.object(
+                    edge, "_provider_open", return_value=IncompleteReadBytes()
+                ):
+                    with self.assertRaises(edge.EdgeError) as raised:
+                        call()
+                self.assertTrue(raised.exception.uncertain)
+
+    def test_incomplete_script_readback_is_uncertain_edge_error(self) -> None:
+        with (
+            mock.patch.object(
+                edge,
+                "request_json",
+                return_value={
+                    "success": True,
+                    "result": [{"id": "script"}],
+                    "result_info": {"total_pages": 1},
+                },
+            ),
+            mock.patch.object(
+                edge, "_provider_open", return_value=IncompleteReadBytes()
+            ),
+        ):
+            with self.assertRaises(edge.EdgeError) as raised:
+                edge.inspect_worker_script("account", "secret", "script", b"source")
+        self.assertTrue(raised.exception.uncertain)
+
+    def test_observation_incomplete_read_is_failed_observation(self) -> None:
+        def observe(open_result: object) -> dict[str, object]:
+            opener = mock.Mock()
+            if isinstance(open_result, BaseException):
+                opener.open.side_effect = open_result
+            else:
+                opener.open.return_value = open_result
+            with mock.patch.object(
+                edge.urllib.request, "build_opener", return_value=opener
+            ):
+                return edge._observation("https://a-11-oy.com/")
+
+        observation = observe(IncompleteReadBytes())
+        self.assertIsNone(observation["status"])
+        self.assertEqual(observation["error"], "IncompleteRead")
+        error = edge.urllib.error.HTTPError(
+            "https://a-11-oy.com/", 500, "server error", {}, IncompleteReadBytes()
+        )
+        observation = observe(error)
+        self.assertEqual(observation["status"], 500)
+        self.assertEqual(observation["error"], "IncompleteRead")
+
     def test_non_object_json_response_is_uncertain_edge_error(self) -> None:
         with mock.patch.object(
-            edge.urllib.request, "urlopen", return_value=io.BytesIO(b"[]")
+            edge, "_provider_open", return_value=io.BytesIO(b"[]")
         ):
             with self.assertRaises(edge.EdgeError) as raised:
                 edge.request_json("GET", "/test", bearer="secret")
@@ -1961,13 +2352,28 @@ class ProductEdgeContract(unittest.TestCase):
             {},
             io.BytesIO(b'{"id":"0123456789abcdef","content":"192.0.2.10"}'),
         )
-        with mock.patch.object(edge.urllib.request, "urlopen", side_effect=error):
+        with mock.patch.object(edge, "_provider_open", side_effect=error):
             with self.assertRaises(edge.EdgeError) as raised:
                 edge.request_json("GET", "/test", bearer="secret")
         rendered = str(raised.exception)
         self.assertNotIn("0123456789abcdef", rendered)
         self.assertNotIn("192.0.2.10", rendered)
         self.assertNotIn("server error", rendered)
+        self.assertTrue(raised.exception.uncertain)
+
+    def test_http_408_is_uncertain_edge_error(self) -> None:
+        error = edge.urllib.error.HTTPError(
+            "https://api.cloudflare.com/test",
+            408,
+            "request timeout",
+            {},
+            io.BytesIO(b""),
+        )
+        with mock.patch.object(edge, "_provider_open", side_effect=error):
+            with self.assertRaises(edge.EdgeError) as raised:
+                edge.request_json(
+                    "PATCH", "/test", bearer="secret", payload={"proxied": True}
+                )
         self.assertTrue(raised.exception.uncertain)
 
     def test_lost_dns_ack_true_readback_remains_unknown(self) -> None:
@@ -1986,9 +2392,25 @@ class ProductEdgeContract(unittest.TestCase):
                 edge,
                 "request_json",
                 side_effect=[
-                    {"success": True, "result": {"proxied": True}},
+                    {
+                        "success": True,
+                        "result": {
+                            "id": "apex",
+                            "name": edge.ZONE_NAME,
+                            "type": "A",
+                            "proxied": True,
+                        },
+                    },
                     edge.EdgeError("lost www acknowledgement", uncertain=True),
-                    {"success": True, "result": {"proxied": False}},
+                    {
+                        "success": True,
+                        "result": {
+                            "id": "apex",
+                            "name": edge.ZONE_NAME,
+                            "type": "A",
+                            "proxied": False,
+                        },
+                    },
                 ],
             ),
             mock.patch.object(edge, "fetch_dns_records", return_value=current),
@@ -2055,7 +2477,16 @@ class ProductEdgeContract(unittest.TestCase):
                 "request_json",
                 side_effect=[
                     {"success": True, "result": {"status": "active"}},
-                    {"success": True, "result": [{"id": "zone-id", "account": {"id": "account-id"}}]},
+                    {
+                        "success": True,
+                        "result": [{
+                            "id": "zone-id",
+                            "name": edge.ZONE_NAME,
+                            "status": "active",
+                            "account": {"id": "account-id"},
+                        }],
+                        "result_info": {"total_pages": 1},
+                    },
                 ],
             ),
             mock.patch.object(edge, "fetch_dns_records", return_value=records),
@@ -2094,7 +2525,16 @@ class ProductEdgeContract(unittest.TestCase):
                 "request_json",
                 side_effect=[
                     {"success": True, "result": {"status": "active"}},
-                    {"success": True, "result": [{"id": "zone-id", "account": {"id": "account-id"}}]},
+                    {
+                        "success": True,
+                        "result": [{
+                            "id": "zone-id",
+                            "name": edge.ZONE_NAME,
+                            "status": "active",
+                            "account": {"id": "account-id"},
+                        }],
+                        "result_info": {"total_pages": 1},
+                    },
                 ],
             ),
             mock.patch.object(edge, "fetch_dns_records", return_value=records),
@@ -2140,13 +2580,24 @@ class ProductEdgeContract(unittest.TestCase):
             {"action": "create-apex-route", "pattern": edge.APEX_ROUTE, "script": edge.SCRIPT_NAME},
             {"action": "create-www-route", "pattern": edge.WWW_ROUTE, "script": edge.SCRIPT_NAME},
         ]
-        with mock.patch.object(
-            edge,
-            "request_json",
-            side_effect=[
-                {"success": True, "result": {"id": "apex", "script": edge.SCRIPT_NAME}},
-                {"success": True, "result": [{"id": "www"}]},
-            ],
+        with (
+            mock.patch.object(
+                edge,
+                "request_json",
+                side_effect=[
+                    {"success": True, "result": {"id": "apex", "script": edge.SCRIPT_NAME}},
+                    {"success": True, "result": [{"id": "www"}]},
+                ],
+            ),
+            mock.patch.object(
+                edge,
+                "fetch_routes",
+                return_value=[{
+                    "id": "apex",
+                    "pattern": edge.APEX_ROUTE,
+                    "script": edge.SCRIPT_NAME,
+                }],
+            ),
         ):
             with self.assertRaises(edge.RouteMutationError) as raised:
                 edge.apply_route_plan("zone", "secret", plan, dry_run=False)
@@ -2166,9 +2617,25 @@ class ProductEdgeContract(unittest.TestCase):
                 edge,
                 "request_json",
                 side_effect=[
-                    {"success": True, "result": {"proxied": True}},
+                    {
+                        "success": True,
+                        "result": {
+                            "id": "apex",
+                            "name": edge.ZONE_NAME,
+                            "type": "A",
+                            "proxied": True,
+                        },
+                    },
                     {"success": True, "result": [{"proxied": True}]},
-                    {"success": True, "result": {"proxied": False}},
+                    {
+                        "success": True,
+                        "result": {
+                            "id": "apex",
+                            "name": edge.ZONE_NAME,
+                            "type": "A",
+                            "proxied": False,
+                        },
+                    },
                 ],
             ),
             mock.patch.object(
@@ -2202,7 +2669,16 @@ class ProductEdgeContract(unittest.TestCase):
                 "request_json",
                 side_effect=[
                     {"success": True, "result": {"status": "active"}},
-                    {"success": True, "result": [{"id": "zone-id", "account": {"id": "account-id"}}]},
+                    {
+                        "success": True,
+                        "result": [{
+                            "id": "zone-id",
+                            "name": edge.ZONE_NAME,
+                            "status": "active",
+                            "account": {"id": "account-id"},
+                        }],
+                        "result_info": {"total_pages": 1},
+                    },
                 ],
             ),
             mock.patch.object(edge, "fetch_dns_records", return_value=records),
@@ -2238,6 +2714,162 @@ class ProductEdgeContract(unittest.TestCase):
                 edge.apply_route_plan("zone", "secret", [item], dry_run=False)
         self.assertTrue(raised.exception.request_sent)
         self.assertEqual(raised.exception.results, [])
+
+    def test_null_or_missing_delete_result_is_mutation_error(self) -> None:
+        item = {
+            "action": "delete-known-legacy-apex-root",
+            "pattern": edge.LEGACY_APEX_ROOT_ROUTE,
+            "route_id": "legacy",
+            "script": edge.RETIRED_ROOT_SCRIPT,
+        }
+        for response in ({"success": True, "result": None}, {"success": True}):
+            with self.subTest(response=response):
+                with (
+                    mock.patch.object(edge, "request_json", return_value=response),
+                    mock.patch.object(edge, "fetch_routes") as routes,
+                ):
+                    with self.assertRaises(edge.RouteMutationError) as raised:
+                        edge.apply_route_plan(
+                            "zone", "secret", [item], dry_run=False
+                        )
+                self.assertTrue(raised.exception.request_sent)
+                self.assertEqual(raised.exception.results, [])
+                routes.assert_not_called()
+
+    def test_malformed_rollback_delete_ack_is_unknown(self) -> None:
+        item = {
+            "pattern": edge.APEX_ROUTE,
+            "script": edge.SCRIPT_NAME,
+            "provider_route_id": "apex",
+            "state": "created",
+        }
+        current = [
+            {
+                "id": "apex",
+                "pattern": edge.APEX_ROUTE,
+                "script": edge.SCRIPT_NAME,
+            }
+        ]
+        with (
+            mock.patch.object(
+                edge, "request_json", return_value={"success": True, "result": []}
+            ),
+            mock.patch.object(edge, "fetch_routes", return_value=current) as routes,
+        ):
+            result = edge.rollback_created_routes("zone", "secret", [item])
+        self.assertEqual(result[0]["state"], "rollback-unknown")
+        routes.assert_called_once_with("zone", "secret")
+
+    def test_rollback_initial_read_checks_exact_route_id(self) -> None:
+        item = {
+            "pattern": edge.APEX_ROUTE,
+            "script": edge.SCRIPT_NAME,
+            "provider_route_id": "apex",
+            "state": "created",
+        }
+        current = [
+            {
+                "id": "apex",
+                "pattern": "other.example/*",
+                "script": edge.SCRIPT_NAME,
+            }
+        ]
+        with (
+            mock.patch.object(edge, "fetch_routes", return_value=current),
+            mock.patch.object(edge, "request_json") as send,
+        ):
+            result = edge.rollback_created_routes("zone", "secret", [item])
+        self.assertEqual(result[0]["state"], "rollback-unknown")
+        send.assert_not_called()
+
+    def test_invalid_utf8_provider_json_is_uncertain_edge_error(self) -> None:
+        calls = {
+            "request": lambda: edge.request_json("GET", "/test", bearer="secret"),
+            "upload": lambda: edge.upload_worker("account", "secret", WORKER),
+        }
+        for name, call in calls.items():
+            with self.subTest(name=name):
+                with mock.patch.object(
+                    edge, "_provider_open", return_value=io.BytesIO(b"\xff")
+                ):
+                    with self.assertRaises(edge.EdgeError) as raised:
+                        call()
+                self.assertTrue(raised.exception.uncertain)
+
+    def test_rollback_readback_checks_exact_route_id(self) -> None:
+        item = {
+            "pattern": edge.APEX_ROUTE,
+            "script": edge.SCRIPT_NAME,
+            "provider_route_id": "apex",
+            "state": "created",
+        }
+        before = [
+            {
+                "id": "apex",
+                "pattern": edge.APEX_ROUTE,
+                "script": edge.SCRIPT_NAME,
+            }
+        ]
+        after = [
+            {
+                "id": "apex",
+                "pattern": "other.example/*",
+                "script": edge.SCRIPT_NAME,
+            }
+        ]
+        with (
+            mock.patch.object(
+                edge, "request_json", return_value={"success": True, "result": {}}
+            ),
+            mock.patch.object(edge, "fetch_routes", side_effect=[before, after]),
+        ):
+            result = edge.rollback_created_routes("zone", "secret", [item])
+        self.assertEqual(result[0]["state"], "rollback-failed")
+
+    def test_zone_selection_requires_exact_active_identity(self) -> None:
+        zone = {
+            "id": "zone-id",
+            "name": edge.ZONE_NAME,
+            "status": "active",
+            "account": {"id": "account-id"},
+        }
+        valid = {
+            "success": True,
+            "result": [zone],
+            "result_info": {"total_pages": 1},
+        }
+        self.assertEqual(
+            edge._select_active_zone(valid), ("zone-id", "account-id")
+        )
+        invalid = [
+            {**valid, "result_info": {}},
+            {**valid, "result_info": {"total_pages": 2}},
+            {**valid, "result": [{**zone, "name": "other.example"}]},
+            {**valid, "result": [{**zone, "status": "pending"}]},
+            {**valid, "result": [{**zone, "id": 123}]},
+        ]
+        for response in invalid:
+            with self.subTest(response=response):
+                with self.assertRaises(edge.EdgeError):
+                    edge._select_active_zone(response)
+
+    def test_dns_acknowledgement_requires_exact_identity(self) -> None:
+        item = {"record_id": "apex", "host": edge.ZONE_NAME, "type": "A"}
+        complete = {
+            "id": "apex",
+            "name": edge.ZONE_NAME,
+            "type": "A",
+            "proxied": True,
+        }
+        self.assertTrue(edge._dns_identity_matches(complete, item))
+        for result in (
+            {"proxied": True},
+            {**complete, "id": 123},
+            {**complete, "name": "other.example"},
+            {**complete, "type": "CNAME"},
+        ):
+            with self.subTest(result=result):
+                self.assertFalse(edge._dns_identity_matches(result, item))
 
     def test_controller_source_has_no_utf8_mojibake(self) -> None:
         text = SCRIPT.read_text(encoding="utf-8")
