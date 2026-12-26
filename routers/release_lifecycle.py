@@ -51,7 +51,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "p4_release_migrations"
-EXPECTED_VERSIONS = ("0001_release_lifecycle", "0002_queued_run_state")
+EXPECTED_VERSIONS = ("0001_release_lifecycle", "0002_queued_run_state", "0003_outbox_dispatch_and_governed_proof")
 UI_PATH = Path(__file__).resolve().parent.parent / "pages" / "release-lifecycle.html"
 
 LifecycleName = Literal[
@@ -178,6 +178,8 @@ class ExecutionProofBody(Strict):
     artifact_sha256: str
     evidence_class: Literal["SYNTHETIC_FIXTURE", "REAL_EXECUTION"]
     proof_sha256: str
+    # Required for REAL_EXECUTION: a custodian-signed governed execution export.
+    governed_export: dict[str, Any] | None = None
 
     @field_validator("artifact_sha256", "proof_sha256")
     @classmethod
@@ -413,7 +415,45 @@ def _err(status: int, code: str, detail: str, **extra: Any) -> JSONResponse:
 
 
 def _gpu_available() -> bool:
-    return os.environ.get("A11OY_P4_GPU_AVAILABLE", "0") == "1"
+    """Explicit test/operator override wins; otherwise probe forever-home live.
+
+    A11OY_P4_GPU_AVAILABLE=1/0 is an explicit override (tests, manual hold).
+    Without it, A11OY_P4_GPU_PROBE_URL (forever-home over Tailscale) is read
+    with GET and a bounded timeout. Unconfigured, unreachable, non-200,
+    malformed, or a body that does not say gpu_available=true is unavailable.
+    """
+    override = os.environ.get("A11OY_P4_GPU_AVAILABLE")
+    if override is not None and override != "":
+        return override == "1"
+    return _probe_forever_home_gpu()
+
+
+def _probe_forever_home_gpu() -> bool:
+    import urllib.error
+    import urllib.request
+
+    url = (os.environ.get("A11OY_P4_GPU_PROBE_URL") or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return False
+    try:
+        timeout = float(os.environ.get("A11OY_P4_GPU_PROBE_TIMEOUT", "2"))
+    except ValueError:
+        return False
+    timeout = min(max(timeout, 0.1), 10.0)
+    headers = {"Accept": "application/json"}
+    token = os.environ.get("A11OY_P4_GPU_PROBE_TOKEN", "")
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    try:
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+            if resp.status != 200:
+                return False
+            raw = resp.read(65536)
+        body = json.loads(raw)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return False
+    return isinstance(body, dict) and body.get("gpu_available") is True
 
 
 def _quota_defaults() -> tuple[int, int, int]:
@@ -514,7 +554,10 @@ def project(row: dict[str, Any]) -> AssetView:
     else:
         authorized = ("NOT_AUTHORIZED", "neutral", "execution is not authorized")
 
-    proof_real = row["execution_evidence_class"] == "REAL_EXECUTION"
+    proof_real = (
+        row["execution_evidence_class"] == "REAL_EXECUTION"
+        and bool(row.get("governed_export_sha256"))
+    )
     proof_matches = (
         row["execution_proof_revision"] == current_rev
         and row["execution_proof_sha256"] == current_sha
@@ -563,7 +606,8 @@ _ASSET_COLS = """tenant_id, asset_id, kind, source_revision, artifact_sha256,
     evaluated_state, evaluated_revision, evaluated_sha256, evaluation_evidence_class,
     execution_authorized, authorization_revision, authorization_key_id,
     authorization_expires_at, authorization_revoked, execution_proof_revision,
-    execution_proof_sha256, execution_evidence_class, verified, verified_revision,
+    execution_proof_sha256, execution_evidence_class, governed_export_sha256,
+    governed_export_key_id, governed_export_json, verified, verified_revision,
     verified_sha256, rolled_back, rollback_from_revision, rollback_to_revision"""
 
 
@@ -626,6 +670,27 @@ def _idem_store(conn, tenant: str, key: str, request_sha: str, status: int, payl
            ON CONFLICT (tenant_id, idempotency_key) DO NOTHING""",
         (tenant, key, request_sha, status, json.dumps(payload, default=str)),
     )
+
+
+def _governed_proof_still_valid(row: dict[str, Any]) -> bool:
+    """Re-verify the stored governed export at verification time (key revocation, drift)."""
+    stored = row.get("governed_export_json")
+    if not stored or not row.get("governed_export_sha256"):
+        return False
+    if isinstance(stored, str):
+        try:
+            stored = json.loads(stored)
+        except ValueError:
+            return False
+    from routers import p4_governed_proof
+
+    try:
+        checked = p4_governed_proof.verify_governed_export(
+            stored, tenant_id=row["tenant_id"], source_revision=row["source_revision"]
+        )
+    except p4_governed_proof.ProofRejected:
+        return False
+    return checked["export_sha256"] == row["governed_export_sha256"]
 
 
 def _view_payload(view: AssetView) -> dict:
@@ -1088,12 +1153,43 @@ def register(app: FastAPI) -> dict[str, Any]:
                 return bad
             if body.source_revision != row["source_revision"] or body.artifact_sha256 != row["artifact_sha256"]:
                 return 409, {"ok": False, "error": "REVISION_MISMATCH", "detail": "execution proof must bind the current revision and digest"}
+            governed_sha = None
+            governed_key = None
+            governed_json = None
+            if body.evidence_class == "REAL_EXECUTION":
+                from routers import p4_governed_proof
+
+                try:
+                    checked = p4_governed_proof.verify_governed_export(
+                        body.governed_export, tenant_id=tenant, source_revision=row["source_revision"]
+                    )
+                except p4_governed_proof.ProofRejected as exc:
+                    return 409, {
+                        "ok": False,
+                        "error": "GOVERNED_EXECUTION_PROOF_REQUIRED",
+                        "reason": exc.code,
+                        "detail": "REAL_EXECUTION requires a live custodian-signed governed execution export",
+                    }
+                governed_sha = checked["export_sha256"]
+                governed_key = checked["key_id"]
+                governed_json = json.dumps(body.governed_export, sort_keys=True)
             conn.execute(
                 """UPDATE p4_release.assets
                    SET execution_proof_revision = %s, execution_proof_sha256 = %s,
-                       execution_evidence_class = %s, verified = false, updated_at = now()
+                       execution_evidence_class = %s, governed_export_sha256 = %s,
+                       governed_export_key_id = %s, governed_export_json = %s::jsonb,
+                       verified = false, updated_at = now()
                    WHERE tenant_id = %s AND asset_id = %s""",
-                (body.source_revision, body.artifact_sha256, body.evidence_class, tenant, asset_id),
+                (
+                    body.source_revision,
+                    body.artifact_sha256,
+                    body.evidence_class,
+                    governed_sha,
+                    governed_key,
+                    governed_json,
+                    tenant,
+                    asset_id,
+                ),
             )
             _enqueue(conn, tenant, asset_id, "EXECUTION_PROOF", key, {"evidence_class": body.evidence_class})
             return 200, {"ok": True, "asset": _view_payload(project(_load_asset(conn, tenant, asset_id)))}
@@ -1136,6 +1232,8 @@ def register(app: FastAPI) -> dict[str, Any]:
                 reasons.append("NOT_AUTHORIZED")
             if row["execution_evidence_class"] != "REAL_EXECUTION":
                 reasons.append("REAL_EXECUTION_PROOF_REQUIRED")
+            elif not _governed_proof_still_valid(row):
+                reasons.append("GOVERNED_EXECUTION_PROOF_REQUIRED")
             if row["execution_proof_revision"] != row["source_revision"] or row["execution_proof_sha256"] != row["artifact_sha256"]:
                 reasons.append("EXECUTION_PROOF_NOT_BOUND")
             if row["rolled_back"]:

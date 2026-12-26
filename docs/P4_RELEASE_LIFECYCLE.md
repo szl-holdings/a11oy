@@ -104,3 +104,29 @@ Money stages are separate fields: `price_quote`, `payment_request`,
   fenced completion with outcome `COMPLETED`, bound to the current source
   revision, sets `RUNNING`. A failed completion of a queued run sets `STOPPED`.
   Verification refuses a merely queued run.
+
+## Runtime gaps follow-up
+
+- `requirements-runtime.txt` pins `psycopg[binary]==3.3.11` (cp314 manylinux
+  wheels for x86_64 and aarch64), so the image can reach PostgreSQL.
+- `routers/p4_outbox_dispatcher.py` claims due `PENDING` rows and expired
+  `LEASED` rows with `FOR UPDATE SKIP LOCKED`, a lease owner, lease expiry and
+  an increasing fence. Delivery carries the idempotency key
+  `p4:<tenant>:<idempotency_key>:<event_type>`. Outcomes are `DISPATCHED`,
+  retry (`PENDING` with backoff) or `DEAD_LETTER`. A stale worker whose lease
+  expired cannot record an outcome. With no `A11OY_P4_OUTBOX_SINK_URL`, the
+  sink fails closed and nothing is marked `DISPATCHED`.
+  Run: `python -m routers.p4_outbox_dispatcher --once`.
+- `REAL_EXECUTION` requires `governed_export`: a
+  `szl.governed-execution-export/v1` document signed (DSSE, ECDSA P-256) by the
+  custodian key in `A11OY_P4_GOVERNED_EXPORT_PUBKEY_PEM` /
+  `A11OY_P4_GOVERNED_EXPORT_KEY_ID`, digest-checked and bound to the tenant and
+  source revision. Synthetic exports (`live_execution: false`) are refused.
+  The stored export is re-verified at `verify`, so a revoked key blocks
+  VERIFIED. No live governed export exists yet, so VERIFIED stays unreachable
+  in production.
+- GPU availability: `A11OY_P4_GPU_AVAILABLE` remains an explicit override.
+  Otherwise `A11OY_P4_GPU_PROBE_URL` (forever-home over Tailscale) is read with
+  GET and `A11OY_P4_GPU_PROBE_TIMEOUT` (default 2 s). Unconfigured,
+  unreachable, timed out, non-200, malformed, or not `gpu_available: true`
+  means `GPU_UNAVAILABLE`.
