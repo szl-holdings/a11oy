@@ -150,6 +150,41 @@ def _stamp(value: float) -> str:
     return datetime.fromtimestamp(value, timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
+def _telemetry_age(now: float, timestamp: Optional[float]) -> Optional[float]:
+    """Age for new observations only; malformed/future clocks are unknown."""
+    try:
+        if (type(now) not in (int, float) or type(timestamp) not in (int, float)
+                or not math.isfinite(now) or not math.isfinite(timestamp) or timestamp > now):
+            return None
+        age = now - timestamp
+        return round(age, 1) if math.isfinite(age) else None
+    except (OverflowError, TypeError, ValueError):
+        return None
+
+
+def _snapshot_taken_at(entry: Any) -> Optional[float]:
+    """Use declared capture time only when it agrees with the immutable object name.
+
+    An adopted object may have a synthesized taken_at equal to restore time.
+    Do not expose that as capture age when the object's name disagrees.
+    """
+    if not isinstance(entry, dict):
+        return None
+    value, path = entry.get("taken_at"), entry.get("path")
+    if not isinstance(value, str) or not isinstance(path, str):
+        return None
+    name = _OBJECT_NAME.fullmatch(path.rsplit("/", 1)[-1])
+    if name is None:
+        return None
+    try:
+        stamp = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        if _iso(stamp) == value and _stamp(stamp) == name.group("stamp"):
+            return stamp
+    except (ValueError, OverflowError, OSError):
+        pass
+    return None
+
+
 def _sha256_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
@@ -774,6 +809,7 @@ class StoreState:
     failures: int = 0
     next_attempt_at: float = 0.0
     last_error: Optional[str] = None
+    restored_object_taken_at: Optional[float] = None
 
 
 class StateWriteUnavailable(StorageBlocked):
@@ -1518,6 +1554,12 @@ class StateStore:
                 state.origin, state.health, state.blocked_code = origin, "OK", None
                 state.entry = installed
                 state.captured_at = self.clock()
+                # Restore evidence survives a history fallback clearing entry.
+                # Without an expected manifest the adopted timestamp is synthetic.
+                # Preserve a valid manifest time across replica clock skew. Status
+                # suppresses a future observation until the local clock catches up.
+                state.restored_object_taken_at = _snapshot_taken_at(
+                    installed if expected is not None else None)
                 state.full_integrity_at = self.clock()
                 self._recovered(f"restore:{spec.label}")
                 if index:
@@ -1536,6 +1578,7 @@ class StateStore:
             finally:
                 shutil.rmtree(work, ignore_errors=True)
         state.health, state.blocked_code = "BLOCKED", "NO_VERIFIED_SNAPSHOT"
+        state.restored_object_taken_at = None
         state.origin = origin
         if last is not None:
             self._error(last, f"restore:{spec.label}")
@@ -2321,6 +2364,15 @@ class StateStore:
                 "blocked_code": state.blocked_code,
                 "last_snapshot_age_s": age,
                 "unsnapshotted_change_age_s": pending,
+                # Locally retained CAS HEAD metadata, not a fresh object readback.
+                # Unfenced state.entry can precede an unsuccessful HEAD write.
+                "snapshot_object_age_s": _telemetry_age(
+                    now, _snapshot_taken_at(head["snapshots"].get(label))
+                    if head is not None and self.mode == MODE_FENCED else None),
+                "restored_snapshot_object_age_s": _telemetry_age(now, state.restored_object_taken_at),
+                # Signature checks/identical captures can advance coverage without uploading.
+                "local_coverage_progress_age_s": _telemetry_age(now, state.captured_at),
+                "pending_dirty_age_s": _telemetry_age(now, state.dirty_since),
                 "sha16": None if state.entry is None else state.entry["sha256"][:16],
                 "integrity": None if state.entry is None else state.entry["integrity"],
                 "snapshot_failures": state.failures,
