@@ -517,7 +517,7 @@ def test_generated_finance_projection_preserves_canonical_data_and_no_secret_for
     reply = http.get("/api/finance/observations/coinbase-ticker?product=BTC-USD", headers={"Authorization": "private-fixture"})
     assert reply.status_code == 200 and reply.json() == payload
     assert "Authorization" not in called[0][2]
-    assert called[0][1].startswith("https://szlholdings-a11oy.hf.space/api/a11oy/v1/finance/")
+    assert called[0][1].startswith("https://a-11-oy.com/api/a11oy/v1/finance/")
     assert http.get("/api/finance/observations/alpaca-quote").status_code == 403
     assert len(called) == 1
     assert http.get("/api/finance/observations/coinbase-ticker?product=X&product=Y").status_code == 422
@@ -539,7 +539,7 @@ def test_publisher_overlay_keeps_finance_on_existing_writer_and_base_unchanged()
     root = Path(__file__).resolve().parents[1]
     overlay = load_module("flagship_overlay_test", root / "scripts/hf_publish_vertical_flagships_v4_impl.py")
     row = next(r for r in overlay.FLAGSHIPS if r["slug"] == "finance")
-    assert row["upstream"] == "https://szlholdings-a11oy.hf.space/api/a11oy/v1/finance/overview"
+    assert row["upstream"] == "https://a-11-oy.com/api/a11oy/v1/finance/overview"
     assert row["source"].endswith("a11oy/tree/main/verticals/puriq-markets")
     assert "Public finance projection" in overlay.APP
     # Terra's landing moved to forge 0.2.3 (upstream-evidence probe state); the
