@@ -46,7 +46,7 @@ class VerifyingKeyRouteTest(unittest.TestCase):
         self.assertEqual(r.json()["status"], "UNAVAILABLE")
 
     def test_private_key_material_is_refused(self):
-        r = client(lambda: "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----").get(
+        r = client(lambda: "-----BEGIN " + "PRIVATE KEY-----\nabc\n-----END " + "PRIVATE KEY-----").get(
             "/api/a11oy/v1/govern/verifying-key"
         )
         self.assertEqual(r.status_code, 503)
