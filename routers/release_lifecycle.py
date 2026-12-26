@@ -414,26 +414,54 @@ def _err(status: int, code: str, detail: str, **extra: Any) -> JSONResponse:
     return JSONResponse(body, status_code=status)
 
 
-def _gpu_available() -> bool:
-    """Explicit test/operator override wins; otherwise probe forever-home live.
+def _gpu_unit_test_mode() -> bool:
+    """GPU override is allowed only while pytest is executing a unit test.
 
-    A11OY_P4_GPU_AVAILABLE=1/0 is an explicit override (tests, manual hold).
-    Without it, A11OY_P4_GPU_PROBE_URL (forever-home over Tailscale) is read
-    with GET and a bounded timeout. Unconfigured, unreachable, non-200,
-    malformed, or a body that does not say gpu_available=true is unavailable.
+    Production mode never honors the override. Runtime never honors it when
+    A11OY_P4_PRODUCTION is omitted or set to 0.
     """
-    override = os.environ.get("A11OY_P4_GPU_AVAILABLE")
-    if override is not None and override != "":
-        return override == "1"
+    if (os.environ.get("A11OY_P4_PRODUCTION") or "").strip().lower() in {"1", "true", "yes"}:
+        return False
+    return bool(os.environ.get("PYTEST_CURRENT_TEST"))
+
+
+def _gpu_available() -> bool:
+    """Probe forever-home live. Runtime never honors A11OY_P4_GPU_AVAILABLE.
+
+    The override is accepted only in pytest/unit-test mode. Omitting
+    A11OY_P4_PRODUCTION or setting it to 0 does not enable the override.
+    Otherwise A11OY_P4_GPU_PROBE_URL is read with GET, redirects disabled,
+    and a bounded timeout. Unconfigured, disallowed origin, unreachable,
+    redirect, non-200, malformed, or a body that does not say
+    gpu_available=true is unavailable.
+    """
+    if _gpu_unit_test_mode():
+        override = os.environ.get("A11OY_P4_GPU_AVAILABLE")
+        if override is not None and override != "":
+            return override == "1"
     return _probe_forever_home_gpu()
 
 
-def _probe_forever_home_gpu() -> bool:
-    import urllib.error
-    import urllib.request
+def _probe_origin_allowed(url: str) -> bool:
+    """Allow forever-home, its pinned Tailscale address, and local test loopback."""
+    from urllib.parse import urlparse
 
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or parsed.username or parsed.password:
+        return False
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    return host in {
+        "localhost",
+        "127.0.0.1",
+        "forever-home",
+        "forever-home.tail0b9937.ts.net",
+        "100.113.110.60",
+    }
+
+
+def _probe_forever_home_gpu() -> bool:
     url = (os.environ.get("A11OY_P4_GPU_PROBE_URL") or "").strip()
-    if not url.startswith(("http://", "https://")):
+    if not _probe_origin_allowed(url):
         return False
     try:
         timeout = float(os.environ.get("A11OY_P4_GPU_PROBE_TIMEOUT", "2"))
@@ -445,13 +473,16 @@ def _probe_forever_home_gpu() -> bool:
     if token:
         headers["Authorization"] = "Bearer " + token
     try:
-        req = urllib.request.Request(url, headers=headers, method="GET")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
-            if resp.status != 200:
-                return False
-            raw = resp.read(65536)
+        import httpx
+    except ImportError:
+        return False
+    try:
+        resp = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=False)
+        if resp.status_code != 200:
+            return False
+        raw = resp.content[:65536]
         body = json.loads(raw)
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+    except (httpx.HTTPError, TimeoutError, OSError, ValueError):
         return False
     return isinstance(body, dict) and body.get("gpu_available") is True
 
@@ -1168,7 +1199,7 @@ def register(app: FastAPI) -> dict[str, Any]:
                         "ok": False,
                         "error": "GOVERNED_EXECUTION_PROOF_REQUIRED",
                         "reason": exc.code,
-                        "detail": "REAL_EXECUTION requires a live custodian-signed governed execution export",
+                        "detail": "REAL_EXECUTION requires a live szl.governed-operator-export/v1 with separate custodian and runtime keys",
                     }
                 governed_sha = checked["export_sha256"]
                 governed_key = checked["key_id"]
