@@ -705,12 +705,14 @@ def hf_space_revision(
     hf_repository: str,
     *,
     timeout: float,
+    token: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     encoded = urllib.parse.quote(hf_repository, safe="/")
     observation, payload = request_json(
         opener,
         f"https://huggingface.co/api/spaces/{encoded}",
         timeout=timeout,
+        token=token,
     )
     revision = str(payload.get("sha", "")).lower()
     require(bool(SHA40.fullmatch(revision)), f"Hugging Face returned invalid Space SHA: {hf_repository}")
@@ -723,6 +725,7 @@ def observe_surface(
     *,
     timeout: float,
     token: str | None,
+    hf_token: str | None = None,
 ) -> dict[str, Any]:
     surface_id = str(surface["id"])
     route_receipts: list[dict[str, Any]] = []
@@ -846,6 +849,7 @@ def observe_surface(
             opener,
             str(surface["hf_repository"]),
             timeout=timeout,
+            token=hf_token,
         )
         hf_revision_policy = str(surface["hf_revision_policy"])
         declared_hf_revision = str(fields.get("hf_revision", "")).lower()
@@ -956,6 +960,7 @@ def run_live(
 ) -> dict[str, Any]:
     opener = build_opener()
     token = github_token()
+    hf_token = os.getenv("HF_INVENTORY_READ_TOKEN", "").strip() or None
     deadline = time.monotonic() + max(0, retry_seconds)
     attempt = 0
     receipt: dict[str, Any]
@@ -964,7 +969,7 @@ def run_live(
     while True:
         attempt += 1
         observations = [
-            observe_surface(opener, surface, timeout=timeout, token=token)
+            observe_surface(opener, surface, timeout=timeout, token=token, hf_token=hf_token)
             for surface in surfaces
         ]
         receipt = build_receipt(

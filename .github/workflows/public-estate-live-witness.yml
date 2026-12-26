@@ -4,6 +4,9 @@ name: Public estate live witness
 "on":
   pull_request:
     paths:
+      # The witness parses the real Dockerfile with the reviewed RUN registry.
+      - Dockerfile
+      - scripts/build_gdw_installed_source_manifest.py
       - governance/public-estate.v1.json
       - scripts/public_estate_live_witness.py
       - tests/test_public_estate_live_witness.py
@@ -95,6 +98,7 @@ jobs:
       - name: Verify all public products from fixed origins
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          HF_INVENTORY_READ_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN || secrets.HF_CENSUS_READ_TOKEN }}
         run: |
           python scripts/public_estate_live_witness.py \
             --output public-estate-live-witness.json \
