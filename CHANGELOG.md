@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - Finance Space preserves upstream 429 and readiness cooldown
+- The public Finance projection treated an upstream HTTP 429 as
+  `CANONICAL_SOURCE_UNAVAILABLE` because `_finance_get` only admitted
+  200/403/404/422/503. Shared Hugging Face Space egress can receive A11oy's
+  sliding-window 429 even when an independent anonymous GET of
+  `/api/a11oy/v1/finance/contract` is 200.
+- Finance now returns 429 `CANONICAL_SOURCE_RATE_LIMITED` on data routes,
+  keeps `/readyz` at 503 with `upstream.http_status` 429, honors bounded
+  `Retry-After` / reset hints, and withholds further upstream reads during
+  the cooldown. Last-good contract evidence is diagnostic only and does not
+  make `/readyz` ready. `/healthz` remains process liveness.
+
 ### Fixed - restore the SPA front door in the runtime image
 - Drop `COPY index.html szl-holo-v2.css szl-holo-v2.js ./static/`. It overwrote
   `static/index.html` — the shell that `INDEX_HTML` and the `/*` history fallback

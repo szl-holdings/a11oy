@@ -139,7 +139,7 @@ def test_actual_chunk_length_is_bounded_without_content_length(projection):
 
 def test_projection_read_deadline_without_sleep(projection):
     http, state = projection
-    ticks = iter([100.0, 113.0])
+    ticks = iter([100.0, 100.0, 113.0])
     state["namespace"]["_finance_time"] = SimpleNamespace(monotonic=lambda: next(ticks))
     assert http.get("/api/finance/observations/coinbase-ticker").json()["error"] == "CANONICAL_RESPONSE_DEADLINE"
 
@@ -628,3 +628,198 @@ def test_projection_supports_the_contract_this_repository_serves():
     assert validated == set(contract.RESPONSE_SCHEMAS[max(supported)])
     assert "CANONICAL_REVISION_MISMATCH" not in emitted
     assert 'CFG.get("source_revision"' not in emitted.split("def finance_version", 1)[0]
+
+
+class _FinanceClock:
+    def __init__(self):
+        import time
+        self.mono = 1000.0
+        self.wall = 1789430400.0
+        self._time = time
+
+    def monotonic(self):
+        return self.mono
+
+    def time(self):
+        return self.wall
+
+    def advance(self, seconds):
+        self.mono += seconds
+        self.wall += seconds
+
+    def strftime(self, *args, **kwargs):
+        return self._time.strftime(*args, **kwargs)
+
+    def gmtime(self, *args, **kwargs):
+        return self._time.gmtime(*args, **kwargs)
+
+
+def _install_clock(state):
+    clock = _FinanceClock()
+    state["namespace"]["_finance_time"] = clock
+    return clock
+
+
+def test_upstream_429_is_preserved_and_does_not_leak_the_limiter_body(projection):
+    http, state = projection
+    state.update(status=429, body={"error": {"code": "rate_limited", "message": "private-owner-message",
+                                            "trace_id": "private-trace-id"},
+                                   "debug_token": "private-debug-token"},
+                 headers={**CANONICAL_HEADERS, "retry-after": "45",
+                          "x-ratelimit-reset": "45", "x-secret-header": "private-header-value"})
+    reply = http.get("/api/finance/observations/coinbase-ticker")
+    body = reply.json()
+    assert reply.status_code == 429
+    assert body["error"] == "CANONICAL_SOURCE_RATE_LIMITED"
+    assert body["ok"] is False and body["execution_enabled"] is False
+    assert body["retry_after_seconds"] == 45
+    assert body["upstream_response"]["http_status"] == 429
+    assert reply.headers["retry-after"] == "45"
+    public = reply.text
+    for private in ("private-owner-message", "private-trace-id", "private-debug-token",
+                    "private-header-value", "trace_id", "debug_token"):
+        assert private not in public
+
+
+def test_upstream_429_html_is_still_a_rate_limit_not_canonical_unavailable(projection):
+    http, state = projection
+    state.update(status=429, headers={"content-type": "text/html", "retry-after": "12"},
+                 raw=b"<html>too many requests secret</html>")
+    reply = http.get("/api/finance/providers")
+    assert reply.status_code == 429
+    assert reply.json()["error"] == "CANONICAL_SOURCE_RATE_LIMITED"
+    assert reply.json()["upstream_response"] == {
+        "http_status": 429, "media_type": "HTML", "redirect_host": None}
+    assert "secret" not in reply.text
+    assert reply.headers["retry-after"] == "12"
+
+
+def test_readyz_reports_429_without_claiming_ready_or_changing_healthz(projection):
+    http, state = projection
+    state.update(status=429, headers={**CANONICAL_HEADERS, "retry-after": "30",
+                                     "x-ratelimit-limit": "300",
+                                     "x-ratelimit-policy": "sliding-window;w=60"},
+                 body={"error": {"code": "rate_limited"}})
+    ready = readyz(http, state)
+    body = ready.json()
+    assert ready.status_code == 503 and body["ready"] is False
+    assert body["state"] == "UPSTREAM_UNAVAILABLE"
+    assert body["checks"]["upstream"] is False
+    assert body["upstream"]["accepted"] is False
+    assert body["upstream"]["http_status"] == 429
+    assert body["upstream"]["reason"] == "CANONICAL_SOURCE_RATE_LIMITED"
+    assert body["upstream"]["retry_after_seconds"] == 30
+    assert ready.headers["retry-after"] == "30"
+    state["namespace"]["CFG"].setdefault("product_source", "https://example.test/finance")
+    state["namespace"]["CFG"].setdefault("public_experience", "4.0.0")
+    health = http.get("/healthz")
+    assert health.status_code == 200 and health.json()["ok"] is True
+    assert "retry-after" not in health.headers
+    live = http.get("/api/live")
+    assert live.status_code == 503
+    assert live.json()["http_status"] == 429
+    assert live.json()["status"] == "UNAVAILABLE"
+    assert live.headers["retry-after"] == "30"
+
+
+@pytest.mark.parametrize("headers,expected", [
+    ({"retry-after": "90"}, 90),
+    ({"x-ratelimit-reset": "48"}, 48),
+    ({"retry-after": "21", "ratelimit": '"api";r=0;t=80'}, 80),
+    ({"retry-after": "84", "ratelimit": '"pages"; r=0; t=53'}, 84),
+    ({"ratelimit": '"resolvers";r=0;t=390'}, 300),
+    ({"retry-after": "999999999999999999999"}, 300),
+    ({"retry-after": "not-a-date"}, 60),
+    ({"retry-after": "-1"}, 60),
+    ({"ratelimit": '"api";r=9;t=101'}, 60),
+    ({}, 60),
+])
+def test_429_honors_retry_after_and_reset_hints_without_echoing_headers(projection, headers, expected):
+    http, state = projection
+    clock = _install_clock(state)
+    state.update(status=429, headers={**CANONICAL_HEADERS, **headers},
+                 body={"error": {"code": "rate_limited"}})
+    first = http.get("/api/finance/providers")
+    assert first.status_code == 429
+    assert first.json()["retry_after_seconds"] == expected
+    assert first.headers["retry-after"] == str(expected)
+    if headers.get("ratelimit"):
+        assert headers["ratelimit"] not in first.text
+    clock.advance(expected - 0.25)
+    second = http.get("/api/finance/overview")
+    assert second.status_code == 429
+    assert len(state["calls"]) == 1
+    clock.advance(0.25)
+    state.update(status=200, body=contract.descriptor(OTHER), headers=dict(CANONICAL_HEADERS))
+    recovered = readyz(http, state)
+    assert recovered.status_code == 200 and recovered.json()["ready"] is True
+    assert "retry-after" not in recovered.headers
+    assert len(state["calls"]) == 2
+
+
+def test_retry_after_http_date_delays_the_next_upstream_read(projection):
+    from email.utils import format_datetime
+    from datetime import datetime, timezone
+    http, state = projection
+    clock = _install_clock(state)
+    retry_at = format_datetime(datetime.fromtimestamp(clock.time() + 90, timezone.utc), usegmt=True)
+    state.update(status=429, headers={**CANONICAL_HEADERS, "retry-after": retry_at},
+                 body={"error": "limited"})
+    assert http.get("/api/finance/providers").headers["retry-after"] == "90"
+    clock.advance(89)
+    assert http.get("/api/finance/providers").status_code == 429
+    assert len(state["calls"]) == 1
+    clock.advance(1)
+    http.get("/api/finance/providers")
+    assert len(state["calls"]) == 2
+
+
+def test_last_good_readiness_is_evidence_only_after_a_later_429(projection):
+    http, state = projection
+    clock = _install_clock(state)
+    state.update(status=200, body=contract.descriptor(OTHER), headers=dict(CANONICAL_HEADERS))
+    ready = readyz(http, state)
+    assert ready.status_code == 200 and ready.json()["ready"] is True
+    clock.advance(11)
+    state.update(status=429, headers={**CANONICAL_HEADERS, "retry-after": "40"},
+                 body={"error": {"code": "rate_limited"}})
+    limited = readyz(http, state)
+    body = limited.json()
+    assert limited.status_code == 503 and body["ready"] is False
+    assert body["upstream"]["accepted"] is False
+    assert body["upstream"]["http_status"] == 429
+    assert body["upstream"]["last_good"]["accepted"] is True
+    assert body["upstream"]["last_good"]["cached"] is True
+    assert body["upstream"]["last_good"]["observed_source_revision"] == OTHER
+    assert body["upstream"]["last_good"]["age_seconds"] == 11
+    assert limited.headers["retry-after"] == "40"
+    clock.advance(10)
+    again = http.get("/readyz")
+    assert again.status_code == 503 and again.json()["ready"] is False
+    assert again.json()["upstream"]["retry_after_seconds"] == 30
+    assert again.headers["retry-after"] == "30"
+    assert len(state["calls"]) == 2
+
+
+def test_repeated_429_reads_share_one_cooldown_without_repolling(projection):
+    import hashlib
+    http, state = projection
+    clock = _install_clock(state)
+    digest = hashlib.sha256("<main>SYNTHETIC TEST</main>".encode()).hexdigest()
+    state["namespace"]["CFG"].setdefault("landing_sha256", digest)
+    state["namespace"]["CFG"].setdefault("panels_sha256", digest)
+    state.update(status=429, headers={**CANONICAL_HEADERS, "retry-after": "25"},
+                 body={"error": {"code": "rate_limited"}})
+    for path in ("/api/finance/providers", "/api/finance/overview", "/readyz", "/api/live"):
+        reply = http.get(path)
+        assert reply.status_code in (429, 503)
+        assert reply.json().get("error") == "CANONICAL_SOURCE_RATE_LIMITED" or reply.json().get(
+            "upstream", {}).get("reason") == "CANONICAL_SOURCE_RATE_LIMITED" or reply.json().get(
+            "http_status") == 429
+    assert len(state["calls"]) == 1
+    clock.advance(24)
+    assert http.get("/readyz").json()["upstream"]["http_status"] == 429
+    assert len(state["calls"]) == 1
+    clock.advance(1)
+    http.get("/api/finance/providers")
+    assert len(state["calls"]) == 2
