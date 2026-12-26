@@ -15,7 +15,7 @@ Fail-closed typed failure codes:
   PIN_CREDENTIAL_MISSING     the pin-reader identity is absent
   PIN_VARIABLE_MISSING      a required variable is not configured
   PIN_VARIABLE_INVALID      a value cannot be an environment assignment
-  PIN_VARIABLE_READ_FAILED  the repository configuration could not be read
+  PIN_VARIABLE_READ_FAILED  fixed HTTP status or transport/timeout/response class
 """
 
 import argparse
@@ -53,18 +53,26 @@ def read_variable(token, repository, name, timeout):
     except urllib.error.HTTPError as error:
         # Never echo response bodies, URLs, headers, variable values or credentials.
         status = error.code
+        if type(status) is not int or not 100 <= status <= 599:
+            error.close()
+            raise PinReadFailure("PIN_VARIABLE_READ_FAILED RESPONSE") from None
         retry_after = (error.headers or {}).get("Retry-After")
         error.close()
         if status == 404:
             raise PinReadFailure("PIN_VARIABLE_MISSING") from None
         transient = status in (408, 500, 502, 503, 504) and retry_after is None
         raise PinReadFailure(f"PIN_VARIABLE_READ_FAILED HTTP_{status}", transient) from None
-    except (TimeoutError, ConnectionError, http.client.IncompleteRead):
+    except TimeoutError:
+        raise PinReadFailure("PIN_VARIABLE_READ_FAILED TIMEOUT", True) from None
+    except (ConnectionError, http.client.IncompleteRead):
         raise PinReadFailure("PIN_VARIABLE_READ_FAILED TRANSPORT", True) from None
     except urllib.error.URLError as error:
-        transient = isinstance(error.reason, (TimeoutError, ConnectionError))
-        raise PinReadFailure("PIN_VARIABLE_READ_FAILED URL", transient) from None
-    except (OSError, ValueError, http.client.HTTPException):
+        if isinstance(error.reason, TimeoutError):
+            raise PinReadFailure("PIN_VARIABLE_READ_FAILED TIMEOUT", True) from None
+        raise PinReadFailure("PIN_VARIABLE_READ_FAILED TRANSPORT", isinstance(error.reason, ConnectionError)) from None
+    except OSError:
+        raise PinReadFailure("PIN_VARIABLE_READ_FAILED TRANSPORT") from None
+    except (ValueError, RecursionError, http.client.HTTPException):
         raise PinReadFailure("PIN_VARIABLE_READ_FAILED RESPONSE") from None
     if not isinstance(body, dict) or body.get("name") != name:
         raise PinReadFailure("PIN_VARIABLE_INVALID")
@@ -77,10 +85,11 @@ def read_variable(token, repository, name, timeout):
 def read_batch(token, repository, names, timeout):
     # A retry starts again at the first pin. Never splice a previous attempt's
     # revision into a later boot/nonce. Bound waits by the original batch budget.
-    if not math.isfinite(timeout) or timeout <= 0 or not names:
+    if (not math.isfinite(timeout) or timeout <= 0 or not names or len(set(names)) != len(names)
+            or any(not re.fullmatch(r"[A-Z_][A-Z0-9_]*", name) for name in names)):
         raise PinReadFailure("PIN_VARIABLE_INVALID")
     deadline = time.monotonic() + len(names) * timeout
-    for attempt in range(3):
+    for attempt in range(2):
         values = {}
         try:
             for name in names:
@@ -92,8 +101,8 @@ def read_batch(token, repository, names, timeout):
                 raise PinReadFailure("PIN_VARIABLE_READ_FAILED DEADLINE")
             return values
         except PinReadFailure as error:
-            delay = 0.5 * (attempt + 1)
-            if not error.transient or attempt == 2 or time.monotonic() + delay >= deadline:
+            delay = 1.0
+            if not error.transient or attempt or time.monotonic() + delay >= deadline:
                 raise
             print(f"{error.code} RETRY_BATCH {attempt + 1}", file=sys.stderr)
             time.sleep(delay)
@@ -111,7 +120,7 @@ def main(argv=None):
     if not token:
         print("PIN_CREDENTIAL_MISSING")
         return 3
-    names = [item.strip() for item in args.names.split(",") if item.strip()]
+    names = [item.strip() for item in args.names.split(",")]
     try:
         values = read_batch(token, args.repository, names, args.request_timeout)
     except PinReadFailure as error:

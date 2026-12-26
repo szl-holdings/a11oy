@@ -15,7 +15,9 @@ import smoke_monitor as mon  # noqa: E402
 
 NOW = datetime(2026, 12, 15, 3, 0, tzinfo=timezone.utc)
 CFG = {"ledger_max_age_hours": 24.0, "challenge_policy": "fail", "attempts": 3, "retry_delay": 0, "timeout": 5}
-HEALTHY = {"status": "ok", "operational_readiness": {"ready": True, "status": "READY", "service_blockers": []}}
+HEALTHY = {"status": "ok", "operational_readiness": {
+    "ready": True, "status": "READY", "service_blockers": [],
+    "frontier": {"state": "READY", "ready": True, "ready_tiles": ["Energy operator"], "blocked_tiles": []}}}
 NOT_READY = {"status": "ok", "operational_readiness": {
     "ready": False, "status": "NOT_READY", "service_blockers": [],
     "frontier": {"blocked_tiles": [{"name": "Energy operator"}, {"name": "Governance / restraint"}]}}}
@@ -41,6 +43,51 @@ class Evaluate(unittest.TestCase):
 
     def test_healthz_missing_readiness_fails(self):
         self.assertEqual(mon.evaluate_healthz({"status": "ok"})[0], "FAIL")
+
+    def test_healthz_conflicting_rollup_or_bad_service_blockers_fail(self):
+        for change in ({"ready": 1}, {"status": "NOT_READY"}, {"status": None},
+                       {"service_blockers": ["storage"]}, {"service_blockers": [None]},
+                       {"service_blockers": False}, {"service_blockers": {}},
+                       {"frontier": None}, {"frontier": []}):
+            with self.subTest(change=change):
+                readiness = {**HEALTHY["operational_readiness"], **change}
+                body = dict(HEALTHY, operational_readiness=readiness)
+                self.assertEqual(mon.evaluate_healthz(body)[0], "FAIL")
+
+    def test_healthz_frontier_needs_positive_consistent_evidence(self):
+        for change in ({"ready": False}, {"ready": 1}, {"state": "NOT_READY"},
+                       {"blocked_tiles": [{"name": "Energy operator"}]}, {"blocked_tiles": [{}]},
+                       {"blocked_tiles": 0}, {"blocked_tiles": None}, {"blocked_tiles": [None]},
+                       {"ready_tiles": []}, {"ready_tiles": "ok"}, {"ready_tiles": [None]},
+                       {"ready_tiles": ["ok", " "]}):
+            with self.subTest(change=change):
+                readiness = HEALTHY["operational_readiness"]
+                frontier = {**readiness["frontier"], **change}
+                body = dict(HEALTHY, operational_readiness=dict(readiness, frontier=frontier))
+                self.assertEqual(mon.evaluate_healthz(body)[0], "FAIL")
+
+    def test_healthz_missing_evidence_fails(self):
+        ready = HEALTHY["operational_readiness"]
+        for key in ("status", "ready", "frontier", "service_blockers"):
+            with self.subTest(key=key):
+                partial = {k: v for k, v in ready.items() if k != key}
+                self.assertEqual(mon.evaluate_healthz(dict(HEALTHY, operational_readiness=partial))[0], "FAIL")
+        for key in ("ready", "state", "blocked_tiles", "ready_tiles"):
+            with self.subTest(frontier_key=key):
+                partial = {k: v for k, v in ready["frontier"].items() if k != key}
+                body = dict(HEALTHY, operational_readiness=dict(ready, frontier=partial))
+                self.assertEqual(mon.evaluate_healthz(body)[0], "FAIL")
+
+    def test_healthz_malformed_blockers_keep_the_alert_open(self):
+        ready = dict(HEALTHY["operational_readiness"], service_blockers=[{}, "broken\nstore"] * 10)
+        spec = ("h", "https://x/h", "healthz", "journey")
+        result = mon.evaluate(spec, resp(200, jbody(dict(HEALTHY, operational_readiness=ready))), CFG, NOW)
+        self.assertNotIn("\n", result["message"])
+        self.assertIn("broken store", result["message"])
+        self.assertTrue(result["message"].endswith("..."))
+        report = mon.build_report([result], NOW)
+        self.assertEqual(report["overall"], "FAIL")
+        self.assertEqual(alert.plan(report, None, NOW)["action"], "open")
 
     def test_ledger_fresh_and_stale(self):
         fresh = {"receipts": [{"ts_utc": (NOW - timedelta(hours=2)).isoformat()}]}
