@@ -278,9 +278,19 @@
       try { body = await response.json(); } catch (_) { throw new Error('The edge returned malformed JSON.'); }
       if (!response.ok) {
         var failure = new Error('The edge returned HTTP ' + response.status + '.');
-        if (object(body) && body.schema === PREFIX + 'error/v1' && /^[a-z0-9_]{1,100}$/.test(body.error || '') &&
+        if (url === ENDPOINTS.health && response.status === 503 && object(body) && body.schema === PREFIX + 'health/v1' &&
+          body.status === 'UNAVAILABLE' && body.error === 'governance_evidence_timeout') {
+          failure.message = 'The governance check timed out. Choose Refresh availability to check again.';
+        }
+        if (object(body) && body.schema === PREFIX + 'error/v1' && typeof body.error === 'string' && /^[a-z0-9_]{1,100}$/.test(body.error) &&
           body.executed === false && body.authority_state === 'NO_ACTION_AUTHORITY') {
           failure.edgeCode = body.error; failure.attemptId = attempt(body.attempt_id) ? body.attempt_id : null;
+          if (response.status === 504 && body.error === 'model_timeout')
+            failure.guidance = 'The model timed out. Generation may still finish on the server. Resubmitting starts a new request.';
+          if (response.status === 503 && body.error === 'governance_evidence_timeout')
+            failure.guidance = 'The governance check timed out. Refresh availability before resubmitting.';
+          if (response.status === 408 && body.error === 'request_body_timeout')
+            failure.guidance = 'The request upload timed out. Check your connection before resubmitting.';
         }
         throw failure;
       }
@@ -290,12 +300,15 @@
       if (!connected() || loading || active) return;
       capability = null; loading = new Controller(); var thisLoad = loading;
       disabled(false); status.textContent = 'CHECKING — reading the edge contract and availability.';
-      var timer = setTimer(function () { thisLoad.abort(); }, readinessMs);
+      // Bound the panel wait even when a fetch or body reader ignores abort.
+      var timer, deadline = new Promise(function (_, reject) {
+        timer = setTimer(function () { reject(new Error('The availability check timed out. Choose Refresh availability to check again.')); }, readinessMs);
+      });
       try {
-        var responses = await Promise.all([
+        var responses = await Promise.race([deadline, Promise.all([
           json(ENDPOINTS.contract, {method: 'GET', signal: thisLoad.signal}),
           json(ENDPOINTS.health, {method: 'GET', signal: thisLoad.signal})
-        ]);
+        ])]);
         if (!connected() || thisLoad.signal.aborted) return;
         capability = prepareCapability(responses[0], responses[1]);
         var selected = effort.value; effort.replaceChildren();
@@ -412,7 +425,7 @@
       } catch (error) {
         if (!connected() || active !== run) return;
         status.textContent = error.edgeCode
-          ? 'FAILED — ' + error.edgeCode + (error.attemptId ? '. Attempt ID: ' + error.attemptId : '') + '. No automatic retry was made.'
+          ? 'FAILED — ' + (error.guidance ? error.guidance + ' ' : '') + error.edgeCode + (error.attemptId ? '. Attempt ID: ' + error.attemptId : '') + '. No automatic retry was made.'
           : 'OUTCOME UNKNOWN — ' + error.message + ' The server may have completed generation. No automatic retry was made.';
       } finally {
         clearTimer(run.timer);

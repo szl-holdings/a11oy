@@ -63,6 +63,7 @@ def fetch_json(url, timeout):
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
         if metadata and error.code in (401, 403):
+            error.close()
             raise PinRefreshFailure("PIN_HF_METADATA_DENIED") from None
         raise
 

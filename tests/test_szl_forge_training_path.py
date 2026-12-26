@@ -69,7 +69,11 @@ class SZLForgeTrainingPathTests(unittest.TestCase):
     def test_training_confirmation_refuses_before_preflight_or_ml_imports(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tmp_path = Path(directory)
-            with self.assertRaisesRegex(forge.GateRefused, "confirmation"):
+            # Since the 2026-12-25 laptop-lane quarantine, the fail-closed
+            # quarantine gate refuses first; a cleared lane falls through
+            # to the confirmation gate. Both refuse before any preflight
+            # or ML import work and must leave no output behind.
+            with self.assertRaisesRegex(forge.GateRefused, "confirmation|quarantined"):
                 forge.run_training(tmp_path / "missing-base", tmp_path / "output", "wrong")
             self.assertFalse((tmp_path / "output").exists())
 

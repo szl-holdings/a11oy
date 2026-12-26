@@ -70,7 +70,10 @@ def fixture_payload(path):
                     alert=True, active_errors=None, stores={
                         "gdw": {"health": "BLOCKED", "last_snapshot_age_s": None,
                                 "unsnapshotted_change_age_s": 5},
-                        "khipu": {"health": "HEALTHY", "last_snapshot_age_s": 12,
+                        "khipu": {"health": "HEALTHY", "snapshot_object_age_s": 600,
+                                  "restored_snapshot_object_age_s": 900,
+                                  "local_coverage_progress_age_s": 12, "pending_dirty_age_s": None,
+                                  "last_snapshot_age_s": 12,
                                   "unsnapshotted_change_age_s": None},
                     })
     return body

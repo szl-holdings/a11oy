@@ -1,0 +1,20 @@
+{
+  "schema": "szl.release-admission.config.v1",
+  "description": "Release Admission & Evidence Factory vNext. Required per-workflow checks for the release train, and workflows treated as delayed-authorization jobs. Owner gates: merging, enabling the native merge queue (ruleset/branch protection on main) and any live promotion need the owner's named yes.",
+  "required_workflows": [
+    "release-admission-contract.yml"
+  ],
+  "required_checks": [
+    "Release admission engine (normal and -O)",
+    "Workflow merge_group and queue contract",
+    "Merge group on real target base"
+  ],
+  "delayed_authorization_workflows": [],
+  "max_batch": 5,
+  "max_execution_proof_age_s": 3600,
+  "native_merge_queue": {
+    "enabled": false,
+    "requires": "repo ruleset or branch protection 'Require merge queue' on main",
+    "owner_gate": true
+  }
+}
