@@ -437,7 +437,10 @@ def protected_probe_fabric_pool(**kwargs: Any) -> Dict[str, Any]:
     def _fallback(**_kw: Any) -> Dict[str, Any]:
         cached = None
         try:
-            cached = bh._FABRIC_CACHE.peek()  # last REAL snapshot, if any is still held
+            # A public observation cannot answer a different inventory, forced
+            # sweep, private cache or caller-specific probe budget.
+            if not _kw:
+                cached = bh._FABRIC_CACHE.peek()
         except Exception:
             cached = None
         if isinstance(cached, dict):

@@ -1,6 +1,9 @@
 from datetime import date
 from pathlib import Path
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 
 
@@ -93,6 +96,34 @@ class GrypeGateAllowlistContractTests(unittest.TestCase):
             date.today(),
             "allowlist review window elapsed: re-review or remove the ignores",
         )
+
+
+class RetiredTrainingBoxTests(unittest.TestCase):
+    def test_no_installable_legacy_dependencies_or_transformers_waiver(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        raw = (root / "training/box/requirements-box.txt").read_text(encoding="utf-8")
+        self.assertIn("RETIRED", raw)
+        self.assertIn("482f2f08660903fe1f11d5d0783ff986dccd4182", raw)
+        self.assertFalse([line for line in raw.splitlines()
+                          if line.strip() and not line.lstrip().startswith("#")])
+        ignore = (root / IGNORE_CONFIG).read_text(encoding="utf-8")
+        self.assertNotRegex(ignore, r"(?m)^\s*-\s*vulnerability:\s*GHSA-p9cj-vqc4-6qf6\s*$")
+
+    def test_all_legacy_cli_modes_refuse_before_gpu_import_or_output(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        for script in ("train_sft.py", "train_orpo.py", "export_gguf.py"):
+            for flags in ([], ["--help"], ["--eval-only"], ["--modelfile-only"]):
+                with self.subTest(script=script, flags=flags), tempfile.TemporaryDirectory() as cwd:
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-S", "-B",
+                         str(root / "training/box" / script), *flags],
+                        cwd=cwd, text=True, capture_output=True, timeout=10,
+                        check=False,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("LEGACY_BOX_RETIRED", result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(list(Path(cwd).iterdir()), [])
 
 
 if __name__ == "__main__":

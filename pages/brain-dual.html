@@ -60,6 +60,12 @@
     display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap}
   footer .lock{color:var(--gold); font-weight:600}
   .node{cursor:pointer}
+  .node:focus{outline:none}
+  .node:focus-visible .nbox{stroke:#f4d27a; stroke-width:4}
+  .node[aria-pressed="true"] .nbox{stroke-width:3.5}
+  .skip{position:absolute; left:-9999px; top:8px; background:#0e1420; color:#e9eff8; padding:8px 12px; border-radius:8px; z-index:10}
+  .skip:focus{left:12px; outline:3px solid #f4d27a}
+  a:focus-visible{outline:3px solid #f4d27a; outline-offset:2px}
   .node:hover .nbox{stroke-width:2.5}
   .nlabel{font-size:13px; font-weight:600; fill:var(--ink)}
   .nsub{font-size:10px; fill:var(--mut)}
@@ -73,6 +79,7 @@
   <link rel="stylesheet" href="/assets/szl-holo-v2.css" data-szl-holo-asset="style-v2" />
 </head>
 <body>
+<a class="skip" href="#diagram">Skip to brain diagram</a>
 <header>
   <h1><b>a11oy</b> · brain — Hickok Dual-Stream Architecture</h1>
   <span class="sub">A36 routing · A37 internal-feedback (gold) · A38 hierarchical linearization · live receipts via SSE
@@ -86,7 +93,8 @@
     <div class="row"><span class="dot" style="background:var(--gold)"></span> A37 internal-feedback loop</div>
   </div>
 
-  <svg id="diagram" viewBox="0 0 1000 560" preserveAspectRatio="xMidYMid meet">
+  <svg id="diagram" viewBox="0 0 1000 560" preserveAspectRatio="xMidYMid meet" role="group" aria-labelledby="diagram-title">
+    <title id="diagram-title">Hickok dual-stream diagram. Each visible node is a button; press Enter or Space to show its last 10 receipts, and use the arrow keys to move between nodes.</title>
     <defs>
       <marker id="arrowD" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
         <path d="M0,0 L7,3 L0,6 Z" fill="var(--dorsal)"/></marker>
@@ -101,7 +109,7 @@
     <text class="streamlabel" x="500" y="500" text-anchor="middle" fill="var(--ventral)">VENTRAL STREAM · meaning</text>
 
     <!-- input node -->
-    <g class="node" data-node="input">
+    <g class="node" data-node="input" tabindex="0" role="button" aria-pressed="false" aria-controls="receipts" aria-label="Auditory input, spectrotemporal (STG). Show last 10 receipts">
       <rect class="nbox" x="40" y="250" width="150" height="60" rx="10" fill="#0e1726" stroke="var(--accent)"/>
       <text class="nlabel" x="115" y="276" text-anchor="middle">Auditory input</text>
       <text class="nsub" x="115" y="294" text-anchor="middle">spectrotemporal (STG)</text>
@@ -110,12 +118,12 @@
     <!-- DORSAL path -->
     <path id="pathD" d="M190 268 C 300 120, 420 120, 520 110" fill="none" stroke="var(--dorsal)" stroke-width="2.5" marker-end="url(#arrowD)"/>
     <path d="M650 110 C 760 110, 800 200, 820 250" fill="none" stroke="var(--dorsal)" stroke-width="2.5" marker-end="url(#arrowD)"/>
-    <g class="node" data-node="spt">
+    <g class="node" data-node="spt" tabindex="0" role="button" aria-pressed="false" aria-controls="receipts" aria-label="Area Spt, sensorimotor translation, dorsal stream. Show last 10 receipts">
       <rect class="nbox" x="520" y="80" width="130" height="60" rx="10" fill="#0e1726" stroke="var(--dorsal)"/>
       <text class="nlabel" x="585" y="106" text-anchor="middle">Area Spt</text>
       <text class="nsub" x="585" y="124" text-anchor="middle">sensorimotor xlate</text>
     </g>
-    <g class="node" data-node="dorsal">
+    <g class="node" data-node="dorsal" tabindex="0" role="button" aria-pressed="false" aria-controls="receipts" aria-label="Articulatory network, dorsal motor plan. Show last 10 receipts">
       <rect class="nbox" x="755" y="250" width="200" height="60" rx="10" fill="#0e1726" stroke="var(--dorsal)"/>
       <text class="nlabel" x="855" y="276" text-anchor="middle">Articulatory network</text>
       <text class="nsub" x="855" y="294" text-anchor="middle">/dorsal · motor plan</text>
@@ -129,7 +137,7 @@
     <!-- VENTRAL path -->
     <path id="pathV" d="M190 292 C 300 440, 420 440, 520 450" fill="none" stroke="var(--ventral)" stroke-width="2.5" marker-end="url(#arrowV)"/>
     <path d="M650 450 C 760 450, 800 360, 820 312" fill="none" stroke="var(--ventral)" stroke-width="2.5" marker-end="url(#arrowV)"/>
-    <g class="node" data-node="ventral_mid">
+    <g class="node" data-node="ventral_mid" tabindex="0" role="button" aria-pressed="false" aria-controls="receipts" aria-label="Lexical-semantic, posterior MTG / ITS, ventral stream. Show last 10 receipts">
       <rect class="nbox" x="520" y="420" width="130" height="60" rx="10" fill="#0e1726" stroke="var(--ventral)"/>
       <text class="nlabel" x="585" y="446" text-anchor="middle">Lexical-semantic</text>
       <text class="nsub" x="585" y="464" text-anchor="middle">post. MTG / ITS</text>
@@ -137,7 +145,7 @@
     <g class="node" data-node="ventral">
       <rect class="nbox" x="755" y="250" width="200" height="60" rx="10" fill="transparent" stroke="none"/>
     </g>
-    <g class="node" data-node="ventral_out">
+    <g class="node" data-node="ventral_out" tabindex="0" role="button" aria-pressed="false" aria-controls="receipts" aria-label="Conceptual network, ventral meaning. Show last 10 receipts">
       <rect class="nbox" x="755" y="370" width="200" height="60" rx="10" fill="#0e1726" stroke="var(--ventral)"/>
       <text class="nlabel" x="855" y="396" text-anchor="middle">Conceptual network</text>
       <text class="nsub" x="855" y="414" text-anchor="middle">/ventral · meaning</text>
@@ -151,10 +159,10 @@
     <g id="tokens"></g>
   </svg>
 
-  <div class="panel">
+  <div class="panel" role="region" aria-labelledby="panelTitle">
     <h3 id="panelTitle">Live receipts</h3>
-    <div class="hint" id="panelHint">Click a node to see its last 10 receipts. Receipts stream live from <code>/api/a11oy/v4/stream</code>.</div>
-    <div id="receipts"></div>
+    <div class="hint" id="panelHint">Click a node, or focus it and press Enter or Space, to see its last 10 receipts. Receipts stream live from <code>/api/a11oy/v4/stream</code>.</div>
+    <div id="receipts" aria-live="polite"></div>
   </div>
 </main>
 
@@ -249,11 +257,30 @@
     else if(selected===n) render(byNode[n], "Node: " + n);
   }
 
-  // Node click → last 10 receipts for that node.
-  Array.prototype.forEach.call(document.querySelectorAll(".node"), function(g){
-    g.addEventListener("click", function(){
-      selected = g.getAttribute("data-node");
-      render(byNode[selected]||[], "Node: " + selected);
+  // Node click, or Enter/Space on a focused node → last 10 receipts for that node.
+  // The invisible placeholder node (data-node="ventral") has no tabindex and is skipped.
+  var focusNodes = Array.prototype.filter.call(document.querySelectorAll(".node"), function(g){
+    return g.getAttribute("tabindex") === "0";
+  });
+  function selectNode(g){
+    selected = g.getAttribute("data-node");
+    focusNodes.forEach(function(n){ n.setAttribute("aria-pressed", n === g ? "true" : "false"); });
+    render(byNode[selected]||[], "Node: " + selected);
+  }
+  focusNodes.forEach(function(g, i){
+    g.addEventListener("click", function(){ selectNode(g); });
+    g.addEventListener("keydown", function(ev){
+      if(ev.key === "Enter" || ev.key === " " || ev.key === "Spacebar"){
+        ev.preventDefault();
+        selectNode(g);
+        return;
+      }
+      var next = null;
+      if(ev.key === "ArrowRight" || ev.key === "ArrowDown") next = (i + 1) % focusNodes.length;
+      else if(ev.key === "ArrowLeft" || ev.key === "ArrowUp") next = (i - 1 + focusNodes.length) % focusNodes.length;
+      else if(ev.key === "Home") next = 0;
+      else if(ev.key === "End") next = focusNodes.length - 1;
+      if(next !== null){ ev.preventDefault(); focusNodes[next].focus(); }
     });
   });
 
