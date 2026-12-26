@@ -261,6 +261,33 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+
+def source_claims(payload: dict) -> dict:
+    found = {}
+    stack = [payload]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            for key, value in item.items():
+                if key in {"repo_commit", "source_sha", "git_commit", "commit"} and isinstance(value, str):
+                    found[key] = value
+                elif isinstance(value, (dict, list)):
+                    stack.append(value)
+                elif key in {"predicate", "data"} and isinstance(value, str):
+                    try:
+                        decoded = json.loads(base64.b64decode(value))
+                    except Exception:
+                        try:
+                            decoded = json.loads(value)
+                        except Exception:
+                            decoded = None
+                    if isinstance(decoded, (dict, list)):
+                        stack.append(decoded)
+        elif isinstance(item, list):
+            stack.extend(item)
+    return found
+
+
 def decode_payload(envelope: dict) -> dict:
     payload = envelope.get("payload")
     if not isinstance(payload, str) or not payload:
@@ -295,6 +322,14 @@ def verify_one_receipt(path: Path, group: str, identity: str) -> dict:
     payload = decode_payload(envelope)
     if not payload:
         raise ValueError(f"{path.name}: receipt payload is empty")
+    claims = source_claims(payload)
+    if not claims:
+        raise ValueError(f"{path.name}: signed receipt has no source claim")
+    for key, value in claims.items():
+        if not isinstance(value, str) or len(value) != 40 or any(ch not in "0123456789abcdef" for ch in value):
+            raise ValueError(f"{path.name}: source claim {key} is not a commit SHA")
+    if "*" in identity or identity.endswith(".*"):
+        raise ValueError("signer identity must be exact, not a pattern")
     verifier = os.environ.get("DSSE_VERIFIER", "scripts/verify_dsse_real.py")
     proc = run([sys.executable, verifier, str(path), "--identity", identity, "--issuer", "https://token.actions.githubusercontent.com"])
     if proc.returncode != 0:
@@ -306,6 +341,7 @@ def verify_one_receipt(path: Path, group: str, identity: str) -> dict:
         "group": group,
         "role": group,
         "source_identity": identity,
+        "source_claims": claims,
         "sha256": sha256_file(path),
         "payloadType": payload_type,
     }
@@ -330,6 +366,16 @@ def cmd_verify_receipts(args) -> int:
     except (ValueError, json.JSONDecodeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    if getattr(args, "source_sha", None):
+        for item in records:
+            claims = item.get("source_claims") or {}
+            for key in ("source_sha", "git_commit"):
+                if key in claims and claims[key] != args.source_sha:
+                    print(f"{item['path']}: signed receipt {key} does not match admitted source", file=sys.stderr)
+                    return 1
+            if item.get("source_identity") != args.identity:
+                print(f"{item['path']}: signer identity mismatch", file=sys.stderr)
+                return 1
     expected = Path(args.expected) if args.expected else None
     if expected:
         wanted = json.loads(expected.read_text())
@@ -431,18 +477,30 @@ def cmd_oci_digest(args) -> int:
 
 
 def protected_main_sha() -> str:
-    override = os.environ.get("PROTECTED_MAIN_SHA")
-    if override:
-        return override.strip()
-    proc = run(["git", "rev-parse", "origin/main"])
-    if proc.returncode != 0:
-        raise RuntimeError("protected main lookup failed")
-    return as_text(proc.stdout).strip()
+    """Fetch the live protected main ref from the authenticated GitHub API.
+
+    Cached origin/main and PROTECTED_MAIN_SHA are not used. A test may only
+    change the answer by replacing the gh transport on PATH.
+    """
+    proc = run(["gh", "api", "-i", f"repos/{REPO}/git/ref/heads/main"])
+    combined = as_text(proc.stdout) + "\n" + as_text(proc.stderr)
+    status, _headers, body = split_http(as_text(proc.stdout))
+    kind = classify_http(status, combined, proc.returncode)
+    if status != 200 or proc.returncode != 0 or kind != "exists":
+        raise RuntimeError(f"authenticated protected main lookup {kind}")
+    data = json.loads(body)
+    obj = data.get("object") or {}
+    sha = obj.get("sha")
+    if obj.get("type") not in (None, "commit") or not isinstance(sha, str) or len(sha) != 40:
+        raise RuntimeError("protected main ref did not resolve to a commit")
+    return sha
 
 
 def require_protected_main(source: str) -> None:
     ref = os.environ.get("GITHUB_REF")
-    if ref and ref != "refs/heads/main":
+    if not ref:
+        raise RuntimeError("GITHUB_REF is missing; refusing remote effect")
+    if ref != "refs/heads/main":
         raise RuntimeError(f"refusing remote effect from {ref}")
     main_sha = protected_main_sha()
     if main_sha != source:
@@ -498,6 +556,27 @@ def cmd_publish_draft(args) -> int:
         expected_names = local_asset_names(assets)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
+        return 1
+    manifest_path = Path(args.assets_dir) / "canonical-release-manifest.json"
+    if not manifest_path.is_file():
+        print("canonical release manifest asset is missing", file=sys.stderr)
+        return 1
+    try:
+        manifest = json.loads(manifest_path.read_text())
+        records = asset_records(Path(args.assets_dir))
+    except (ValueError, OSError, json.JSONDecodeError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if manifest.get("assets") != records:
+        print("canonical manifest asset membership or digest mismatch", file=sys.stderr)
+        return 1
+    bound_names = {item["name"] for item in records}
+    required_suffixes = (".sha256", ".dsse.json", ".node.json")
+    if not any(name.endswith(".sha256") for name in bound_names):
+        print("checksum asset is missing from the complete manifest", file=sys.stderr)
+        return 1
+    if not any(name.endswith(".dsse.json") for name in bound_names):
+        print("receipt asset is missing from the complete manifest", file=sys.stderr)
         return 1
 
     try:
@@ -621,9 +700,30 @@ def cmd_publish_draft(args) -> int:
     except RuntimeError as exc:
         print(f"{exc}; release remains draft", file=sys.stderr)
         return 1
-    published = run(["gh", "release", "edit", name, "--repo", REPO, "--draft=false", "--prerelease"])
+    published = run([
+        "gh", "api", "-X", "PATCH", f"repos/{REPO}/releases/{release_id}",
+        "-F", "draft=false", "-F", "prerelease=true",
+    ])
     if published.returncode != 0:
         print("publish failed; release remains draft", file=sys.stderr)
+        return 1
+    readback = run(["gh", "api", f"repos/{REPO}/releases/{release_id}"])
+    if readback.returncode != 0:
+        print("immutable release id read-back failed", file=sys.stderr)
+        return 1
+    try:
+        final = json.loads(as_text(readback.stdout))
+    except json.JSONDecodeError:
+        print("immutable release id read-back was not JSON", file=sys.stderr)
+        return 1
+    if final.get("id") != release_id:
+        print("read-back release id mismatch", file=sys.stderr)
+        return 1
+    if final.get("draft", True):
+        print("read-back still draft", file=sys.stderr)
+        return 1
+    if final.get("target_commitish") != source:
+        print("read-back target_commitish mismatch", file=sys.stderr)
         return 1
     print(json.dumps({"published": True, "release_id": release_id, "target_commitish": source}))
     return 0
@@ -665,6 +765,105 @@ def cmd_oci_equivalent(args) -> int:
     return 0
 
 
+def extract_embedded_oci(package: Path, dest: Path) -> Path:
+    import tarfile
+    import tempfile
+    dest.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        if package.name.endswith('.zst'):
+            proc = run(['tar', '--zstd', '-xf', str(package), '-C', str(root)], timeout=120)
+            if proc.returncode != 0:
+                raise ValueError('failed to extract zstd Zarf package: ' + as_text(proc.stderr).strip())
+        else:
+            with tarfile.open(package, 'r:*') as archive:
+                archive.extractall(root)
+        layouts = []
+        for index in root.rglob('index.json'):
+            if (index.parent / 'blobs').is_dir():
+                layouts.append(index.parent)
+        if not layouts:
+            for image_tar in list(root.rglob('*.tar')):
+                nested = image_tar.parent / (image_tar.name + '.d')
+                nested.mkdir(exist_ok=True)
+                try:
+                    with tarfile.open(image_tar, 'r:*') as archive:
+                        archive.extractall(nested)
+                except tarfile.TarError:
+                    continue
+                if (nested / 'index.json').exists() and (nested / 'blobs').is_dir():
+                    layouts.append(nested)
+        if len(layouts) != 1:
+            raise ValueError(f'expected one embedded OCI layout, found {len(layouts)}')
+        layout = layouts[0]
+        for item in layout.rglob('*'):
+            target = dest / item.relative_to(layout)
+            if item.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(item.read_bytes())
+    return dest
+
+
+def cmd_embedded_oci(args) -> int:
+    import tarfile
+    try:
+        extract_embedded_oci(Path(args.package), Path(args.out))
+        digest = oci_digest_from_layout(Path(args.out))
+        oci_members(Path(args.out))
+    except (ValueError, OSError, KeyError, json.JSONDecodeError, tarfile.TarError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(digest)
+    return 0
+
+
+def asset_records(directory: Path) -> list[dict]:
+    records = []
+    names = []
+    for path in sorted(p for p in directory.rglob('*') if p.is_file()):
+        if path.name in {"canonical-release-manifest.json", "canonical-release-manifest.json.sigstore.json"}:
+            continue
+        names.append(path.name)
+        records.append({'name': path.name, 'path': path.relative_to(directory).as_posix(), 'sha256': sha256_file(path)})
+    if len(names) != len(set(names)):
+        raise ValueError('duplicate asset basename would collide when flattened')
+    return records
+
+
+def cmd_bind_assets(args) -> int:
+    manifest_path = Path(args.manifest)
+    try:
+        manifest = json.loads(manifest_path.read_text())
+        records = asset_records(Path(args.assets_dir))
+    except (ValueError, OSError, json.JSONDecodeError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    manifest['assets'] = records
+    manifest_path.write_bytes(canonical_manifest(manifest) + b'\n')
+    print(json.dumps({'assets': len(records)}))
+    return 0
+
+
+def cmd_verify_assets(args) -> int:
+    try:
+        manifest = json.loads(Path(args.manifest).read_text())
+        records = asset_records(Path(args.assets_dir))
+    except (ValueError, OSError, json.JSONDecodeError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    expected = manifest.get('assets')
+    if not isinstance(expected, list):
+        print('canonical manifest does not bind the complete asset set', file=sys.stderr)
+        return 1
+    if expected != records:
+        print('canonical manifest asset membership or digest mismatch', file=sys.stderr)
+        return 1
+    print('complete asset set verified')
+    return 0
+
+
 def cmd_plan_only(args) -> int:
     # Plan-only validates local inputs and performs no remote writes.
     required = [Path(p) for p in args.require]
@@ -695,6 +894,7 @@ def main() -> int:
     p = sub.add_parser("verify-receipts")
     p.add_argument("--dir", required=True)
     p.add_argument("--identity", required=True)
+    p.add_argument("--source-sha")
     p.add_argument("--expected")
     p.set_defaults(func=cmd_verify_receipts)
 
@@ -730,10 +930,25 @@ def main() -> int:
     p.add_argument("--download-dir", required=True)
     p.set_defaults(func=cmd_publish_draft)
 
+    p = sub.add_parser("embedded-oci")
+    p.add_argument("--package", required=True)
+    p.add_argument("--out", required=True)
+    p.set_defaults(func=cmd_embedded_oci)
+
     p = sub.add_parser("oci-equivalent")
     p.add_argument("--layout", required=True)
     p.add_argument("--remote-layout", required=True)
     p.set_defaults(func=cmd_oci_equivalent)
+
+    p = sub.add_parser("bind-assets")
+    p.add_argument("--manifest", required=True)
+    p.add_argument("--assets-dir", required=True)
+    p.set_defaults(func=cmd_bind_assets)
+
+    p = sub.add_parser("verify-assets")
+    p.add_argument("--manifest", required=True)
+    p.add_argument("--assets-dir", required=True)
+    p.set_defaults(func=cmd_verify_assets)
 
     p = sub.add_parser("plan-only")
     p.add_argument("--require", action="append", default=[])

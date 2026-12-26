@@ -32,11 +32,6 @@ name: Zarf Build and Sign (a11oy)
         required: true
         default: 'uds-v0.3.1-rc.1'
         type: string
-      push_image:
-        description: 'Push the OCI image to GHCR only on the publish path'
-        required: true
-        default: false
-        type: boolean
       mode:
         description: 'plan-only (zero remote writes), build-only, or publish'
         required: true
@@ -221,14 +216,14 @@ jobs:
             oci-manifest-digest.txt
           if-no-files-found: error
       - name: Save image for gated publication
-        if: ${{ inputs.mode == 'publish' && inputs.push_image }}
+        if: ${{ inputs.mode == 'publish' }}
         shell: bash
         run: |
           set -euo pipefail
           cp /tmp/a11oy-docker.tar draft-image.tar
           tar -cf draft-oci.tar -C /tmp/a11oy-oci .
       - name: Upload saved image for gated publication
-        if: ${{ inputs.mode == 'publish' && inputs.push_image }}
+        if: ${{ inputs.mode == 'publish' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: zarf-draft-image
@@ -285,8 +280,9 @@ jobs:
         run: |
           set -euo pipefail
           test "${GITHUB_REF}" = "refs/heads/main"
-          git fetch origin main
-          test "$(git rev-parse origin/main)" = "${GITHUB_SHA}"
+          test -n "${GITHUB_REF:-}"
+          main_sha="$(gh api repos/szl-holdings/a11oy/git/ref/heads/main --jq .object.sha)"
+          test "${main_sha}" = "${GITHUB_SHA}"
           test "${GITHUB_SHA}" = "${EXPECTED_SOURCE_SHA}"
       - name: Download build-only package evidence
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v7
@@ -308,8 +304,8 @@ jobs:
           sha256sum -c "zarf-package-a11oy-amd64-${IMAGE_TAG}.tar.zst.sha256"
           test "$(cat oci-manifest-digest.txt)" = "${EXPECTED_OCI_DIGEST}"
           cosign verify-blob \
-            --certificate-identity-regexp \
-              "https://github.com/szl-holdings/a11oy/.github/workflows/zarf-build-and-sign.yml.*" \
+            --certificate-identity \
+              "https://github.com/${GITHUB_WORKFLOW_REF}" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --bundle "zarf-package-a11oy-amd64-${IMAGE_TAG}.tar.zst.sigstore.json" \
             "zarf-package-a11oy-amd64-${IMAGE_TAG}.tar.zst"
@@ -317,13 +313,34 @@ jobs:
           identity="https://github.com/${GITHUB_WORKFLOW_REF}"
           python scripts/zarf_release_guard.py verify-receipts \
             --dir draft-receipts \
-            --identity "${identity}" > receipts.json
+            --identity "${identity}" \
+            --source-sha "${GITHUB_SHA}" > receipts.json
           python scripts/zarf_release_guard.py write-manifest \
             --package "draft-package/zarf-package-a11oy-amd64-${IMAGE_TAG}.tar.zst" \
             --source-sha "${GITHUB_SHA}" \
             --oci-digest "${EXPECTED_OCI_DIGEST}" \
             --receipts-json receipts.json \
             --out canonical-release-manifest.json
+          mkdir -p release-assets
+          cp "draft-package/zarf-package-a11oy-amd64-${IMAGE_TAG}.tar.zst" release-assets/
+          cp "draft-package/zarf-package-a11oy-amd64-${IMAGE_TAG}.tar.zst.sha256" release-assets/
+          cp "draft-package/zarf-package-a11oy-amd64-${IMAGE_TAG}.tar.zst.sigstore.json" release-assets/
+          python - <<'PY'
+          import shutil
+          from pathlib import Path
+          dest = Path("release-assets")
+          seen = {p.name for p in dest.iterdir() if p.is_file()}
+          for path in sorted(Path("draft-receipts").rglob("*")):
+              if not path.is_file():
+                  continue
+              if not (path.name.endswith(".dsse.json") or path.name.endswith(".node.json")):
+                  continue
+              if path.name in seen:
+                  raise SystemExit(f"duplicate asset basename {path.name}; refusing flattened upload")
+              seen.add(path.name)
+              shutil.copy2(path, dest / path.name)
+          PY
+          python scripts/zarf_release_guard.py bind-assets --manifest canonical-release-manifest.json --assets-dir release-assets
           cosign sign-blob --yes --bundle canonical-release-manifest.json.sigstore.json canonical-release-manifest.json
           python scripts/zarf_release_guard.py verify-manifest \
             --manifest canonical-release-manifest.json \
@@ -334,14 +351,8 @@ jobs:
             --bundle canonical-release-manifest.json.sigstore.json \
             --certificate-identity "https://github.com/${GITHUB_WORKFLOW_REF}" \
             --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
-      - name: Download saved image when publication requests a GHCR push
-        if: ${{ inputs.push_image }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v7
-        with:
-          name: zarf-draft-image
-          path: draft-image
       - name: Require packaged OCI manifest, config, and layer bytes to match registry
-        if: ${{ inputs.push_image }}
+        if: ${{ inputs.mode == 'publish' }}
         shell: bash
         env:
           IMAGE: ghcr.io/szl-holdings/a11oy
@@ -349,10 +360,12 @@ jobs:
           set -euo pipefail
           # Byte-equivalence is a precondition. This workflow does not push or retag.
           test "${GITHUB_REF}" = "refs/heads/main"
-          git fetch origin main
-          test "$(git rev-parse origin/main)" = "${GITHUB_SHA}"
+          test -n "${GITHUB_REF:-}"
+          main_sha="$(gh api repos/szl-holdings/a11oy/git/ref/heads/main --jq .object.sha)"
+          test "${main_sha}" = "${GITHUB_SHA}"
           mkdir -p /tmp/local-oci /tmp/remote-oci
-          tar -xf draft-image/draft-oci.tar -C /tmp/local-oci
+          python scripts/zarf_release_guard.py embedded-oci --package "draft-package/zarf-package-a11oy-amd64-${IMAGE_TAG}.tar.zst" --out /tmp/local-oci
+          test "$(python scripts/zarf_release_guard.py oci-digest --layout /tmp/local-oci)" = "${EXPECTED_OCI_DIGEST}"
           set +e
           python scripts/zarf_release_guard.py classify-registry --image "${IMAGE}@${EXPECTED_OCI_DIGEST}" > /tmp/registry-class.json
           status=$?

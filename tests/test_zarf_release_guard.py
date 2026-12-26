@@ -133,6 +133,11 @@ if args[:2] == ["api", "-i"] and "/releases?" in args[2]:
     if paginate and page == "2":
         header(200, json.dumps(releases))
     header(200, json.dumps(releases))
+if args[:2] == ["api", "-i"] and args[2] == "repos/szl-holdings/a11oy/git/ref/heads/main":
+    if mode == "denied":
+        header(403, '{{"message":"denied"}}')
+    main = os.environ.get("MOCK_MAIN_SHA", target)
+    header(200, json.dumps({{"object": {{"type": "commit", "sha": main}}}}))
 if args[:2] == ["api", "-i"] and "/git/ref/tags/" in args[2]:
     tag = state / "tag.json"
     if not tag.exists():
@@ -171,6 +176,18 @@ if args[:2] == ["release", "download"]:
     dest.mkdir(parents=True, exist_ok=True)
     (dest / pattern).write_bytes((state / ("asset-" + pattern)).read_bytes())
     sys.exit(0)
+if args[:1] == ["api"] and "-X" in args and "PATCH" in args and "/releases/" in joined:
+    draft = json.loads((state / "draft.json").read_text())
+    draft["draft"] = False
+    (state / "draft.json").write_text(json.dumps(draft))
+    print(json.dumps(draft))
+    sys.exit(0)
+if args[:1] == ["api"] and len(args) == 2 and "/releases/" in args[1] and "/assets" not in args[1] and "?" not in args[1]:
+    draft = json.loads((state / "draft.json").read_text())
+    if os.environ.get("MOCK_READBACK_ID"):
+        draft["id"] = int(os.environ["MOCK_READBACK_ID"])
+    print(json.dumps(draft))
+    sys.exit(0)
 if args[:2] == ["release", "edit"]:
     draft = json.loads((state / "draft.json").read_text())
     if "--draft=false" in args:
@@ -185,7 +202,13 @@ sys.exit(9)
         assets = self.dir / "assets"
         assets.mkdir()
         (assets / "package.tar.zst").write_bytes(b"package-bytes")
-        (assets / "canonical-release-manifest.json").write_text("{}\n")
+        (assets / "package.tar.zst.sha256").write_text("checksum")
+        (assets / "governance.dsse.json").write_text("receipt")
+        (assets / "khipu.node.json").write_text("node")
+        records = []
+        for path in sorted(assets.iterdir()):
+            records.append({"name": path.name, "path": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+        (assets / "canonical-release-manifest.json").write_text(json.dumps({"assets": records}))
         downloads = self.dir / "downloads"
         downloads.mkdir()
         return assets, downloads
@@ -205,7 +228,7 @@ sys.exit(9)
         self.assertIn("release create", calls)
         self.assertIn("--draft", calls)
         self.assertNotIn("--prerelease", calls.split("release edit")[0])
-        self.assertIn("--draft=false", calls)
+        self.assertIn("PATCH repos/szl-holdings/a11oy/releases/42", calls)
 
     def test_partial_upload_failure_stays_draft(self):
         self.install_gh(upload_fail=True)
@@ -281,8 +304,8 @@ sys.exit({code})
         khipu = root / "attestations" / "khipu"
         gov.mkdir(parents=True)
         khipu.mkdir(parents=True)
-        g = envelope("application/vnd.szl.governance-log+json", {"subject": "szl-governance-decision-log"})
-        k = envelope("application/vnd.szl.gate-decision+json", {"gate": "ci-deploy-release"})
+        g = envelope("application/vnd.szl.governance-log+json", {"subject": "szl-governance-decision-log", "repo_commit": SOURCE})
+        k = envelope("application/vnd.szl.gate-decision+json", {"gate": "ci-deploy-release", "repo_commit": SOURCE})
         if swap:
             g, k = k, g
         if tamper:
@@ -374,8 +397,8 @@ sys.exit({code})
         khipu = root / "attestations" / "khipu"
         gov.mkdir(parents=True)
         khipu.mkdir(parents=True)
-        (gov / "same.dsse.json").write_text(json.dumps(envelope("application/vnd.szl.governance-log+json", {"subject": "szl-governance-decision-log"})))
-        (khipu / "same.dsse.json").write_text(json.dumps(envelope("application/vnd.szl.gate-decision+json", {"gate": "ci-deploy-release"})))
+        (gov / "same.dsse.json").write_text(json.dumps(envelope("application/vnd.szl.governance-log+json", {"subject": "szl-governance-decision-log", "repo_commit": SOURCE})))
+        (khipu / "same.dsse.json").write_text(json.dumps(envelope("application/vnd.szl.gate-decision+json", {"gate": "ci-deploy-release", "repo_commit": SOURCE})))
         receipts = self.run_guard("verify-receipts", "--dir", str(root), "--identity", "https://github.com/szl-holdings/a11oy/.github/workflows/zarf-build-and-sign.yml@refs/heads/main")
         self.assertNotEqual(receipts.returncode, 0)
         self.assertIn("basename", receipts.stderr)
@@ -431,7 +454,8 @@ sys.exit(0)
     def test_post_admission_base_drift(self):
         self.install_gh()
         self.seed_tag()
-        self.env["PROTECTED_MAIN_SHA"] = OTHER
+        self.env["MOCK_MAIN_SHA"] = OTHER
+        self.env["PROTECTED_MAIN_SHA"] = SOURCE
         assets, downloads = self.prepare_assets()
         proc = self.run_guard("publish-draft", "--name", "uds-v0.3.1-rc.1", "--source-sha", SOURCE, "--assets-dir", str(assets), "--download-dir", str(downloads))
         self.assertNotEqual(proc.returncode, 0)
@@ -468,6 +492,108 @@ sys.exit(0)
         self.assertEqual(ok.returncode, 0, ok.stderr)
         bad = self.run_guard("oci-equivalent", "--layout", str(left), "--remote-layout", str(other))
         self.assertNotEqual(bad.returncode, 0)
+
+
+
+    def test_protected_main_env_override_is_ignored(self):
+        self.install_gh()
+        self.seed_tag()
+        self.env["PROTECTED_MAIN_SHA"] = OTHER
+        self.env["MOCK_MAIN_SHA"] = SOURCE
+        assets, downloads = self.prepare_assets()
+        proc = self.run_guard("publish-draft", "--name", "uds-v0.3.1-rc.1", "--source-sha", SOURCE, "--assets-dir", str(assets), "--download-dir", str(downloads))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("git/ref/heads/main", self.log.read_text())
+
+    def test_missing_github_ref_fails_closed(self):
+        self.install_gh()
+        self.seed_tag()
+        self.env.pop("GITHUB_REF", None)
+        assets, downloads = self.prepare_assets()
+        proc = self.run_guard("publish-draft", "--name", "uds-v0.3.1-rc.1", "--source-sha", SOURCE, "--assets-dir", str(assets), "--download-dir", str(downloads))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("GITHUB_REF is missing", proc.stderr)
+
+    def test_denied_main_lookup_fails_closed(self):
+        self.install_gh(release_mode="denied")
+        self.seed_tag()
+        assets, downloads = self.prepare_assets()
+        proc = self.run_guard("publish-draft", "--name", "uds-v0.3.1-rc.1", "--source-sha", SOURCE, "--assets-dir", str(assets), "--download-dir", str(downloads))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse((Path(self.env["MOCK_STATE"]) / "draft.json").exists())
+
+    def test_receipt_source_claim_mismatch_fails(self):
+        identity = "https://github.com/szl-holdings/a11oy/.github/workflows/zarf-build-and-sign.yml@refs/heads/main"
+        root = self.dir / "claim-mismatch"
+        gov = root / "attestations" / "governance"
+        khipu = root / "attestations" / "khipu"
+        gov.mkdir(parents=True)
+        khipu.mkdir(parents=True)
+        (gov / "g.dsse.json").write_text(json.dumps(envelope("application/vnd.szl.governance-log+json", {"source_sha": OTHER})))
+        (khipu / "k.dsse.json").write_text(json.dumps(envelope("application/vnd.szl.gate-decision+json", {"repo_commit": SOURCE})))
+        proc = self.run_guard("verify-receipts", "--dir", str(root), "--identity", identity, "--source-sha", SOURCE)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("source", proc.stderr)
+
+    def test_exact_identity_rejects_pattern(self):
+        root = self.make_receipts()
+        proc = self.run_guard("verify-receipts", "--dir", str(root), "--identity", "https://github.com/szl-holdings/a11oy/.github/workflows/zarf-build-and-sign.yml.*")
+        self.assertNotEqual(proc.returncode, 0)
+        workflow = (ROOT / ".github" / "workflows" / "zarf-build-and-sign.yml").read_text()
+        self.assertNotIn("certificate-identity-regexp", workflow)
+        self.assertNotIn("push_image", workflow)
+
+    def test_immutable_draft_id_readback_mismatch(self):
+        self.install_gh()
+        self.seed_tag()
+        self.env["MOCK_READBACK_ID"] = "99"
+        assets, downloads = self.prepare_assets()
+        proc = self.run_guard("publish-draft", "--name", "uds-v0.3.1-rc.1", "--source-sha", SOURCE, "--assets-dir", str(assets), "--download-dir", str(downloads))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("read-back release id mismatch", proc.stderr)
+
+    def test_embedded_tarball_byte_parity_failure(self):
+        import io
+        import tarfile
+        def oci_bytes(marker: bytes):
+            config = b"config-" + marker
+            layer = b"layer-" + marker
+            config_d = hashlib.sha256(config).hexdigest()
+            layer_d = hashlib.sha256(layer).hexdigest()
+            manifest = json.dumps({"config": {"digest": "sha256:" + config_d}, "layers": [{"digest": "sha256:" + layer_d}]}, sort_keys=True).encode()
+            man_d = hashlib.sha256(manifest).hexdigest()
+            return {"index.json": json.dumps({"manifests": [{"digest": "sha256:" + man_d}]}).encode(), "blobs/sha256/" + man_d: manifest, "blobs/sha256/" + config_d: config, "blobs/sha256/" + layer_d: layer}
+        def write_package(path, members):
+            with tarfile.open(path, "w") as archive:
+                for name, data in members.items():
+                    info = tarfile.TarInfo("images/" + name)
+                    info.size = len(data)
+                    archive.addfile(info, io.BytesIO(data))
+        good = self.dir / "good.tar"
+        bad = self.dir / "bad.tar"
+        write_package(good, oci_bytes(b"a"))
+        tampered = oci_bytes(b"a")
+        layer_name = [name for name in tampered if name.startswith("blobs/")][-1]
+        tampered[layer_name] = b"tampered-layer"
+        write_package(bad, tampered)
+        out_good = self.dir / "out-good"
+        extracted = self.run_guard("embedded-oci", "--package", str(good), "--out", str(out_good))
+        self.assertEqual(extracted.returncode, 0, extracted.stderr)
+        out_bad = self.dir / "out-bad"
+        failed = self.run_guard("embedded-oci", "--package", str(bad), "--out", str(out_bad))
+        self.assertNotEqual(failed.returncode, 0)
+
+    def test_timeout_and_denial_are_distinct_root_causes(self):
+        self.env["ZARF_GUARD_TIMEOUT"] = "1"
+        self.install_gh(release_mode="timeout")
+        timeout = self.run_guard("classify-release", "--name", "uds-v0.3.1-rc.1")
+        self.install_gh(release_mode="denied")
+        denied = self.run_guard("classify-release", "--name", "uds-v0.3.1-rc.1")
+        self.assertEqual(json.loads(timeout.stdout)["kind"], "timeout")
+        self.assertEqual(json.loads(denied.stdout)["kind"], "denied")
+        self.assertNotEqual(json.loads(timeout.stdout)["kind"], json.loads(denied.stdout)["kind"])
+        self.assertNotEqual(timeout.returncode, 0)
+        self.assertNotEqual(denied.returncode, 0)
 
 
 if __name__ == "__main__":
