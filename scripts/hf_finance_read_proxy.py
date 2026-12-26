@@ -27,6 +27,7 @@ if CFG.get("slug") == "finance":
     import re as _finance_re
     import threading as _finance_threading
     import time as _finance_time
+    from email.utils import parsedate_to_datetime as _finance_parse_date
     from urllib.parse import urlencode as _finance_urlencode, urlsplit as _finance_urlsplit
     _FINANCE_ORIGIN = "https://a-11-oy.com"
     _FINANCE_PREFIX = "/api/a11oy/v1/finance/"
@@ -35,9 +36,89 @@ if CFG.get("slug") == "finance":
     _FINANCE_CONTRACT = __CONTRACT_BINDING__
     _FINANCE_OVERVIEW_SOURCES = frozenset((
         "polymarket-markets", "kalshi-markets", "coinbase-ticker", "treasury-rates"))
+    _FINANCE_MAX_BACKOFF_SECONDS = 300
+    _FINANCE_DEFAULT_BACKOFF_SECONDS = 60
+    _finance_rate_limit_lock = _finance_threading.Lock()
+    _finance_rate_limit = {"until": 0.0, "body": None}
+    _finance_last_good_readiness = {"value": None, "at": None}
 
     def _finance_unavailable(code, status=503):
         return {"ok":False,"state":"UNAVAILABLE","error":code,"execution_enabled":False},status
+
+    def _finance_media_type(mime):
+        return "JSON" if mime=="application/json" or mime.startswith("application/") and mime.endswith("+json") else "HTML" if mime=="text/html" else "TEXT" if mime.startswith("text/") else "OTHER" if mime else "MISSING"
+
+    def _finance_retry_after_seconds(value):
+        try:
+            seconds=float(value)
+        except (TypeError, ValueError):
+            try:
+                parsed=_finance_parse_date(value)
+                seconds=parsed.timestamp()-_finance_time.time() if parsed.tzinfo else 0
+            except (TypeError, ValueError, OverflowError, AttributeError):
+                seconds=0
+        if not _finance_math.isfinite(seconds):
+            return 0
+        return min(_FINANCE_MAX_BACKOFF_SECONDS, max(0, seconds))
+
+    def _finance_reset_hint_seconds(headers):
+        reset=0
+        raw=headers.get("x-ratelimit-reset")
+        if isinstance(raw,str) and raw.isdigit() and len(raw)<=9:
+            reset=min(int(raw), _FINANCE_MAX_BACKOFF_SECONDS)
+        quota=headers.get("ratelimit")
+        # Accept only an exhausted single window in the documented Hub format.
+        # A delay hint never identifies the issuer or changes the verdict.
+        if isinstance(quota,str) and len(quota)<=128:
+            match=_finance_re.fullmatch(r'"(?:api|pages|resolvers)";[ \t]*r=0;[ \t]*t=([0-9]{1,9})', quota)
+            if match:
+                reset=max(reset, min(int(match.group(1)), _FINANCE_MAX_BACKOFF_SECONDS))
+        return reset
+
+    def _finance_rate_limit_delay(headers):
+        delay=max(_finance_retry_after_seconds(headers.get("retry-after")),
+                  _finance_reset_hint_seconds(headers))
+        if delay<=0:
+            delay=_FINANCE_DEFAULT_BACKOFF_SECONDS
+        return min(_FINANCE_MAX_BACKOFF_SECONDS, delay)
+
+    def _finance_rate_limited_result(delay, mime=None):
+        body,status=_finance_unavailable("CANONICAL_SOURCE_RATE_LIMITED",429)
+        body["retry_after_seconds"]=round(max(0.0, delay), 3)
+        body["upstream_response"]={"http_status":429,"media_type":_finance_media_type(mime or ""),
+            "redirect_host":None}
+        return body,status
+
+    def _finance_cached_rate_limit():
+        with _finance_rate_limit_lock:
+            remaining=_finance_rate_limit["until"]-_finance_time.monotonic()
+            cached=_finance_rate_limit["body"]
+            if remaining>0 and isinstance(cached,dict):
+                body=dict(cached)
+                body["retry_after_seconds"]=round(remaining, 3)
+                return body,429
+        return None
+
+    def _finance_record_rate_limit(response, mime):
+        delay=_finance_rate_limit_delay(response.headers)
+        body,status=_finance_rate_limited_result(delay, mime)
+        with _finance_rate_limit_lock:
+            _finance_rate_limit.update(until=_finance_time.monotonic()+delay, body=dict(body))
+        return body,status
+
+    def _finance_clear_rate_limit():
+        with _finance_rate_limit_lock:
+            _finance_rate_limit.update(until=0.0, body=None)
+
+    def _finance_response(body, code, cache="private, no-store", retry_from=None):
+        headers={"Cache-Control":cache,"X-Content-Type-Options":"nosniff"}
+        source=retry_from if isinstance(retry_from,dict) else body
+        delay=source.get("retry_after_seconds") if isinstance(source,dict) else None
+        status=source.get("http_status") if isinstance(source,dict) else None
+        if ((code==429 or status==429) and type(delay) in (int,float)
+                and _finance_math.isfinite(delay) and 0<delay<=_FINANCE_MAX_BACKOFF_SECONDS):
+            headers["Retry-After"]=str(int(_finance_math.ceil(delay)))
+        return JSONResponse(body,status_code=code,headers=headers)
 
     def _finance_upstream_rejected(response, mime):
         body,status=_finance_unavailable("CANONICAL_SOURCE_UNAVAILABLE")
@@ -50,7 +131,7 @@ if CFG.get("slug") == "finance":
                     host=candidate
             except ValueError:
                 pass
-        media="JSON" if mime=="application/json" or mime.startswith("application/") and mime.endswith("+json") else "HTML" if mime=="text/html" else "TEXT" if mime.startswith("text/") else "OTHER" if mime else "MISSING"
+        media=_finance_media_type(mime)
         code=response.status_code
         body["upstream_response"]={"http_status":code if type(code) is int and 100<=code<=599 else None,
             "media_type":media,"redirect_host":host}
@@ -424,6 +505,9 @@ if CFG.get("slug") == "finance":
             return _finance_unavailable("INVALID_PARAMETERS",422)
         if pairs:
             target += "?" + _finance_urlencode(pairs)
+        limited=_finance_cached_rate_limit()
+        if limited is not None:
+            return limited
         try:
             deadline=_finance_time.monotonic()+12
             # No caller auth/cookies, environment proxy, redirect or decompression.
@@ -431,6 +515,11 @@ if CFG.get("slug") == "finance":
                 options={"content":content} if content is not None else {}
                 with client.stream(method,target,headers={"Accept":"application/json","Accept-Encoding":"identity","Content-Type":"application/json","User-Agent":"SZL-Finance-Projection/1.1"},**options) as response:
                     mime=response.headers.get("content-type","").split(";",1)[0].strip().lower()
+                    # A 429 is a truthful rate-limit, not an unavailable source.
+                    # Preserve it even when the limiter answers with HTML.
+                    if response.status_code==429:
+                        return _finance_record_rate_limit(response, mime)
+                    _finance_clear_rate_limit()
                     if response.status_code not in (200,403,404,422,503) or not (mime=="application/json" or mime.startswith("application/") and mime.endswith("+json")):
                         return _finance_upstream_rejected(response,mime)
                     if response.headers.get("content-encoding","identity").lower() not in ("","identity"):
@@ -537,7 +626,7 @@ if CFG.get("slug") == "finance":
     @app.get("/api/finance/signed-prices/{symbol}")
     def finance_signed_projection(symbol:str,request:_FinanceRequest):
         body,code=_finance_get("signed-prices/"+symbol,request.query_params.multi_items())
-        return JSONResponse(body,status_code=code,headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+        return _finance_response(body,code)
 
     @app.get("/research", response_class=HTMLResponse)
     def finance_research_workspace():
@@ -546,22 +635,22 @@ if CFG.get("slug") == "finance":
     @app.get("/api/finance/v2/signals/{symbol}")
     def finance_signal_projection(symbol:str,request:_FinanceRequest):
         body,code=_finance_get("analytics/v2/signals/"+symbol,request.query_params.multi_items())
-        return JSONResponse(body,status_code=code,headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+        return _finance_response(body,code)
 
     @app.get("/api/finance/v2/quote/{symbol}")
     def finance_quote_projection(symbol:str,request:_FinanceRequest):
         body,code=_finance_get("analytics/v2/quote/"+symbol,request.query_params.multi_items())
-        return JSONResponse(body,status_code=code,headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+        return _finance_response(body,code)
 
     @app.get("/api/finance/v2/receipts")
     def finance_receipt_projection():
         body,code=_finance_get("analytics/v2/receipts")
-        return JSONResponse(body,status_code=code,headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+        return _finance_response(body,code)
 
     @app.get("/api/finance/v2/receipts/verify")
     def finance_verification_contract_projection():
         body,code=_finance_get("analytics/v2/receipts/verify")
-        return JSONResponse(body,status_code=code,headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+        return _finance_response(body,code)
 
     async def _finance_post(request,kind):
         raw=bytearray()
@@ -578,7 +667,7 @@ if CFG.get("slug") == "finance":
         # Run bounded synchronous upstream I/O outside the ASGI event loop.
         from starlette.concurrency import run_in_threadpool
         body,code=await run_in_threadpool(_finance_get,kind,request.query_params.multi_items(),"POST",bytes(raw))
-        return JSONResponse(body,status_code=code,headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+        return _finance_response(body,code)
 
     @app.post("/api/finance/v2/portfolio")
     async def finance_portfolio_projection(request:_FinanceRequest):
@@ -595,7 +684,7 @@ if CFG.get("slug") == "finance":
     @app.get("/api/finance/providers")
     def finance_provider_projection():
         body,code=_finance_get("providers")
-        return JSONResponse(body,status_code=code,headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+        return _finance_response(body,code)
 
     @app.get("/version")
     def finance_version():
@@ -609,12 +698,12 @@ if CFG.get("slug") == "finance":
     @app.get("/api/finance/overview")
     def finance_overview_projection():
         body,code=_finance_get("overview")
-        return JSONResponse(body,status_code=code,headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+        return _finance_response(body,code)
 
     @app.get("/api/finance/observations/{source}")
     def finance_observation_projection(source:str,request:_FinanceRequest):
         body,code=_finance_get("observations/"+source,request.query_params.multi_items())
-        return JSONResponse(body,status_code=code,headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+        return _finance_response(body,code)
 
     # Readiness covers the canonical contract and the exact component pins the
     # data routes enforce: Finance is not ready while A11oy is unreachable,
@@ -642,7 +731,7 @@ if CFG.get("slug") == "finance":
         error = (None if accepted else "CANONICAL_COMPONENT_MISMATCH" if compatible
                  else body.get("error", "CANONICAL_SOURCE_UNAVAILABLE"))
         contract = body.get("contract") if isinstance(body.get("contract"), dict) else {}
-        return {
+        result = {
             "route": _FINANCE_PREFIX + "contract",
             "source": _FINANCE_ORIGIN + _FINANCE_PREFIX + "contract",
             "accepted": accepted,
@@ -656,13 +745,33 @@ if CFG.get("slug") == "finance":
             "revision_role": "EVIDENCE_NOT_COMPATIBILITY_KEY",
             "checked_at": _finance_time.strftime("%Y-%m-%dT%H:%M:%SZ", _finance_time.gmtime()),
         }
+        if accepted:
+            _finance_last_good_readiness.update(at=_finance_time.monotonic(), value={
+                "accepted": True, "status": "COMPATIBLE", "http_status": 200,
+                "observed_source_revision": result["observed_source_revision"],
+                "checked_at": result["checked_at"]})
+        elif status == 429:
+            delay = body.get("retry_after_seconds")
+            if type(delay) in (int, float) and _finance_math.isfinite(delay):
+                result["retry_after_seconds"] = delay
+            good = _finance_last_good_readiness.get("value")
+            observed = _finance_last_good_readiness.get("at")
+            # Last-good is diagnostic evidence of an earlier compatible read.
+            # It never restores accepted=True or a ready /readyz verdict.
+            if isinstance(good, dict) and type(observed) in (int, float):
+                result["last_good"] = {**good, "cached": True, "scope": "process",
+                    "age_seconds": round(max(0.0, _finance_time.monotonic() - observed), 3)}
+        return result
 
     def _finance_upstream_readiness():
         # Single flight: concurrent probes share one upstream read, and the TTL
         # starts when that read completes, so a slow answer is still cached.
+        # A 429 is not cached here: remaining cooldown must stay current, and
+        # _finance_get already withholds a second upstream read.
         with _finance_readiness_lock:
             cached = _finance_readiness_cache.get("value")
-            if cached is not None and _finance_time.monotonic() - _finance_readiness_cache["at"] < _FINANCE_READINESS_TTL:
+            if (cached is not None and cached.get("http_status") != 429
+                    and _finance_time.monotonic() - _finance_readiness_cache["at"] < _FINANCE_READINESS_TTL):
                 return cached
             value = _finance_readiness_probe()
             _finance_readiness_cache.update(at=_finance_time.monotonic(), value=value)
@@ -682,8 +791,7 @@ if CFG.get("slug") == "finance":
             state="MEASURED" if ready else "INVALID" if status["ready"] is not True else upstream["status"],
             checks={**status["checks"], "upstream": upstream["accepted"]},
             upstream=upstream)
-        return JSONResponse(status, status_code=200 if ready else 503,
-            headers={"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff"})
+        return _finance_response(status, 200 if ready else 503, cache="no-store", retry_from=upstream)
 
     # The existing landing-page reader must use the same source validation as
     # the explicit finance routes. HTTP 200 alone is never a LIVE-data claim.
@@ -691,12 +799,13 @@ if CFG.get("slug") == "finance":
         started = _finance_time.monotonic()
         body, status = _finance_get("overview")
         accepted = status == 200 and body.get("ok") is True
-        return JSONResponse({"status": "SNAPSHOT" if accepted else "UNAVAILABLE",
+        payload = {"status": "SNAPSHOT" if accepted else "UNAVAILABLE",
             "http_status": status, "latency_ms": round((_finance_time.monotonic()-started)*1000, 1),
             "source": _FINANCE_ORIGIN + _FINANCE_PREFIX + "overview", "data": body,
-            "execution_enabled": False, "live_provider_verified": False},
-            status_code=200 if accepted else 503,
-            headers={"Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff"})
+            "execution_enabled": False, "live_provider_verified": False}
+        if status == 429 and isinstance(body, dict) and type(body.get("retry_after_seconds")) in (int, float):
+            payload["retry_after_seconds"] = body["retry_after_seconds"]
+        return _finance_response(payload, 200 if accepted else 503)
 
 '''
 
