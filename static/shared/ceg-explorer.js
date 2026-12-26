@@ -305,6 +305,87 @@
         ? 'No returned edges match these filters.' : 'No evidence snapshot is available.', 'ceg-empty'));
     }
     renderDetails(filtered.find(edge => edge.receipt_id === selectedId));
+    renderRelationships();
+  }
+
+  // ---- Declared parent relationships: accessible table (W24 draft 2026-12-26) ----
+  // Built only from each returned edge's parents field. No relationship is inferred,
+  // and a parent that is not in the returned snapshot is reported as such, never drawn.
+  function parentPresence(parentId) {
+    if (snapshot.graph.edges.some(candidate => candidate.receipt_id === parentId)) return 'Returned in this snapshot';
+    if (Array.isArray(snapshot.graph.missing_parent_ids) && snapshot.graph.missing_parent_ids.includes(parentId)) return 'Missing from source';
+    if (Array.isArray(snapshot.graph.omitted_parent_ids) && snapshot.graph.omitted_parent_ids.includes(parentId)) return 'Omitted by the output limit';
+    return 'Not in returned snapshot';
+  }
+
+  function relationshipButton(id) {
+    const button = node('button', id, 'ceg-parent-link ceg-rel-link');
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      ui.filter.value = '';
+      ui.scope.value = 'all';
+      selectEdge(id, true);
+    });
+    return button;
+  }
+
+  function renderRelationships() {
+    const host = root.querySelector('#ceg-relationships');
+    const count = root.querySelector('#ceg-rel-count');
+    if (!host) return;
+    host.replaceChildren();
+    if (!snapshot) {
+      if (count) count.textContent = 'No evidence snapshot is available.';
+      host.append(node('p', 'No evidence snapshot is available.', 'ceg-empty'));
+      return;
+    }
+    const edges = snapshot.graph.edges;
+    const rows = [];
+    let withoutParents = 0;
+    for (const edge of edges) {
+      if (!edge.parents.length) { withoutParents += 1; continue; }
+      for (const parentId of edge.parents) rows.push([edge, parentId]);
+    }
+    const summary = rows.length + ' declared parent link' + (rows.length === 1 ? '' : 's') +
+      ' across ' + edges.length + ' returned edges · ' + withoutParents +
+      ' returned edge' + (withoutParents === 1 ? '' : 's') + ' declare no parent. Links are observer-declared; none are inferred.';
+    if (count) count.textContent = summary;
+    if (!rows.length) {
+      host.append(node('p', edges.length
+        ? 'No returned edge declares a parent link. No lineage relationship is inferred.'
+        : 'The snapshot returned no edges.', 'ceg-empty'));
+      return;
+    }
+    const table = node('table', undefined, 'ceg-rel-table');
+    table.append(node('caption', 'Declared parent links in the returned evidence snapshot'));
+    const thead = node('thead');
+    const hr = node('tr');
+    for (const label of ['Child receipt', 'Child subject', 'Child verdict (reported)', 'Declared parent receipt', 'Parent in snapshot']) {
+      const th = node('th', label);
+      th.setAttribute('scope', 'col');
+      hr.append(th);
+    }
+    thead.append(hr);
+    table.append(thead);
+    const tbody = node('tbody');
+    for (const [edge, parentId] of rows) {
+      const tr = node('tr');
+      const child = node('th', undefined, 'ceg-mono');
+      child.setAttribute('scope', 'row');
+      child.append(relationshipButton(edge.receipt_id));
+      tr.append(child);
+      tr.append(node('td', text(edge.subject && edge.subject.kind) + ' / ' + text(edge.subject && edge.subject.id)));
+      tr.append(node('td', edge.verdict));
+      const parent = node('td', undefined, 'ceg-mono');
+      const presence = parentPresence(parentId);
+      if (presence === 'Returned in this snapshot') parent.append(relationshipButton(parentId));
+      else parent.textContent = parentId;
+      tr.append(parent);
+      tr.append(node('td', presence));
+      tbody.append(tr);
+    }
+    table.append(tbody);
+    host.append(table);
   }
 
   function clearSnapshot(message) {
@@ -315,6 +396,7 @@
     ui.witness.replaceChildren(node('p', 'Runtime source witness unavailable.'));
     ui.blockers.replaceChildren(node('li', 'No current assessment is available.'));
     renderList();
+    renderRelationships();
   }
 
   async function readJson(response) {
