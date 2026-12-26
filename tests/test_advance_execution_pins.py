@@ -262,6 +262,54 @@ class ReadExecutionPinsTests(unittest.TestCase):
         self.assertIn("PIN_VARIABLE_MISSING", stdout)
         self.assertFalse(Path(self.envfile).exists())
 
+    def test_restart_batch_discards_partial_values_and_does_not_mix_revisions(self):
+        observed = []
+        def get(request, timeout):
+            name = request.full_url.rsplit("/", 1)[1]
+            observed.append(name)
+            self.assertFalse(Path(self.envfile).exists())
+            if len(observed) == 2:
+                raise urllib.error.HTTPError("private", 503, "private", {}, None)
+            return self.FakeResponse({"name": name, "value": "new" if len(observed) > 2 else "old"})
+
+        with mock.patch.object(reader.urllib.request, "urlopen", get), \
+                mock.patch.object(reader.time, "sleep") as pause, \
+                mock.patch.object(reader.sys, "stderr", new_callable=io.StringIO) as err:
+            rc, _ = self.run_reader("ONE,TWO,THREE")
+        self.assertEqual(rc, 0)
+        self.assertEqual(observed, ["ONE", "TWO", "ONE", "TWO", "THREE"])
+        pause.assert_called_once_with(1.0)
+        self.assertNotIn("private", err.getvalue())
+        self.assertEqual(Path(self.envfile).read_text(), "ONE=new\nTWO=new\nTHREE=new\n")
+
+    def test_denial_late_in_batch_preserves_existing_environment(self):
+        Path(self.envfile).write_text("OTHER=prior\n")
+        for keys in (["ONE"], ["ONE", "TWO"]):
+            steps = [self.FakeResponse({"name": name, "value": "test"}) for name in keys]
+            steps.append(urllib.error.HTTPError("private", 403, "private", {}, None))
+            with mock.patch.object(reader.urllib.request, "urlopen", side_effect=steps) as get:
+                rc, out = self.run_reader("ONE,TWO,THREE")
+            self.assertEqual((rc, get.call_count), (3, len(steps)))
+            self.assertEqual(out, "PIN_VARIABLE_READ_FAILED HTTP_403\n")
+            self.assertEqual(Path(self.envfile).read_text(), "OTHER=prior\n")
+
+    def test_batch_rejects_ambiguous_names_and_invalid_budgets(self):
+        for names, budget in ((["A", "A"], 1), (["A", ""], 1), (["A"], float("nan")),
+                              (["A"], 0), (["A"], float("inf"))):
+            with mock.patch.object(reader.urllib.request, "urlopen") as get:
+                with self.assertRaisesRegex(reader.PinReadFailure, "PIN_VARIABLE_INVALID"):
+                    reader.read_batch("test", "test/test", names, budget)
+                get.assert_not_called()
+
+    def test_batch_rejects_success_after_deadline(self):
+        with mock.patch.object(reader.time, "monotonic", side_effect=[0, 1, 31]), \
+                mock.patch.object(reader.urllib.request, "urlopen",
+                                  return_value=self.FakeResponse({"name": "ONE", "value": "late"})):
+            rc, out = self.run_reader("ONE")
+        self.assertEqual(rc, 3)
+        self.assertEqual(out, "PIN_VARIABLE_READ_FAILED DEADLINE\n")
+        self.assertFalse(Path(self.envfile).exists())
+
     def test_retry_is_bounded_and_shares_the_request_deadline(self):
         name = "A11OY_EXECUTION_HF_REVISION"
         fault = urllib.error.HTTPError("https://example.org", 503, "internal", {}, None)
@@ -307,7 +355,7 @@ class ReadExecutionPinsTests(unittest.TestCase):
             mock.patch.object(reader.time, "sleep") as pause,
             mock.patch.object(reader.urllib.request, "urlopen", side_effect=TimeoutError()) as get,
         ):
-            rc, stdout = self.run_reader()
+            rc, stdout = self.run_reader(names="A11OY_EXECUTION_HF_REVISION")
         self.assertEqual(rc, 3)
         self.assertEqual(stdout, "PIN_VARIABLE_READ_FAILED TIMEOUT\n")
         pause.assert_not_called()
