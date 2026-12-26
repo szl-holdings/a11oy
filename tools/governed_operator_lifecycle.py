@@ -38,6 +38,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +54,7 @@ REVOCATION_TYPE = "application/vnd.szl.governed-operator-revocation.v1+json"
 QUALIFICATION_SCHEMA = "szl.infrastructure-qualification/v1"
 QUALIFICATION_TYPE = "application/vnd.szl.infrastructure-qualification.v1+json"
 EXPORT_SCHEMA = "szl.governed-operator-export/v1"
+EXPORT_TYPE = "application/vnd.szl.governed-operator-export.v1+json"
 VERIFICATION_SCHEMA = "szl.governed-operator-verification/v1"
 READMISSION_SCHEMA = "szl.governed-operator-readmission/v1"
 NATIVE_EXPORT_SCHEMA = "szl.execution-observation-export/v1"
@@ -61,8 +63,14 @@ MAX_TTL = timedelta(minutes=15)
 TENANT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 INFRA = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._/-]{0,127}\Z")
 # Fixed by reviewed source, never by a request, an authorization or evidence.
-APPROVED_INFRASTRUCTURE = frozenset({"hf-space:SZLHOLDINGS/a11oy"})
+# Salad and Brev are not approved production targets.
+FOREVER_HOME_INFRASTRUCTURE = "tailscale:forever-home/100.113.110.60"
+APPROVED_INFRASTRUCTURE = frozenset({
+    "hf-space:SZLHOLDINGS/a11oy",
+    FOREVER_HOME_INFRASTRUCTURE,
+})
 SYNTHETIC_INFRASTRUCTURE = "synthetic-fixture:local"
+PRODUCTION_LEDGER_MODE = 0o600
 MODES = ("PRODUCTION", "SYNTHETIC_FIXTURE")
 # Qualification freshness: a signed qualification older than the max age, or dated
 # further ahead than the allowed clock skew, is refused. Both bounds are fixed by
@@ -393,13 +401,17 @@ class SqliteNonceLedger(NonceLedger):
                "tenant_id TEXT NOT NULL, nonce TEXT NOT NULL, consumed_at TEXT NOT NULL, "
                "PRIMARY KEY (tenant_id, nonce)) WITHOUT ROWID")
 
-    def __init__(self, path, *, timeout_seconds=30):
+    def __init__(self, path, *, timeout_seconds=30, production=False):
         require(isinstance(path, (str, Path)) and str(path) not in ("", ":memory:"),
                 "DURABLE_NONCE_LEDGER_PATH_REQUIRED")
         require(type(timeout_seconds) in (int, float) and 0 < timeout_seconds <= 600,
                 "NONCE_LEDGER_TIMEOUT_INVALID")
-        self.path = str(path)
+        require(production is True or production is False, "NONCE_LEDGER_MODE_INVALID")
+        self.production = production is True
+        self.path = str(Path(path).resolve()) if self.production else str(path)
         self._timeout = float(timeout_seconds)
+        if self.production:
+            _require_initialized_production_ledger(self.path)
         connection = self._connect()
         try:
             mode = connection.execute("PRAGMA journal_mode=WAL").fetchone()
@@ -412,6 +424,9 @@ class SqliteNonceLedger(NonceLedger):
             raise LifecycleBlocked("NONCE_LEDGER_UNAVAILABLE") from None
         finally:
             connection.close()
+        if self.production:
+            _restrict_production_ledger_sidecars(self.path)
+            _require_initialized_production_ledger(self.path)
 
     def _connect(self):
         try:
@@ -463,17 +478,113 @@ class SqliteNonceLedger(NonceLedger):
         return row is not None
 
 
+def _ledger_file_mode(path):
+    try:
+        info = os.stat(path)
+    except OSError:
+        raise LifecycleBlocked("PRODUCTION_LEDGER_NOT_INITIALIZED") from None
+    require(stat.S_ISREG(info.st_mode), "PRODUCTION_LEDGER_NOT_INITIALIZED")
+    return info.st_mode
+
+
+def _require_private_ledger_mode(path):
+    mode = _ledger_file_mode(path)
+    require((mode & 0o077) == 0, "PRODUCTION_LEDGER_PERMISSIONS_INVALID")
+    return mode
+
+
+def _restrict_production_ledger_sidecars(path):
+    for suffix in ("-wal", "-shm"):
+        sidecar = path + suffix
+        if os.path.exists(sidecar):
+            try:
+                os.chmod(sidecar, PRODUCTION_LEDGER_MODE)
+            except OSError:
+                raise LifecycleBlocked("NONCE_LEDGER_UNAVAILABLE") from None
+
+
+def _require_initialized_production_ledger(path):
+    require(os.path.isfile(path), "PRODUCTION_LEDGER_NOT_INITIALIZED")
+    _require_private_ledger_mode(path)
+    for suffix in ("-wal", "-shm"):
+        sidecar = path + suffix
+        if os.path.exists(sidecar):
+            _require_private_ledger_mode(sidecar)
+    return path
+
+
+def set_production_ledger_path(path):
+    """Pin the PRODUCTION nonce-ledger path independently of caller evidence."""
+    require(isinstance(path, (str, Path)) and str(path) not in ("", ":memory:"),
+            "DURABLE_NONCE_LEDGER_PATH_REQUIRED")
+    resolved = str(Path(path).resolve())
+    _require_initialized_production_ledger(resolved)
+    _PINS["production_ledger"] = resolved
+    return resolved
+
+
+def _production_ledger_pin():
+    require("production_ledger" in _PINS, "PRODUCTION_LEDGER_PIN_REQUIRED")
+    return _PINS["production_ledger"]
+
+
+def init_production_ledger(path):
+    """Create a PRODUCTION nonce ledger at ``path`` with 0600 permissions.
+
+    Refuses to auto-create over an existing file. The created path must still
+    be pinned with ``set_production_ledger_path`` before PRODUCTION admission.
+    """
+    require(isinstance(path, (str, Path)) and str(path) not in ("", ":memory:"),
+            "DURABLE_NONCE_LEDGER_PATH_REQUIRED")
+    resolved = Path(path).resolve()
+    require(resolved.parent.is_dir(), "PRODUCTION_LEDGER_PARENT_REQUIRED")
+    require(not resolved.exists(), "PRODUCTION_LEDGER_ALREADY_EXISTS")
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    try:
+        fd = os.open(str(resolved), flags, PRODUCTION_LEDGER_MODE)
+        try:
+            os.fchmod(fd, PRODUCTION_LEDGER_MODE)
+        finally:
+            os.close(fd)
+    except FileExistsError:
+        raise LifecycleBlocked("PRODUCTION_LEDGER_ALREADY_EXISTS") from None
+    except OSError:
+        raise LifecycleBlocked("PRODUCTION_LEDGER_INIT_FAILED") from None
+    ledger = SqliteNonceLedger(resolved, production=True)
+    _restrict_production_ledger_sidecars(str(resolved))
+    _require_initialized_production_ledger(str(resolved))
+    return ledger
+
+
 def _require_ledger(ledger, execution_mode):
     """A ledger is always required; PRODUCTION additionally requires a durable one."""
     require(isinstance(ledger, NonceLedger), "NONCE_LEDGER_REQUIRED")
     if execution_mode == "PRODUCTION":
         require(isinstance(ledger, SqliteNonceLedger) and ledger.durable is True,
                 "DURABLE_NONCE_LEDGER_REQUIRED")
+        require(ledger.production is True, "PRODUCTION_NONCE_LEDGER_REQUIRED")
+        pinned = _production_ledger_pin()
+        require(ledger.path == pinned, "PRODUCTION_LEDGER_PATH_MISMATCH")
+        _require_initialized_production_ledger(ledger.path)
     return ledger
 
 
 QUALIFICATION_FIELDS = ("schema infrastructure_target source_revision runtime_revision qualified "
                         "qualified_at approval_key_id")
+QUALIFICATION_OPTIONAL_FIELDS = frozenset({"hardware_id", "driver_version"})
+
+
+def _qualification_record(payload):
+    require(type(payload) is dict, "QUALIFICATION_RECORD_INVALID")
+    required = set(QUALIFICATION_FIELDS.split())
+    keys = set(payload)
+    require(required <= keys <= required | QUALIFICATION_OPTIONAL_FIELDS, "QUALIFICATION_RECORD_INVALID")
+    for name in QUALIFICATION_OPTIONAL_FIELDS:
+        if name in payload:
+            value = payload[name]
+            require(type(value) is str and 0 < len(value) <= 256 and value == value.strip(),
+                    "QUALIFICATION_RECORD_INVALID")
+    return payload
 
 
 def _freshness_bound(value, limit, code):
@@ -504,7 +615,7 @@ def verify_qualification(qualification, request, *, approval_public_pem, approva
     except acceptance.EvidenceError as exc:
         raise LifecycleBlocked("QUALIFICATION_SIGNATURE_INVALID" if str(exc) == "SIGNATURE_INVALID"
                                else str(exc)) from None
-    _fields(payload, QUALIFICATION_FIELDS, "QUALIFICATION_RECORD_INVALID")
+    _qualification_record(payload)
     require(payload["schema"] == QUALIFICATION_SCHEMA and payload["approval_key_id"] == approval_key_id
             and payload["qualified"] is True
             and payload["infrastructure_target"] == request["infrastructure_target"]
@@ -569,27 +680,94 @@ EXPORT_FIELDS = ("schema request request_sha256 authorization authorization_sha2
                  "execution_contract_sha256 native_export native_export_sha256 storage_bracket "
                  "storage_bracket_sha256 completed_at "
                  "execution_mode synthetic production_execution publication_eligible execution_authorized")
+NATIVE_EXPORT_FIELDS = ("schema bundle storage_acknowledgment archive_only publication_eligible "
+                        "execution_authorized passive_probe_modified")
+NATIVE_BUNDLE_FIELDS = frozenset({"schema", "plan", "observations"})
+AUTHORITY_CLAIM_FIELDS = ("execution_authorized", "publication_eligible")
 
 
-def seal_completed_export(request, authorization_envelope, contract, native_export, storage_bracket, *, now=None):
-    """Bind request, authorization, contract, native export and storage bracket by digest."""
+def _reject_injected_authority_claims(value):
+    """Refuse any nested execution_authorized/publication_eligible claim of true."""
+    if type(value) is dict:
+        for name in AUTHORITY_CLAIM_FIELDS:
+            if name in value:
+                require(value[name] is False, "NATIVE_EXPORT_CLAIMS_INVALID")
+        for child in value.values():
+            _reject_injected_authority_claims(child)
+    elif type(value) is list:
+        for child in value:
+            _reject_injected_authority_claims(child)
+    return value
+
+
+def _native_export(value):
+    """Closed native-export schema: flags stay false and the bundle stays closed."""
+    _fields(value, NATIVE_EXPORT_FIELDS, "INVALID_COMPLETED_EXPORT")
+    require(value["schema"] == NATIVE_EXPORT_SCHEMA, "EXPORT_SCHEMA_MISMATCH")
+    require(value["archive_only"] is False, "CURRENT_BOOT_EXPORT_REQUIRED")
+    require(value["publication_eligible"] is False and value["execution_authorized"] is False
+            and value["passive_probe_modified"] is False, "NATIVE_EXPORT_CLAIMS_INVALID")
+    require(type(value["storage_acknowledgment"]) is dict, "INVALID_COMPLETED_EXPORT")
+    bundle = value["bundle"]
+    require(type(bundle) is dict and set(bundle) == NATIVE_BUNDLE_FIELDS, "INVALID_BUNDLE")
+    _reject_injected_authority_claims(value)
+    return value
+
+
+def completed_export_payload(request, authorization_envelope, contract, native_export, storage_bracket, *, now=None):
+    """Bind request, authorization, contract, native export and storage bracket by digest.
+
+    Returns the unsigned payload. The runtime executor signs it separately; this
+    module never holds a private key. ``completed_at`` and
+    ``storage_acknowledgment`` are inside that payload, so the outer DSSE
+    signature covers both.
+    """
     now = _utc(now)
-    _fields(native_export, "schema bundle storage_acknowledgment archive_only publication_eligible "
-            "execution_authorized passive_probe_modified", "INVALID_COMPLETED_EXPORT")
-    require(native_export["schema"] == NATIVE_EXPORT_SCHEMA, "EXPORT_SCHEMA_MISMATCH")
-    require(native_export["archive_only"] is False, "CURRENT_BOOT_EXPORT_REQUIRED")
+    _native_export(native_export)
     _bracket(storage_bracket)
     synthetic = request["execution_mode"] == "SYNTHETIC_FIXTURE"
-    record = {"schema": EXPORT_SCHEMA, "request": request, "request_sha256": sha256(request),
-              "authorization": authorization_envelope,
-              "authorization_sha256": sha256(authorization_envelope),
-              "execution_contract": contract, "execution_contract_sha256": sha256(contract),
-              "native_export": native_export,
-              "native_export_sha256": sha256(native_export), "storage_bracket": storage_bracket,
-              "storage_bracket_sha256": sha256(storage_bracket), "completed_at": stamp(now),
-              "execution_mode": request["execution_mode"], "synthetic": synthetic,
-              "production_execution": False, "publication_eligible": False, "execution_authorized": False}
-    return record
+    return {"schema": EXPORT_SCHEMA, "request": request, "request_sha256": sha256(request),
+            "authorization": authorization_envelope,
+            "authorization_sha256": sha256(authorization_envelope),
+            "execution_contract": contract, "execution_contract_sha256": sha256(contract),
+            "native_export": native_export,
+            "native_export_sha256": sha256(native_export), "storage_bracket": storage_bracket,
+            "storage_bracket_sha256": sha256(storage_bracket), "completed_at": stamp(now),
+            "execution_mode": request["execution_mode"], "synthetic": synthetic,
+            "production_execution": False, "publication_eligible": False, "execution_authorized": False}
+
+
+def _require_separate_runtime_authority(approval_key_id):
+    _hex64(approval_key_id, "APPROVAL_KEY_ID_REQUIRED")
+    _, runtime_key_id = _runtime_pin()
+    require(approval_key_id != runtime_key_id, "SEPARATE_APPROVAL_AUTHORITY_REQUIRED")
+    return runtime_key_id
+
+
+def verify_export_envelope(envelope, *, approval_key_id):
+    """Verify the outer export DSSE envelope against the pinned runtime key."""
+    require(envelope is not None, "SIGNED_EXPORT_ENVELOPE_REQUIRED")
+    require(type(envelope) is dict and "payloadType" in envelope, "SIGNED_EXPORT_ENVELOPE_REQUIRED")
+    runtime_key_id = _require_separate_runtime_authority(approval_key_id)
+    runtime_public_pem, _ = _runtime_pin()
+    try:
+        key = acceptance.public_key(runtime_public_pem, runtime_key_id)
+        payload = verify_envelope(envelope, EXPORT_TYPE, key, runtime_key_id)
+    except acceptance.EvidenceError as exc:
+        raise LifecycleBlocked(str(exc)) from None
+    _fields(payload, EXPORT_FIELDS, "MALFORMED_EXPORT")
+    require(payload["schema"] == EXPORT_SCHEMA, "MALFORMED_EXPORT")
+    return payload
+
+
+def seal_completed_export(request, authorization_envelope, contract, native_export, storage_bracket, *,
+                          runtime_envelope, approval_key_id, now=None):
+    """Seal a completed export only when the runtime key has signed the outer envelope."""
+    payload = completed_export_payload(request, authorization_envelope, contract, native_export,
+                                       storage_bracket, now=now)
+    verified = verify_export_envelope(runtime_envelope, approval_key_id=approval_key_id)
+    require(canonical(verified) == canonical(payload), "EXPORT_PAYLOAD_MISMATCH")
+    return runtime_envelope
 
 
 def _bracket(value):
@@ -602,8 +780,15 @@ def load_export(raw):
         value = acceptance.strict_json(raw)
     except acceptance.EvidenceError:
         raise LifecycleBlocked("MALFORMED_EXPORT") from None
-    require(type(value) is dict and set(value) == set(EXPORT_FIELDS.split())
-            and value["schema"] == EXPORT_SCHEMA, "MALFORMED_EXPORT")
+    require(type(value) is dict and set(value) == {"payloadType", "payload", "signatures"}
+            and value.get("payloadType") == EXPORT_TYPE, "MALFORMED_EXPORT")
+    _canonical_b64(value["payload"])
+    try:
+        payload = acceptance.strict_json(base64.b64decode(value["payload"], validate=True))
+    except (acceptance.EvidenceError, binascii.Error, ValueError):
+        raise LifecycleBlocked("MALFORMED_EXPORT") from None
+    require(type(payload) is dict and set(payload) == set(EXPORT_FIELDS.split())
+            and payload["schema"] == EXPORT_SCHEMA, "MALFORMED_EXPORT")
     return value
 
 
@@ -618,15 +803,32 @@ def _collector():
     return module
 
 
-def collect_get_only(client, context, *, operator_token, tenant, hf_token=None, now=None):
+def _require_collection_tenant(tenant, request_tenant):
+    """A11OY_CODE_TENANT, the collector tenant and the request tenant must agree."""
+    _tenant(request_tenant)
+    _tenant(tenant, "TENANT_ID_REQUIRED")
+    env_tenant = os.environ.get("A11OY_CODE_TENANT", "")
+    require(type(env_tenant) is str and env_tenant == env_tenant.strip() and env_tenant != "",
+            "TENANT_MISMATCH")
+    _tenant(env_tenant, "TENANT_MISMATCH")
+    require(env_tenant == tenant == request_tenant, "TENANT_MISMATCH")
+    return request_tenant
+
+
+def collect_get_only(client, context, *, operator_token, tenant, request_tenant, hf_token=None, now=None):
     """Delegate to the unchanged GET-only collector; its refusals propagate as-is.
 
     OPERATOR_REQUIRED stays OPERATOR_REQUIRED and stays distinct from
     EXPORT_ACCESS_DENIED (401/403). Nothing here retries a refusal.
+    ``A11OY_CODE_TENANT`` must equal both the collector tenant and the request
+    tenant before collection starts and again when it returns.
     """
+    _require_collection_tenant(tenant, request_tenant)
     collector = _collector()
-    return collector.collect(client, context, operator_token=operator_token, tenant=tenant,
-                             hf_token=hf_token, now=now)
+    result = collector.collect(client, context, operator_token=operator_token, tenant=tenant,
+                               hf_token=hf_token, now=now)
+    _require_collection_tenant(tenant, request_tenant)
+    return result
 
 
 # --------------------------------------------- 6. independent verification
@@ -644,9 +846,7 @@ def verify_lifecycle(export_record, *, collected_bundle, collection_report, appr
     """
     now = _utc(now)
     require(ledger is not None, "NONCE_LEDGER_REQUIRED")
-    record = export_record
-    require(type(record) is dict and set(record) == set(EXPORT_FIELDS.split())
-            and record["schema"] == EXPORT_SCHEMA, "MALFORMED_EXPORT")
+    record = verify_export_envelope(export_record, approval_key_id=approval_key_id)
     request = record["request"]
     require(record["request_sha256"] == sha256(request), "REQUEST_DIGEST_MISMATCH")
     require(record["authorization_sha256"] == sha256(record["authorization"]), "AUTHORIZATION_DIGEST_MISMATCH")
@@ -694,9 +894,7 @@ def verify_lifecycle(export_record, *, collected_bundle, collection_report, appr
     completed = _moment(record["completed_at"])
     require(_moment(authorization["issued_at"]) <= completed <= _moment(authorization["expires_at"]),
             "COMPLETION_OUTSIDE_APPROVAL_VALIDITY")
-    native = record["native_export"]
-    _fields(native, "schema bundle storage_acknowledgment archive_only publication_eligible "
-            "execution_authorized passive_probe_modified", "INVALID_COMPLETED_EXPORT")
+    native = _native_export(record["native_export"])
     require(native["schema"] == NATIVE_EXPORT_SCHEMA and native["archive_only"] is False,
             "CURRENT_BOOT_EXPORT_REQUIRED")
     # The collected bundle must be exactly the sealed completed export's bundle.
@@ -728,7 +926,7 @@ def verify_lifecycle(export_record, *, collected_bundle, collection_report, appr
             "candidate_sha": request["candidate_sha"], "runtime_revision": request["runtime_revision"],
             "runtime_boot_id": request["runtime_boot_id"], "run_nonce": request["run_nonce"],
             "tenant_id": request["tenant_id"], "bundle_sha256": coverage["bundle_sha256"],
-            "export_sha256": sha256(record), "execution_mode": request["execution_mode"],
+            "export_sha256": sha256(export_record), "execution_mode": request["execution_mode"],
             "synthetic": synthetic,
             # True only for a PRODUCTION lifecycle whose bounded execution was
             # admitted on qualified infrastructure and whose signed export was
@@ -748,6 +946,7 @@ def set_runtime_pin(runtime_public_pem, runtime_key_id):
     except acceptance.EvidenceError as exc:
         raise LifecycleBlocked(str(exc)) from None
     _PINS["runtime"] = (runtime_public_pem, runtime_key_id)
+    return runtime_key_id
 
 
 def _runtime_pin():
@@ -777,8 +976,9 @@ def readmit_protected_main(export_record, *, collected_bundle, collection_report
     edited verification dict is refused.
     """
     now = _utc(now)
-    require(type(export_record) is dict and export_record.get("schema") == EXPORT_SCHEMA
-            and set(export_record) == set(EXPORT_FIELDS.split()), "SEALED_EXPORT_RECORD_REQUIRED")
+    require(type(export_record) is dict and export_record.get("payloadType") == EXPORT_TYPE
+            and set(export_record) == {"payloadType", "payload", "signatures"},
+            "SEALED_EXPORT_RECORD_REQUIRED")
     require(isinstance(ledger, NonceLedger), "NONCE_LEDGER_REQUIRED")
     verification = verify_lifecycle(
         export_record, collected_bundle=collected_bundle, collection_report=collection_report,
