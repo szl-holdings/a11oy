@@ -33,6 +33,11 @@ h1 { font-size: clamp(1.6rem, 3vw, 2.4rem); margin: 0 0 8px; letter-spacing: -0.
 label { display: block; margin: 10px 0 4px; color: var(--muted); font-size: 0.92rem; }
 input, select { width: 100%; min-height: 44px; border-radius: 8px; border: 1px solid var(--line); background: #0e1620; color: var(--text); padding: 8px 10px; font: inherit; }
 .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.zoom-controls { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.zoom-controls button { min-width: 44px; min-height: 44px; }
+.graph-stage:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.graph-stage.dragging { cursor: grabbing; }
+svg.dag { cursor: grab; touch-action: none; }
 .graph-stage { min-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: #0a1017; }
 svg.dag { display: block; }
 .node-btn { cursor: pointer; }
@@ -98,11 +103,18 @@ footer { color: var(--muted); padding: 18px 20px 32px; }
       <div class="toolbar">
         <button type="button" class="primary" id="mode2d" aria-pressed="true">2D graph</button>
         <button type="button" id="mode3d" aria-pressed="false">Optional 3D view</button>
+        <span class="zoom-controls" role="group" aria-label="Graph view zoom and pan">
+          <button type="button" id="zoom-in" aria-label="Zoom in on the 2D graph">Zoom in</button>
+          <button type="button" id="zoom-out" aria-label="Zoom out of the 2D graph">Zoom out</button>
+          <button type="button" id="zoom-reset" aria-label="Reset the 2D graph view">Reset view</button>
+        </span>
       </div>
       <p class="meta" id="graph-caption">2D is the canonical view. 3D is an optional presentation of the same returned edges.</p>
-      <div class="graph-stage" id="stage2d">
-        <svg class="dag" id="dag" role="img" aria-labelledby="dag-title dag-desc"></svg>
+      <p class="meta" id="view-help">Pan: drag the graph, or focus the graph area and use the arrow keys. Zoom: + and - keys, the buttons, or Ctrl + scroll. View position and zoom change only the drawing, never the evidence.</p>
+      <div class="graph-stage" id="stage2d" tabindex="0" role="group" aria-label="2D evidence graph viewport. Arrow keys pan, plus and minus zoom.">
+        <svg class="dag" id="dag" role="group" aria-labelledby="dag-title dag-desc"></svg>
       </div>
+      <p class="meta" id="provenance-label">Provenance: loading</p>
       <canvas id="view3d" width="900" height="420" aria-label="Optional 3D presentation of the same evidence graph"></canvas>
       <p class="meta" id="view-note"></p>
       <div class="table-wrap">
@@ -134,7 +146,7 @@ footer { color: var(--muted); padding: 18px 20px 32px; }
   const BUILD = '/api/build-info';
   const RECORD = 'https://a11oy.net/record.json';
   const RECEIPT = /^edge-[a-f0-9]{64}$/;
-  const state = { payload: null, nodes: [], links: [], selected: null, mode: '2d', yaw: 0.6 };
+  const state = { payload: null, nodes: [], links: [], selected: null, mode: '2d', yaw: 0.6, view: null, base: null };
   const $ = (id) => document.getElementById(id);
   function setChip(el, textValue, tone) { el.textContent = textValue; el.dataset.tone = tone; }
   function obj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
@@ -227,12 +239,112 @@ footer { color: var(--muted); padding: 18px 20px 32px; }
     if (verdict === 'MISMATCH') return '#ef7d7d';
     return '#8eb4d8';
   }
+  function applyView() {
+    const svg = $('dag');
+    if (!state.view) return;
+    const v = state.view;
+    svg.setAttribute('viewBox', v.x + ' ' + v.y + ' ' + v.w + ' ' + v.h);
+  }
+  function zoomBy(factor, cx, cy) {
+    if (!state.view || !state.base) return;
+    const v = state.view;
+    const minW = state.base.width / 6;
+    const maxW = state.base.width * 4;
+    const newW = Math.min(maxW, Math.max(minW, v.w * factor));
+    const scale = newW / v.w;
+    const ax = cx === undefined ? v.x + v.w / 2 : cx;
+    const ay = cy === undefined ? v.y + v.h / 2 : cy;
+    state.view = { x: ax - (ax - v.x) * scale, y: ay - (ay - v.y) * scale, w: newW, h: v.h * scale };
+    applyView();
+  }
+  function panBy(dx, dy) {
+    if (!state.view) return;
+    state.view.x += dx * state.view.w;
+    state.view.y += dy * state.view.h;
+    applyView();
+  }
+  function resetView() {
+    if (!state.base) return;
+    state.view = { x: 0, y: 0, w: state.base.width, h: state.base.height };
+    applyView();
+  }
+  function clientToGraph(ev) {
+    const svg = $('dag');
+    const rect = svg.getBoundingClientRect();
+    const v = state.view;
+    if (!v || !rect.width || !rect.height) return undefined;
+    const scale = Math.min(rect.width / v.w, rect.height / v.h);
+    const offX = (rect.width - v.w * scale) / 2;
+    const offY = (rect.height - v.h * scale) / 2;
+    return { x: v.x + (ev.clientX - rect.left - offX) / scale, y: v.y + (ev.clientY - rect.top - offY) / scale, scale };
+  }
+  function wireViewport() {
+    const stage = $('stage2d');
+    $('zoom-in').addEventListener('click', () => zoomBy(0.8));
+    $('zoom-out').addEventListener('click', () => zoomBy(1.25));
+    $('zoom-reset').addEventListener('click', resetView);
+    stage.addEventListener('keydown', (ev) => {
+      if (ev.target !== stage || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const step = ev.shiftKey ? 0.25 : 0.1;
+      const actions = {
+        ArrowLeft: () => panBy(-step, 0), ArrowRight: () => panBy(step, 0),
+        ArrowUp: () => panBy(0, -step), ArrowDown: () => panBy(0, step),
+        '+': () => zoomBy(0.8), '=': () => zoomBy(0.8), '-': () => zoomBy(1.25), '_': () => zoomBy(1.25),
+        '0': resetView,
+      };
+      const fn = actions[ev.key];
+      if (fn) { ev.preventDefault(); fn(); }
+    });
+    stage.addEventListener('wheel', (ev) => {
+      if (!ev.ctrlKey || !state.view) return;
+      ev.preventDefault();
+      const pt = clientToGraph(ev);
+      zoomBy(ev.deltaY < 0 ? 0.9 : 1.1, pt && pt.x, pt && pt.y);
+    }, { passive: false });
+    let drag = null;
+    stage.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0 || !state.view) return;
+      if (ev.target.closest && ev.target.closest('g[role="button"]')) return;
+      const pt = clientToGraph(ev);
+      drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, scale: pt ? pt.scale : 1 };
+      stage.classList.add('dragging');
+      try { stage.setPointerCapture(ev.pointerId); } catch (e) {}
+    });
+    stage.addEventListener('pointermove', (ev) => {
+      if (!drag || ev.pointerId !== drag.id || !state.view) return;
+      const scale = drag.scale || 1;
+      state.view.x -= (ev.clientX - drag.x) / scale;
+      state.view.y -= (ev.clientY - drag.y) / scale;
+      drag.x = ev.clientX; drag.y = ev.clientY;
+      applyView();
+    });
+    const endDrag = (ev) => { if (drag && ev.pointerId === drag.id) { drag = null; stage.classList.remove('dragging'); } };
+    stage.addEventListener('pointerup', endDrag);
+    stage.addEventListener('pointercancel', endDrag);
+  }
+  function provenanceText() {
+    const p = state.payload;
+    if (!p || !p.graph) return 'Provenance: UNAVAILABLE · the evidence graph was not loaded';
+    const w = p.provenance_witness && typeof p.provenance_witness === 'object' ? p.provenance_witness : {};
+    const parts = [
+      'Provenance: graph ' + text(p.state, 'UNKNOWN'),
+      'digest ' + text(p.graph.digest_sha256, 'not supplied').slice(0, 16),
+      'source witness ' + text(w.status, 'UNKNOWN'),
+      'source revision ' + text(w.source_revision, 'not supplied').slice(0, 12),
+    ];
+    const tail = p.state === 'OBSERVED'
+      ? 'OBSERVED means evidence availability only; signatures are not verified here.'
+      : 'Not an observed snapshot; nothing here is presented as verified.';
+    return parts.join(' · ') + '. ' + tail;
+  }
   function render2d(nodes) {
     const svg = $('dag');
     const ids = new Set(nodes.map((n) => n.id));
     const placedInfo = layout(nodes);
     const placed = placedInfo.placed;
-    svg.setAttribute('viewBox', '0 0 ' + placedInfo.width + ' ' + placedInfo.height);
+    state.base = { width: placedInfo.width, height: placedInfo.height };
+    if (!state.view) state.view = { x: 0, y: 0, w: placedInfo.width, h: placedInfo.height };
+    applyView();
     svg.setAttribute('width', String(placedInfo.width));
     svg.setAttribute('height', String(placedInfo.height));
     while (svg.firstChild) svg.removeChild(svg.firstChild);
@@ -416,6 +528,7 @@ footer { color: var(--muted); padding: 18px 20px 32px; }
   function render() {
     const nodes = filtered();
     renderLists(nodes);
+    $('provenance-label').textContent = provenanceText();
     if (state.mode === '3d') render3d(nodes); else render2d(nodes);
   }
   function setMode(mode) {
@@ -488,6 +601,7 @@ footer { color: var(--muted); padding: 18px 20px 32px; }
   $('verdict').addEventListener('change', render);
   $('mode2d').addEventListener('click', () => setMode('2d'));
   $('mode3d').addEventListener('click', () => setMode('3d'));
+  wireViewport();
   $('inspect-decision').addEventListener('click', (ev) => {
     ev.preventDefault();
     const heading = $('graph-heading');

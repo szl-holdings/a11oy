@@ -52,3 +52,7 @@ ignore:
     package:
       name: step-security/harden-runner
     reason: "pinned v2.23.0 >= patched v2.12.0; grype cannot resolve the sha ref to a version (false positive)"
+
+  # Historical training-box dependency retired from active installation and
+  # its entrypoints fail closed. No exception for GHSA-p9cj-vqc4-6qf6; scan
+  # all remaining source and artifacts normally. Historical lock is in Git.
