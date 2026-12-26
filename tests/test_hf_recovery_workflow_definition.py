@@ -63,6 +63,12 @@ def test_write_capable_recovery_serializes_with_canonical_hf_writer() -> None:
     canonical = _load(CANONICAL_WORKFLOW)
     recovery_group = recovery["jobs"]["recover"]["concurrency"]["group"]
     canonical_group = canonical["concurrency"]["group"]
-    assert recovery_group == canonical_group == "sync-relock-canonical-a11oy"
+    assert recovery_group == "sync-relock-canonical-a11oy"
+    guard = "github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'"
+    assert canonical["jobs"]["source-admission"]["if"] == "${{ " + guard + " }}"
+    assert canonical_group == (
+        "${{ (" + guard + ") && '" + recovery_group + "' || 'sync-relock-inactive-a11oy' }}"
+    )
+    assert set(canonical["concurrency"]) == {"group", "cancel-in-progress"}
     assert recovery["jobs"]["recover"]["concurrency"]["cancel-in-progress"] is False
     assert canonical["concurrency"]["cancel-in-progress"] is False
