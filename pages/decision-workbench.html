@@ -111,6 +111,9 @@
   'use strict';
   const $ = (id) => document.getElementById(id);
   const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const READ_TIMEOUT_MS = 8000;
+  let refreshGeneration = 0;
+  let refreshController = null;
   function show(v) {
     if (v === null || v === undefined || v === '') return 'NOT SUPPLIED';
     if (typeof v === 'boolean') return v ? 'true' : 'false';
@@ -140,19 +143,43 @@
       tb.append(tr);
     }
   }
-  async function readJson(url) {
-    let res;
-    try { res = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store' }); }
-    catch (e) { throw new Error('network error'); }
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    try { return await res.json(); } catch (e) { throw new Error('response was not JSON'); }
+  async function readJson(url, signal) {
+    const request = new AbortController();
+    const supersede = () => request.abort();
+    if (signal.aborted) supersede(); else signal.addEventListener('abort', supersede, { once: true });
+    let timer;
+    try {
+      const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('request timed out'));
+          request.abort();
+        }, READ_TIMEOUT_MS);
+      });
+      const response = (async () => {
+        let res;
+        try { res = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store', signal: request.signal }); }
+        catch (e) { throw new Error('network error'); }
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        try { return await res.json(); } catch (e) { throw new Error('response was not JSON'); }
+      })();
+      return await Promise.race([response, deadline]);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', supersede);
+    }
+  }
+  function beginRead(stateId, factsId, rowsId, cols) {
+    setState(stateId, 'Loading', 'unknown');
+    facts(factsId, []);
+    rows(rowsId, cols, [], 'Loading · waiting for the current read.');
   }
   function reason(err) { return err && err.message ? err.message : 'request failed'; }
 
-  async function loadEvidence() {
-    setState('evidence-state', 'Loading', 'unknown');
+  async function loadEvidence(generation, signal) {
+    beginRead('evidence-state', 'evidence-facts', 'evidence-rows', 5);
     try {
-      const p = await readJson('/api/a11oy/v1/evidence/graph');
+      const p = await readJson('/api/a11oy/v1/evidence/graph', signal);
+      if (generation !== refreshGeneration) return;
       if (!isObj(p) || p.schema !== 'szl.evidence-graph/v1' || !isObj(p.graph) || !Array.isArray(p.graph.edges)) throw new Error('unexpected schema');
       const g = p.graph;
       const state = show(p.state);
@@ -171,16 +198,18 @@
         return [show(o.receipt_id), show(subj.kind), show(o.verdict), parents.length ? parents.join(', ') : 'none declared', show(ev.signature_status)];
       }), 'EMPTY · the evidence graph returned no edges.');
     } catch (err) {
+      if (generation !== refreshGeneration) return;
       setState('evidence-state', 'Evidence graph: UNAVAILABLE · ' + reason(err), 'bad');
       facts('evidence-facts', []);
       rows('evidence-rows', 5, [], 'UNAVAILABLE · no evidence edges are shown.');
     }
   }
 
-  async function loadDecisions() {
-    setState('decisions-state', 'Loading', 'unknown');
+  async function loadDecisions(generation, signal) {
+    beginRead('decisions-state', 'decisions-facts', 'decisions-rows', 6);
     try {
-      const p = await readJson('/api/a11oy/v1/policy/decisions/feed');
+      const p = await readJson('/api/a11oy/v1/policy/decisions/feed', signal);
+      if (generation !== refreshGeneration) return;
       if (!isObj(p) || !Array.isArray(p.verdicts)) throw new Error('unexpected schema');
       const n = p.verdicts.length;
       setState('decisions-state', n ? ('Policy decisions: ' + show(p.status) + ' · ' + n + ' returned') : ('Policy decisions: IDLE · ' + show(p.status) + ' · no decisions in the buffer'), n ? 'ok' : 'warn');
@@ -191,16 +220,18 @@
         return [show(o.id), show(o.timestamp), show(o.decision), show(o.agent), sig || 'none reported', show(o.receipt_hash)];
       }), 'IDLE · the decision feed returned no entries.');
     } catch (err) {
+      if (generation !== refreshGeneration) return;
       setState('decisions-state', 'Policy decisions: UNAVAILABLE · ' + reason(err), 'bad');
       facts('decisions-facts', []);
       rows('decisions-rows', 6, [], 'UNAVAILABLE · no decisions are shown.');
     }
   }
 
-  async function loadLedger() {
-    setState('ledger-state', 'Loading', 'unknown');
+  async function loadLedger(generation, signal) {
+    beginRead('ledger-state', 'ledger-facts', 'ledger-rows', 5);
     try {
-      const p = await readJson('/api/a11oy/v1/ledger');
+      const p = await readJson('/api/a11oy/v1/ledger', signal);
+      if (generation !== refreshGeneration) return;
       if (!isObj(p) || !Array.isArray(p.receipts)) throw new Error('unexpected schema');
       const n = p.receipts.length;
       const verified = p.chain_verified === true;
@@ -215,13 +246,22 @@
         return [show(o.index), show(o.digest), show(o.signed), show(o.schema), show(o.ts_utc)];
       }), 'EMPTY · the ledger returned no receipts.');
     } catch (err) {
+      if (generation !== refreshGeneration) return;
       setState('ledger-state', 'Ledger: UNAVAILABLE · ' + reason(err), 'bad');
       facts('ledger-facts', []);
       rows('ledger-rows', 5, [], 'UNAVAILABLE · no ledger receipts are shown.');
     }
   }
 
-  function loadAll() { loadEvidence(); loadDecisions(); loadLedger(); }
+  function loadAll() {
+    const generation = ++refreshGeneration;
+    if (refreshController) refreshController.abort();
+    refreshController = new AbortController();
+    const signal = refreshController.signal;
+    loadEvidence(generation, signal);
+    loadDecisions(generation, signal);
+    loadLedger(generation, signal);
+  }
   $('refresh').addEventListener('click', loadAll);
   loadAll();
 })();

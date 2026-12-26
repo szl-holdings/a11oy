@@ -67,6 +67,15 @@
       .mob.open { display:block; }
       .mob a { display:flex; min-height:2.75rem; color:var(--muted); }
     }
+    .obs-table td, .obs-table th { vertical-align:top; }
+    .obs-scroll { overflow:auto; max-width:100%; }
+    .obs-scroll:focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
+    footer a, #observed-runtime a, #main p a { text-decoration:underline; text-underline-offset:2px; }
+    .obs-label { display:inline-block; font-family:var(--mono); font-size:.68rem; letter-spacing:.06em; border:1px solid var(--border); border-radius:4px; padding:.15rem .4rem; color:var(--muted); background:var(--panel-2); }
+    .obs-label[data-tone="warn"] { color:var(--signal); border-color:rgba(228,211,165,.35); }
+    .obs-label[data-tone="bad"] { color:var(--deny); border-color:rgba(226,92,92,.35); }
+    .obs-src { font-family:var(--mono); font-size:.72rem; color:var(--muted); display:block; margin-top:.2rem; }
+    a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
     @media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } }
   </style>
   <link rel="stylesheet" href="/assets/szl-flow.css" data-szl-flow-asset="style" />
@@ -88,9 +97,9 @@
         <a href="/command/build" data-nav="build">Developer</a>
         <a href="/console">Operator</a>
       </nav>
-      <button class="menu" type="button" aria-label="Menu">☰</button>
+      <button class="menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="mob-nav">☰</button>
     </div>
-    <nav class="mob" aria-label="Mobile"></nav>
+    <nav class="mob" id="mob-nav" aria-label="Mobile"></nav>
   </header>
   <main id="main" class="wrap"></main>
   <footer>
@@ -216,7 +225,8 @@ function nav(){
   document.querySelectorAll("[data-nav]").forEach(a => a.classList.toggle("active", a.dataset.nav===page() || (page()==="home"&&a.dataset.nav==="home")));
 }
 $(".menu").onclick = () => {
-  const m=$(".mob"); m.classList.toggle("open");
+  const m=$(".mob"); const open=m.classList.toggle("open");
+  $(".menu").setAttribute("aria-expanded", open ? "true" : "false");
   if(!m.dataset.ready){ m.replaceChildren(...[...document.querySelectorAll("nav.desk a")].map(a=>a.cloneNode(true))); m.dataset.ready="1"; }
 };
 
@@ -232,6 +242,7 @@ function home(){
     <a class="btn btn-g" href="/command/zk">Proof lab</a>
     <a class="btn btn-g" href="https://a11oy.net">Proof registry</a>
   </p>
+  ${observedSection()}
   <ul class="grid g3" style="margin-top:2.5rem;list-style:none;padding:0">
     <li class="card"><p class="kicker">Fail closed</p><h3>Deny by default</h3><p class="muted">Unknown acts, unsigned deploys, and proof-closure return DENY with a receipt.</p></li>
     <li class="card"><p class="kicker">Receipts</p><h3>Every change hashed</h3><p class="muted">SHA-256 chain in this browser. Re-verify offline. No secrets in the lake.</p></li>
@@ -283,7 +294,8 @@ function censusPage(){
   <div class="card" style="margin-top:1.5rem;overflow:auto">
   <table><thead><tr><th>Repo</th><th>Group</th><th>Role</th><th>Disposition</th><th>Honesty</th></tr></thead>
   <tbody>${ESTATE.map(r=>`<tr><td class="mono">${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${badge(r[4])}</td></tr>`).join("")}</tbody></table></div>
-  <p class="muted" style="margin-top:1rem">Full census lives on <a href="https://a11oy.net/estate/">a11oy.net/estate</a>.</p>`;
+  <p class="muted" style="margin-top:1rem">The five rows above are a static location list kept in this page, not a live census. Full census lives on <a href="https://a11oy.net/estate/">a11oy.net/estate</a>.</p>
+  ${observedSection()}`;
 }
 function investPage(){
   return `<p class="kicker">Investor map</p><h1>What is sold. What is not.</h1>
@@ -376,6 +388,154 @@ function bindZk(){
   };
 }
 
+// ---- Observed runtime readback (W23 wiring, draft 2026-12-26) ----------------
+// Read-only GETs of same-origin product endpoints. Every value is rendered with
+// textContent. A label is only shown when the endpoint itself reports it; HTTP 200
+// alone is REACHABLE, never MEASURED, ALLOW or ready. Failures render UNAVAILABLE.
+const OBS_SOURCES = [
+  {key:"build", path:"/api/build-info"},
+  {key:"health", path:"/api/a11oy/healthz"},
+  {key:"ledger", path:"/api/a11oy/v1/ledger"},
+  {key:"signing", path:"/api/a11oy/v1/signing-status"},
+  {key:"brain", path:"/api/a11oy/v1/brain/command"},
+  {key:"inventory", path:"/api/a11oy/v1/command-centre/inventory"},
+];
+const OBS_TIMEOUT_MS = 8000;
+let OBSERVED = null;      // null = not loaded yet; otherwise {key: {ok, status, json, error}}
+let OBS_LOADING = null;
+let OBS_LOADED_AT = null;
+
+function obsText(v){
+  if(v === null || v === undefined || v === "") return "NOT SUPPLIED";
+  if(typeof v === "boolean") return v ? "true" : "false";
+  if(typeof v === "number") return Number.isFinite(v) ? String(v) : "NOT SUPPLIED";
+  if(typeof v === "string") return v.length > 200 ? v.slice(0,200) + "…" : v;
+  return "NOT SUPPLIED";
+}
+function obsTone(label){
+  const l = String(label || "").toUpperCase();
+  if(/UNAVAILABLE|STALE|HOLD|UNKNOWN|NOT SUPPLIED/.test(l)) return "warn";
+  if(/NOT_READY|DENY|BLOCKED|FAIL|MISMATCH|BROKEN/.test(l)) return "bad";
+  return "neutral";
+}
+async function obsFetch(path){
+  if(!/^\/api\/[a-z0-9/_-]+$/.test(path)) return {ok:false, status:0, json:null, error:"path not allowed"};
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), OBS_TIMEOUT_MS);
+  try{
+    const r = await fetch(path, {method:"GET", cache:"no-store", credentials:"same-origin", redirect:"error",
+      headers:{Accept:"application/json"}, signal:ctl.signal});
+    if(!r.ok) return {ok:false, status:r.status, json:null, error:"HTTP " + r.status};
+    if(!(r.headers.get("content-type") || "").toLowerCase().includes("application/json"))
+      return {ok:false, status:r.status, json:null, error:"response was not JSON"};
+    const json = await r.json();
+    if(!json || typeof json !== "object" || Array.isArray(json)) return {ok:false, status:r.status, json:null, error:"response was not a JSON object"};
+    return {ok:true, status:r.status, json, error:null};
+  }catch(err){
+    return {ok:false, status:0, json:null, error:(err && err.name === "AbortError") ? "timed out" : "request failed"};
+  }finally{ clearTimeout(timer); }
+}
+function loadObserved(force){
+  if(OBS_LOADING) return OBS_LOADING;
+  if(OBSERVED && !force) return Promise.resolve(OBSERVED);
+  OBS_LOADING = Promise.all(OBS_SOURCES.map(s => obsFetch(s.path).then(res => [s.key, res]))).then(pairs => {
+    OBSERVED = Object.fromEntries(pairs);
+    OBS_LOADED_AT = new Date().toISOString();
+    OBS_LOADING = null;
+    paintObserved();
+    return OBSERVED;
+  });
+  return OBS_LOADING;
+}
+// Each row: [source label, path, reported label, detail text]
+function observedRows(){
+  const rows = [];
+  const get = k => OBSERVED ? OBSERVED[k] : null;
+  const obj = v => (v && typeof v === "object" && !Array.isArray(v)) ? v : {};
+  const fail = (name, path, res) => [name, path, "UNAVAILABLE", res ? ("No readback: " + res.error + ". Nothing is inferred.") : "Not loaded."];
+  let res = get("build");
+  if(res && res.ok){
+    const b = obj(res.json.build);
+    rows.push(["Deployed source revision", "/api/build-info", obsText(b.state), "revision " + obsText(b.revision) + " · source " + obsText(b.revision_source) + " · publisher-declared, not independent attestation"]);
+  } else rows.push(fail("Deployed source revision", "/api/build-info", res));
+  res = get("health");
+  if(res && res.ok){
+    const o = obj(res.json.operational_readiness);
+    const f = obj(o.frontier);
+    const blocked = Array.isArray(f.blocked_tiles) ? f.blocked_tiles.length : null;
+    rows.push(["Operational readiness", "/api/a11oy/healthz", obsText(o.status), (blocked === null ? "blocked frontier tiles NOT SUPPLIED" : blocked + " blocked frontier tiles") + " · service status " + obsText(res.json.status)]);
+  } else rows.push(fail("Operational readiness", "/api/a11oy/healthz", res));
+  res = get("ledger");
+  if(res && res.ok){
+    const j = res.json;
+    rows.push(["Receipt ledger (returned window)", "/api/a11oy/v1/ledger", obsText(j.signature_state),
+      obsText(j.count) + " receipts returned · chain " + obsText(j.chain_verification) + " (" + obsText(j.chain_scope) + ") · signatures verified in window " + obsText(j.chain_signatures_verified) + " · ledger state " + obsText(j.state)]);
+  } else rows.push(fail("Receipt ledger (returned window)", "/api/a11oy/v1/ledger", res));
+  res = get("signing");
+  if(res && res.ok){
+    const s = obj(res.json.signing_state);
+    rows.push(["Signer metadata", "/api/a11oy/v1/signing-status", obsText(s.configuration_state),
+      "freshness " + obsText(s.freshness) + " · key agreement " + obsText(s.key_agreement) + " · scope " + obsText(s.scope) + " · non-repudiation " + obsText(res.json.non_repudiation_state)]);
+  } else rows.push(fail("Signer metadata", "/api/a11oy/v1/signing-status", res));
+  res = get("brain");
+  if(res && res.ok){
+    const j = res.json, k = obj(j.knowledge), e = obj(j.energy), l = obj(j.lambda);
+    rows.push(["Brain command view", "/api/a11oy/v1/brain/command", obsText(k.label),
+      "distinct artifacts " + obsText(k.distinct_artifacts) + " (raw nodes " + obsText(k.node_count) + " include co-author person nodes) · energy " + obsText(e.label) + " · Λ " + obsText(l.value) + " · hub source " + obsText(j.source)]);
+  } else rows.push(fail("Brain command view", "/api/a11oy/v1/brain/command", res));
+  res = get("inventory");
+  if(res && res.ok){
+    const j = res.json, c = obj(j.counts);
+    rows.push(["Public Hub inventory", "/api/a11oy/v1/command-centre/inventory", obsText(j.state),
+      "models " + obsText(c.models) + " · public datasets " + obsText(c.datasets_public) + " · kernels " + obsText(c.kernels) + " · public Spaces " + obsText(c.spaces_public) + " · observed " + obsText(j.observed_at) + " · inference verified " + obsText(j.inference_verified)]);
+  } else rows.push(fail("Public Hub inventory", "/api/a11oy/v1/command-centre/inventory", res));
+  return rows;
+}
+function obsCell(tag, text, klass){
+  const n = document.createElement(tag);
+  if(klass) n.className = klass;
+  n.textContent = text;
+  return n;
+}
+function paintObserved(){
+  const host = document.getElementById("observed-runtime");
+  if(!host || !OBSERVED) return;
+  const status = document.getElementById("observed-status");
+  const body = document.getElementById("observed-body");
+  const rows = observedRows();
+  const unavailable = rows.filter(r => r[2] === "UNAVAILABLE").length;
+  if(status) status.textContent = (rows.length - unavailable) + " of " + rows.length + " sources returned a readback · read by this browser at " + OBS_LOADED_AT + " · labels are copied from each endpoint; HTTP 200 alone is only REACHABLE.";
+  body.replaceChildren();
+  rows.forEach(r => {
+    const tr = document.createElement("tr");
+    const th = obsCell("th", r[0]); th.setAttribute("scope", "row");
+    th.append(obsCell("span", r[1], "obs-src"));
+    const lab = document.createElement("td");
+    const badge = obsCell("span", r[2], "obs-label"); badge.dataset.tone = obsTone(r[2]);
+    lab.append(badge);
+    tr.append(th, lab, obsCell("td", r[3]));
+    body.append(tr);
+  });
+}
+function observedSection(){
+  return `<section class="card" id="observed-runtime" aria-labelledby="observed-heading" style="margin-top:2rem">
+  <p class="kicker">Observed runtime · read only</p>
+  <h2 id="observed-heading" style="font-size:1.25rem;margin:.25rem 0 .5rem">What the product backend reports right now</h2>
+  <p class="muted">Same-origin GET requests only. Nothing here signs, mints, writes or grants authority. Missing or failed sources show UNAVAILABLE.</p>
+  <p class="muted mono" id="observed-status" role="status" aria-live="polite">Loading read-only observations…</p>
+  <div class="obs-scroll" tabindex="0" role="region" aria-label="Reported state per source">
+  <table class="obs-table"><caption class="muted" style="text-align:left;padding:.25rem 0">Reported state per source</caption>
+  <thead><tr><th scope="col">Source</th><th scope="col">Reported label</th><th scope="col">Detail</th></tr></thead>
+  <tbody id="observed-body"><tr><td colspan="3" class="muted">Waiting for readback.</td></tr></tbody></table></div>
+  <p style="margin-top:.75rem"><button class="btn btn-g" type="button" id="observed-refresh">Refresh observations</button></p>
+  </section>`;
+}
+function bindObserved(){
+  const b = document.getElementById("observed-refresh");
+  if(b) b.onclick = () => { OBSERVED = null; const s = document.getElementById("observed-status"); if(s) s.textContent = "Loading read-only observations…"; const body = document.getElementById("observed-body"); if(body) body.replaceChildren(); loadObserved(true); };
+  if(document.getElementById("observed-runtime")){ paintObserved(); loadObserved(false); }
+}
+
 // Explicit dispatch: URL fragments cannot select inherited object methods.
 function pageMarkup(id){
   switch(id){
@@ -407,6 +567,7 @@ function render(){
     };
   }
   if(id==="zk") bindZk();
+  bindObserved();
 }
 window.addEventListener("hashchange", render);
 window.addEventListener("popstate", render);

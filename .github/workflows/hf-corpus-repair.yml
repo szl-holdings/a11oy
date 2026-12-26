@@ -66,9 +66,10 @@ jobs:
           HF_ORG_TOKEN: ${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}
           HF_WRITE_TOKEN: ${{ secrets.HF_WRITE_TOKEN || secrets.HF_TOKEN }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          REPAIR_EXPECT: ${{ inputs.expect }}
         run: |
           set -euo pipefail
-          args=(--expect "${{ inputs.expect }}")
+          args=(--expect "$REPAIR_EXPECT")
           if [ "${{ inputs.apply }}" = "true" ] && [ "${{ inputs.confirm }}" = "true" ]; then
             args+=(--apply --confirm)
             echo "Running REPAIR in APPLY mode (will mutate the corpus)."

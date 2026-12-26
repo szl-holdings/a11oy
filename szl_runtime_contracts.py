@@ -586,6 +586,118 @@ def register(app: Any, ns: str = "a11oy") -> dict[str, Any]:
             status_code=404,
         )
 
+    # Console asset aliases (2026-12-26). On the Cloudflare-proxied product
+    # domain, Super Bot Fight Mode static-resource protection answers /vendor/*
+    # and /static/shared/* with 403 and an HTML challenge body for clients it
+    # scores as automated (observed in Microsoft Edge via Playwright:
+    # cf-mitigated: challenge, then "MIME type ('text/html')" refusals), so the
+    # /console graphs, KaTeX, fonts and command bar never load there. /assets/*
+    # is skipped by that challenge (same reason /assets/landing-honest-bind.js
+    # exists). These aliases serve the identical allowlisted bytes with the
+    # same content types. The original /vendor/* and /static/shared/* routes
+    # stay for same-origin and existing consumers.
+    _alias_root = Path(__file__).resolve().parent
+    _ALIAS_JS = "application/javascript; charset=utf-8"
+    _ALIAS_CSS = "text/css; charset=utf-8"
+    _ALIAS_VENDOR_TEXT = {
+        "three.min.js": _ALIAS_JS,
+        "chart.umd.min.js": _ALIAS_JS,
+        "3d-force-graph.min.js": _ALIAS_JS,
+        "echarts.min.js": _ALIAS_JS,
+        "echarts-gl.min.js": _ALIAS_JS,
+        "globe.gl.min.js": _ALIAS_JS,
+        "cytoscape.min.js": _ALIAS_JS,
+        "d3.min.js": _ALIAS_JS,
+        "katex.min.js": _ALIAS_JS,
+        "katex.min.css": _ALIAS_CSS,
+        "dagre.min.js": _ALIAS_JS,
+        "cytoscape-dagre.js": _ALIAS_JS,
+        "d3-sankey.min.js": _ALIAS_JS,
+        "ngraph.graph.min.js": _ALIAS_JS,
+        "ngraph.path.min.js": _ALIAS_JS,
+        "ngraph.forcelayout.min.js": _ALIAS_JS,
+        "panzoom.min.js": _ALIAS_JS,
+        "vivagraph.min.js": _ALIAS_JS,
+        "ngraph.events.umd.js": _ALIAS_JS,
+        "a11oy-operator-widget.js": _ALIAS_JS,
+        "a11oy-operator-widget.css": _ALIAS_CSS,
+        "uPlot.iife.min.js": _ALIAS_JS,
+        "uPlot.min.css": _ALIAS_CSS,
+    }
+    _ALIAS_SHARED = {
+        "szl_label_engine.js": _ALIAS_JS,
+        "szl_receipt_cosign.js": _ALIAS_JS,
+        "szl_codename_sanitizer.js": _ALIAS_JS,
+        "szl_holo3d.js": _ALIAS_JS,
+        "szl_command_bar.js": _ALIAS_JS,
+        "szl_command_bar.css": _ALIAS_CSS,
+        "puriq_receipt_v1.js": _ALIAS_JS,
+    }
+    _ALIAS_FONT_CT = {"woff2": "font/woff2", "woff": "font/woff", "ttf": "font/ttf"}
+
+    def _alias_file(candidates: tuple[Path, ...]) -> Optional[Path]:
+        for candidate in candidates:
+            if candidate.is_file():
+                return candidate
+        return None
+
+    def _alias_missing(path: str, reason: str):
+        return _no_store_json({"status": "NOT_FOUND", "path": path, "reason": reason}, status_code=404)
+
+    def _alias_bytes(data: bytes, media_type: str, cache: str):
+        from fastapi.responses import Response as _AliasResponse
+
+        return _AliasResponse(
+            content=data,
+            media_type=media_type,
+            headers={"Cache-Control": cache, "X-Content-Type-Options": "nosniff"},
+        )
+
+    @app.get("/assets/vendor/earth-night.jpg", include_in_schema=False)
+    async def _alias_vendor_globe_texture():
+        import _vendor_blobs as _vb
+
+        data = _vb.get("earth-night.jpg")
+        if not data:
+            return _alias_missing("/assets/vendor/earth-night.jpg", "globe texture blob missing")
+        return _alias_bytes(data, "image/jpeg", "public, max-age=31536000, immutable")
+
+    @app.get("/assets/vendor/fonts/{fname}", include_in_schema=False)
+    async def _alias_vendor_font(fname: str):
+        import _vendor_blobs as _vb
+
+        data = _vb.get(f"fonts/{fname}") if "/" not in fname and "\\" not in fname else None
+        if not data:
+            return _alias_missing(f"/assets/vendor/fonts/{fname}", "font blob missing")
+        ext = fname.rsplit(".", 1)[-1].lower()
+        return _alias_bytes(data, _ALIAS_FONT_CT.get(ext, "font/woff2"), "public, max-age=31536000, immutable")
+
+    @app.get("/assets/vendor/{fname}", include_in_schema=False)
+    async def _alias_vendor_text(fname: str):
+        media_type = _ALIAS_VENDOR_TEXT.get(fname)
+        if media_type is None:
+            return _alias_missing(f"/assets/vendor/{fname}", "vendor asset not allowlisted")
+        found = _alias_file((
+            Path("/app/static-vendor") / fname,
+            _alias_root / "static-vendor" / fname,
+        ))
+        if found is None:
+            return _alias_missing(f"/assets/vendor/{fname}", "vendor asset missing on disk")
+        return _alias_bytes(found.read_bytes(), media_type, "public, max-age=31536000, immutable")
+
+    @app.get("/assets/static/shared/{fname}", include_in_schema=False)
+    async def _alias_shared_module(fname: str):
+        media_type = _ALIAS_SHARED.get(fname)
+        if media_type is None:
+            return _alias_missing(f"/assets/static/shared/{fname}", "shared module not allowlisted")
+        found = _alias_file((
+            Path("/app/static/shared") / fname,
+            _alias_root / "static" / "shared" / fname,
+        ))
+        if found is None:
+            return _alias_missing(f"/assets/static/shared/{fname}", "shared module missing on disk")
+        return _alias_bytes(found.read_bytes(), media_type, "public, max-age=3600")
+
     def _aup_page_response():
         from fastapi.responses import FileResponse
 

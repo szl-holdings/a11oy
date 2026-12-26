@@ -35,11 +35,25 @@ python model_release/szl-forge/szl_forge_training.py preflight `
   --base-snapshot C:\path\to\the\pinned\local\snapshot
 ```
 
-`preflight` verifies every curriculum hash and every pinned base-file hash. It
-does not sample the GPU unless `--check-gpu` is supplied and never starts a
-model load.
+Plain `preflight` checks the curriculum, immutable base, and source identity.
+While the laptop profile is quarantined, successful input verification still
+returns `BLOCKED` with exit code 5. The receipt identifies `LANE_ADMISSION`
+as blocked and `GPU_ADMISSION` as unevaluated. A request for `--check-gpu`
+refuses before input verification or GPU sampling. The queue checks this
+same contract with `check-lane` before creating state or building the
+curriculum for a launch. Status mode inspects the existing curriculum.
 
 ## Queue a real governed run
+
+> **QUARANTINED 2026-12-25.** The laptop-targeted training instructions and
+> this admission path are quarantined: `training/box/` is removed from the
+> tree, the contract carries `runtime.laptop_lane_state:
+> QUARANTINED_20261225`, and the runner refuses `train`, `resume`, and
+> `capacity-probe` launches (read-only `preflight` still works). See
+> `training/QUARANTINE-legacy-box-20261225.md`. Legitimate training work
+> migrates to the Forge-owned, Blackwell-qualified environment with
+> supported Transformers/PEFT/TRL dependencies. The queue description below
+> is retained as the historical record of the governed path.
 
 The queue has two GPU gates: a three-sample probe, followed by an eleven-sample
 training soak. Thresholds are fixed at at least 6,656 MiB free, at most 10%
@@ -86,14 +100,16 @@ reload, and enforces both the 80 C training ceiling and the two-hour wall-clock
 contract at stage/step boundaries. It is not a hard process supervisor and does
 not claim to interrupt native code that never returns control to Python.
 
-The historical training-box lock is preserved at [the pinned pre-retirement revision](https://github.com/szl-holdings/a11oy/blob/482f2f08660903fe1f11d5d0783ff986dccd4182/training/box/requirements-box.txt).
-The current `training/box/requirements-box.txt` is a non-installable provenance
-marker. The legacy entrypoints are retired and the old excluded inputs remain
-excluded. The measured, fail-closed runtime policy in `training-contract.json`
-remains authoritative; its historical RTX 5050 laptop identity is not approved
-for new workloads. A separately reviewed non-laptop profile, patched dependency
-closure and measured device/host identity are required before training. No
-profile or evaluation gate is changed by this retirement.
+The historical training/box/requirements-box.txt lock (a legacy CUDA 12.8
+laptop environment) is quarantined and retired from active installation.
+The current file is a non-installable provenance marker; see
+training/QUARANTINE-legacy-box-20261225.md and the pinned pre-retirement revision
+https://github.com/szl-holdings/a11oy/blob/482f2f08660903fe1f11d5d0783ff986dccd4182/training/box/requirements-box.txt.
+The legacy entrypoints fail closed. It is not runtime authority for this path.
+The measured, fail-closed runtime policy in training-contract.json remains
+authoritative; its historical RTX 5050 laptop identity is not approved for new
+workloads. A separately reviewed non-laptop profile, patched dependency closure
+and measured device/host identity are required before training.
 
 The runner trains a bounded 64-step QLoRA adapter, records safetensors artifact
 hashes and measured GPU memory, reloads the adapter from disk, and runs the
