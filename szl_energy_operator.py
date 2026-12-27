@@ -881,11 +881,23 @@ def _anchor_access_headers(url: str) -> dict:
         return {}
     base = (os.environ.get("A11OY_OMEN_BASE_URL")
             or os.environ.get("A11OY_ENERGY_OMEN_URL") or "").strip().rstrip("/")
+    # Match _default_nodes' fallback for classification only. Never authorize
+    # credentials from the fallback or from the declared origin alone.
+    root = (base or _OMEN_HARDENED_ENDPOINT.strip().rstrip("/")).removesuffix("/v1")
+    matches_route = url in (root + "/v1", root + "/v1/chat/completions", root + "/api/embeddings")
     if not base:
-        raise ModelAccessConfigurationError("ENERGY_ACCESS_BASE_REQUIRED")
-    root = base.removesuffix("/v1")
-    # An incomplete anchor must not disable independently configured nodes.
-    if url not in (root + "/v1", root + "/v1/chat/completions", root + "/api/embeddings"):
+        try:
+            declared = urlsplit(config[ACCESS_ORIGIN_ENV] or "")
+            target = urlsplit(url)
+            same_origin = (declared.hostname and declared.hostname == target.hostname
+                           and declared.scheme == target.scheme == "https"
+                           and declared.port in (None, 443) and target.port in (None, 443))
+        except ValueError:
+            same_origin = False
+        if matches_route or same_origin:
+            raise ModelAccessConfigurationError("ENERGY_ACCESS_BASE_REQUIRED")
+        return {}
+    if not matches_route:
         return {}
     pair = model_access_headers(root, env=config)
     if urlsplit(root).path:
