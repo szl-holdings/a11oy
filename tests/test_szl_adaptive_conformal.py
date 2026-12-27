@@ -143,3 +143,28 @@ def test_existing_fixed_alpha_monitor_unchanged():
         m.update(i / 100)
     out = m.update(0.25)
     assert out["conformal_ranks"] == [2, 49]
+
+
+def test_reported_interval_reproduces_hit_and_miss_without_rounding():
+    m = ac.AdaptiveConformalMonitor(alpha=0.2)
+    _warm(m, [0.50004] * ac.MIN_CALIBRATION)
+    for score, expected in ((0.50004, True), (0.5, False)):
+        out = m.update(score)
+        lo, hi = out["interval"]
+        assert (lo <= score <= hi) == out["in_interval"] == expected
+        assert out["err"] == int(not expected)
+
+
+@pytest.mark.parametrize("field", ["alpha", "gamma", "window"])
+def test_unrepresentable_parameters_raise_value_error(field):
+    with pytest.raises(ValueError, match=field):
+        ac.AdaptiveConformalMonitor(**{field: 10**400})
+
+
+def test_unrepresentable_score_is_rejected_before_mutating_any_counter():
+    m = ac.AdaptiveConformalMonitor()
+    _warm(m, [0.5] * 20)
+    before = list(m._scores), m.alpha_t, m._steps, m._errors
+    with pytest.raises(ValueError, match="score"):
+        m.update(10**400)
+    assert (list(m._scores), m.alpha_t, m._steps, m._errors) == before

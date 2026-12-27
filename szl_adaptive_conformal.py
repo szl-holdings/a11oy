@@ -35,6 +35,7 @@ SZL tweaks:
 - The realized miscoverage frequency and the Proposition 4.1 bound are
   reported so the long-run statement can be checked, not assumed. The JSON
   report uses null when a positive step size makes the bound overflow.
+  Finite interval endpoints preserve the exact values used for scoring.
 - Fail-closed inputs: bool, non-numeric, NaN and +/-Inf scores raise
   ValueError before any state changes; gamma must be finite and in (0, 1];
   alpha must be finite and in (0, 1).
@@ -49,6 +50,7 @@ arXiv:2208.08401, which aggregates several gamma experts.
 from __future__ import annotations
 
 import math
+import sys
 
 from szl_conformal_drift import WINDOW, conformal_interval_bounds
 
@@ -60,7 +62,10 @@ MIN_CALIBRATION = 10
 def _finite_number(value, name):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{name} must be a finite number")
-    value = float(value)
+    try:
+        value = float(value)
+    except OverflowError:
+        raise ValueError(f"{name} must be a finite number") from None
     if not math.isfinite(value):
         raise ValueError(f"{name} must be a finite number")
     return value
@@ -79,7 +84,7 @@ def long_run_bound(steps: int, alpha_1: float, gamma: float) -> float:
 
 
 def _json_bound(value):
-    return None if math.isinf(value) else round(value, 4)
+    return value if math.isfinite(value) else None
 
 
 class AdaptiveConformalMonitor:
@@ -93,8 +98,9 @@ class AdaptiveConformalMonitor:
             raise ValueError("alpha must be in (0, 1)")
         if not 0.0 < gamma <= 1.0:
             raise ValueError("gamma must be in (0, 1]")
-        if isinstance(window, bool) or not isinstance(window, int) or window < MIN_CALIBRATION:
-            raise ValueError("window must be an integer >= 10")
+        if (isinstance(window, bool) or not isinstance(window, int)
+                or not MIN_CALIBRATION <= window <= sys.maxsize):
+            raise ValueError(f"window must be an integer in [{MIN_CALIBRATION}, {sys.maxsize}]")
         from collections import deque
         self.alpha = alpha
         self.gamma = gamma
