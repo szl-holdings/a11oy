@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / ".github" / "scripts" / "verify_hf_repository_parity.py"
@@ -26,6 +27,84 @@ class QueueOpener:
         if timeout != 30 or not self.payloads:
             raise AssertionError("unexpected HTTP request")
         return io.BytesIO(self.payloads.pop(0))
+
+
+class ImmutableSourceReadTests(unittest.TestCase):
+    github = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{'a' * 40}/Dockerfile"
+    hub = f"https://huggingface.co/spaces/{HF_REPO}/resolve/{'b' * 40}/.szl-runtime-marker.json"
+
+    @staticmethod
+    def failure(url, code=503, retry_after=None):
+        headers = {} if retry_after is None else {"Retry-After": retry_after}
+        return HTTPError(url, code, "Backend.max_conn reached", headers, io.BytesIO(b"error"))
+
+    @mock.patch.object(MODULE.time, "sleep")
+    def test_503_retries_the_same_pinned_get_only(self, sleep):
+        for url in (self.github, self.hub):
+            with self.subTest(url=url):
+                sleep.reset_mock()
+                error = self.failure(url, retry_after="3")
+                opener = mock.Mock(side_effect=[error, io.BytesIO(b"source")])
+                with mock.patch.object(MODULE.time, "monotonic", side_effect=[0, 1, 4]):
+                    self.assertEqual(MODULE._read_url(url, opener=opener), b"source")
+                self.assertTrue(error.closed)
+                sleep.assert_called_once_with(3)
+                self.assertEqual([call.kwargs["timeout"] for call in opener.call_args_list], [30, 26])
+                for call in opener.call_args_list:
+                    request = call.args[0]
+                    self.assertEqual((request.get_method(), request.full_url), ("GET", url))
+                    self.assertFalse(request.has_header("Authorization"))
+
+    @mock.patch.object(MODULE.time, "sleep")
+    def test_persistent_503_still_blocks_after_two_retries(self, sleep):
+        errors = [self.failure(self.hub) for _ in range(3)]
+        opener = mock.Mock(side_effect=errors)
+        with self.assertRaises(HTTPError):
+            MODULE._read_url(self.hub, opener=opener)
+        self.assertTrue(all(error.closed for error in errors))
+        self.assertEqual(opener.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+        self.assertGreaterEqual(sleep.call_args_list[0].args[0], 1)
+        self.assertGreaterEqual(sleep.call_args_list[1].args[0], 2)
+
+    @mock.patch.object(MODULE.time, "sleep")
+    def test_no_retry_for_other_errors_unpinned_reads_or_excessive_delays(self, sleep):
+        for url, code, hint in (
+            (self.github, 401, None), (self.github, 403, None), (self.hub, 404, None),
+            (self.hub, 429, None), (self.hub, 503, "40"), (self.hub, 503, "invalid"),
+            (self.hub.replace("b" * 40, "main"), 503, None),
+            (f"https://huggingface.co/api/spaces/{HF_REPO}", 503, None),
+            (self.github.replace("raw.githubusercontent.com", "example.org"), 503, None),
+        ):
+            with self.subTest(url=url, code=code, hint=hint):
+                opener = mock.Mock(side_effect=self.failure(url, code, hint))
+                with self.assertRaises(HTTPError):
+                    MODULE._read_url(url, opener=opener)
+                self.assertEqual(opener.call_count, 1)
+        sleep.assert_not_called()
+
+    @mock.patch.object(MODULE.time, "sleep")
+    def test_delayed_wakeup_cannot_start_a_late_request(self, sleep):
+        opener = mock.Mock(side_effect=self.failure(self.github))
+        with mock.patch.object(MODULE.time, "monotonic", side_effect=[0, 1, 31]):
+            with self.assertRaises(HTTPError):
+                MODULE._read_url(self.github, opener=opener)
+        self.assertEqual(opener.call_count, 1)
+        sleep.assert_called_once()
+
+    @mock.patch.object(MODULE.time, "sleep")
+    def test_recovery_does_not_relax_input_limits_or_byte_parity(self, sleep):
+        opener = mock.Mock(side_effect=[self.failure(self.hub), io.BytesIO(b"long")])
+        with self.assertRaisesRegex(MODULE.ParityError, "byte bound"):
+            MODULE._read_url(self.hub, opener=opener, max_bytes=3)
+        opener = mock.Mock(side_effect=[io.BytesIO(b"expected"), self.failure(self.hub),
+                                       io.BytesIO(b"different")])
+        with self.assertRaisesRegex(MODULE.ParityError, "source drift"):
+            MODULE.verify_leading_dot_copy(
+                github_repo=GITHUB_REPO, github_ref="a" * 40,
+                hf_repo=HF_REPO, hf_ref="b" * 40, opener=opener,
+            )
+        self.assertEqual(opener.call_count, 3)
 
 
 class ImmutableRepositoryParityTests(unittest.TestCase):

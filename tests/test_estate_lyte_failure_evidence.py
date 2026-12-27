@@ -158,7 +158,11 @@ class LyteFailureEvidenceTests(unittest.TestCase):
         self.assertIn("--require-vertical", step(self.hf, "Require the approved plan for the actual vertical source"))
         self.assertIn("publish_vertical_flagships:", self.hf)
         self.assertIn("default: false", self.hf.split("publish_vertical_flagships:", 1)[1].split("vertical_plan_json:", 1)[0])
-        self.assertIn("group: sync-relock-canonical-a11oy", self.hf)
+        self.assertIn(
+            "  group: \"${{ (github.event_name != 'workflow_run' || "
+            "github.event.workflow_run.conclusion == 'success') && "
+            "'sync-relock-canonical-a11oy' || 'sync-relock-inactive-a11oy' }}\"\n",
+            self.hf)
         self.assertIn("cancel-in-progress: false", self.hf)
 
 

@@ -21,9 +21,11 @@ def test_workbench_reads_only_live_endpoints_and_labels_absence() -> None:
     html = WORKBENCH.read_text(encoding="utf-8")
     for ep in ("/api/a11oy/v1/evidence/graph", "/api/a11oy/v1/policy/decisions/feed", "/api/a11oy/v1/ledger"):
         assert ep in html
-    fetches = re.findall(r"readJson\('([^']+)'\)", html)
+    fetches = re.findall(r"readJson\('([^']+)', signal\)", html)
     assert sorted(fetches) == sorted(["/api/a11oy/v1/evidence/graph", "/api/a11oy/v1/policy/decisions/feed", "/api/a11oy/v1/ledger"])
     assert "UNAVAILABLE" in html and "IDLE" in html
+    assert "refreshController.abort()" in html and "generation !== refreshGeneration" in html
+    assert "READ_TIMEOUT_MS" in html and "Promise.race" in html
     assert "innerHTML" not in html
     assert not re.search(r"\son[a-z]+\s*=", html)
     assert "sample" in html.lower()

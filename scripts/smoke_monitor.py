@@ -6,7 +6,7 @@ Checks (all GET, no redirects followed, honest User-Agent):
   * 6 flagship hf.space probes (legacy group: fails only if >= 3 of 6 are down)
   * https://a-11-oy.com/                       -> HTTP 200
   * https://a-11-oy.com/verify                 -> HTTP 200
-  * https://a-11-oy.com/api/a11oy/healthz      -> HTTP 200 AND operational_readiness.ready == true
+  * https://a-11-oy.com/api/a11oy/healthz      -> HTTP 200 and consistent service and frontier readiness
   * https://a-11-oy.com/api/a11oy/v1/ledger    -> newest Khipu receipt younger than SMOKE_LEDGER_MAX_AGE_HOURS
 
 Transport problems (non-200, timeouts, challenges) are retried; content verdicts
@@ -147,23 +147,34 @@ def evaluate_healthz(body: dict) -> tuple[str, str]:
     readiness = body.get("operational_readiness")
     if not isinstance(readiness, dict):
         return "FAIL", "healthz has no operational_readiness object"
-    problems = []
+    # Mirror the readiness portion of szl_runtime_observation._healthz.
+    # A stale top-level flag must never clear an incident on its own.
     if body.get("status") != "ok":
-        problems.append("service status=%r" % body.get("status"))
-    blockers = list(readiness.get("service_blockers") or [])
-    frontier = readiness.get("frontier") if isinstance(readiness.get("frontier"), dict) else {}
-    for tile in frontier.get("blocked_tiles") or []:
-        if isinstance(tile, dict) and tile.get("name"):
-            blockers.append(str(tile["name"]))
-    if readiness.get("ready") is not True:
-        problems.append(
-            "operational_readiness=%s (ready=%s)" % (readiness.get("status"), readiness.get("ready"))
-        )
-    if problems:
-        msg = "; ".join(problems)
-        if blockers:
-            msg += "; blocked: " + ", ".join(blockers[:8]) + (" ..." if len(blockers) > 8 else "")
-        return "FAIL", msg
+        return "FAIL", "service status is not ok"
+    services = readiness.get("service_blockers")
+    frontier = readiness.get("frontier")
+    if not isinstance(services, list) or not isinstance(frontier, dict):
+        return "FAIL", "missing or invalid service_blockers or frontier"
+    blocked = frontier.get("blocked_tiles")
+    if not isinstance(blocked, list):
+        return "FAIL", "missing or invalid frontier.blocked_tiles"
+
+    # Reject nonempty lists even if their entries have no displayable name.
+    # Limit diagnostics from remote JSON before they reach CI and issue text.
+    if services or blocked:
+        labels = services[:8] + [t.get("name") if isinstance(t, dict) else None for t in blocked[:8]]
+        names = [" ".join(s[:96].split()) if isinstance(s, str) and s[:96].strip()
+                 else "(unnamed)" for s in labels[:8]]
+        more = " ..." if len(services) + len(blocked) > 8 else ""
+        return "FAIL", "operational_readiness NOT_READY, blocked by " + ", ".join(names) + more
+
+    if readiness.get("ready") is not True or readiness.get("status") != "READY":
+        return "FAIL", "operational_readiness NOT_READY"
+    if frontier.get("ready") is not True or frontier.get("state") != "READY":
+        return "FAIL", "frontier NOT_READY"
+    tiles = frontier.get("ready_tiles")
+    if not isinstance(tiles, list) or not tiles or not all(isinstance(t, str) and t.strip() for t in tiles):
+        return "FAIL", "missing or invalid frontier.ready_tiles"
     return "PASS", "operational_readiness READY"
 
 
