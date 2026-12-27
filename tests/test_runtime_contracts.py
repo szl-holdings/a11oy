@@ -437,14 +437,27 @@ def test_stale_collector_probe_never_becomes_live():
 def test_aup_page_is_served_explicitly_without_loosening_the_guard():
     client = TestClient(_app_with_catchall())
 
-    for path in ("/static/aup.html", "/static/aup"):
+    expected = client.get("/static/aup.html").content
+    for path in ("/aup.html", "/static/aup.html", "/static/aup"):
         served = client.get(path)
         assert served.status_code == 200
         assert served.headers["content-type"].startswith("text/html")
+        assert served.content == expected
+        assert "<h1>Acceptable Use Policy</h1>" in served.text
+        assert "https://a-11-oy.com/aup.html" in served.text
+        head = client.head(path)
+        assert head.status_code == 200
+        assert head.content == b""
+        assert head.headers["content-length"] == str(len(expected))
+        for response in (served, head):
+            assert response.headers["cache-control"] == "no-store"
+            assert response.headers["x-content-type-options"] == "nosniff"
         assert "security@a-11-oy.com" in served.text
         assert "security@szlholdings.com" not in served.text
 
-    for path in ("/static/missing.html", "/static/aup.html.bak", "/static/aup/extra"):
+    assert client.post("/aup.html").status_code == 405
+    for path in ("/aup.html.bak", "/aup.html/extra", "/static/missing.html",
+                 "/static/aup.html.bak", "/static/aup/extra"):
         refused = client.get(path)
         assert refused.status_code == 404
         assert refused.json()["reason"] == "undeclared path refused SPA fallback"
