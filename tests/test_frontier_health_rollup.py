@@ -453,3 +453,41 @@ def test_health_deadline_preserves_storage_block_and_redacts_errors(health_route
     assert body["rollup"]["brain"]["pulse_ok"] is False
     assert body["rollup"]["frontier"]["error"] == "HEALTH_PROBE_FAILED"
     assert "sensitive probe details" not in response.text
+
+def test_slow_storage_read_is_shared_and_cannot_block_unrelated_liveness(health_route, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import szl_backend_hardening as bh
+
+    client, scope = health_route
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def cold_storage():
+        calls.append(1)
+        entered.set()
+        release.wait(3)
+        return {"status": "available"}
+
+    async def heartbeat():
+        return {"progress": True}
+
+    scope["app"].add_api_route("/probe-test/heartbeat", heartbeat)
+    scope["_ledger_storage_signal"] = cold_storage
+    monkeypatch.setattr(bh, "HEALTH_PROBE_BUDGET_S", 0.2)
+    with client, ThreadPoolExecutor(max_workers=3) as workers:
+        first = workers.submit(client.get, "/api/a11oy/healthz")
+        try:
+            assert entered.wait(1)
+            heartbeat_reply = workers.submit(client.get, "/probe-test/heartbeat")
+            assert heartbeat_reply.result(timeout=1).json() == {"progress": True}
+            second = workers.submit(client.get, "/api/a11oy/healthz")
+            for future in (first, second):
+                body = future.result(timeout=1).json()
+                assert body["status"] == "degraded"
+                assert "storage-unavailable" in body["degraded_reasons"]
+                assert body["storage"]["error"] == "HEALTH_PROBE_DEADLINE"
+            assert calls == [1]
+        finally:
+            release.set()

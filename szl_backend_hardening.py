@@ -90,7 +90,7 @@ _HEALTH_FLIGHTS: dict[tuple, asyncio.Task] = {}
 _HEALTH_FLIGHTS_LOCK = threading.Lock()
 
 
-async def health_probe_snapshot(app, dependency, frontier, sovereign, brain):
+async def health_probe_snapshot(app, dependency, frontier, sovereign, brain, *, storage=None):
     """Read independent rollups concurrently without queuing workers per caller."""
     loop = asyncio.get_running_loop()
 
@@ -123,6 +123,9 @@ async def health_probe_snapshot(app, dependency, frontier, sovereign, brain):
 
     tasks = (flight("node", dependency), flight("frontier", frontier),
              flight("sovereign", sovereign), flight("brain", brain))
+    if storage is not None:
+        # File and filesystem-usage reads may block on the durable volume.
+        tasks += (flight("storage", storage),)
     # asyncio.wait leaves unfinished tasks running. A timeout or disconnected
     # monitor must not cancel a shared refresh or permit duplicate cold sweeps.
     done, _ = await asyncio.wait(tasks, timeout=HEALTH_PROBE_BUDGET_S)
@@ -133,7 +136,7 @@ async def health_probe_snapshot(app, dependency, frontier, sovereign, brain):
         value = None if task.cancelled() else task.result()
         return value if value is not None else {**fallback, "error": "HEALTH_PROBE_FAILED"}
 
-    return (
+    snapshot = (
         observation(tasks[0], {"status": "unreachable", "backend_alive": False}),
         observation(tasks[1], {"status": "unavailable", "endpoints_total": None,
                                "endpoints_live": None}),
@@ -143,6 +146,9 @@ async def health_probe_snapshot(app, dependency, frontier, sovereign, brain):
         observation(tasks[3], {"knowledge_nodes": None, "energy_label": "UNAVAILABLE",
                                "surfaces_lit": None, "pulse_ok": False}),
     )
+    if storage is not None:
+        snapshot += (observation(tasks[4], {"status": "unavailable", "bounded": None}),)
+    return snapshot
 
 
 def _env_float(name: str, default: float, lo: float, hi: float) -> float:
