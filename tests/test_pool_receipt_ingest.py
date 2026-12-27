@@ -210,6 +210,69 @@ def test_storage_is_pruned_to_the_contract_selection_window(client, trust_root):
     assert all(ingest._RECEIPT_NAME_RE.match(name) for name in names)
 
 
+def test_receipt_window_keeps_acknowledged_bytes_visible(client, trust_root, monkeypatch):
+    private, root = trust_root
+    monkeypatch.setattr(contract, "_MAX_RECEIPTS", 2)
+    monkeypatch.setattr(ingest, "_MAX_FILES", 2)
+    now = datetime.now(timezone.utc)
+    # Older manually installed receipts sort before the ingest filename.
+    foreign = [root / f"000-fixture-{i}.dsse.json" for i in range(3)]
+    for i, path in enumerate(foreign):
+        path.write_bytes(_envelope(private, _payload(now, node_id=f"old-{i}")))
+    raw = _envelope(private, _payload(now))
+    response = _post(client, raw)
+    assert response.status_code == 202
+    assert all(path.exists() for path in foreign)
+    reads = []
+    original = contract._read_regular_file
+
+    def record_read(path, directory):
+        reads.append(path.name)
+        return original(path, directory)
+
+    monkeypatch.setattr(contract, "_read_regular_file", record_read)
+    selected = contract._verified_receipts(now)
+    assert set(selected) == {"omen-betterwithage", "old-0"}
+    assert selected["omen-betterwithage"]["receipt_sha256"] == response.json()["receipt_sha256"]
+    assert len(reads) == contract._MAX_RECEIPTS
+
+
+def test_older_arrival_cannot_acknowledge_pruned_bytes(client, trust_root, monkeypatch):
+    private, root = trust_root
+    monkeypatch.setattr(contract, "_MAX_RECEIPTS", 1)
+    monkeypatch.setattr(ingest, "_MAX_FILES", 1)
+    now = datetime.now(timezone.utc)
+    current = _envelope(private, _payload(now))
+    assert _post(client, current).status_code == 202
+    early = _envelope(private, _payload(now - timedelta(seconds=1)))
+    response = _post(client, early)
+    assert response.status_code == 409
+    assert "accepted" not in response.json()
+    assert [p.read_bytes() for p in root.iterdir()] == [current]
+
+
+def test_missing_retained_bytes_cannot_be_acknowledged(client, trust_root, monkeypatch):
+    private, _ = trust_root
+    monkeypatch.setattr(contract, "_read_regular_file", lambda *a: None)
+    response = _post(client, _envelope(private, _payload(datetime.now(timezone.utc))))
+    assert response.status_code == 503
+    assert "accepted" not in response.json()
+
+
+def test_ingest_style_name_cannot_promote_unverified_bytes(trust_root, monkeypatch):
+    private, root = trust_root
+    monkeypatch.setattr(contract, "_MAX_RECEIPTS", 2)
+    now = datetime.now(timezone.utc)
+    (root / "9999999999-ffffffffffffffff.dsse.json").write_bytes(b"{}")
+    (root / "9999999999-0000000000000000.dsse.json").write_bytes(
+        _envelope(private, _payload(now))
+    )
+    (root / "9999999998-ffffffffffffffff.dsse.json").write_bytes(
+        _envelope(private, _payload(now, node_id="outside-window"))
+    )
+    assert set(contract._verified_receipts(now)) == {"omen-betterwithage"}
+
+
 def test_future_dated_receipt_is_refused_without_storage(client, trust_root):
     private, root = trust_root
     raw = _envelope(private, _payload(datetime.now(timezone.utc) + timedelta(hours=1)))

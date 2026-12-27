@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import heapq
 import json
 import os
 import re
@@ -36,6 +37,7 @@ RECEIPT_SCHEMA = "szl.compute-pool.inference-receipt/v1"
 RECEIPT_PAYLOAD_TYPE = "application/vnd.szl.compute-pool.inference-receipt+json"
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _MAX_RECEIPTS = 128
+_INGEST_NAME_RE = re.compile(r"^([0-9]{10})-([0-9a-f]{16})\.dsse\.json\Z")
 _MAX_RECEIPT_BYTES = 256 * 1024
 _POOL_KEY_ID = "a11oy-pool-attester-v1"
 _RECEIPT_FUTURE_SKEW_S = 30
@@ -394,6 +396,21 @@ def _verify_pool_envelope(envelope: object, roots: _TrustRoots) -> Optional[Dict
     return payload
 
 
+def _receipt_candidates(root: Path) -> List[Path]:
+    """Match ingest retention order, then preserve other writers' lexical order.
+
+    Names only determine the bounded read schedule. Every selected file must
+    still pass file confinement, size, signature, identity and freshness checks.
+    """
+    def order(item: Path):
+        match = _INGEST_NAME_RE.fullmatch(item.name)
+        if match:
+            return (0, -int(match[1]), -int(match[2], 16), "")
+        return (1, 0, 0, item.name)
+
+    return heapq.nsmallest(_MAX_RECEIPTS, root.glob("*.dsse.json"), key=order)
+
+
 def _verified_receipts(now: datetime) -> Dict[str, Dict[str, Any]]:
     roots = _pool_trust_roots()
     if roots is None:
@@ -407,7 +424,7 @@ def _verified_receipts(now: datetime) -> Dict[str, Dict[str, Any]]:
         if stat.S_ISLNK(root_stat.st_mode) or _is_reparse(root_stat) or not stat.S_ISDIR(root_stat.st_mode):
             return {}
         resolved_root = root.resolve(strict=True)
-        candidates = sorted(resolved_root.glob("*.dsse.json"), key=lambda item: item.name)[:_MAX_RECEIPTS]
+        candidates = _receipt_candidates(resolved_root)
     except OSError:
         return {}
 

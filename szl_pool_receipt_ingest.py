@@ -25,9 +25,10 @@ with fail-closed semantics end to end:
 
 Accepted, verified envelopes are stored atomically (tmp + os.replace) under a
 forward-sortable receipt filename, as the EXACT bytes that were received, and
-the receipt directory is pruned (this module's filename pattern only) so the
-newest-at-most-_MAX_RECEIPTS files always fit under the contract's
-glob("*.dsse.json")[:_MAX_RECEIPTS] newest-selection window.  Nothing here can
+retention only prunes this module's filename pattern. Return 409 if a
+late arrival falls outside the contract's bounded read window and 503 if
+retained bytes cannot be confirmed. A 202 describes a point-in-time storage
+observation. Later writes can supersede it. Nothing here can
 promote a node by itself: promotion still requires the contract verifier to
 re-verify the stored bytes against the pinned pool key on read.
 
@@ -40,7 +41,6 @@ import hashlib
 import hmac
 import json
 import os
-import re
 import stat
 import tempfile
 from datetime import datetime, timezone
@@ -58,7 +58,7 @@ _MAX_ENVELOPE_BYTES = pool_contract._MAX_RECEIPT_BYTES
 _MAX_FILES = pool_contract._MAX_RECEIPTS
 # Forward-sortable receipt filename: seconds-since-epoch + receipt digest head.
 # Only files matching this pattern are ever pruned by this module.
-_RECEIPT_NAME_RE = re.compile(r"^[0-9]{10}-[0-9a-f]{16}\.dsse\.json$")
+_RECEIPT_NAME_RE = pool_contract._INGEST_NAME_RE
 
 
 def _json_error(status: int, error: str, **extra: Any) -> JSONResponse:
@@ -144,9 +144,8 @@ def _prune(root: Path) -> None:
     """Keep only the newest _MAX_FILES receipts written by this surface.
 
     Pruning is pattern-scoped: foreign *.dsse.json files (hand-placed, another
-    writer) are never touched, and the pool contract keeps its own exact
-    glob/bounds semantics.  Files are ranked newest-first by filename, which
-    for this module's pattern is observed-received order.
+    writer) are never touched. Rank by observation second and then
+    digest prefix, both descending, to agree with the contract reader.
     """
     try:
         names = [item.name for item in os.scandir(root) if item.is_file() and _RECEIPT_NAME_RE.match(item.name)]
@@ -211,9 +210,20 @@ async def _ingest(request: Request) -> JSONResponse:  # noqa: ANN401
     if root is None:
         return _json_error(503, "receipt directory not configured or unsafe")
     stored, name = _atomic_store(root, raw, payload)
-    if not stored:
+    if not stored or name is None:
         return _json_error(500, "atomic receipt storage failed")
     _prune(root)
+    # A delayed but fresh arrival can be immediately pruned. Check the same
+    # bounded selection the reader will use and confirm the bytes before 202.
+    try:
+        resolved = root.resolve(strict=True)
+        retained = resolved / name
+        if retained not in pool_contract._receipt_candidates(resolved):
+            return _json_error(409, "receipt outside retained window")
+        if pool_contract._read_regular_file(retained, resolved) != raw:
+            return _json_error(503, "retained receipt cannot be confirmed")
+    except OSError:
+        return _json_error(503, "receipt directory cannot be read")
     return JSONResponse(
         {
             "accepted": True,
