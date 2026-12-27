@@ -1,119 +1,92 @@
-# Execution attestation — how a publication becomes provable
+# Execution attestation for an A11oy deployment
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-Status: operator runbook. Establishes the procedure only; it attests nothing by itself.
+## Diagnose the failed check
 
-## Why this exists
-
-`hf-sync` cannot finish its evidence step on its own, and this is deliberate. The
-post-deploy step `Collect and verify admitted execution evidence` reads:
+The `execution-readiness` job in `hf-sync.yml` can only read a completed export
+for an independently admitted run. It does not issue a challenge, sign a plan or
+start model work. The collector uses a single authenticated endpoint for the export.
 
 ```
 GET /api/a11oy/v1/series-a/execution-observations/exports/<run_nonce>
 ```
 
-That export only exists after an execution has been admitted for that exact
-nonce. The workflow does not issue challenges and does not POST executions — the
-comments in `hf-sync.yml` say so explicitly (*"GET only: this does not issue a
-challenge, approve a plan, dispatch POSTs"*). So a healthy deployment with a
-green `/readyz` still fails here with:
+[The runtime](../../observer_runtime.py) checks the operator and tenant before
+looking up the nonce. Read the collector's fixed error code before taking action.
 
-```json
-{"collected": false, "error": "OPERATOR_REQUIRED", "execution_authorized": false}
-```
-
-`OPERATOR_REQUIRED` is the runtime's `409 {"status": "BLOCKED", "error":
-"OPERATOR_REQUIRED"}` propagated by the collector. It means *no admitted
-execution exists for this nonce*, not that a credential is missing or wrong.
-
-## Two keys, deliberately separated
-
-| key | holder | use |
+| Code | Meaning | Next step |
 |---|---|---|
-| `A11OY_CODE_ADMIN_KEY` | operator secret (repo/CI secret, never readable back) | `Authorization: Bearer …` on the observer control routes |
-| approval **private** key (`approval_key_id` in `A11OY_EXECUTION_AUTHORITY_PINS_JSON`) | owner, offline | signs the plan envelope that admits an execution |
+| `OPERATOR_REQUIRED` | The runtime did not recognize the caller as an operator. | Check the approved operator credential binding. This result tells you nothing about whether an export exists. |
+| `TENANT_REQUIRED` | The tenant check failed. | Verify that the operator and the collector use the configured tenant. |
+| `OPERATOR_BINDING_CHANGED` | The current operator reference differs from the original one. | Stop and verify the original tenant and admission record. |
+| `EXPORT_ACCESS_DENIED` | The authenticated export request returned HTTP 401 or 403. | Check the authorized collector configuration without logging headers. |
+| `OBSERVATION_EXPORT_UNAVAILABLE` | The observer found no retained export for that nonce. | Check the admission record, completion, current boot, expiry and cancellation. A healthy runtime alone cannot supply the export. |
+| `OBSERVATION_CHALLENGE_EXPIRED` or `OBSERVATION_CANCELLED` | The observation cannot be reused. | Obtain a new independent admission before running again. |
+| `RUNTIME_IDENTITY_CHANGED` or `STATE_MANAGER_REPLACED` | The original process or storage binding no longer holds. | Confirm the new deployment identity and obtain new admission. |
+| `EXPORT_CONFLICT` | HTTP 409 supplied no recognized, safely readable reason. | Inspect the trusted operator record. Keep publication blocked. |
+| `READ_RESPONSE_UNAVAILABLE` | A read failed outside the named export refusals. | Check provider stage, route and content type. The collector already waits through bounded startup conditions. |
 
-CI holds only the **public** halves (`vars.A11OY_EXECUTION_AUTHORITY_PINS_JSON`)
-and verifies them; it can never produce the signature that would let it admit its
-own execution. `validate_plan` in `tools/execution_acceptance.py` enforces this:
-the plan must verify against the approval public key, and its `origin`,
-`source_revision`, `runtime_revision`, `runtime_boot_id` and `run_nonce` must
-match the runtime's own context exactly.
+Re-running verification cannot manufacture missing evidence. A past export with
+`archive_only: true` is ineligible even if its signatures remain valid.
 
-No GitHub API returns either private value. Secrets are write-only; there is no
-read-back path, and asking for one is not a supported operation.
+## Operator procedure
 
-## Procedure
+1. **Confirm the release window.** Keep protected main, the HF revision, and the
+   serving boot stable through final verification. Confirm the runtime reports
+   `RUNNING`, the writer is fenced and the independent approval and runtime
+   public pins match the configuration selected before this run. Use
+   [the readiness handoff](../execution-readiness.md) for release freeze and
+   verification settings. Do not open a deployment window to repair a missing
+   export.
 
-Run in an agreed window. The Space must be `RUNNING`; a run started during a
-rebuild fails on the read, not on policy.
+2. **Verify identities.** Compare `/api/build-info` at `build.revision` and
+   `/api/a11oy/v1/series-a/status` at `source_revision`, `runtime_boot_id` and
+   `runtime_source_identity.hf_revision` with the independently expected source,
+   boot and immutable HF revision. Health responses cannot select the expected
+   pins. Stop on disagreement or a superseding main.
 
-1. **Pin the source.** Note `main`'s SHA; it must not move until step 6 finishes.
-   A publish whose `main` moves mid-run ends `SUPERSEDED_BY_NEWER_MAIN` and
-   writes nothing — by design.
+3. **Request the challenge through the approved operator client.** The
+   [observer control routes](../execution-observer.md) require the existing
+   operator and tenant credentials. Send an empty body to
+   `POST /api/a11oy/v1/series-a/execution-observations/challenge`. Verify
+   the signed `receipt` against the pinned runtime identity and compare its
+   payload to `challenge`. Check the nonce, operator reference, source, runtime,
+   boot, both key IDs and validity times. The challenge grants no approval.
+   Keep credentials, challenge contents and signed artifacts out of logs.
 
-2. **Read the live context.** `GET /api/build-info` gives `revision`;
-   `GET /api/a11oy/v1/series-a/status` gives `runtime_boot_id`,
-   `source_revision` and a `valid_until` that is five minutes after
-   `observed_at`. The evidence must be collected inside that window.
+4. **Obtain independent approval.** The authorized custodian reviews and signs
+   the exact five-case plan defined by
+   [the acceptance contract](../../tools/execution_acceptance.py). Bind it to
+   the challenge, including the operator reference and nonce. The maximum
+   validity interval is 15 minutes and must fit within the challenge. The
+   request budget is five cases with zero retries. Both model-bearing cases
+   require explicit model and execution limits. CI receives public pins and
+   cannot grant its own approval.
 
-3. **Challenge.** With the admin key:
+5. **Run once.** The authorized operator sends the signed plan and its nonce
+   to `POST /api/a11oy/v1/series-a/execution-observations/run` with the
+   original credentials. The runtime burns the challenge before dispatch.
+   Stop on cancellation, ambiguous completion or failure. Never replay the
+   POST. Confirm completion and storage acknowledgment for the current boot.
 
-   ```bash
-   curl -sS -X POST https://szlholdings-a11oy.hf.space/api/a11oy/v1/series-a/execution-observations/challenge \
-     -H "Authorization: Bearer $A11OY_CODE_ADMIN_KEY" \
-     -H "x-a11oy-tenant: $A11OY_CODE_TENANT"
-   ```
+6. **Bind the independently admitted context to CI.** The designated operator
+   records `A11OY_EXECUTION_HF_REVISION`, `A11OY_EXECUTION_BOOT_ID` and
+   `A11OY_EXECUTION_RUN_NONCE` through the established repository configuration
+   process. Do not copy values from an untrusted export or change the approval
+   authority to make evidence match.
 
-   The body carries no payload by contract (`CHALLENGE_BODY_FORBIDDEN`). The
-   response contains the nonce, `runtime_boot_id`, `plan_sha256` and
-   `execution_authorized: false`.
-
-4. **Sign the plan.** Build `szl.execution-acceptance-plan/v1` for the five
-   contract cases in `execution_acceptance.CONTRACTS`, with
-   `max_requests: 5`, `retries: 0`, `issued_at`/`expires_at` inside the
-   challenge validity, the runtime bindings from step 2, and the
-   `operator_reference` used in step 3. Sign it with the approval private key.
-   The plan is worthless if any binding is reused from a previous execution.
-
-5. **Admit the execution.** `POST .../execution-observations/run` with
-   `{"plan": <signed envelope>, "run_nonce": "<nonce>"}` and the same operator
-   headers. Success burns the challenge and creates the export.
-
-6. **Publish the context to CI.** Set the repository variables
-   `A11OY_EXECUTION_RUN_NONCE`, `A11OY_EXECUTION_BOOT_ID`,
-   `A11OY_EXECUTION_HF_REVISION` to the values from step 3/2. `hf-sync` reads
-   them through `read_execution_pins.py`.
-
-7. **Dispatch verification.** With the deployment unchanged:
+7. **Verify the unchanged deployment before evidence expires.** Keep deployment
+   and flagship publishing options off.
 
    ```bash
    gh workflow run hf-sync.yml --repo szl-holdings/a11oy --ref main \
      -f verify_current_deployment=true
    ```
 
-   This path performs no deployment and no configuration writes. It admits the
-   exact context, collects the export, writes the release manifest at `main`, and
-   reconfirms protected main afterwards.
-
-8. **Confirm parity.** A pull request's `Protected base matches immutable HF
-   repository` check compares `main` with the published manifest's `git_commit`.
-   It goes green when the manifest names the current `main`; until then it fails
-   for every pull request, which is what blocks the merge lane.
-
-## Failure codes and what they mean
-
-| code | meaning | action |
-|---|---|---|
-| `OPERATOR_REQUIRED` | no admitted execution for this nonce | run this procedure |
-| `SUPERSEDED_BY_NEWER_MAIN` | `main` advanced mid-run | re-run after the head settles; nothing was written |
-| `PUBLICATION_BLOCKED_DEPLOY_WINDOW_CLOSED` | running Space, no window | pause the Space or dispatch with `open_deploy_window=true` |
-| `PUBLICATION_HELD_AUTOMATIC_RELEASE_FREEZE` | `vars.A11OY_AUTOMATIC_RELEASE_FREEZE` set | clear it after verification |
-| `READ_RESPONSE_UNAVAILABLE` | transient read failure during restart | retry once the Space reports `RUNNING` |
-
-## What this runbook does not do
-
-It does not hold, transport, print or recover any key. It does not hand CI a way
-to admit its own execution. A publication that has not been attested stays
-unattested — an honest BLOCKED, never a manufactured green.
+8. **Check the final result.** Confirm passive coverage, execution evidence,
+   relock, live and immutable repository parity, and terminal source
+   authorization all refer to the same deployment and successful attempt.
+   Verification mode skips deployment and runtime configuration. The separate
+   PR check compares the protected base to an immutable HF repository and can
+   pass while execution evidence is still unavailable.

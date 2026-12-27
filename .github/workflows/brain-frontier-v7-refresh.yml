@@ -57,7 +57,10 @@ jobs:
           set -euo pipefail
           mkdir -p reports
           source_sha="$(git rev-parse HEAD)"
+          # Raw rejects stay on the read-only runner. Re-fetch exact inputs in
+          # the second job using authenticated run and artifact metadata.
           python scripts/materialize_brain_frontier_v7.py \
+            --private-diagnostics-dir "$RUNNER_TEMP/brain-frontier-private" \
             --output console/assets/brain-frontier-v7.json \
             | tee reports/brain-frontier-v7-materialization.json
           python -m py_compile scripts/materialize_brain_frontier_v7.py scripts/brain_frontier_v7_refresh.py scripts/observe_ouroboros_frontier.py
@@ -92,7 +95,6 @@ jobs:
           path: |
             console/assets/brain-frontier-v7.json
             reports/brain-frontier-v7-materialization.json
-            reports/brain-frontier-private/
           if-no-files-found: error
           retention-days: 7
 
@@ -172,7 +174,6 @@ jobs:
             --snapshot-digest "$SNAPSHOT_DIGEST" \
             --candidate-set "$CANDIDATE_SET" \
             --credential-kind "$CREDENTIAL_KIND" \
-            --private-diagnostics-dir reports/brain-frontier-private \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --evidence "$PROPOSAL" \
             --github-output "$GITHUB_OUTPUT"
@@ -202,7 +203,6 @@ jobs:
           path: |
             ${{ env.RECEIPT }}
             ${{ env.PROPOSAL }}
-            reports/brain-frontier-private/
             console/assets/brain-frontier-v7.json
           if-no-files-found: error
           retention-days: 90
