@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Pool-attester inference-receipt minter (compute-pool/v1).
 
-Runs on the sovereign laptop next to the fabric it attests.  Each cycle:
+The signed mode runs beside the sovereign serving path. Each cycle:
 
   1. resolves the exact served model digest from the local Ollama /api/tags;
   2. performs one bounded chat completion through the SOVEREIGN SERVING PATH
@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -191,6 +192,9 @@ def _valid_probe(raw: bytes, args: Any, duration_ms: float) -> bool:
     message = choice.get("message")
     if not isinstance(message, dict) or message.get("role") != "assistant":
         return False
+    if (message.get("tool_calls") not in (None, []) or message.get("function_call") is not None
+            or message.get("refusal") is not None):
+        return False
     content = message.get("content")
     if not isinstance(content, str) or content.strip() != "READY":
         return False
@@ -199,19 +203,86 @@ def _valid_probe(raw: bytes, args: Any, duration_ms: float) -> bool:
             and type(outputs) is int and 0 < outputs <= args.max_output_tokens)
 
 
-def mint_once(args: Any, private_key: Any) -> bool:
-    token = _read_secret(args.token_file)
-    digest = _model_digest(args.base_url, token, args.model, args.timeout_ms / 1000.0)
-    if digest is None:
-        print("mint: model digest unavailable (fabric unreachable or model missing)", file=sys.stderr)
-        return False
-    request_body = canonical_json({
+def _probe_body(args: Any) -> bytes:
+    return canonical_json({
         "model": args.model,
         "messages": [{"role": "user", "content": _PROBE_PROMPT}],
         "max_tokens": args.max_output_tokens,
         "temperature": 0,
         "stream": False,
     })
+
+
+def _local_json(port: int, path: str, body: Optional[bytes] = None) -> bytes:
+    # Dedicated llama.cpp listener on this host. No gateway credentials, redirects
+    # or proxy settings belong on this diagnostic path.
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request("GET" if body is None else "POST", path, body=body,
+                     headers={"Accept": "application/json", "Content-Type": "application/json"})
+        with conn.getresponse() as response:
+            if response.status != 200 or response.headers.get_content_type() != "application/json":
+                raise ValueError("local JSON response required")
+            raw = response.read(65537)
+            if not raw or len(raw) > 65536:
+                raise ValueError("invalid response size")
+            return raw
+    finally:
+        conn.close()
+
+
+def _check_split_listener(args: Any) -> None:
+    rows = _json_object(_local_json(args.port, "/v1/models")).get("data")
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        raise ValueError("single model required")
+    row = rows[0]
+    if row.get("id") != args.model or row.get("aliases", []) not in ([], [args.model]):
+        raise ValueError("model mismatch")
+    props = _json_object(_local_json(args.port, "/props"))
+    if props.get("model_alias") != args.model or props.get("model_path") != str(args.first):
+        raise ValueError("listener configuration mismatch")
+
+
+def probe_split_model(args: Any) -> Dict[str, Any]:
+    """Check a local split GGUF and one chat response without signing or uploading."""
+    if (not 1024 <= args.port <= 65535 or not args.first.is_absolute()
+            or not args.model.strip() or len(args.model) > 256):
+        raise ValueError("invalid local model arguments")
+    _check_split_listener(args)
+    digest = verify_split_model(args.first, args.expected)
+    _check_split_listener(args)
+    request = _probe_body(args)
+    started = time.monotonic()
+    raw = _local_json(args.port, "/v1/chat/completions", request)
+    elapsed = (time.monotonic() - started) * 1000.0
+    if not _valid_probe(raw, args, elapsed):
+        raise ValueError("completion not confirmed")
+    _check_split_listener(args)
+    if verify_split_model(args.first, args.expected) != digest:
+        raise ValueError("manifest changed")
+    _check_split_listener(args)
+    usage = _json_object(raw)["usage"]
+    return {
+        "manifest_sha256": digest,
+        "request_sha256": hashlib.sha256(request).hexdigest(),
+        "response_sha256": hashlib.sha256(raw).hexdigest(),
+        "duration_ms": round(elapsed, 3),
+        "prompt_tokens": usage["prompt_tokens"],
+        "completion_tokens": usage["completion_tokens"],
+        "bounded_completion": True,
+        "signed": False,
+        "serving": False,
+        "inference_verified": False,
+    }
+
+
+def mint_once(args: Any, private_key: Any) -> bool:
+    token = _read_secret(args.token_file)
+    digest = _model_digest(args.base_url, token, args.model, args.timeout_ms / 1000.0)
+    if digest is None:
+        print("mint: model digest unavailable (fabric unreachable or model missing)", file=sys.stderr)
+        return False
+    request_body = _probe_body(args)
     started = time.monotonic()
     status, response_body = _http_json(
         args.base_url.rstrip("/") + "/v1/chat/completions",
@@ -279,6 +350,21 @@ def mint_once(args: Any, private_key: Any) -> bool:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["probe-split-model"]:
+        probe = argparse.ArgumentParser(description=probe_split_model.__doc__)
+        probe.add_argument("--first", required=True, type=Path)
+        probe.add_argument("--expected", required=True)
+        probe.add_argument("--port", required=True, type=int)
+        probe.add_argument("--model", required=True)
+        probe.set_defaults(timeout_ms=10000, max_input_tokens=256, max_output_tokens=32)
+        try:
+            result = probe_split_model(probe.parse_args(sys.argv[2:]))
+        except (OSError, http.client.HTTPException, ValueError):
+            print("split model probe failed", file=sys.stderr)
+            return 1
+        print(json.dumps(result))
+        return 0
+
     if sys.argv[1:2] == ["verify-split-model"]:
         check = argparse.ArgumentParser(description=verify_split_model.__doc__)
         check.add_argument("--first", required=True, type=Path)

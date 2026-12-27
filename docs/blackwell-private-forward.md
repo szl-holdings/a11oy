@@ -38,6 +38,27 @@ namespace. A forward on a separate control host is insufficient.
    reading the served artifact. Never send a gateway bearer to a bare model
    listener. Only set `serving` for a probe through the deployed serving path.
 
+## Check the split GGUF on the serving host
+
+Run this one-shot diagnostic on the host that owns the dedicated llama.cpp
+listener. Supply the absolute first-shard path reported by the listener and
+the independently reviewed manifest digest described above. It reads every
+shard twice, so allow for disk traffic and use a quiet interval.
+
+```sh
+python3 tools/mint_pool_receipt.py probe-split-model \
+  --first "$FIRST_SHARD" --expected "$APPROVED_MANIFEST_SHA256" \
+  --port "$LOCAL_LLAMA_PORT" --model "$EXACT_MODEL_ID"
+```
+
+The probe checks the single advertised model and the local path and alias
+from `/props` around each hash pass and the bounded chat request. It uses
+loopback only. It never reads a key, forwards a bearer, signs or uploads.
+Exit zero records a local completion and two matching file observations.
+This cannot prove which bytes were resident in GPU memory or qualify the
+deployed route. Keep the independent serving attester and trust requirements
+above. If the server lacks these metadata routes, leave this check unverified.
+
 ## Verification and rollback
 
 Inspect `/api/a11oy/v1/compute-pool/v1` after the cache refresh.

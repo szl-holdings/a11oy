@@ -189,3 +189,102 @@ def test_probe_must_stay_positive_after_receipt_rounding():
     raw = json.dumps(completion()).encode()
     assert minter._valid_probe(raw, args, 0.001)
     assert not minter._valid_probe(raw, args, 0.0001)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("tool_calls", [{"id": "x"}]), ("tool_calls", {}), ("function_call", {"name": "x"}),
+    ("refusal", "refused"),
+])
+def test_nonterminal_ready_never_mints(monkeypatch, field, value):
+    doc = completion()
+    doc["choices"][0]["message"][field] = value
+    ok, sent = run_probe(monkeypatch, json.dumps(doc).encode())
+    assert not ok and not sent
+
+
+@pytest.mark.parametrize("change", [
+    "none", "aliases", "wrong_model", "duplicate_data", "extra_model", "bad_path",
+    "wrong_alias", "completion", "replaced_shard", "wrong_pin", "changed_after_request",
+])
+def test_split_probe_is_unsigned_and_bound_to_local_listener(tmp_path, monkeypatch, capsys, change):
+    paths = [tmp_path / f"fixture-{i:05d}-of-00002.gguf" for i in (1, 2)]
+    manifest = hashlib.sha256()
+    for i, path in enumerate(paths):
+        data = bytes([i])
+        path.write_bytes(data)
+        manifest.update(f"{hashlib.sha256(data).hexdigest()}  {path.name}\n".encode())
+    pin = manifest.hexdigest() if change != "wrong_pin" else "a" * 64
+    calls = []
+    requests = []
+
+    def listener(port, path, body=None):
+        assert port == 19313
+        calls.append(path)
+        if path == "/v1/models":
+            if change == "duplicate_data":
+                return b'{"data":[],"data":[{"id":"fixture:1"}]}'
+            rotated = change == "changed_after_request" and bool(requests)
+            tag = "other" if change == "wrong_model" or rotated else MODEL
+            aliases = [MODEL, "other"] if change == "aliases" else [MODEL]
+            row = {"id": tag, "aliases": aliases}
+            return json.dumps({"data": [row] * (2 if change == "extra_model" else 1)}).encode()
+        if path == "/props":
+            return json.dumps({
+                "model_alias": "other" if change == "wrong_alias" else MODEL,
+                "model_path": str(paths[int(change == "bad_path")]),
+            }).encode()
+        assert path == "/v1/chat/completions"
+        requests.append(body)
+        assert json.loads(body)["max_tokens"] == 32
+        if change == "replaced_shard":
+            paths[1].write_bytes(b"changed")
+        return json.dumps(completion(content="other" if change == "completion" else "READY")).encode()
+
+    monkeypatch.setattr(minter, "_local_json", listener)
+    monkeypatch.setattr(minter, "_read_secret", lambda *a: pytest.fail("secret read"))
+    monkeypatch.setattr(minter, "mint_once", lambda *a: pytest.fail("signed probe"))
+    monkeypatch.setattr(minter, "_http_json", lambda *a, **kw: pytest.fail("external request"))
+    monkeypatch.setattr(minter.sys, "argv", [
+        "mint_pool_receipt.py", "probe-split-model", "--port", "19313", "--first", str(paths[0]),
+        "--expected", pin, "--model", MODEL,
+    ])
+    rc = minter.main()
+    out = capsys.readouterr().out
+    if change != "none":
+        assert rc == 1 and not out
+        if change not in ("replaced_shard", "completion", "changed_after_request"):
+            assert not requests
+        return
+    assert rc == 0 and len(requests) == 1
+    result = json.loads(out)
+    assert result["manifest_sha256"] == pin
+    assert result["request_sha256"] == hashlib.sha256(requests[0]).hexdigest()
+    assert result["bounded_completion"] is True
+    assert result["inference_verified"] is result["signed"] is result["serving"] is False
+    assert not any(s in out for s in ("READY", MODEL, str(tmp_path), "127.0.0.1"))
+    assert calls.count("/props") == calls.count("/v1/models") == 4
+
+
+@pytest.mark.parametrize("status,mime,size", [
+    (200, "application/json", 65536), (200, "application/json", 65537),
+    (302, "application/json", 5), (200, "text/html", 5), (200, "application/json", 0),
+])
+def test_local_probe_bounds_and_no_credential_forwarding(monkeypatch, status, mime, size):
+    from unittest.mock import MagicMock
+
+    connect = MagicMock()
+    monkeypatch.setattr(minter.http.client, "HTTPConnection", connect)
+    conn = connect.return_value
+    reply = conn.getresponse.return_value.__enter__.return_value
+    reply.status = status
+    reply.headers.get_content_type.return_value = mime
+    reply.read.return_value = b" " * size
+    if status == 200 and mime == "application/json" and size == 65536:
+        assert len(minter._local_json(19999, "/props")) == size
+        reply.read.assert_called_once_with(65537)
+    else:
+        with pytest.raises(ValueError):
+            minter._local_json(19999, "/props")
+    connect.assert_called_once_with("127.0.0.1", 19999, timeout=10)
+    assert "Authorization" not in conn.request.call_args.kwargs["headers"]
+    conn.close.assert_called_once()
