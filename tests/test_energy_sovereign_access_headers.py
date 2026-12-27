@@ -31,10 +31,15 @@ def _full_access(monkeypatch):
 
 
 class _FakeResp:
+    def __init__(self, url):
+        self.url = url
+
     def raise_for_status(self):
         return None
 
     def json(self):
+        if self.url.endswith('/api/embeddings'):
+            return {'embedding': [0.1, 0.2]}
         return {'choices': [{'message': {'content': 'ok'}}],
                 'usage': {'completion_tokens': 1}}
 
@@ -53,7 +58,7 @@ class _FakeClient:
 
     def post(self, url, headers=None, json=None):
         _FakeClient.captured = {'url': url, 'headers': dict(headers or {})}
-        return _FakeResp()
+        return _FakeResp(url)
 
 
 def test_merge_helper_is_scoped_to_the_declared_origin():
@@ -99,3 +104,53 @@ def test_ollama_embed_sends_no_access_pair_for_tailnet(monkeypatch):
     eo._ollama_embed(TAILNET + '/v1', 'bge-large', 'text', timeout=1)
     assert _FakeClient.captured['url'] == TAILNET + '/api/embeddings'
     assert 'CF-Access-Client-Id' not in _FakeClient.captured['headers']
+
+@pytest.mark.parametrize("kind,bad", [
+    ("generate", {"error": "model unavailable"}),
+    ("generate", {"choices": [{"message": {"role": "assistant", "content": " "}}]}),
+    ("generate", {"choices": [{"message": {"role": "user", "content": "echo"}}]}),
+    ("generate", {"choices": [{"message": {"content": "x"}}], "model": "other"}),
+    ("generate", {"choices": [{"message": {"content": "x"}}], "usage": {"completion_tokens": -2}}),
+    ("generate", {"choices": [{"message": {"content": "x"}}], "usage": {"completion_tokens": True}}),
+    ("generate", {"choices": [{"message": {"content": "x"}, "finish_reason": None}]}),
+    ("generate", {"choices": [{"message": {"content": "x"}}], "usage": []}),
+    ("embed", {"embedding": []}),
+    ("embed", {"embedding": [True]}),
+    ("embed", {"embedding": ["0.1"]}),
+    ("embed", {"embedding": [float("nan")]}),
+    ("embed", {"embedding": [1.0], "prompt_eval_count": -1}),
+])
+def test_invalid_success_payload_cannot_enter_real_job_ledger(kind, bad, monkeypatch, tmp_path):
+    monkeypatch.setattr(_FakeResp, "json", lambda self: bad)
+    monkeypatch.setattr(httpx, "Client", _FakeClient)
+    monkeypatch.setattr(eo, "_fetch_joule_meter", lambda: {})
+    node = eo.NodeCfg("node", ORIGIN + "/v1", "chat", "embed", "node")
+    op = eo.OperatorDaemon(nodes=[node], state_path=str(tmp_path / "ledger.json"), allow_stub=False)
+    monkeypatch.setattr(op, "_pick_corpus_embed_job", lambda: ("probe input", None))
+
+    assert op._run_real_job(node, kind) is None
+    assert op._node_status[node.name] == "DEGRADED"
+    assert op._state.jobs_done == op._state.tokens_total == 0
+    assert op._window_measured_jobs == 0
+
+
+def test_legacy_embedding_vector_size_is_not_a_token_count(monkeypatch):
+    monkeypatch.setattr(httpx, "Client", _FakeClient)
+    for extra, expected in [({}, 0), ({"prompt_eval_count": 9}, 9)]:
+        monkeypatch.setattr(_FakeResp, "json", lambda self: {"embedding": [0.3, -0.5], **extra})
+        assert eo._ollama_embed(ORIGIN + "/v1", "embed", "words") == (expected, [0.3, -0.5])
+
+
+def test_completion_words_and_prompt_tokens_do_not_inflate_usage(monkeypatch):
+    monkeypatch.setattr(httpx, "Client", _FakeClient)
+    for usage in [{}, {"total_tokens": 42}, {"completion_tokens": 0, "total_tokens": 11}]:
+        monkeypatch.setattr(_FakeResp, "json", lambda self: {
+            "choices": [{"message": {"content": "a real reply"}}], "usage": usage})
+        assert eo._ollama_generate(ORIGIN + "/v1", "chat", "ping") == (0, "a real reply")
+
+
+def test_default_model_tag_and_registry_port_preserve_identity(monkeypatch):
+    monkeypatch.setattr(httpx, "Client", _FakeClient)
+    monkeypatch.setattr(_FakeResp, "json", lambda self: {
+        "model": "registry.example:443/team/embed:latest", "embedding": [0.5]})
+    assert eo._ollama_embed(ORIGIN + "/v1", "registry.example:443/team/embed", "text") == (0, [0.5])

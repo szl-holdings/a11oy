@@ -437,10 +437,13 @@ def protected_probe_fabric_pool(**kwargs: Any) -> Dict[str, Any]:
     def _fallback(**_kw: Any) -> Dict[str, Any]:
         cached = None
         try:
-            # A public observation cannot answer a different inventory, forced
-            # sweep, private cache or caller-specific probe budget.
-            if not _kw:
-                cached = bh._FABRIC_CACHE.peek()
+            # Only a canonical request (optionally with its own explicit
+            # cache) can reuse a fresh entry for the exact current pin.
+            if not _kw or set(_kw) == {"cache"}:
+                cache = _kw.get("cache")
+                if cache is None:
+                    cache = bh._FABRIC_CACHE
+                cached = cache.peek(bh.fabric_cache_key(bh.blackwell_pin()))
         except Exception:
             cached = None
         if isinstance(cached, dict):

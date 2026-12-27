@@ -64,6 +64,11 @@ def classify_pair(old: dict, new: dict, *, old_archive: bytes, new_archive: byte
                      observation=new["ouroboros_observation"], now=now)
         if a is None or b is None:
             return "REVIEW"
+        # An immutable artifact cannot be owned by both distinct run IDs.
+        # A repository transfer or replacement requires fresh review as well.
+        if (a["artifact_id"] == b["artifact_id"]
+                or old_run["repository"]["id"] != new_run["repository"]["id"]):
+            return "REVIEW"
         return classify(old, new, old_base=old_base, new_base=new_base, now=now,
                         old_rejection=(a["reason"], a["archive_sha256"]),
                         new_rejection=(b["reason"], b["archive_sha256"]))
