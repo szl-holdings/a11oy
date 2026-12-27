@@ -848,18 +848,86 @@ _PROBE_UA = os.environ.get(
 
 
 def _with_model_access_headers(headers: dict, url: str) -> dict:
-    """Merge the opt-in CF Access pair when the request targets the declared
-    model origin (szl_model_access). A public origin behind Cloudflare Access
-    answers anonymous calls with a login redirect, so without this merge a
-    tunnel-fronted sovereign node is falsely DEGRADED no matter how reachable
-    it is. Scope is exact: the pair is sent ONLY for the declared origin; a
-    tailnet node is not behind that gate and never receives these
-    credentials. A partially configured pair raises instead of silently
-    sending an anonymous request (fail closed at the caller, honestly)."""
-    from szl_model_access import model_access_headers_for_origin
+    """Keep the shared gateway and the optional energy anchor separate."""
+    from szl_model_access import ModelAccessConfigurationError, model_access_headers_for_origin
     merged = dict(headers)
-    merged.update(model_access_headers_for_origin(url))
+    gateway = model_access_headers_for_origin(url)
+    anchor = _anchor_access_headers(url)
+    if gateway and anchor:
+        raise ModelAccessConfigurationError("ENERGY_ACCESS_ORIGIN_COLLISION")
+    merged.update(anchor or gateway)
     return merged
+
+
+def _anchor_access_headers(url: str) -> dict:
+    """An opt-in second Access application, scoped to the configured anchor.
+
+    Bind the dedicated pair to an independently declared HTTPS origin AND
+    the explicit OMEN base. Never infer an origin from a request or reuse the
+    model gateway pair. No change to the single-origin code client.
+    """
+    from urllib.parse import urlsplit
+
+    from szl_model_access import (
+        ACCESS_ID_ENV, ACCESS_ORIGIN_ENV, ACCESS_SECRET_ENV,
+        ModelAccessConfigurationError, model_access_headers,
+    )
+    config = {
+        ACCESS_ORIGIN_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_ORIGIN"),
+        ACCESS_ID_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_CLIENT_ID"),
+        ACCESS_SECRET_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_CLIENT_SECRET"),
+    }
+    if all(v is None for v in config.values()):
+        return {}
+    base = (os.environ.get("A11OY_OMEN_BASE_URL")
+            or os.environ.get("A11OY_ENERGY_OMEN_URL") or "").strip().rstrip("/")
+    if not base:
+        raise ModelAccessConfigurationError("ENERGY_ACCESS_BASE_REQUIRED")
+    root = base.removesuffix("/v1")
+    # An incomplete anchor must not disable independently configured nodes.
+    if url not in (root + "/v1", root + "/v1/chat/completions", root + "/api/embeddings"):
+        return {}
+    pair = model_access_headers(root, env=config)
+    if urlsplit(root).path:
+        raise ModelAccessConfigurationError("ENERGY_ACCESS_BASE_INVALID")
+    for header, key in (("CF-Access-Client-Id", ACCESS_ID_ENV),
+                        ("CF-Access-Client-Secret", ACCESS_SECRET_ENV)):
+        if pair[header] == os.environ.get(key):
+            raise ModelAccessConfigurationError("ENERGY_ACCESS_PAIR_REUSED")
+    return pair
+
+
+def _dispatch_failure_reason(exc: Exception) -> str:
+    """Fixed codes only. A provider body or exception may contain credentials."""
+    try:
+        import httpx
+        from szl_model_access import ModelAccessConfigurationError
+    except ImportError:
+        return "dispatch_error"
+    if isinstance(exc, ModelAccessConfigurationError):
+        return "access_configuration_error"
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = getattr(exc.response, "status_code", None)
+        if type(status) is not int:
+            return "http_error"
+        if status in (401, 403):
+            return "auth_refused"
+        if 300 <= status < 400:
+            return "redirect_refused"
+        if status == 404:
+            return "route_or_model_not_found"
+        if status == 429:
+            return "rate_limited"
+        if 500 <= status < 600:
+            return "upstream_error"
+        return "http_error"
+    if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        return "timeout"
+    if isinstance(exc, httpx.TransportError):
+        return "network_error"
+    if isinstance(exc, ValueError):
+        return "invalid_response"
+    return "dispatch_error"
 
 
 # A verified window older than this no longer counts as current measurement, so a
@@ -1161,6 +1229,7 @@ class OperatorDaemon:
         self._legacy_backup_required = False
         self._state = self._load_state()
         self._node_status: dict[str, str] = {n.name: "idle" for n in self.nodes}
+        self._dispatch_failures: dict[tuple[str, str], dict] = {}
         self._stub_mode = False
         self._last_records: list[dict] = []     # rolling tail for status/dashboards
         self._subscribers: list[Callable[[dict], None]] = []
@@ -1735,6 +1804,7 @@ class OperatorDaemon:
             _fetch_joule_meter(), node.exporter_node)
         rag_chunk_id: Optional[str] = None
         embed_vec: list[float] = []
+        dispatch_key = (node.name, "generate" if kind == "generate" else "embed")
         governed_text = ""  # the turn text handed to the governed turn (post-meter)
         t0 = time.time()
         try:
@@ -1753,11 +1823,17 @@ class OperatorDaemon:
                 tokens, embed_vec = _ollama_embed(node.base_url, node.embed_model, text)
                 model = node.embed_model
                 governed_text = (text or "").strip()
-        except Exception:  # noqa: BLE001 — node failed mid-job: DEGRADED, never faked
+        except Exception as exc:  # noqa: BLE001 — never record a failed job
+            reason = _dispatch_failure_reason(exc)
             with self._lock:
                 self._node_status[node.name] = "DEGRADED"
+                self._dispatch_failures[dispatch_key] = {
+                    "reason": reason, "observed_at": _now_iso(),
+                }
             return None
         job_end_ts = time.time()
+        with self._lock:
+            self._dispatch_failures.pop(dispatch_key, None)
         wall_s = job_end_ts - t0
         sample_after = (_post_job_sample(node.exporter_node, job_end_ts)
                         if sample_before is not None else None)
@@ -1894,6 +1970,12 @@ class OperatorDaemon:
                 "last_window_measured_at": self._last_window_measured_at,
                 "operator_hold": self._operator_hold,
                 "lung_probe": self._lung_probe_view(),
+                # Only failed attempts since the last successful response of
+                # the same kind. A probe or a different job cannot clear one.
+                "dispatch_failures": [
+                    {"node": _NODE_PUBLIC_NAMES.get(name, "other"), "kind": kind, **failure}
+                    for (name, kind), failure in sorted(self._dispatch_failures.items())
+                ],
                 "legacy_unverified_state_present": legacy is not None,
                 "legacy_unverified_joules_claimed": (
                     legacy.get("joules_measured_total") if isinstance(legacy, dict)
