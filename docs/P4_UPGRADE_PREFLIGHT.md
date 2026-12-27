@@ -4,14 +4,19 @@ The application applies migrations on startup and on lifecycle requests.
 Keep the new image disconnected from the live database during rehearsal.
 
 1. Confirm the target primary and database identity with the database owner.
-   Quiesce API writers and outbox workers. Record the recovery point and
+   Quiesce API writers, job workers and outbox workers. Record the recovery point and
    rehearse restoring it to a separate database.
 2. Supply a dedicated read-only connection in `P4_PREFLIGHT_DSN` through
    the operator secret manager. Run `python -m tools.p4_upgrade_preflight`
    from the repository with psycopg installed. The tool prints aggregate
    counts and a decision for an existing 0002 source. It returns nonzero
    on an unavailable, filtered, unexpected or unresolved snapshot.
-3. Reconcile every historical LEASED or FAILED event against the consumer's
+   The check compares version rows, column types and nullability, and required
+   primary and unique keys. It does not certify all defaults, indexes, check
+   constraints or permissions. Use a role with read access to the migration,
+   jobs and outbox tables and visibility of all their rows.
+3. Resolve any LEASED job with its current worker and fence before cutover.
+   Reconcile every historical LEASED or FAILED event against the consumer's
    delivery record and original idempotency key. A legacy lease has no
    expiry. The new dispatcher cannot reclaim it. Never bulk replay events
    or mark delivery successful without evidence. Repeat the check while

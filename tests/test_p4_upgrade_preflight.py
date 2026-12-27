@@ -37,6 +37,42 @@ def test_previous_version_snapshot():
                 "INSERT INTO p4_release.schema_migrations(version,checksum_sha256) VALUES (%s,%s)",
                 (version, hashlib.sha256(path.read_bytes()).hexdigest()),
             )
+        assert report(dsn)["state"] == "SOURCE_CHECKED"
+        conn.execute(
+            """INSERT INTO p4_release.assets
+               (tenant_id, asset_id, kind, source_revision, artifact_sha256)
+               VALUES ('fixture', 'asset', 'model', 'rev', repeat('a', 64))"""
+        )
+        conn.execute(
+            """INSERT INTO p4_release.jobs
+               (job_id, tenant_id, asset_id, idempotency_key, job_kind, state, lease_owner, fence)
+               VALUES ('test-job','fixture','asset','once','RUN','LEASED','worker',1)"""
+        )
+        assert report(dsn)["reason"] == "ACTIVE_JOB_LEASE"
+        conn.execute("UPDATE p4_release.jobs SET state='COMPLETED', lease_owner=NULL")
+        assert report(dsn)["state"] == "SOURCE_CHECKED"
+        conn.execute("ALTER TABLE p4_release.jobs RENAME source_revision TO unrelated")
+        assert report(dsn)["reason"] == "COLUMN_LAYOUT_MISMATCH"
+        conn.execute("ALTER TABLE p4_release.jobs RENAME unrelated TO source_revision")
+        conn.execute("ALTER TABLE p4_release.outbox ALTER COLUMN fence DROP NOT NULL")
+        assert report(dsn)["reason"] == "COLUMN_LAYOUT_MISMATCH"
+        conn.execute("ALTER TABLE p4_release.outbox ALTER COLUMN fence SET NOT NULL")
+        conn.execute("ALTER TABLE p4_release.schema_migrations DROP CONSTRAINT schema_migrations_pkey")
+        assert report(dsn)["reason"] == "REQUIRED_KEY_MISSING"
+        conn.execute(
+            """INSERT INTO p4_release.schema_migrations
+               SELECT * FROM p4_release.schema_migrations WHERE version=%s""",
+            (SOURCE[0],),
+        )
+        assert report(dsn)["reason"] == "EXPECTED_EXACT_0002_SOURCE"
+        conn.execute("DELETE FROM p4_release.schema_migrations WHERE version=%s", (SOURCE[0],))
+        initial = (MIGRATIONS / f"{SOURCE[0]}.sql").read_bytes()
+        conn.execute(
+            "INSERT INTO p4_release.schema_migrations(version,checksum_sha256) VALUES (%s,%s)",
+            (SOURCE[0], hashlib.sha256(initial).hexdigest()),
+        )
+        conn.execute("ALTER TABLE p4_release.schema_migrations ADD PRIMARY KEY(version)")
+        assert report(dsn)["state"] == "SOURCE_CHECKED"
         for state in ("PENDING", "DONE", "LEASED", "FAILED"):
             conn.execute(
                 """INSERT INTO p4_release.outbox
