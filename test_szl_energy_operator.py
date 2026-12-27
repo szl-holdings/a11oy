@@ -1238,6 +1238,98 @@ def test_one_bracketed_job_counts_one_window():
 #      reported as a bounded reason code under the public node name. No URL, host,
 #      port, or credential reaches status() or readiness().
 # ---------------------------------------------------------------------------
+def test_energy_anchor_is_separate_from_gateway(monkeypatch):
+    from szl_model_access import ModelAccessConfigurationError
+
+    anchor = "https://anchor.example.org"
+    gateway = "https://gateway.example.org"
+    monkeypatch.setenv("A11OY_OMEN_BASE_URL", anchor + "/v1/")
+    for role, host in (("MODEL", gateway), ("OMEN", anchor)):
+        prefix = "A11OY_" + role + "_CF_ACCESS_"
+        monkeypatch.setenv(prefix + "ORIGIN", host)
+        monkeypatch.setenv(prefix + "CLIENT_ID", role + "-id")
+        monkeypatch.setenv(prefix + "CLIENT_SECRET", role + "-secret")
+
+    base = {"Authorization": "Bearer example"}
+    for path in ("/v1", "/v1/chat/completions", "/api/embeddings"):
+        for host, role in ((gateway, "MODEL"), (anchor, "OMEN")):
+            assert OP._with_model_access_headers(base, host + path) == {
+                **base, "CF-Access-Client-Id": role + "-id",
+                "CF-Access-Client-Secret": role + "-secret",
+            }
+    for url in (anchor + ".invalid/v1", anchor + "/other", anchor + "/v1?x=1",
+                "http://anchor.example.org/v1", "https://anchor.example.org:8443/v1"):
+        assert OP._with_model_access_headers(base, url) == base
+    assert base == {"Authorization": "Bearer example"}
+
+    for field, value in (("ORIGIN", gateway), ("ORIGIN", anchor + "/v1"),
+                         ("ORIGIN", "http://anchor.example.org"), ("CLIENT_ID", ""),
+                         ("CLIENT_SECRET", "MODEL-secret"), ("CLIENT_ID", "MODEL-id"),
+                         ("CLIENT_SECRET", "bad\nheader")):
+        with mock.patch.dict(os.environ, {"A11OY_OMEN_CF_ACCESS_" + field: value}):
+            with mock.patch("urllib.request.build_opener") as transport:
+                assert OP._http_reachable(anchor + "/v1") is False
+                transport.assert_not_called()
+            assert OP._with_model_access_headers(base, gateway + "/v1")["CF-Access-Client-Id"] == "MODEL-id"
+    monkeypatch.setenv("A11OY_MODEL_CF_ACCESS_ORIGIN", anchor)
+    try:
+        OP._with_model_access_headers(base, anchor + "/v1")
+    except ModelAccessConfigurationError as exc:
+        assert str(exc) == "ENERGY_ACCESS_ORIGIN_COLLISION"
+    else:
+        raise AssertionError("two credential sets for the same origin")
+
+
+def test_energy_dispatch_codes_are_bounded():
+    import httpx
+
+    request = httpx.Request("POST", "https://secret.invalid/private")
+    for status, reason in ((401, "auth_refused"), (403, "auth_refused"),
+                           (300, "redirect_refused"), (399, "redirect_refused"),
+                           (404, "route_or_model_not_found"), (429, "rate_limited"),
+                           (500, "upstream_error"), (599, "upstream_error"),
+                           (422, "http_error")):
+        response = httpx.Response(status, request=request, text="private provider body")
+        exc = httpx.HTTPStatusError("private detail", request=request, response=response)
+        assert OP._dispatch_failure_reason(exc) == reason
+    for exc, reason in ((httpx.TimeoutException("private"), "timeout"),
+                        (httpx.ConnectError("private"), "network_error"),
+                        (ValueError("private"), "invalid_response"),
+                        (RuntimeError("private"), "dispatch_error")):
+        assert OP._dispatch_failure_reason(exc) == reason
+
+
+def test_energy_dispatch_failure_is_per_kind_and_never_a_job(monkeypatch):
+    node = _node_cfg("https://private.invalid/v1")
+    monkeypatch.setattr(OP, "_fetch_joule_meter", lambda: None)
+    monkeypatch.setattr(OP, "_govern_turn", lambda *args: None)
+    with tempfile.TemporaryDirectory() as d:
+        op = OP.OperatorDaemon(nodes=[node], state_path=os.path.join(d, "state.json"),
+                               allow_stub=False)
+        monkeypatch.setattr(op, "_pick_corpus_embed_job", lambda: ("input", None))
+        with mock.patch.object(OP, "_ollama_generate", side_effect=TimeoutError("private")), \
+                mock.patch.object(OP, "_ollama_embed", side_effect=ValueError("private")):
+            for kind in ("generate", "embed", "generate"):
+                assert op._run_real_job(node, kind) is None
+        status = op.status()
+        assert status["jobs_done"] == status["window_measured_jobs"] == 0
+        assert not status["recent_jobs"]
+        rows = status["dispatch_failures"]
+        assert [(r["kind"], r["reason"]) for r in rows] == [
+            ("embed", "invalid_response"), ("generate", "timeout")]
+        assert all(r["node"] == "Sovereign GPU 1" and r["observed_at"] for r in rows)
+        assert "private" not in json.dumps(rows)
+        rows.clear()
+        assert len(op.status()["dispatch_failures"]) == 2
+        with mock.patch.object(OP, "_ollama_generate", return_value=(1, "ok")):
+            assert op._run_real_job(node, "generate") is not None
+        status = op.status()
+        assert [r["kind"] for r in status["dispatch_failures"]] == ["embed"]
+        assert status["jobs_done"] == 1
+        assert status["window_measured_jobs"] == 0
+        assert not status["window_fresh"]
+
+
 def test_probe_failure_reasons_are_bounded_codes():
     import socket
     import ssl
