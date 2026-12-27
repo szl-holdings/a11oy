@@ -419,7 +419,12 @@ def test_infrastructure_target_mismatch_is_refused(w):
 def test_collector_source_is_unchanged_get_only():
     from pathlib import Path
     source = (Path(gol.ROOT) / ".github/scripts/collect_execution_readiness.py").read_text()
-    assert "NAMED_EXPORT_CONFLICTS = frozenset({\"OBSERVATION_EXPORT_UNAVAILABLE\", \"OPERATOR_REQUIRED\"})" in source
+    assert isinstance(collector.NAMED_EXPORT_CONFLICTS, frozenset)
+    assert collector.NAMED_EXPORT_CONFLICTS == {
+        "OPERATOR_REQUIRED", "TENANT_REQUIRED", "OPERATOR_BINDING_CHANGED",
+        "OBSERVATION_EXPORT_UNAVAILABLE", "OBSERVATION_CHALLENGE_EXPIRED",
+        "OBSERVATION_CANCELLED", "RUNTIME_IDENTITY_CHANGED", "STATE_MANAGER_REPLACED",
+    }
     assert "client.stream(\"GET\"" in source
     assert ".post(" not in source
 
