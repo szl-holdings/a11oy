@@ -32,7 +32,7 @@ UNFILTERED_MAIN_PUSH = textwrap.dedent(
     permissions:
       contents: read
     concurrency:
-      group: sync-relock-canonical-a11oy
+      group: "${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && 'sync-relock-canonical-a11oy' || 'sync-relock-inactive-a11oy' }}"
       cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
@@ -110,7 +110,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
                     permissions:
                       contents: read
                     concurrency:
-                      group: sync-relock-canonical-a11oy
+                      group: "${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && 'sync-relock-canonical-a11oy' || 'sync-relock-inactive-a11oy' }}"
                       cancel-in-progress: false
                     env:
                       GH_TOKEN: ${{ github.token }}
@@ -252,8 +252,11 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
              "  REPORT_PATH: /tmp/forged.json"),
             ("permissions:\n  contents: read",
              "permissions:\n  contents: write"),
-            ("  group: sync-relock-canonical-a11oy",
-             "  group: arbitrary-provider-writes"),
+            ("'sync-relock-canonical-a11oy'", "'arbitrary-provider-writes'"),
+            ("'sync-relock-inactive-a11oy'", "'sync-relock-canonical-a11oy'"),
+            ("github.event.workflow_run.conclusion == 'success'",
+             "github.event.workflow_run.conclusion != 'success'"),
+            ("  cancel-in-progress: false", "  cancel-in-progress: false\n  queue: max"),
             ("  cancel-in-progress: false", "  cancel-in-progress: true"),
             ("\nenv:\n", "\ndefaults:\n  run:\n    shell: bash {0} || true\nenv:\n"),
             ("\nenv:\n", "\ndefaults:\n  run:\n    working-directory: unreviewed\nenv:\n"),
@@ -268,6 +271,21 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
                 self.assertIn(before, self.reviewed_workflow)
                 self.assertFalse(self.strict_contract(
                     self.reviewed_workflow.replace(before, after, 1)))
+
+    def test_inactive_completions_cannot_replace_a_pending_push(self) -> None:
+        source = self.reviewed_workflow
+        guard = "github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'"
+        self.assertIn("    if: ${{ " + guard + " }}", self.fixture_job("source-admission"))
+        group = (
+            '  group: "${{ (' + guard + ") && 'sync-relock-canonical-a11oy' "
+            "|| 'sync-relock-inactive-a11oy' }}\""
+        )
+        self.assertIn("\nconcurrency:\n" + group + "\n  cancel-in-progress: false\n", source)
+        # The former static group allowed a skipped completion to evict a
+        # pending publication even when cancel-in-progress was false.
+        old = source.replace(group, "  group: sync-relock-canonical-a11oy", 1)
+        self.assertFalse(self.strict_contract(old))
+        self.assertTrue(self.strict_contract(source))
 
     def test_provider_workflow_event_scope_is_exact(self) -> None:
         anchor = "\npermissions:\n"

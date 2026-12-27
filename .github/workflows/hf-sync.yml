@@ -55,8 +55,10 @@ on:
 permissions:
   contents: read
 
+# Keep the same admission condition as the first job. A skipped completion
+# can otherwise replace a pending main push before GitHub evaluates any job.
 concurrency:
-  group: sync-relock-canonical-a11oy
+  group: "${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && 'sync-relock-canonical-a11oy' || 'sync-relock-inactive-a11oy' }}"
   cancel-in-progress: false
 
 env:

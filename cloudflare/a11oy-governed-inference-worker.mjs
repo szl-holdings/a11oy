@@ -248,10 +248,40 @@ function errorResponse(code, status = 400, attemptId = null) {
   );
 }
 
-async function fetchJson(fetchImpl, url) {
+// Stay inside the console's 10s health and 90s proposal waits. Bound the
+// entire operation including response bodies, even if it ignores abort.
+const DOCTRINE_MS = 5_000;
+const SECOND_BRAIN_MS = 2_000;
+const MODEL_MS = 75_000;
+const REQUEST_BODY_MS = 4_000;
+
+async function withDeadline(ms, code, status, operation) {
+  const controller = new AbortController();
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new GovernedError(code, status));
+      controller.abort();
+    }, ms);
+  });
+  try {
+    return await Promise.race([operation(controller.signal), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function fetchJson(fetchImpl, url, ms) {
+  return withDeadline(ms, "governance_evidence_timeout", 503, (signal) =>
+    readEvidence(fetchImpl, url, signal),
+  );
+}
+
+async function readEvidence(fetchImpl, url, signal) {
   let response;
   try {
     response = await fetchImpl(url, {
+      signal,
       method: "GET",
       headers: {
         accept: "application/json",
@@ -350,11 +380,11 @@ export function observeSecondBrain(value, available = true) {
 }
 
 async function loadGovernanceEvidence(fetchImpl) {
-  const doctrineBody = await fetchJson(fetchImpl, DOCTRINE_URL);
+  const doctrineBody = await fetchJson(fetchImpl, DOCTRINE_URL, DOCTRINE_MS);
   const doctrine = verifyDoctrine(doctrineBody);
   let secondBrain;
   try {
-    const brainBody = await fetchJson(fetchImpl, SECOND_BRAIN_URL);
+    const brainBody = await fetchJson(fetchImpl, SECOND_BRAIN_URL, SECOND_BRAIN_MS);
     secondBrain = observeSecondBrain(brainBody, true);
   } catch (_) {
     secondBrain = observeSecondBrain(null, false);
@@ -580,7 +610,7 @@ export function sanitizeModelOutput(value) {
   return text;
 }
 
-async function runModel(env, request, evidence) {
+async function runModel(env, request, evidence, signal) {
   if (!aiReady(env)) {
     throw new GovernedError("ai_binding_unavailable", 503);
   }
@@ -624,6 +654,8 @@ async function runModel(env, request, evidence) {
         fallback_count: failures.length,
       };
     } catch (error) {
+      // A timed-out binding may still finish. Never start a fallback after expiry.
+      if (signal.aborted) throw error;
       failures.push(
         error instanceof GovernedError ? error.code : "provider_candidate_failed",
       );
@@ -699,7 +731,9 @@ async function governedInference(request, env, fetchImpl, attemptId) {
     canonicalJson(inputDescriptor.evidence),
   );
   const preInputSha256 = await sha256Hex(canonicalJson(inputDescriptor));
-  const generated = await runModel(env, request, evidence);
+  const generated = await withDeadline(MODEL_MS, "model_timeout", 504, (signal) =>
+    runModel(env, request, evidence, signal),
+  );
   const outputSha256 = await sha256Hex(generated.output);
   const allowedHandles = new Set(evidence.map((item) => item.id));
   const citations = extractCitationHandles(
@@ -964,7 +998,9 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
       }
       attemptId = crypto.randomUUID();
       const normalized = normalizeInferenceRequest(
-        await parseRequestJson(request),
+        await withDeadline(REQUEST_BODY_MS, "request_body_timeout", 408, () =>
+          parseRequestJson(request),
+        ),
       );
       return jsonResponse(
         await governedInference(normalized, env, fetchImpl, attemptId),
