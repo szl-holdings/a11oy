@@ -71,10 +71,17 @@ class TestPair(unittest.TestCase):
             return data
         old,new=snapshot(run),snapshot(second)
         args=dict(old_archive=archive,new_archive=archive,old_run=run,new_run=second,
-                  old_artifact=metadata(archive,run),new_artifact=metadata(archive,second),
+                  old_artifact=metadata(archive,run),new_artifact=dict(metadata(archive,second), id=1000),
                   expected=expected,old_base="c"*40,new_base="c"*40,now=NOW)
         self.assertEqual(classify_pair(old,new,**args),"AUDIT_ONLY_CANDIDATE")
+        same_id = dict(args, new_artifact=metadata(archive, second))
+        self.assertEqual(classify_pair(old, new, **same_id), "REVIEW")
+        rebound = copy.deepcopy(args)
+        for field in ("repository", "head_repository"):
+            rebound["new_run"][field]["id"] = 78
+            rebound["new_artifact"]["workflow_run"][field + "_id"] = 78
+        self.assertEqual(classify_pair(old, new, **rebound), "REVIEW")
         files[observer.EXECUTION_PATH]["provider"]["model_repository"]="SZLHOLDINGS/another"
         seal(files[observer.EXECUTION_PATH]);changed=archive_for(files)
-        args.update(new_archive=changed,new_artifact=metadata(changed,second))
+        args.update(new_archive=changed,new_artifact=dict(metadata(changed,second), id=1000))
         self.assertEqual(classify_pair(old,new,**args),"REVIEW")
