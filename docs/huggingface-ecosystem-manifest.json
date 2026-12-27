@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedBy": "scripts/audit_huggingface_ecosystem.py",
-  "observedAt": "2026-12-26T23:45:43Z",
+  "observedAt": "2026-12-27T00:02:08Z",
   "org": "SZLHOLDINGS",
   "inventoryScope": {
     "visibility": "public-only",
@@ -5839,8 +5839,8 @@
         "disabled": false,
         "sdk": null,
         "license": "other",
-        "sha": "57d2774b2850325fcac55228eb73c426e0737616",
-        "lastModified": "2026-12-26T23:41:58.000Z",
+        "sha": "f6b5188ba4a03c0be5c83f69bf9bab968c55bd7a",
+        "lastModified": "2026-12-26T23:59:19.000Z",
         "cardSemanticSha256": "91064f6f7257309b749f3ce0f7590405efb74eb0d28aed9313f9fb42549e7c04",
         "createdAt": "2026-06-12T11:38:04.000Z",
         "tags": [
@@ -8027,8 +8027,8 @@
         "disabled": false,
         "sdk": null,
         "license": "cc-by-4.0",
-        "sha": "9da0fec4f1069a601e6f3f347a160a7106279807",
-        "lastModified": "2026-12-26T23:40:50.000Z",
+        "sha": "9f2950269b0ccf0118b7c97fd7244968bd9e4865",
+        "lastModified": "2026-12-26T23:55:55.000Z",
         "cardSemanticSha256": "9e3faa36c90f30ebf292d6f830a74973d36f39cd629426f50e58a66b20d1f0ea",
         "createdAt": "2026-11-17T03:10:01.000Z",
         "tags": [
@@ -9348,9 +9348,9 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "028f2a4f5ebf27ab778506df4d787f0a48499609",
-        "lastModified": "2026-12-12T16:20:30.000Z",
-        "cardSemanticSha256": "258ed855447f8ce31b32211f9b949166255abb5e0ed0c89f60fa3b13ee17e359",
+        "sha": "b209721fab6043473f978dca907b2bf637b7e877",
+        "lastModified": "2026-12-26T23:46:42.000Z",
+        "cardSemanticSha256": "4281286f2fff401a8100a10f77b3971fbd8b5f14827f188b30535cd6a1e31e6f",
         "createdAt": "2026-11-17T06:47:52.000Z",
         "tags": [
           "docker",
@@ -9629,8 +9629,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "4cf8c6f9d9fbf626f0db2919fbc507fae1ad98b6",
-        "lastModified": "2026-12-26T23:35:19.000Z",
+        "sha": "19fdfbae2be00dfef1a9457f4310909647923554",
+        "lastModified": "2026-12-26T23:56:33.000Z",
         "cardSemanticSha256": "98c5a15d1f77dc9393c45cb602a25675556155bf979574d6305dcc85f283ddad",
         "createdAt": "2026-09-04T13:48:34.000Z",
         "tags": [
@@ -10237,8 +10237,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "134e758686e9c8e57f217bb8caac4124ebbde9b5",
-        "lastModified": "2026-12-26T23:42:25.000Z",
+        "sha": "d297d8c0256c9a0f0e920ff6ed841e4840f0faac",
+        "lastModified": "2026-12-26T23:56:03.000Z",
         "cardSemanticSha256": "b8f3cc1e60a2aced8b42e4c1542c48b63fa8734cf3695a7d7b796e2c7a3d59a4",
         "createdAt": "2026-09-03T22:26:50.000Z",
         "tags": [
