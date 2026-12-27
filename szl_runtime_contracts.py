@@ -721,11 +721,12 @@ def register(app: Any, ns: str = "a11oy") -> dict[str, Any]:
             status_code=404,
         )
 
-    @app.get("/static/aup.html", include_in_schema=False)
+    @app.api_route("/aup.html", methods=["GET", "HEAD"], include_in_schema=False)
+    @app.api_route("/static/aup.html", methods=["GET", "HEAD"], include_in_schema=False)
     async def _aup_html():
         return _aup_page_response()
 
-    @app.get("/static/aup", include_in_schema=False)
+    @app.api_route("/static/aup", methods=["GET", "HEAD"], include_in_schema=False)
     async def _aup_html_short():
         return _aup_page_response()
 
@@ -741,6 +742,7 @@ def register(app: Any, ns: str = "a11oy") -> dict[str, Any]:
             "/api/build-info",
             f"/api/{ns}/v1/otel/status",
             "/static/landing-honest-bind.js",
+            "/aup.html",
             "/static/aup.html",
             "/static/aup",
         ],

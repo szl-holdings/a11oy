@@ -39,7 +39,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import os
 import stat
 import tempfile
@@ -51,6 +50,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 import szl_compute_pool_contract as pool_contract
+from szl_backend_hardening import parse_pool_json
 
 INGEST_TOKEN_ENV = "A11OY_POOL_RECEIPT_INGEST_TOKEN"
 _DIGEST_DIR_ENV = "A11OY_COMPUTE_POOL_RECEIPT_DIR"
@@ -190,8 +190,8 @@ async def _ingest(request: Request) -> JSONResponse:  # noqa: ANN401
     if roots is None:
         return _json_error(503, "pool trust root not configured or mismatched")
     try:
-        envelope = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        envelope = parse_pool_json(raw)
+    except (ValueError, RecursionError):
         return _json_error(422, "envelope is not valid JSON")
     payload = pool_contract._verify_pool_envelope(envelope, roots)
     if payload is None:

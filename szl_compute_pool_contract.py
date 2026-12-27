@@ -241,13 +241,12 @@ def _valid_receipt_payload(payload: object) -> bool:
         and payload.get("measurement_contract") == _POOL_MEASUREMENT_CONTRACT
         and isinstance(payload.get("node_id"), str) and 0 < len(payload["node_id"].strip()) <= 128
         and isinstance(payload.get("model_id"), str) and 0 < len(payload["model_id"].strip()) <= 256
-        and _HEX64.fullmatch(str(payload.get("model_digest_sha256") or ""))
-        and _HEX64.fullmatch(str(payload.get("request_sha256") or ""))
-        and _HEX64.fullmatch(str(payload.get("response_sha256") or ""))
+        and all(isinstance(payload[k], str) and _HEX64.fullmatch(payload[k])
+                for k in ("model_digest_sha256", "request_sha256", "response_sha256"))
         and _iso(payload.get("observed_at"))
         and isinstance(payload.get("duration_ms"), (int, float))
         and not isinstance(payload.get("duration_ms"), bool)
-        and 0 <= float(payload["duration_ms"]) <= 3_600_000
+        and 0 <= payload["duration_ms"] <= 3_600_000
         and isinstance(payload.get("success"), bool)
         and isinstance(payload.get("serving"), bool)
         and all(isinstance(v, int) and not isinstance(v, bool) and 0 < v <= 1_000_000 for v in integers)
@@ -292,7 +291,7 @@ _TrustRoots = Dict[str, Tuple[Any, Optional[FrozenSet[str]]]]
 
 def _extra_trust_roots(raw: str) -> Optional[_TrustRoots]:
     try:
-        entries = json.loads(raw)
+        entries = szl_backend_hardening.parse_pool_json(raw)
     except (ValueError, RecursionError):
         return None
     if not isinstance(entries, list) or not 0 < len(entries) <= _MAX_EXTRA_TRUST_ROOTS:
@@ -386,13 +385,22 @@ def _verify_pool_envelope(envelope: object, roots: _TrustRoots) -> Optional[Dict
     if not verified:
         return None
     try:
-        payload = json.loads(body)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        payload = szl_backend_hardening.parse_pool_json(body)
+    except (ValueError, RecursionError):
         return None
     if not _valid_receipt_payload(payload):
         return None
     if bound is not None and payload["node_id"] not in bound:
         return None
+    if payload["node_id"] == szl_backend_hardening.BLACKWELL_ID:
+        # This node requires its own attester. A legacy or shared root cannot
+        # attribute another machine's inference to the private forward.
+        if (bound != frozenset({payload["node_id"]})
+                or not 0 < payload["duration_ms"] <= payload["bounds"]["timeout_ms"]):
+            return None
+        pin = szl_backend_hardening.blackwell_pin()
+        if pin is None or pin[:2] != (payload["model_id"], payload["model_digest_sha256"]):
+            return None
     return payload
 
 
@@ -438,8 +446,8 @@ def _verified_receipts(now: datetime) -> Dict[str, Dict[str, Any]]:
         if raw is None:
             continue
         try:
-            envelope = json.loads(raw)
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            envelope = szl_backend_hardening.parse_pool_json(raw)
+        except (ValueError, RecursionError):
             continue
         payload = _verify_pool_envelope(envelope, roots)
         if payload is None:
