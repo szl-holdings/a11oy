@@ -7,6 +7,25 @@ import { checkGateway } from "./check-readiness.mjs";
 
 const requestWorker = (url, init) => worker.fetch(new Request(url, init), { HF_TOKEN: "fixture" });
 const stub = () => Response.json({ label: "SAMPLE", value: 42 });
+const proofRoute = (url, path) => {
+  const target = new URL(url);
+  return target.origin === "https://a11oy.net" &&
+    target.pathname === "/api/estate/receipts/" + path &&
+    !target.username && !target.password && !target.search && !target.hash;
+};
+const flat = "2026-11-22/w25-model-receipts-coverage-matrix-proposal-r1.json";
+const nested = "2026-12-12/ouroboros/lap214-joule-tape/lap214_receipt.json";
+
+test("fixture selection requires exact proof origin and canonical receipt path", () => {
+  const pathname = "/api/estate/receipts/" + flat;
+  assert.equal(proofRoute("https://a11oy.net" + pathname, flat), true);
+  for (const origin of ["https://a11oy.net.example.invalid", "https://example.invalid",
+    "https://a11oy.net:8443", "http://a11oy.net", "https://user@a11oy.net"]) {
+    assert.equal(proofRoute(origin + pathname, flat), false);
+  }
+  assert.equal(proofRoute("https://a11oy.net" + pathname + "?source=fixture", flat), false);
+  assert.equal(proofRoute("https://a11oy.net" + pathname, nested), false);
+});
 
 test("the real worker can report healthy while both layouts fail upstream authentication", async t => {
   const fetchMock = t.mock.method(globalThis, "fetch", () => Response.json({}, { status: 401 }));
@@ -56,7 +75,7 @@ test("absent binding prevents all upstream calls and fails the health contract",
 
 test("different bytes for the same receipt on two hosts prevent a pass", async t => {
   t.mock.method(globalThis, "fetch", stub);
-  const report = await checkGateway((url, init) => url.includes("a11oy.net") && url.includes("ouroboros")
+  const report = await checkGateway((url, init) => proofRoute(url, nested)
     ? Response.json({ value: 41 }, { headers: { "x-estate-source": "hf-wave-logs" } })
     : requestWorker(url, init));
   assert.equal(report.transport, "HOLD");
@@ -74,7 +93,7 @@ for (const [reason, response] of [
 ]) {
   test("one bad response prevents readiness: " + reason, async t => {
     t.mock.method(globalThis, "fetch", stub);
-    const report = await checkGateway((url, init) => url.includes("a11oy.net") && url.includes("w25-model-receipts")
+    const report = await checkGateway((url, init) => proofRoute(url, flat)
       ? response() : requestWorker(url, init));
     assert.equal(report.transport, "HOLD");
     assert.deepEqual(report.results.filter(r => !r.ok).map(r => r.reason), [reason]);

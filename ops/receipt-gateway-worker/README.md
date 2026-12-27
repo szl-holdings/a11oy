@@ -77,9 +77,10 @@ chain integrity, completeness or readiness of any other service. This follows
 [Google SRE's guidance on monitoring user-visible symptoms](https://sre.google/sre-book/monitoring-distributed-systems/).
 
 For `upstream_401`, check that the deployed secret still grants read access
-to the intended dataset. The December 25 Hub read showed a public, ungated
-repository, while the Worker still requires a credential. The earlier private
-state above is historical. Confirm any recovery through the existing
+to the intended dataset. The December 26 read showed that anonymous metadata
+access was denied. An authenticated monitor read both pinned samples and
+matched their digests. That separate identity does not verify the Worker
+credential. Confirm recovery through the existing
 owner-controlled release process. Re-run after the five-minute cache window.
 Do not print credentials or broaden dataset visibility for a passing check.
 
