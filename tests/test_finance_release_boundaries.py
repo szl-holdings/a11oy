@@ -823,3 +823,71 @@ def test_repeated_429_reads_share_one_cooldown_without_repolling(projection):
     clock.advance(1)
     http.get("/api/finance/providers")
     assert len(state["calls"]) == 2
+
+
+def test_data_route_429_supersedes_recent_ready_and_expires_cleanly(projection):
+    http, state = projection
+    clock = _install_clock(state)
+    state.update(status=200, body=contract.descriptor(OTHER))
+    assert readyz(http, state).status_code == 200
+    clock.advance(1)
+    state.update(status=429, headers={**CANONICAL_HEADERS, "retry-after": "3"})
+    assert http.get("/api/finance/providers").status_code == 429
+    # Do not clear the readiness cache here. A real caller has no such access.
+    limited = http.get("/readyz")
+    assert limited.status_code == 503
+    assert limited.json()["upstream"]["http_status"] == 429
+    assert limited.json()["upstream"]["last_good"]["age_seconds"] == 1
+    assert limited.headers["retry-after"] == "3"
+    assert len(state["calls"]) == 2
+    clock.advance(4)
+    state.update(status=200, headers=dict(CANONICAL_HEADERS))
+    assert http.get("/readyz").status_code == 200
+    assert len(state["calls"]) == 3
+
+
+def test_overlapping_429_cannot_shorten_active_cooldown(projection):
+    http, state = projection
+    clock = _install_clock(state)
+    record = state["namespace"]["_finance_record_rate_limit"]
+    record(SimpleNamespace(headers={"retry-after": "60"}), "application/json")
+    clock.advance(1)
+    record(SimpleNamespace(headers={"retry-after": "5"}), "text/html")
+    limited = http.get("/api/finance/providers")
+    assert limited.status_code == 429
+    assert limited.headers["retry-after"] == "59"
+    assert state["calls"] == []
+
+
+def test_expired_short_cooldown_never_revives_an_older_ready_result(projection):
+    http, state = projection
+    clock = _install_clock(state)
+    state.update(status=200, body=contract.descriptor(OTHER))
+    assert readyz(http, state).status_code == 200
+    clock.advance(1)
+    state.update(status=429, headers={**CANONICAL_HEADERS, "retry-after": "2"})
+    assert http.get("/api/finance/providers").status_code == 429
+    clock.advance(3)
+    state.update(status=503, headers={"content-type": "text/html"}, raw=b"<html>down</html>")
+    assert http.get("/readyz").status_code == 503
+    assert len(state["calls"]) == 3
+
+
+def test_contract_success_racing_a_data_429_cannot_report_ready(projection):
+    http, state = projection
+    _install_clock(state)
+    namespace = state["namespace"]
+    original = namespace["_finance_get"]
+    state.update(status=200, body=contract.descriptor(OTHER))
+
+    def concurrent_limit(*args, **kwargs):
+        response = original(*args, **kwargs)
+        namespace["_finance_record_rate_limit"](SimpleNamespace(headers={"retry-after": "25"}), "text/html")
+        return response
+
+    namespace["_finance_get"] = concurrent_limit
+    limited = readyz(http, state)
+    assert limited.status_code == 503
+    assert limited.json()["upstream"]["http_status"] == 429
+    assert "last_good" not in limited.json()["upstream"]
+    assert len(state["calls"]) == 1

@@ -101,14 +101,14 @@ if CFG.get("slug") == "finance":
 
     def _finance_record_rate_limit(response, mime):
         delay=_finance_rate_limit_delay(response.headers)
-        body,status=_finance_rate_limited_result(delay, mime)
         with _finance_rate_limit_lock:
-            _finance_rate_limit.update(until=_finance_time.monotonic()+delay, body=dict(body))
+            # Several data routes may already be in flight. A late shorter
+            # limit or a late success cannot lift another request's cooldown.
+            now=_finance_time.monotonic()
+            until=max(_finance_rate_limit["until"], now+delay)
+            body,status=_finance_rate_limited_result(until-now, mime)
+            _finance_rate_limit.update(until=until, body=dict(body))
         return body,status
-
-    def _finance_clear_rate_limit():
-        with _finance_rate_limit_lock:
-            _finance_rate_limit.update(until=0.0, body=None)
 
     def _finance_response(body, code, cache="private, no-store", retry_from=None):
         headers={"Cache-Control":cache,"X-Content-Type-Options":"nosniff"}
@@ -519,7 +519,6 @@ if CFG.get("slug") == "finance":
                     # Preserve it even when the limiter answers with HTML.
                     if response.status_code==429:
                         return _finance_record_rate_limit(response, mime)
-                    _finance_clear_rate_limit()
                     if response.status_code not in (200,403,404,422,503) or not (mime=="application/json" or mime.startswith("application/") and mime.endswith("+json")):
                         return _finance_upstream_rejected(response,mime)
                     if response.headers.get("content-encoding","identity").lower() not in ("","identity"):
@@ -723,6 +722,10 @@ if CFG.get("slug") == "finance":
 
     def _finance_readiness_probe():
         body, status = _finance_get("contract")
+        # A different route can return 429 while this request is in flight.
+        limited = _finance_cached_rate_limit()
+        if limited is not None:
+            body, status = limited
         compatible = status == 200 and body.get("schema") == "szl.finance.read-contract/v1"
         served = body.get("components") if compatible else None
         components_match = None if served is None else (
@@ -770,9 +773,13 @@ if CFG.get("slug") == "finance":
         # _finance_get already withholds a second upstream read.
         with _finance_readiness_lock:
             cached = _finance_readiness_cache.get("value")
-            if (cached is not None and cached.get("http_status") != 429
-                    and _finance_time.monotonic() - _finance_readiness_cache["at"] < _FINANCE_READINESS_TTL):
-                return cached
+            with _finance_rate_limit_lock:
+                # A cached success predating a cooldown stays invalid even
+                # after a short cooldown has elapsed inside the normal TTL.
+                if (cached is not None and cached.get("http_status") != 429
+                        and _finance_readiness_cache["at"] >= _finance_rate_limit["until"]
+                        and _finance_time.monotonic() - _finance_readiness_cache["at"] < _FINANCE_READINESS_TTL):
+                    return cached
             value = _finance_readiness_probe()
             _finance_readiness_cache.update(at=_finance_time.monotonic(), value=value)
             return value
