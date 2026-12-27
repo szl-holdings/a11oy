@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import unittest
 
@@ -136,6 +137,56 @@ class ScientificDiscoveryTests(unittest.TestCase):
             assessment.label,
             CausalLabel.CAUSAL_WITH_WEAK_DECODABILITY,
         )
+
+    def test_close_requires_each_recorded_experiment_and_revision_once(self) -> None:
+        second = replace(self.experiment, experiment_id="round-2", round_index=2,
+                         observation_digest=digest("contradictory observation"))
+        revision = replace(self.hypothesis, version=2, status="REVISED",
+                           supporting_experiments=(second.digest,))
+        for item in (self.experiment, second):
+            self.ledger.record_experiment(item, max_rounds=2)
+        self.ledger.record_hypothesis(self.hypothesis)
+        self.ledger.record_hypothesis(revision)
+        complete = DiscoveryEvaluation(
+            digest("law"), 0.8, 0.7, (self.experiment, second), (self.hypothesis, revision), 2
+        )
+        for partial in (
+            replace(complete, experiments=(self.experiment,), hypotheses=(self.hypothesis,)),
+            replace(complete, hypotheses=(self.hypothesis,)),
+            replace(complete, hypotheses=(revision,)),
+            replace(complete, hypotheses=(revision, revision)),
+            replace(complete, hypotheses=(self.hypothesis, revision, revision)),
+            replace(complete, max_rounds=3),
+        ):
+            with self.subTest(evaluation=partial.digest):
+                self.assertEqual(self.ledger.close(partial), DiscoveryState.BLOCKED)
+        self.assertEqual(self.ledger.close(complete), DiscoveryState.REVIEW)
+        self.assertTrue(self.ledger.ledger.verify())
+
+    def test_round_budget_cannot_change_after_first_record(self) -> None:
+        self.ledger.record_experiment(self.experiment, max_rounds=2)
+        later = replace(self.experiment, experiment_id="round-2", round_index=2)
+        with self.assertRaises(ValueError):
+            self.ledger.record_experiment(later, max_rounds=3)
+        self.assertEqual(len(self.ledger.experiments), 1)
+        self.ledger.record_experiment(later, max_rounds=2)
+        self.assertEqual(self.ledger.ledger.entries[0].payload["max_rounds"], 2)
+
+    def test_boolean_and_fractional_counts_are_not_evidence(self) -> None:
+        for invalid in (True, 1.5, float("nan")):
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                replace(self.experiment, round_index=invalid)
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                replace(self.hypothesis, version=invalid)
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                self.ledger.record_experiment(self.experiment, max_rounds=invalid)
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                DiscoveryEvaluation(digest("law"), 0.9, 0.7, (self.experiment,),
+                                    (self.hypothesis,), invalid)
+        for prediction, explanation in ((True, 0.7), (1, False)):
+            with self.subTest(scores=(prediction, explanation)), self.assertRaises(ValueError):
+                DiscoveryEvaluation(digest("law"), prediction, explanation, (self.experiment,),
+                                    (self.hypothesis,), 2)
 
     def test_unknown_causal_effect_is_unavailable(self) -> None:
         assessment = CausalAssessment(
