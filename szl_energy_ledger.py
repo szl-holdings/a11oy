@@ -266,6 +266,19 @@ def _entry_digest(seq: int, prev_digest: str, payload_digest: str) -> str:
     )
 
 
+def _public_entry(entry: dict) -> dict:
+    """Protect historical private jobs even when the operator is no longer loaded."""
+    job = entry.get("job")
+    if not isinstance(job, dict) or "model" not in job:
+        return entry
+    # Match the persisted node identity, not today's configured model. The
+    # receipt binds the source digest and must remain byte-for-byte verifiable.
+    decision = entry.get("receipt", {}).get("decision", {})
+    if "blackwell-primary" in (job.get("node"), decision.get("node")):
+        return {**entry, "job": {**job, "model": "private chat model"}}
+    return entry
+
+
 # ---------------------------------------------------------------------------
 # The hash-chained ledger.
 # ---------------------------------------------------------------------------
@@ -900,7 +913,7 @@ class EnergyLedger:
         chain = self.verify()
         return {
             "ok": bool(chain["ok"] and self._load_error is None),
-            "receipts": receipts,
+            "receipts": [_public_entry(entry) for entry in receipts],
             "page": page,
             "chain": chain,
             "totals": self.totals(),
@@ -1102,7 +1115,7 @@ def handle_receipt(idem: str) -> dict:
     return {
         "ok": True,
         "idempotency_key": idem,
-        "entry": e,
+        "entry": _public_entry(e),
         "rehash": {
             "recomputed_payload_digest": recomputed,
             "stored_payload_digest": receipt.get("payload_digest"),

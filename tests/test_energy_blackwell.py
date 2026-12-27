@@ -18,7 +18,7 @@ import szl_energy_provenance as ep
 from szl_meter_access import MeterRequestVerifier
 
 GPU = "GPU-11223344-5566-7788-99aa-bbccddeeff00"
-MODEL = "test-private-model"
+MODEL = "qwen3-8b"
 
 
 @pytest.fixture
@@ -84,7 +84,7 @@ def peers(tmp_path):
             "A11OY_BLACKWELL_FORWARD_PORT": str(model.server_port),
             "A11OY_BLACKWELL_METER_FORWARD_PORT": str(meter.server_port),
             "SZL_METER_HMAC_TARGETS": json.dumps({origin: {"client_id": "client", "key_hex": key}}),
-            "A11OY_GOVERN_COMPUTE": "0", "A11OY_GPU_TOKEN": "never-send",
+            "A11OY_GOVERN_COMPUTE": "1", "A11OY_GPU_TOKEN": "never-send",
             "HTTP_PROXY": "http://127.0.0.1:1", "NO_PROXY": "",
             "A11OY_ENERGY_AUTOSTART": "1",
         }
@@ -121,7 +121,7 @@ def test_private_chat_measures_only_host_window(peers):
     assert job["tokens"] == 2 and job["window_joules_measured"] == 2.5
     assert job["joules_measured"] is None and job["joules_label"] == "SAMPLE"
     assert job["window_evidence"]["gpu_windows"][0]["gpu_uuid"] == GPU
-    assert not job["governance"]["governed"]
+    assert job["governance"]["governed"] is True and job["governance"]["receipt_id"]
     assert peers.chain.verify()["ok"] and peers.chain.measured_window_entries() == 1
     status = daemon.status()
     assert status["window_fresh"] and status["measured_jobs"] == 0
@@ -173,7 +173,7 @@ def test_no_dispatch_without_verified_preflight(peers, case):
     elif case == "multiple":
         peers.inventory["data"] *= 2
     elif case == "duplicate":
-        peers.inventory = b'{"data":[],"data":[{"id":"test-private-model"}]}'
+        peers.inventory = b'{"data":[],"data":[{"id":"qwen3-8b"}]}'
     elif case == "oversize":
         peers.inventory["pad"] = "x" * 65536
     else:
@@ -256,3 +256,93 @@ def test_private_mode_cannot_redirect_a_selftest_or_explicit_nodes(peers, tmp_pa
         daemon = op.OperatorDaemon(nodes=explicit, state_path=str(tmp_path / "isolated.json"))
         assert not daemon.any_lung_reachable()
         assert daemon.run_once() == [] and not daemon.allow_stub and not peers.calls
+
+
+def test_real_preflight_precedes_post_and_completion_receipt(peers, monkeypatch):
+    import a11oy_vertical_feeds as feeds
+
+    calls, original = [], feeds.governed_turn
+
+    def observe(vertical, text, **kwargs):
+        result = original(vertical, text, **kwargs)
+        calls.append((hasattr(peers, "request"), text, result["mutation"], result["decision"]))
+        return result
+
+    monkeypatch.setattr(feeds, "governed_turn", observe)
+    job, = peers.daemon.run_once()
+    assert calls == [(False, op._BLACKWELL_PROMPT, "none", "allow"),
+                     (True, op._BLACKWELL_PROMPT + "\nREADY", "ledger_append", "allow")]
+    assert job["governance"]["receipt_id"] and len(peers.chain) == 1
+
+
+@pytest.mark.parametrize("failure", [
+    "disabled", "missing_module", "gateway_fallback", "exception", "missing_decision", "review",
+    "deny", "empty", "fired", "missing_guard", "wrong_model", "cloud", "constitution",
+    "nonfinite", "below_floor", "advisory_only", "tripwire", "codename", "policy_missing",
+    "policy_deny", "policy_invalid",
+])
+def test_no_private_dispatch_or_receipt_without_clearance(peers, monkeypatch, failure):
+    import sys
+    import a11oy_constitution as constitution
+    import a11oy_vertical_feeds as feeds
+    import szl_codename_gate as names
+    import szl_colang_policy as colang
+    import szl_lambda_tripwire as tripwire
+
+    original = feeds.governed_turn
+
+    def rejected(*args, **kwargs):
+        assert kwargs["emit_receipt"] is False
+        if failure == "exception":
+            raise RuntimeError("unavailable")
+        turn = original(*args, **kwargs)
+        if failure == "empty":
+            return None
+        if failure == "missing_decision":
+            del turn["decision"]
+        if failure in ("review", "deny"):
+            turn["decision"] = failure
+        if failure == "fired":
+            turn["gates"][0]["fired"] = True
+        if failure == "missing_guard":
+            turn["gates"].pop()
+        if failure in ("wrong_model", "cloud"):
+            chosen = {"id": "different"} if failure == "wrong_model" else {"zone": "CLOUD"}
+            turn["route"]["chosen"] = {**turn["route"]["chosen"], **chosen}
+        if failure == "nonfinite":
+            turn["lambda"] = float("nan")
+        if failure == "below_floor":
+            turn["lambda"] = 0.8
+        if failure == "advisory_only":
+            turn["lambda_pass"] = 1
+        return turn
+
+    monkeypatch.setattr(feeds, "governed_turn", rejected)
+    if failure == "disabled":
+        monkeypatch.setenv(op.GOVERN_COMPUTE_ENV, "0")
+    elif failure == "missing_module":
+        monkeypatch.setitem(sys.modules, "a11oy_vertical_feeds", None)
+    elif failure == "gateway_fallback":
+        monkeypatch.setattr(feeds, "_HAS_GW", False)
+    elif failure == "constitution":
+        monkeypatch.setattr(constitution, "LOCKED_8", [])
+    elif failure == "tripwire":
+        monkeypatch.setattr(tripwire, "run_gate_check", lambda *args: {"verdict": "FLAG"})
+    elif failure == "codename":
+        monkeypatch.setattr(names, "scan_text", lambda text: ["blocked"])
+    elif failure == "policy_missing":
+        monkeypatch.setattr(colang, "get_policy", lambda: None)
+    elif failure in ("policy_deny", "policy_invalid"):
+        evaluate = colang.ColangPolicy.evaluate
+
+        def refused(self, action):
+            result = evaluate(self, action)
+            result["allow"] = False if failure == "policy_deny" else "true"
+            return result
+
+        monkeypatch.setattr(colang.ColangPolicy, "evaluate", refused)
+    assert peers.daemon.operator_start()["reason"] == "governance_denied"
+    assert peers.daemon.run_once() == []
+    assert all(method == "GET" for method, _, _ in peers.calls)
+    assert not hasattr(peers, "request") and len(peers.chain) == 0
+    assert peers.daemon.status()["jobs_done"] == 0

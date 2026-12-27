@@ -522,6 +522,56 @@ class _Blackwell:
             raise ValueError("inventory mismatch")
         return self.sample()
 
+    def approved(self) -> bool:
+        """Evaluate this private action without emitting a completion receipt."""
+        if not _govern_enabled():
+            return False
+        try:
+            import a11oy_constitution as constitution
+            from a11oy_vertical_feeds import governed_turn
+            from szl_codename_gate import scan_text
+            from szl_colang_policy import get_policy
+            from szl_lambda_tripwire import run_gate_check
+
+            context = {"task": "energy-operator", "node": self.name, "model": self.model}
+            action = {**context, "action": "gpu-generate", "text": _BLACKWELL_PROMPT}
+            if scan_text(json.dumps(action, sort_keys=True)) != []:
+                return False
+            turn = governed_turn(GOVERN_VERTICAL, _BLACKWELL_PROMPT, declared="RESTRICTED",
+                                 action_kind=action["action"], context=context, emit_receipt=False)
+            # Require the real gateway route and both input guards. The feed's
+            # local fallback has no authority to select a private GPU model.
+            route, gates = turn["route"], turn["gates"]
+            if (turn["decision"] != "allow" or turn["mutation"] != "none" or len(gates) != 2 or
+                    turn["vertical"] != GOVERN_VERTICAL or route["airgap_required"] is not True or
+                    route["chosen"]["zone"] != "AIRGAP" or route["chosen"]["id"] != self.model or
+                    route["sensitivity"]["class"] != "RESTRICTED" or
+                    {g["gate"] for g in gates} != {"threat-signature-scan", "pii-egress-guard"} or
+                    any(g["decision"] != "allow" or g["fired"] is not False for g in gates)):
+                return False
+            score, doctrine = turn["lambda"], turn["doctrine"]
+            if (doctrine["locked_proven"] != constitution.LOCKED_8 or
+                    turn["lambda_pass"] is not True or type(score) not in (int, float) or
+                    doctrine["lambda_floor"] != turn["lambda_floor"] or
+                    not constitution.LAMBDA_HALT <= turn["lambda_floor"] <= score <= constitution.LAMBDA_CAP):
+                return False
+            check = run_gate_check("gate.evaluate", action, score)
+            if check["verdict"] != "ALLOW" or check["gate"] != "gate.evaluate" or check["lambda"] != score:
+                return False
+            policy = get_policy()
+            if policy.enforcement_ready is not True:
+                return False
+            # Record only the policy check just completed above. No operator
+            # authorization or human approval is inferred from the start request.
+            result = policy.evaluate({**action, "effecting": True, "events": [check["gate"]]})
+            flows = [f["name"] for f in policy.all_flows()]
+            return (bool(flows) and result["enforcement_ready"] is True and result["allow"] is True and
+                    result["decision"] == "allow" and result["fired_flows"] == [] and
+                    result["bundle_sha256"] == policy.bundle_sha256 and
+                    result["flows_evaluated"] == flows)
+        except Exception:  # Missing modules, invalid responses or a tripped guard deny dispatch.
+            return False
+
     def generate(self):
         doc = _forward_json(self.model_port, "/v1/chat/completions", timeout=30.0, body={
             "model": self.model, "messages": [{"role": "user", "content": _BLACKWELL_PROMPT}],
@@ -1463,6 +1513,7 @@ class OperatorDaemon:
             self._stop.clear()
         try:
             reachable = self.any_lung_reachable()
+            approved = not self._blackwell_only or (reachable and self._blackwell.approved())
         except BaseException:
             with self._lock:
                 self._starting = False
@@ -1479,6 +1530,8 @@ class OperatorDaemon:
                 return {**self.status(), "started": False, "reason": "start_cancelled_by_stop"}
             if not reachable:
                 return {**self.status(), "started": False, "reason": "no_lung_reachable"}
+            if not approved:
+                return {**self.status(), "started": False, "reason": "governance_denied"}
             self._started_at = time.time()
             worker = threading.Thread(target=self._run, name="szl-energy-operator", daemon=True)
             self._thread = worker
@@ -1542,6 +1595,12 @@ class OperatorDaemon:
             if probe_only:
                 _record_probe(node.base_url, True, "ok")
                 return True
+            if not node.approved():
+                with self._lock:
+                    self._node_status[node.name] = "DEGRADED"
+                    self._work_mode_reason = "governance_denied"
+                    self._last_power_w = None
+                return []
             if self._stop.is_set():
                 return []
             start = time.time()

@@ -47,6 +47,21 @@ between sweeps. Use the corresponding `/stop` route before changing configuratio
 Removing the opt-in restores the existing default pool and autostart policy on
 restart, so keep it set while isolating a broken forward.
 
+## Dispatch policy
+
+Both manual start and every inference require governance. The operator evaluates
+the fixed prompt through the read-only governed turn with a RESTRICTED floor.
+The gateway must select the configured model by its exact ID in the AIRGAP zone.
+A reachable server that advertises a different model cannot satisfy that check.
+Do not rename a model to match an eligible ID.
+
+The turn must allow execution, pass both input guards, agree with the
+constitution’s locked formulas and score bounds, and clear the Lambda tripwire.
+The codename scan and the complete file-backed Colang policy must also pass.
+Disabled governance, missing checks, a review decision or any denial blocks
+the POST and reports `governance_denied`. The approval emits no receipt.
+Only the separate post-completion turn can record a completed job’s governance.
+
 ## Evidence
 
 A sweep sends a fixed READY prompt with a 64-token limit, checks the exact model,
