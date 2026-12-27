@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 import a11oy_model_support as support
+from tests.model_inventory_history import november_review_inputs
 
 ROOT = Path(__file__).resolve().parents[1]
 DOSSIER = ROOT / "docs/reviews/model-inference-inventory-gap-2026-11-15.json"
@@ -20,9 +21,7 @@ def _inventory_ids(inventory):
 
 def test_reconciliation_matches_the_measured_catalog_without_admission():
     dossier = json.loads(DOSSIER.read_text(encoding="utf-8"))
-    document = support.read_json(support.STATUS_PATH)
-    inventory = support.read_json(support.INVENTORY_PATH)
-    support.validate_document(document, inventory)
+    document, inventory = november_review_inputs()
     live = {row["id"]: row for row in document["models"]}
     note = NOTE.read_text(encoding="utf-8")
     counts = dossier["counts"]
@@ -51,7 +50,7 @@ def test_reconciliation_matches_the_measured_catalog_without_admission():
     restored = {row["id"]: row for row in dossier["restored_rows"]}
     assert len(rows) == 21 and len(absorbed) == 48
     assert len(removed) == 38 and len(preserved) == 45
-    # The live catalog is exactly this record's rows plus absorbed plus preserved.
+    # The catalog at review time is exactly this record's rows plus absorbed plus preserved.
     assert set(live) == set(rows) | set(absorbed) | set(preserved) | set(restored)
     assert set(removed).isdisjoint(live)
     assert set(removed).isdisjoint(_inventory_ids(inventory))
