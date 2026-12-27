@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # (c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173
 """Ensure the proposal client reaches the served Ask view and exercise behavior."""
+import hashlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,8 +20,14 @@ class GovernedProposalClientTests(unittest.TestCase):
         self.assertIn('app.mount("/assets", StaticFiles(directory=str(ASSETS_DIR))', serve)
         self.assertIn("COPY console/ static/aup.html ./static/", docker)
         for name in ("szl-governed-proposal.js", "szl-governed-proposal.css"):
-            self.assertTrue((ROOT / "console/assets" / name).is_file())
-            self.assertIn(f'"/assets/{name}"', html)
+            asset = ROOT / "console/assets" / name
+            self.assertTrue(asset.is_file())
+            # A stable URL can serve an earlier worker client from the edge.
+            # Rotate the query string whenever the shipped file changes.
+            version = hashlib.sha256(asset.read_bytes()).hexdigest()[:16]
+            attr = "src" if name.endswith(".js") else "href"
+            self.assertEqual(html.count(f'{attr}="/assets/{name}?v={version}"'), 1)
+            self.assertEqual(html.count(f'{attr}="/assets/{name}'), 1)
         ask = html[html.index("V.ask={"):html.index("/* =============== demo", html.index("V.ask={"))]
         self.assertLess(ask.index("window.SZLGovernedProposal.mount(c)"), ask.index("await window._gdwDraftPlane(draft,'ask')"))
         self.assertIn("c.appendChild(draft)", ask)
