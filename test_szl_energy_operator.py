@@ -1280,6 +1280,39 @@ def test_energy_anchor_is_separate_from_gateway(monkeypatch):
         raise AssertionError("two credential sets for the same origin")
 
 
+def test_missing_anchor_base_blocks_only_anchor_requests(monkeypatch):
+    from szl_model_access import ModelAccessConfigurationError
+
+    gateway = "https://gateway.example.org"
+    anchor = "https://anchor.example.org"
+    private = "http://192.0.2.23:11434"
+    fallback = "http://192.0.2.24:11434"
+    monkeypatch.setattr(OP, "_OMEN_HARDENED_ENDPOINT", fallback)
+    settings = {"A11OY_MODEL_CF_ACCESS_ORIGIN": gateway,
+                "A11OY_MODEL_CF_ACCESS_CLIENT_ID": "primary-id",
+                "A11OY_MODEL_CF_ACCESS_CLIENT_SECRET": "primary-secret"}
+    for partial in ({"CLIENT_ID": "secondary-id"}, {"ORIGIN": anchor},
+                    {"ORIGIN": anchor, "CLIENT_ID": "secondary-id",
+                     "CLIENT_SECRET": "secondary-secret"}):
+        env = {**settings, **{"A11OY_OMEN_CF_ACCESS_" + k: v for k, v in partial.items()}}
+        with mock.patch.dict(os.environ, env, clear=True):
+            for path in ("/v1", "/v1/chat/completions", "/api/embeddings"):
+                primary = OP._with_model_access_headers({}, gateway + path)
+                assert primary["CF-Access-Client-Id"] == "primary-id"
+                for host in (private, anchor + ".invalid"):
+                    assert OP._with_model_access_headers({}, host + path) == {}
+                for host in ([fallback, anchor, anchor + ":443"] if "ORIGIN" in partial else [fallback]):
+                    try:
+                        OP._with_model_access_headers({}, host + path)
+                    except ModelAccessConfigurationError as exc:
+                        assert str(exc) == "ENERGY_ACCESS_BASE_REQUIRED"
+                    else:
+                        raise AssertionError("missing base permitted an anchor request")
+            with mock.patch("urllib.request.build_opener") as transport:
+                assert OP._http_reachable(fallback + "/v1") is False
+                transport.assert_not_called()
+
+
 def test_energy_dispatch_codes_are_bounded():
     import httpx
 
