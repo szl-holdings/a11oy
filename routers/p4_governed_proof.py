@@ -14,10 +14,12 @@ The independent custodian ``approval_key_id`` and the runtime
 ``authorization`` must be a custodian-signed DSSE envelope; an unsigned dict
 or string is refused. The native observation bundle must carry
 custodian-signed plan and runtime-signed receipts bound to the same nonce
-and boot ID. Response and readback bytes must match the receipt hashes.
+and boot ID. Canonical acceptance checks the exact routes, request hashes,
+timing, statuses and response/readback assertions against the signed plan.
 Native flags ``execution_authorized``, ``publication_eligible`` and
 ``passive_probe_modified`` must stay false, and ``storage_acknowledgment``
-must not be false. PRODUCTION requires ``A11OY_P4_RUNTIME_BOOT_ID``, a fresh
+must contain literal ``snapshot_confirmed: true``. PRODUCTION requires
+``A11OY_P4_RUNTIME_BOOT_ID``, a fresh
 qualification, an approved infrastructure target, and honors signed
 authorization revocations when they are provided. Synthetic exports
 (``execution_mode: SYNTHETIC_FIXTURE`` or ``synthetic: true``) are refused
@@ -157,6 +159,12 @@ def _production_mode() -> bool:
     return True
 
 
+def _public_pem(key: Any) -> bytes:
+    from cryptography.hazmat.primitives import serialization
+
+    return key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+
+
 def _load_p256(pem: str, key_id: str, *, unconfigured: str, invalid: str, pin_mismatch: str) -> Any:
     _require(pem and key_id, unconfigured)
     from cryptography.hazmat.primitives import serialization
@@ -170,10 +178,7 @@ def _load_p256(pem: str, key_id: str, *, unconfigured: str, invalid: str, pin_mi
         isinstance(key, ec.EllipticCurvePublicKey) and isinstance(key.curve, ec.SECP256R1),
         invalid,
     )
-    normalized = key.public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    ).strip()
-    _require(_sha(normalized) == key_id, pin_mismatch)
+    _require(_sha(_public_pem(key).strip()) == key_id, pin_mismatch)
     return key
 
 
@@ -491,5 +496,22 @@ def verify_governed_export(export: Any, *, tenant_id: str, source_revision: str)
     issued, expires = _moment(authorization["issued_at"]), _moment(authorization["expires_at"])
     _require(issued <= completed <= expires, "COMPLETION_OUTSIDE_APPROVAL_VALIDITY")
     _require(issued <= now <= expires, "APPROVAL_EXPIRED")
+
+    # Use the asset, custodian-bound request and pinned keys, never the native
+    # plan or its receipts, to establish the independent acceptance context.
+    context = acceptance.AdmissionContext(
+        source_revision=source_revision,
+        runtime_revision=qualified["runtime_revision"],
+        runtime_boot_id=boot_id,
+        run_nonce=nonce,
+        authority_public_key=_public_pem(approval),
+        authority_key_id=approval_key_id,
+        runtime_public_key=_public_pem(runtime),
+        runtime_key_id=runtime_key_id,
+    )
+    try:
+        acceptance.validate(bundle, context, now=now)
+    except acceptance.EvidenceError as exc:
+        raise ProofRejected(str(exc)) from None
 
     return {"export_sha256": export_digest(submitted), "key_id": approval_key_id}

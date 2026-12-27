@@ -137,7 +137,8 @@ def finish_run(client, run_response, worker="worker-finish"):
 _TEST_KEY = None
 _TEST_RUNTIME_KEY = None
 TEST_BOOT_ID = "p4-test-boot"
-TEST_RUNTIME_REVISION = "rev-runtime"
+TEST_SOURCE_REVISION = "12" * 20
+TEST_RUNTIME_REVISION = "34" * 20
 TEST_NONCE = "11" * 32
 
 
@@ -197,7 +198,7 @@ def _dsse(payload, payload_type, key, key_id):
 def signed_live_export(
     *,
     tenant,
-    source_revision,
+    source_revision=TEST_SOURCE_REVISION,
     provenance="LIVE",
     live=True,
     key=None,
@@ -307,6 +308,22 @@ def signed_live_export(
         "runtime_boot_id": boot_id,
         "run_nonce": nonce,
     }
+    limits = {"max_model_requests": 1, "max_output_tokens": 64, "max_elapsed_seconds": 30}
+    bodies = {
+        "policy-decide": {"action": "fixture"},
+        "policy-compliance": {"policy": "fixture"},
+        "operator-ask": {"question": "Synthetic test only"},
+        "eval-run": {
+            "model_id": "synthetic-model", "suite": "synthetic-suite",
+            "execution_mode": "live", "execution_limits": limits,
+        },
+        "agentloop-run": {
+            "model_id": "synthetic-model", "eval_suite": "synthetic-suite",
+            "task": "Synthetic test only", "mode": "chat", "sandbox": False,
+            "max_retries": 0, "consult_brain": False, "allocate_energy": False,
+            "execution_limits": limits,
+        },
+    }
     cases = []
     observations = []
     for case_id, path in acceptance.CONTRACTS.items():
@@ -314,10 +331,10 @@ def signed_live_export(
             "id": case_id,
             "method": "POST",
             "path": path,
-            "body": {"fixture": True},
+            "body": bodies[case_id],
             "expected_status": 200,
             "response_assertions": {"/ok": True},
-            "readback_assertions": {"/ok": True},
+            "readback_assertions": {"/saved": True},
         }
         cases.append(case)
     plan = {
@@ -333,6 +350,7 @@ def signed_live_export(
     plan_env = _dsse(plan, acceptance.PLAN_TYPE, approval_signer, approval_key_id)
     plan_hash = gp._sha(gp._canonical(plan))
     response = b'{"ok":true}'
+    readback = b'{"saved":true}'
     for case in cases:
         receipt = {
             "schema": gp.RECEIPT_SCHEMA,
@@ -343,7 +361,7 @@ def signed_live_export(
             "operator_reference": plan["operator_reference"],
             "request_sha256": gp._sha(gp._canonical({k: case[k] for k in ("method", "path", "body")})),
             "response_sha256": gp._sha(response),
-            "readback_sha256": gp._sha(response),
+            "readback_sha256": gp._sha(readback),
             "response_status": 200,
             "started_at": issued,
             "completed_at": completed,
@@ -352,7 +370,7 @@ def signed_live_export(
             {
                 "receipt": _dsse(receipt, acceptance.RECEIPT_TYPE, runtime_signer, runtime_key_id),
                 "response_b64": __import__("base64").b64encode(response).decode(),
-                "readback_b64": __import__("base64").b64encode(response).decode(),
+                "readback_b64": __import__("base64").b64encode(readback).decode(),
             }
         )
     native = {
@@ -434,7 +452,7 @@ def test_schema_verified_on_boot(client):
 
 def test_happy_path_real_api_keeps_states_distinct(client):
     asset = "happy-" + uuid.uuid4().hex[:8]
-    created = create(client, asset)
+    created = create(client, asset, rev=TEST_SOURCE_REVISION)
     assert created.status_code == 201, created.text
     s = states(created.json())
     assert list(s) == [
@@ -456,18 +474,18 @@ def test_happy_path_real_api_keeps_states_distinct(client):
         "settled_amount": None,
     }
 
-    pub = post(client, asset, "publish", {"source_revision": "rev-1", "artifact_sha256": SHA_A})
+    pub = post(client, asset, "publish", {"source_revision": TEST_SOURCE_REVISION, "artifact_sha256": SHA_A})
     assert pub.status_code == 200, pub.text
     assert states(pub.json())["PUBLISHED"] == "PUBLISHED"
     assert states(pub.json())["VERIFIED"] == "NOT_VERIFIED"
 
-    run = post(client, asset, "runs", {"source_revision": "rev-1", "gpu_required": True, "gpu_units": 1})
+    run = post(client, asset, "runs", {"source_revision": TEST_SOURCE_REVISION, "gpu_required": True, "gpu_units": 1})
     assert run.status_code == 202, run.text
     # A queued run is not a running runtime.
     assert run.json()["job_state"] == "QUEUED"
     assert states(run.json())["RUNNING"] == "QUEUED"
     assert states(run.json())["VERIFIED"] == "NOT_VERIFIED"
-    early = post(client, asset, "verify", {"source_revision": "rev-1", "artifact_sha256": SHA_A})
+    early = post(client, asset, "verify", {"source_revision": TEST_SOURCE_REVISION, "artifact_sha256": SHA_A})
     assert early.status_code == 409
     assert "NOT_RUNNING" in early.json()["reasons"]
     done = finish_run(client, run)
@@ -479,7 +497,7 @@ def test_happy_path_real_api_keeps_states_distinct(client):
         asset,
         "evaluate",
         {
-            "source_revision": "rev-1",
+            "source_revision": TEST_SOURCE_REVISION,
             "artifact_sha256": SHA_A,
             "outcome": "EVALUATED",
             "evidence_class": "REAL_EVALUATION",
@@ -493,7 +511,7 @@ def test_happy_path_real_api_keeps_states_distinct(client):
         client,
         asset,
         "authorize-execution",
-        {"source_revision": "rev-1", "key_id": "key-1", "expires_at": exp},
+        {"source_revision": TEST_SOURCE_REVISION, "key_id": "key-1", "expires_at": exp},
     )
     assert au.status_code == 200, au.text
     assert states(au.json())["EXECUTION_AUTHORIZED"] == "AUTHORIZED"
@@ -504,7 +522,7 @@ def test_happy_path_real_api_keeps_states_distinct(client):
         asset,
         "execution-proof",
         {
-            "source_revision": "rev-1",
+            "source_revision": TEST_SOURCE_REVISION,
             "artifact_sha256": SHA_A,
             "evidence_class": "REAL_EXECUTION",
             "proof_sha256": SHA_P,
@@ -517,16 +535,16 @@ def test_happy_path_real_api_keeps_states_distinct(client):
         asset,
         "execution-proof",
         {
-            "source_revision": "rev-1",
+            "source_revision": TEST_SOURCE_REVISION,
             "artifact_sha256": SHA_A,
             "evidence_class": "REAL_EXECUTION",
             "proof_sha256": SHA_P,
-            "governed_export": signed_live_export(tenant="tenant-a", source_revision="rev-1"),
+            "governed_export": signed_live_export(tenant="tenant-a"),
         },
     )
     assert proof.status_code == 200, proof.text
 
-    ver = post(client, asset, "verify", {"source_revision": "rev-1", "artifact_sha256": SHA_A})
+    ver = post(client, asset, "verify", {"source_revision": TEST_SOURCE_REVISION, "artifact_sha256": SHA_A})
     assert ver.status_code == 200, ver.text
     final = states(ver.json())
     assert final == {
@@ -576,15 +594,15 @@ def test_wrong_tenant_rejected(client):
 
 def test_stale_asset_detected_not_verified(client):
     asset = "stale-" + uuid.uuid4().hex[:8]
-    assert create(client, asset).status_code == 201
-    assert post(client, asset, "publish", {"source_revision": "rev-1", "artifact_sha256": SHA_A}).status_code == 200
-    finish_run(client, post(client, asset, "runs", {"source_revision": "rev-1"}))
+    assert create(client, asset, rev=TEST_SOURCE_REVISION).status_code == 201
+    assert post(client, asset, "publish", {"source_revision": TEST_SOURCE_REVISION, "artifact_sha256": SHA_A}).status_code == 200
+    finish_run(client, post(client, asset, "runs", {"source_revision": TEST_SOURCE_REVISION}))
     assert post(
         client,
         asset,
         "evaluate",
         {
-            "source_revision": "rev-1",
+            "source_revision": TEST_SOURCE_REVISION,
             "artifact_sha256": SHA_A,
             "outcome": "EVALUATED",
             "evidence_class": "REAL_EVALUATION",
@@ -595,21 +613,21 @@ def test_stale_asset_detected_not_verified(client):
         client,
         asset,
         "authorize-execution",
-        {"source_revision": "rev-1", "key_id": "key-1", "expires_at": exp},
+        {"source_revision": TEST_SOURCE_REVISION, "key_id": "key-1", "expires_at": exp},
     ).status_code == 200
     assert post(
         client,
         asset,
         "execution-proof",
         {
-            "source_revision": "rev-1",
+            "source_revision": TEST_SOURCE_REVISION,
             "artifact_sha256": SHA_A,
             "evidence_class": "REAL_EXECUTION",
             "proof_sha256": SHA_P,
-            "governed_export": signed_live_export(tenant="tenant-a", source_revision="rev-1"),
+            "governed_export": signed_live_export(tenant="tenant-a"),
         },
     ).status_code == 200
-    assert post(client, asset, "verify", {"source_revision": "rev-1", "artifact_sha256": SHA_A}).status_code == 200
+    assert post(client, asset, "verify", {"source_revision": TEST_SOURCE_REVISION, "artifact_sha256": SHA_A}).status_code == 200
 
     moved = post(client, asset, "source", {"source_revision": "rev-2", "artifact_sha256": SHA_B})
     assert moved.status_code == 200, moved.text
