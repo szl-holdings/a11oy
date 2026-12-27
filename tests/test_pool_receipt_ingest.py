@@ -52,8 +52,8 @@ def _payload(now: datetime, *, node_id: str = "omen-betterwithage") -> dict:
     }
 
 
-def _envelope(private_key, payload: dict, keyid: str = "a11oy-pool-attester-v1") -> bytes:
-    body = szl_dsse.canonical_json(payload)
+def _envelope(private_key, payload: dict | bytes, keyid: str = "a11oy-pool-attester-v1") -> bytes:
+    body = payload if isinstance(payload, bytes) else szl_dsse.canonical_json(payload)
     signature = private_key.sign(
         szl_dsse.pae(contract.RECEIPT_PAYLOAD_TYPE, body),
         ec.ECDSA(hashes.SHA256()),
@@ -298,3 +298,22 @@ def test_malformed_trust_root_map_refuses_even_the_legacy_key(client, monkeypatc
     monkeypatch.setenv("A11OY_POOL_RECEIPT_TRUST_ROOTS", json.dumps([{**entry, "sha256": "0" * 64}]))
     assert _post(client, _envelope(legacy, _payload(datetime.now(timezone.utc)))).status_code == 503
     assert list(root.iterdir()) == []
+
+
+@pytest.mark.parametrize("location", ["envelope", "signed_body", "encoding"])
+def test_ambiguous_json_never_acknowledged_or_stored(client, trust_root, location):
+    private, root = trust_root
+    payload = _payload(datetime.now(timezone.utc))
+    if location == "signed_body":
+        # The signature covers these exact bytes. A last-key-wins decoder
+        # would silently ignore the first, contradictory success value.
+        body = b'{"success":false,' + szl_dsse.canonical_json(payload)[1:]
+        raw = _envelope(private, body)
+    else:
+        raw = _envelope(private, payload)
+        if location == "envelope":
+            raw = b'{"payload":"wrong",' + raw[1:]
+        else:
+            raw = raw.decode("utf-8").encode("utf-16")
+    assert _post(client, raw).status_code == 422
+    assert list(root.glob("*.dsse.json")) == []
