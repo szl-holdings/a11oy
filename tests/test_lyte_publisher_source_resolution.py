@@ -185,6 +185,34 @@ def test_conflicting_required_check_cannot_be_masked_by_a_success(publisher, mon
     with pytest.raises(RuntimeError): publisher.require_current_source(REVISION)
 
 
+def test_checked_out_runtime_matches_reviewed_version(publisher, monkeypatch, tmp_path):
+    monkeypatch.setattr(publisher, "run_checked", lambda *args, **kwargs: None)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text(REVISION + "\n")
+    (tmp_path / "lyte").mkdir()
+    (tmp_path / "lyte/__init__.py").write_text(
+        '"""Lyte Enterprise Signal Lattice."""\n\n__version__ = "4.0.2"\n'
+    )
+    publisher.checkout_exact_source(tmp_path, revision=REVISION)
+    assert publisher.EXPECTED_VERSION == "4.0.2"
+
+
+@pytest.mark.parametrize("body", [
+    '__version__ = "4.0.1"', '__version__ = "4.0.3"', '',
+    '__version__ = "4.0.2"\n__version__ = "4.0.1"',
+    '__version__ = get_version()', '__version__ = "4.0.2"\nraise SystemExit(1)',
+    '__version__ = "4.0.2"\n' + '#' * 4096,
+], ids=["stale", "future", "empty", "rebound", "computed", "executable", "oversized"])
+def test_incompatible_runtime_stops_at_checkout(publisher, monkeypatch, tmp_path, body):
+    monkeypatch.setattr(publisher, "run_checked", lambda *args, **kwargs: None)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text(REVISION + "\n")
+    (tmp_path / "lyte").mkdir()
+    (tmp_path / "lyte/__init__.py").write_text(body)
+    with pytest.raises(RuntimeError, match="runtime version"):
+        publisher.checkout_exact_source(tmp_path, revision=REVISION)
+
+
 def test_main_carries_one_qualified_revision_through_every_phase(publisher, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(publisher, "token_from_env", lambda: ("fixture", "FIXTURE"))
