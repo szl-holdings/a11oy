@@ -207,8 +207,39 @@ jobs:
           fi
           live=""
           if [ "${STAGE:-}" = 'RUNNING' ]; then
-            live="$(curl -fsS --max-time 20 "$CANONICAL_ORIGIN/api/build-info" \
-              | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(((d.get("build") or {}).get("revision") or ""))')" || live=""
+            # Retry only curl's timeout once. Never parse, append or reuse partial bytes.
+            for attempt in 1 2; do
+              body="$RUNNER_TEMP/window-build-info-$attempt.json"
+              if status="$(curl -q -fsS --proto '=https' --max-time 20 --max-filesize 262144 \
+                  --output "$body" --write-out '%{http_code}' "$CANONICAL_ORIGIN/api/build-info")"; then
+                if [ "$status" = '200' ]; then
+                  live="$(python3 -I - "$body" <<'PY'
+          import json, re, sys
+          def unique(pairs):
+              doc = dict(pairs)
+              if len(doc) != len(pairs):
+                  raise ValueError
+              return doc
+          try:
+              with open(sys.argv[1], "rb") as handle:
+                  raw = handle.read(262145)
+              if len(raw) > 262144:
+                  raise ValueError
+              revision = json.loads(raw, object_pairs_hook=unique)["build"]["revision"]
+              if isinstance(revision, str) and re.fullmatch("[0-9a-f]{40}", revision):
+                  print(revision)
+          except (KeyError, TypeError, ValueError, OSError, RecursionError):
+              pass
+          PY
+                  )" || live=""
+                fi
+                break
+              else
+                rc=$?
+                if [ "$rc" -ne 28 ] || [ "$attempt" -ne 1 ]; then break; fi
+                echo "::notice::Build identity read timed out. Retrying the read once."
+              fi
+            done
           fi
           if [ -n "$live" ] && [ "$live" = "$GITHUB_SHA" ]; then
             echo "::notice::Deploy window closed; live /api/build-info already equals protected main ${GITHUB_SHA}."
