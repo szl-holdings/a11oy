@@ -217,9 +217,11 @@ def register(app, ns: str = "a11oy") -> str:
     b = f"/api/{ns}/v1/organ-health"
     _n_before = len(app.router.routes)
 
+    # probe_role performs blocking HTTP. Let FastAPI use its worker pool so
+    # other requests, including a health check back to this app, can proceed.
     @app.get(b + "/{role}")
     @app.get("/v1/organ-health/{role}")
-    async def _organ_health(role: str):  # type: ignore
+    def _organ_health(role: str):  # type: ignore
         status, payload = probe_role(role)
         return JSONResponse(payload, status_code=status)
 
