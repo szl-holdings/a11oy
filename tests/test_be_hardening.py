@@ -69,6 +69,76 @@ def test_healthz_head_matches_get(client):
     assert head_r.content in (b"", None) or len(head_r.content) == 0
 
 
+@pytest.mark.parametrize("path,operation", [
+    ("readyz", "verify_with_head"),
+    ("be/khipu/verify", "verify_with_head"),
+    ("be/khipu/tail", "tail"),
+    ("be/khipu/append", "emit"),
+    ("assurance/attest", "verify_with_head"),
+    ("assurance/attest/status", "verify_with_head"),
+    ("forge/ledger", "verify_with_head"),
+])
+def test_busy_ledger_leaves_liveness_responsive(client, monkeypatch, path, operation):
+    """Hold the real store lock while two requests share one ASGI loop."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    store = client.app.state.be_khipu
+    original = getattr(store, operation)
+    entered = Event()
+
+    def observed(*args, **kwargs):
+        entered.set()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(store, operation, observed)
+    url = f"/api/{ORGAN}/v1/{path}"
+    with client, ThreadPoolExecutor(max_workers=2) as workers:
+        with store._lock:
+            if operation == "emit":
+                request = workers.submit(client.post, url, json={"action": "test.wait", "payload": {}})
+            else:
+                request = workers.submit(client.get, url)
+            assert entered.wait(5), path
+            health = workers.submit(client.get, "/healthz").result(timeout=2)
+            assert health.status_code == 200
+            assert health.json()["scope"] == "PROCESS_LIVENESS"
+            assert not request.done()
+        assert request.result(timeout=5).status_code == 200
+    assert store.count() == (1 if operation == "emit" else 0)
+
+
+@pytest.mark.parametrize("path", ["be/khipu/verify", "forge/ledger"])
+def test_verified_head_and_depth_share_one_read(client, path, monkeypatch):
+    store = client.app.state.be_khipu
+    first = store.emit("test.first", {})
+    other = H.DurableKhipu(ORGAN, ns=store.ns, path=client._db_path)
+    original = store._all
+    reads = []
+
+    def concurrent_append(*args, **kwargs):
+        snapshot = original(*args, **kwargs)
+        reads.append(len(snapshot))
+        if len(reads) == 1:
+            other.emit("test.second", {})
+        return snapshot
+
+    monkeypatch.setattr(store, "_all", concurrent_append)
+    response = client.get(f"/api/{ORGAN}/v1/{path}")
+    assert response.status_code == 200
+    body = response.json()
+    chain = body["receipt_chain"] if path == "forge/ledger" else body
+    assert reads == [1]
+    assert chain["depth"] == 1
+    assert chain["head"] == first["digest"]
+    if path == "forge/ledger":
+        assert chain["count"] == 1
+    final = other.tail(2)
+    assert [row["action"] for row in final] == ["test.first", "test.second"]
+    assert final[0]["digest"] == final[1]["prev"] == chain["head"]
+    assert other.verify() == (True, 2, -1)
+
+
 def test_readyz_checks_chain(client):
     r = client.get(f"/api/{ORGAN}/v1/readyz")
     assert r.status_code == 200
