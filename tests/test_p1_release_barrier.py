@@ -513,6 +513,7 @@ def pr(number, head, *, approved=True, commit=None, checks=None, base="main"):
 def snapshot(**over):
     s = {
         "target_branch": "main",
+        "snapshot_confirmed": True,
         "target_base_sha": TIP,
         "checked_out_sha": MG_HEAD,
         "head_descends_from_base": True,
@@ -661,6 +662,182 @@ class ConcurrencyAuditTests(unittest.TestCase):
             self.assertNotEqual(cip, "True", name)
             if cip != "False":
                 self.assertTrue("merge_group" in cip or "pull_request" in cip, name)
+
+
+# -------------------------------------------------- provider snapshot boundaries
+class SnapshotBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        self.group = {"merge_group": snapshot()["merge_group"]}
+        self.membership = {"queue_id": "Q", "target_base_sha": TIP, "base_is_queue_commit": False,
+            "members": [
+                {"entry_id": "E11", "number": 11, "head_sha": "3" * 40, "queue_head_sha": "8" * 40},
+                {"entry_id": "E12", "number": 12, "head_sha": "4" * 40, "queue_head_sha": MG_HEAD}]}
+        self.requests = {}
+        for n, head in ((11, "3" * 40), (12, "4" * 40)):
+            self.requests[n] = {"number": n, "state": "open", "draft": False, "updated_at": "T0",
+                                "head": {"sha": head}, "base": {"ref": "main"}, "user": {"login": "builder"}}
+
+    def get(self, url, token):
+        # Old implementation's target-tip lookup is retained in the parent negative control.
+        if "/git/ref/heads/" in url:
+            return {"object": {"sha": TIP}}
+        n = int(url.rsplit("/", 1)[-1])
+        return dict(self.requests[n])
+
+    def review(self, api, repo, n, token):
+        return [{"user": {"login": "reviewer"}, "state": "APPROVED",
+                 "commit_id": self.requests[n]["head"]["sha"]}]
+
+    def git(self, *args):
+        if args[0] == "rev-parse":
+            return MG_HEAD
+        if args[0] == "log":
+            return "legitimate subject (#11)"  # deliberately incomplete; never authority
+        return ""
+
+    def build(self, membership=None, get=None, reviews=None, checks=None, ancestor=None):
+        with patch.object(github_hook, "read_membership", create=True,
+                          side_effect=membership or [self.membership, self.membership]), \
+             patch.object(github_hook, "_get", side_effect=get or self.get), \
+             patch.object(github_hook, "_reviews", side_effect=reviews or self.review), \
+             patch.object(github_hook, "_checks", side_effect=checks or (lambda api, repo, sha, token: green_checks(sha))), \
+             patch.object(github_hook, "_git", side_effect=self.git), \
+             patch.object(github_hook, "_is_ancestor", side_effect=ancestor or (lambda *args: True)):
+            return github_hook.build_merge_group_snapshot(self.group, repo="org/repo", token="unused")
+
+    def test_stable_authoritative_membership_admits_every_member(self):
+        result = self.build()
+        self.assertIs(result.get("snapshot_confirmed"), True)
+        self.assertEqual([p["number"] for p in result["batch"]], [11, 12])
+        self.assertTrue(evaluate_merge_group(result)["admitted"])
+
+    def test_missing_queue_cannot_be_replaced_by_commit_subject_guess(self):
+        result = self.build(membership=[ValueError("queue unavailable")])
+        self.assertFalse(evaluate_merge_group(result)["admitted"])
+        self.assertIsNone(result["batch"])
+
+    def test_target_tip_changed_during_snapshot_is_rejected(self):
+        moved = dict(self.membership, target_base_sha="9" * 40)
+        result = self.build(membership=[self.membership, moved])
+        self.assertIs(result["snapshot_confirmed"], False)
+        self.assertFalse(evaluate_merge_group(result)["admitted"])
+
+    def test_changed_pr_head_is_rejected(self):
+        calls = {}
+        def get(url, token):
+            n = int(url.rsplit("/", 1)[-1])
+            calls[n] = calls.get(n, 0) + 1
+            row = self.get(url, token)
+            if n == 11 and calls[n] == 2:
+                row["head"] = {"sha": "9" * 40}
+            return row
+        result = self.build(get=get)
+        self.assertFalse(evaluate_merge_group(result)["admitted"])
+
+    def test_later_review_revocation_is_rejected(self):
+        calls = {}
+        def reviews(api, repo, n, token):
+            calls[n] = calls.get(n, 0) + 1
+            rows = self.review(api, repo, n, token)
+            if n == 11 and calls[n] > 1:
+                rows.append({"user": {"login": "reviewer"}, "state": "CHANGES_REQUESTED",
+                             "commit_id": "3" * 40})
+            return rows
+        self.assertFalse(evaluate_merge_group(self.build(reviews=reviews))["admitted"])
+
+    def test_new_pending_pr_check_is_rejected(self):
+        calls = {}
+        def checks(api, repo, sha, token):
+            calls[sha] = calls.get(sha, 0) + 1
+            rows = green_checks(sha)
+            if sha == "3" * 40 and calls[sha] > 1:
+                rows[0].update(status="queued", conclusion=None)
+            return rows
+        self.assertFalse(evaluate_merge_group(self.build(checks=checks))["admitted"])
+
+    def test_new_pending_group_check_is_rejected(self):
+        calls = {}
+        def checks(api, repo, sha, token):
+            calls[sha] = calls.get(sha, 0) + 1
+            rows = green_checks(sha)
+            if sha == MG_HEAD and calls[sha] > 1:
+                rows[0].update(status="queued", conclusion=None)
+            return rows
+        self.assertFalse(evaluate_merge_group(self.build(checks=checks))["admitted"])
+
+    def test_pr_head_absent_from_queue_ancestry_is_rejected(self):
+        result = self.build(ancestor=lambda a, b: a != "3" * 40)
+        self.assertFalse(evaluate_merge_group(result)["admitted"])
+
+    def test_snapshot_confirmation_must_be_literal_true(self):
+        for confirmed in (None, False, 1, "true"):
+            with self.subTest(confirmed=confirmed):
+                self.assertIn("SNAPSHOT_NOT_CONFIRMED",
+                              evaluate_merge_group(snapshot(snapshot_confirmed=confirmed))["reasons"])
+
+    def test_snapshot_errors_cannot_be_hidden_by_green_rows(self):
+        result = evaluate_merge_group(snapshot(errors=["provider_unavailable"]))
+        self.assertFalse(result["admitted"])
+        self.assertIn("SNAPSHOT_ERRORS", result["reasons"])
+
+
+class QueueMembershipTests(unittest.TestCase):
+    def row(self, n, before, after, position):
+        return {"id": "E" + str(n), "position": position, "baseCommit": {"oid": before},
+                "headCommit": {"oid": after},
+                "pullRequest": {"number": n, "headRefOid": str(position + 2) * 40, "updatedAt": "T0"}}
+
+    def page(self, nodes, total=None, more=False, cursor=None, tip=TIP):
+        return {"repository": {"ref": {"target": {"oid": tip}},
+            "mergeQueue": {"id": "Q", "entries": {"totalCount": len(nodes) if total is None else total,
+                "nodes": nodes, "pageInfo": {"hasNextPage": more, "endCursor": cursor}}}}}
+
+    def read(self, pages):
+        from release_barrier import queue_membership
+        with patch.object(queue_membership, "_query", side_effect=pages):
+            return queue_membership.read_membership("api", "org/repo", "main", TIP, MG_HEAD, "unused")
+
+    def test_two_page_queue_chain_is_complete_without_subjects(self):
+        a = self.row(11, TIP, "8" * 40, 1)
+        b = self.row(12, "8" * 40, MG_HEAD, 2)
+        result = self.read([self.page([a], 2, True, "next"), self.page([b], 2)])
+        self.assertEqual([p["number"] for p in result["members"]], [11, 12])
+
+    def test_partial_queue_page_is_unknown(self):
+        with self.assertRaises(ValueError):
+            self.read([self.page([self.row(12, TIP, MG_HEAD, 1)], 2)])
+
+    def test_ambiguous_queue_head_is_unknown(self):
+        with self.assertRaises(ValueError):
+            self.read([self.page([self.row(11, TIP, MG_HEAD, 1), self.row(12, TIP, MG_HEAD, 2)])])
+
+    def test_duplicate_entry_across_pages_is_unknown(self):
+        row = self.row(12, TIP, MG_HEAD, 1)
+        with self.assertRaises(ValueError):
+            self.read([self.page([row], 2, True, "next"), self.page([row], 2)])
+
+    def test_queue_move_between_pages_is_unknown(self):
+        a, b = self.row(11, TIP, "8" * 40, 1), self.row(12, "8" * 40, MG_HEAD, 2)
+        with self.assertRaises(ValueError):
+            self.read([self.page([a], 2, True, "next"), self.page([b], 2, tip="9" * 40)])
+
+    def test_absent_queue_is_unknown(self):
+        with self.assertRaises(ValueError):
+            self.read([{"repository": {"ref": {"target": {"oid": TIP}}, "mergeQueue": None}}])
+
+    def test_unbuilt_or_unprovable_interval_is_unknown(self):
+        row = self.row(12, TIP, "8" * 40, 1)
+        with self.assertRaises(ValueError):
+            self.read([self.page([row])])
+
+    def test_bad_pr_head_and_reversed_positions_are_unknown(self):
+        row = self.row(12, TIP, MG_HEAD, 1)
+        row["pullRequest"]["headRefOid"] = None
+        with self.assertRaises(ValueError):
+            self.read([self.page([row])])
+        a, b = self.row(11, TIP, "8" * 40, 2), self.row(12, "8" * 40, MG_HEAD, 1)
+        with self.assertRaises(ValueError):
+            self.read([self.page([a, b])])
 
 
 if __name__ == "__main__":

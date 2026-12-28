@@ -89,7 +89,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Admit batch built on the real target base (GET-only)
+      - name: Admit batch built on the real target base (read-only)
         env:
           GITHUB_TOKEN: ${{ github.token }}
           P1_TARGET_BRANCH: main
