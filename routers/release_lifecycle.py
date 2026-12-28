@@ -28,8 +28,9 @@ select another tenant by header.
 
 PostgreSQL schema p4_release is additive and separate from the platform
 Drizzle journal (database lane) and from memory_covenant tables.
-Boot applies pending migrations whose recorded checksums still match, then
-verifies the applied version set. Drift fails closed.
+Boot and request checks verify the applied version set without writing.
+Migrations run only through the explicit migration command with a separate DSN.
+Missing versions and checksum drift fail closed.
 
 SPDX-License-Identifier: Apache-2.0
 """
@@ -309,10 +310,69 @@ def connect(dsn: str):
     return psycopg.connect(dsn)
 
 
-def apply_and_verify(dsn: str) -> SchemaStatus:
-    """Apply pending known migrations, then verify versions and checksums."""
+def _schema_verdict(expected, rows) -> SchemaStatus:
+    applied = {row[0]: row[1] for row in rows}
+    expected_map = {version: digest for version, _path, digest in expected}
+    unknown = sorted(set(applied) - set(expected_map))
+    drift = [version for version, digest in expected_map.items()
+             if version in applied and applied[version] != digest]
+    missing = [version for version in EXPECTED_VERSIONS if version not in applied]
+    if unknown:
+        state, detail = "SCHEMA_UNKNOWN_VERSION", "applied migration is not in the expected set: " + ",".join(unknown)
+    elif drift:
+        state, detail = "SCHEMA_CHECKSUM_DRIFT", "checksum drift for " + ",".join(drift)
+    elif missing:
+        state, detail = "SCHEMA_MISMATCH", "pending migrations require the explicit migration command"
+    else:
+        state, detail = "SCHEMA_CURRENT", "applied versions and checksums match"
+    return SchemaStatus(ok=state == "SCHEMA_CURRENT", state=state,
+                        expected_versions=list(EXPECTED_VERSIONS),
+                        applied_versions=sorted(applied), detail=detail)
+
+
+def verify_schema(dsn: str) -> SchemaStatus:
+    """Verify the ledger in a read-only transaction; never apply migrations."""
     expected = migration_files()
     with connect(dsn) as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        if conn.execute("SELECT to_regclass('p4_release.schema_migrations')").fetchone()[0] is None:
+            return SchemaStatus(
+                ok=False, state="SCHEMA_MISSING",
+                expected_versions=list(EXPECTED_VERSIONS), applied_versions=[],
+                detail="run the explicit migration command before serving P4",
+            )
+        rows = conn.execute(
+            "SELECT version, checksum_sha256 FROM p4_release.schema_migrations ORDER BY version"
+        ).fetchall()
+    return _schema_verdict(expected, rows)
+
+
+def apply_and_verify(dsn: str, *, lock_timeout_ms: int = 30_000,
+                     statement_timeout_ms: int = 120_000) -> SchemaStatus:
+    """Explicit migrator: serialize the complete transaction, then verify."""
+    if lock_timeout_ms <= 0 or statement_timeout_ms <= 0:
+        raise ValueError("migration timeouts must be positive")
+    expected = migration_files()
+    with connect(dsn) as conn:
+        conn.execute("SELECT set_config('lock_timeout', %s, true)", (str(lock_timeout_ms) + "ms",))
+        conn.execute("SELECT set_config('statement_timeout', %s, true)", (str(statement_timeout_ms) + "ms",))
+        # One transaction-scoped P4 migration lease per database, before any DDL.
+        conn.execute("SELECT pg_advisory_xact_lock(%s::bigint)", (0x50345F4D494752,))
+        if conn.execute("SELECT to_regclass('p4_release.schema_migrations')").fetchone()[0] is not None:
+            rows = conn.execute(
+                "SELECT version, checksum_sha256 FROM p4_release.schema_migrations ORDER BY version"
+            ).fetchall()
+            status = _schema_verdict(expected, rows)
+            if status.state in ("SCHEMA_UNKNOWN_VERSION", "SCHEMA_CHECKSUM_DRIFT"):
+                return status
+            applied_versions = {row[0] for row in rows}
+            if applied_versions != set(EXPECTED_VERSIONS[:len(applied_versions)]):
+                return SchemaStatus(
+                    ok=False, state="SCHEMA_NONCONTIGUOUS",
+                    expected_versions=list(EXPECTED_VERSIONS),
+                    applied_versions=sorted(applied_versions),
+                    detail="migration history has gaps; reconcile it before upgrading",
+                )
         conn.execute("CREATE SCHEMA IF NOT EXISTS p4_release")
         conn.execute(
             """CREATE TABLE IF NOT EXISTS p4_release.schema_migrations (
@@ -324,56 +384,21 @@ def apply_and_verify(dsn: str) -> SchemaStatus:
         rows = conn.execute(
             "SELECT version, checksum_sha256 FROM p4_release.schema_migrations"
         ).fetchall()
-        applied = {r[0]: r[1] for r in rows}
-        expected_map = {v: digest for v, _p, digest in expected}
-        unknown = sorted(set(applied) - set(expected_map))
-        if unknown:
-            return SchemaStatus(
-                ok=False,
-                state="SCHEMA_UNKNOWN_VERSION",
-                expected_versions=list(EXPECTED_VERSIONS),
-                applied_versions=sorted(applied),
-                detail="applied migration is not in the expected set: " + ",".join(unknown),
-            )
+        applied = {row[0]: row[1] for row in rows}
         for version, path, digest in expected:
-            if version in applied and applied[version] != digest:
-                return SchemaStatus(
-                    ok=False,
-                    state="SCHEMA_CHECKSUM_DRIFT",
-                    expected_versions=list(EXPECTED_VERSIONS),
-                    applied_versions=sorted(applied),
-                    detail=f"checksum drift for {version}",
-                )
             if version not in applied:
                 conn.execute(path.read_text())
                 conn.execute(
                     """INSERT INTO p4_release.schema_migrations (version, checksum_sha256)
-                       VALUES (%s, %s)
-                       ON CONFLICT (version) DO NOTHING""",
-                    (version, digest),
+                       VALUES (%s, %s)""", (version, digest),
                 )
         rows = conn.execute(
             "SELECT version, checksum_sha256 FROM p4_release.schema_migrations ORDER BY version"
         ).fetchall()
-        applied = {r[0]: r[1] for r in rows}
-        missing = [v for v in EXPECTED_VERSIONS if v not in applied]
-        drift = [v for v, _p, digest in expected if applied.get(v) not in (None, digest)]
-        if missing or drift or set(applied) != set(EXPECTED_VERSIONS):
-            return SchemaStatus(
-                ok=False,
-                state="SCHEMA_MISMATCH",
-                expected_versions=list(EXPECTED_VERSIONS),
-                applied_versions=sorted(applied),
-                detail="migration version verification failed",
-            )
-        conn.commit()
-    return SchemaStatus(
-        ok=True,
-        state="SCHEMA_CURRENT",
-        expected_versions=list(EXPECTED_VERSIONS),
-        applied_versions=list(EXPECTED_VERSIONS),
-        detail="applied versions and checksums match",
-    )
+        status = _schema_verdict(expected, rows)
+        if not status.ok:
+            raise RuntimeError("P4 migration verification failed")
+    return status
 
 
 def tenant_tokens() -> dict[str, str]:
@@ -769,7 +794,7 @@ def register(app: FastAPI) -> dict[str, Any]:
                 detail="A11OY_P4_DATABASE_URL is not set",
             )
         try:
-            return apply_and_verify(dsn)
+            return verify_schema(dsn)
         except Exception as exc:
             return SchemaStatus(
                 ok=False,
@@ -1498,3 +1523,32 @@ def create_app() -> FastAPI:
     app = FastAPI(title="a11oy P4 release lifecycle", version="p4")
     register(app)
     return app
+
+
+def migration_main(argv=None) -> int:
+    """Run only when explicitly invoked; never reuse the runtime credential."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Apply P4 migrations with the dedicated migration credential")
+    parser.add_argument("--migrate", action="store_true", required=True)
+    parser.add_argument("--lock-timeout-ms", type=int, default=30_000)
+    parser.add_argument("--statement-timeout-ms", type=int, default=120_000)
+    args = parser.parse_args(argv)
+    dsn = os.environ.get("A11OY_P4_MIGRATION_DATABASE_URL")
+    if not dsn:
+        print(json.dumps({"ok": False, "state": "MIGRATION_DB_UNCONFIGURED"}))
+        return 2
+    try:
+        status = apply_and_verify(
+            dsn, lock_timeout_ms=args.lock_timeout_ms,
+            statement_timeout_ms=args.statement_timeout_ms,
+        )
+    except Exception as exc:
+        print(json.dumps({"ok": False, "state": "MIGRATION_FAILED", "error": type(exc).__name__}))
+        return 1
+    print(json.dumps(status.model_dump()))
+    return 0 if status.ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(migration_main())
