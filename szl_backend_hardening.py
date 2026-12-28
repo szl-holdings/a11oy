@@ -121,18 +121,22 @@ async def health_probe_snapshot(app, dependency, frontier, sovereign, brain, *, 
     loop = asyncio.get_running_loop()
 
     async def observe(name, read):
+        value = remembered = None
         try:
             if name == "node":
-                value = await asyncio.wait_for(read(), timeout=HEALTH_PROBE_BUDGET_S)
+                raw = await asyncio.wait_for(read(), timeout=HEALTH_PROBE_BUDGET_S)
             else:
-                value = await asyncio.to_thread(read)
-            value = value if isinstance(value, dict) else None
+                raw = await asyncio.to_thread(read)
+            value = raw if isinstance(raw, dict) else None
+            if name == "frontier":
+                remembered = _blocked_at_composition(value)
         except Exception:
             # Never propagate internal transport details to a public health endpoint.
-            value = None
-        if name == "frontier":
-            # A failed, ready or unusable read clears what was remembered.
-            setattr(app.state, _HEALTH_LAST_KNOWN_ATTR, _blocked_at_composition(value))
+            remembered = None
+        finally:
+            if name == "frontier":
+                # A failed, cancelled, ready or unusable read clears what was remembered.
+                setattr(app.state, _HEALTH_LAST_KNOWN_ATTR, remembered)
         return value
 
     def last_known_frontier():

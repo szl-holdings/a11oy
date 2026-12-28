@@ -38,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `composed_at` and `age_seconds` measured from that composition time. It
   never lists a ready tile or a count. It is present only when the previous
   completed frontier read was NOT_READY and was composed at most 90 s ago; a
-  failed, READY or unusable read clears it.
+  failed, cancelled, READY or unusable read clears it.
 
 ### Fixed - Finance Space preserves upstream 429 and readiness cooldown
 - The public Finance projection treated an upstream HTTP 429 as

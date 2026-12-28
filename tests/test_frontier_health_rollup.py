@@ -681,3 +681,67 @@ def test_health_route_still_reports_the_missing_probe_with_last_known_beside_it(
         "frontier": None}
     assert body["rollup"]["frontier"]["error"] == "HEALTH_PROBE_DEADLINE"
     assert body["rollup"]["frontier"]["last_known"]["blocked_tiles"] == ["operator", "governance"]
+
+
+def test_unreadable_composition_stamp_clears_without_failing_the_read(short_budget):
+    import asyncio
+
+    class Unprintable:
+        def __str__(self):
+            raise RuntimeError("sensitive")
+
+    async def scenario():
+        app = FastAPI()
+        values = [_not_ready(), _not_ready(composed_at=Unprintable())]
+        expected = values[1]
+
+        async def dep():
+            return {"status": "ok"}
+
+        async def read():
+            return (await short_budget.health_probe_snapshot(
+                app, dep, lambda: values.pop(0), dict, dict))[1]
+
+        await read()
+        assert getattr(app.state, short_budget._HEALTH_LAST_KNOWN_ATTR) is not None
+        assert await read() is expected
+        assert getattr(app.state, short_budget._HEALTH_LAST_KNOWN_ATTR) is None
+
+    asyncio.run(scenario())
+
+
+def test_cancelled_frontier_read_clears_what_was_remembered(short_budget):
+    import asyncio
+    import threading
+
+    async def scenario():
+        app = FastAPI()
+        release = threading.Event()
+        values = [_not_ready()]
+
+        def probe():
+            if values:
+                return values.pop()
+            assert release.wait(5)
+            return {"status": "ok"}
+
+        async def dep():
+            return {"status": "ok"}
+
+        async def read():
+            return (await short_budget.health_probe_snapshot(app, dep, probe, dict, dict))[1]
+
+        try:
+            await read()
+            assert "last_known" in await read()
+            key = (asyncio.get_running_loop(), id(app), "frontier")
+            in_flight = short_budget._HEALTH_FLIGHTS[key]
+            in_flight.cancel()
+            await asyncio.wait([in_flight])
+            assert in_flight.cancelled()
+            assert getattr(app.state, short_budget._HEALTH_LAST_KNOWN_ATTR) is None
+            assert await read() == _MISSING
+        finally:
+            release.set()
+
+    asyncio.run(scenario())
