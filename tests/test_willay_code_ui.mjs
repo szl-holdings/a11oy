@@ -16,7 +16,7 @@ const sha = value => createHash("sha256").update(value).digest("hex");
 
 function response(request, changes = {}, http = 200) {
   return Response.json({
-    schema:"a11oy.code.willay-static-check/v1", request_id:request.headers["X-Request-ID"],
+    schema:"a11oy.code.willay-static-check/v1", request_id:request.headers["X-Willay-Request-ID"],
     expected_checker_source_revision:revision, checker_binding:"PINNED_LOCAL_BYTES",
     declaration_sha256:sha(request.body), declaration_bytes:request.body.length, ir_sha256:ir,
     status:"STATIC_CHECKED_UNQUALIFIED", reason:null, line:null,
@@ -54,7 +54,7 @@ function harness(reply = req => response(req), crypto = webcrypto) {
   return {
     ...fields, calls, timers, submit:events["willayCheck.click"], hide:events["window.pagehide"],
     state:() => fields.willayStatus.textContent,
-    edit(id, text) { fields[id].value = text; events[id+".input"](); }
+    edit(id, text, event = "input") { fields[id].value = text; events[id+"."+event](); }
   };
 }
 
@@ -65,6 +65,7 @@ function noPreview(ui) {
 }
 
 test("authoring is inert and the exact sample checks once on the dedicated route", async () => {
+  assert.match(html, /<a href="\/willay" referrerpolicy="no-referrer">Willay safety gateway<\/a>/);
   assert.match(html, /<button id="willayCheck"[^>]*type="button"/);
   assert.match(html, /<div id="willayPreview" hidden>/);
   assert.equal(sample, "source demo is Synthetic\nsource missing is Unavailable\njoin result from demo and missing\nshow result\n");
@@ -82,9 +83,9 @@ test("authoring is inert and the exact sample checks once on the dedicated route
   assert.equal(request.cache, "no-store");
   assert.equal(request.referrerPolicy, "no-referrer");
   assert.equal(Buffer.from(request.body).toString(), sample);
-  assert.match(request.headers["X-Request-ID"], /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.match(request.headers["X-Willay-Request-ID"], /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.deepEqual({...request.headers}, {
-    "Content-Type":"text/plain", "X-Request-ID":request.headers["X-Request-ID"],
+    "Content-Type":"text/plain", "X-Willay-Request-ID":request.headers["X-Willay-Request-ID"],
     "X-Willay-Source-Revision":revision, "Authorization":"Bearer synthetic-fixture", "X-A11oy-Tenant":"tenant-fixture"
   });
   assert.equal(ui.state(), "STATIC_CHECKED_UNQUALIFIED");
@@ -101,6 +102,19 @@ test("authoring is inert and the exact sample checks once on the dedicated route
   assert.equal(ui.calls.length, 1);
 });
 
+test("committed access or source changes clear the previous result without an input event", async () => {
+  for (const id of ["tenant","operatorToken","willayDeclaration"]) {
+    const ui = harness();
+    await ui.submit();
+    assert.equal(ui.state(), "STATIC_CHECKED_UNQUALIFIED");
+    ui.edit(id, "replacement", "change");
+    assert.equal(ui.state(), "HOLD");
+    assert.equal(ui.calls.length, 1);
+    assert.equal(ui.willayDigest.textContent, "\u2014");
+    noPreview(ui);
+  }
+});
+
 test("bounds reject oversize without truncating and blank access fields cause no requests", async () => {
   for (const [id, text] of [["tenant"," "],["operatorToken",""],...["","A".repeat(65537),"\t","\u2603"]
     .map(x => ["willayDeclaration", x])]) {
@@ -115,6 +129,18 @@ test("bounds reject oversize without truncating and blank access fields cause no
   ui.edit("willayDeclaration", "A".repeat(65536));
   await ui.submit();
   assert.equal(ui.calls[0].request.body.length, 65536);
+});
+
+test("stale editors and unsupported requests hold without replaying the draft", async () => {
+  for (const status of [400, 409, 415]) {
+    const ui = harness(() => new Response("private", {status}));
+    await ui.submit();
+    assert.equal(ui.state(), "HOLD");
+    assert.equal(ui.calls.length, 1);
+    assert.doesNotMatch(ui.willayMessage.textContent, /private/);
+    if (status !== 415) assert.match(ui.willayMessage.textContent, /refresh/);
+    noPreview(ui);
+  }
 });
 
 test("bound syntax failures and missing checker remain distinct", async () => {
@@ -142,13 +168,41 @@ test("wrong bindings, malformed outputs, lost Unavailable, or authority claims n
     {execution_authority:"LIVE"}, {production_authority:true}, {proof_verified:true}, {identity_verified:true},
     {signature:"VERIFIED"}, {archive:"EMITTED"}, {projection:"PUBLISHED"}, {measurement_verified:true},
     {deployment:"LIVE"}, {freshness_verified:true}, {status:"VERIFIED"}, {ir_sha256:null},
-    {reason:"<img>"}, {line:0}, {outputs:[]}, {outputs:[row,row]}, {outputs:[{...row,id:"<script>"}]},
+    {reason:"<img>"}, {line:0}, {extra:true}, {reason:undefined}, {outputs:[{...row,extra:true}]},
+    {outputs:[]}, {outputs:[row,row]}, {outputs:[{...row,id:"<script>"}]},
     {outputs:[{...row,source_labels:["Unknown"]}]}, {outputs:[{...row,contains_unavailable:false}]}
   ]) {
     const ui = harness(req => response(req, changes));
     await ui.submit();
     assert.equal(ui.state(), "HOLD", JSON.stringify(changes));
     noPreview(ui);
+  }
+});
+
+test("each checker reason belongs to one status and unrecognized diagnostics never render", async () => {
+  const adapter = readFileSync(new URL("../a11oy_willay_static_adapter.py", import.meta.url), "utf8");
+  const holdSet = adapter.match(/_HOLD_CODES\s*=\s*frozenset\(\{([\s\S]*?)\}\)/)[1];
+  const allowed = [...holdSet.matchAll(/"([A-Z_]+)"/g)].map(match => match[1]);
+  assert.ok(allowed.includes("INVALID_LABEL"));
+  const unavailable = ["CHECKER_IMPORT_UNAVAILABLE","CHECKER_UNAVAILABLE"];
+  for (const [http, status, checker_binding, reasons, mismatches] of [
+    [200, "HOLD", "PINNED_LOCAL_BYTES", allowed, unavailable],
+    [503, "UNAVAILABLE", "UNAVAILABLE", unavailable, ["INVALID_LABEL"]]
+  ]) {
+    for (const reason of [...reasons, ...mismatches, "UNREGISTERED_BACKEND_REASON"]) {
+      const ui = harness(req => response(req, {status, checker_binding, reason, outputs:[], ir_sha256:null}, http));
+      await ui.submit();
+      assert.equal(ui.state(), status);
+      assert.equal(ui.calls.length, 1);
+      noPreview(ui);
+      if (reasons.includes(reason)) {
+        assert.equal(ui.willayMessage.textContent, reason);
+        assert.equal(ui.willayDigest.textContent, sha(sample));
+      } else {
+        assert.doesNotMatch(ui.willayMessage.textContent, new RegExp(reason));
+        assert.equal(ui.willayDigest.textContent, "\u2014");
+      }
+    }
   }
 });
 

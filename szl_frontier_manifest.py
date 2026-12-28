@@ -961,6 +961,17 @@ _MANIFEST_TTL = 20.0  # seconds
 _MANIFEST_CACHE_LOCK = threading.Lock()
 
 
+def _manifest_pin():
+    """Read the inventory binding without starting a probe."""
+    try:
+        import szl_backend_hardening as bh
+    except ImportError:
+        # The compute tile itself reports unavailable without this dependency.
+        return None
+    read_pin = getattr(bh, "blackwell_pin", None)
+    return read_pin() if read_pin is not None else None
+
+
 def _manifest_cache(app=None):
     """Use a per-app cache for HTTP requests; retain a module cache for CLI callers.
 
@@ -971,9 +982,13 @@ def _manifest_cache(app=None):
     with _MANIFEST_CACHE_LOCK:
         cache = (getattr(app.state, "szl_frontier_manifest_cache", None)
                  if app is not None else getattr(_manifest_cache, "_cache", None))
-        if cache is None:
+        # Replace the whole cache on rotation. An old in-flight composition can
+        # only populate its detached cache. Pin metadata stays off the wire.
+        pin = _manifest_pin()
+        if cache is None or getattr(cache, "_frontier_pin", None) != pin:
             import szl_backend_hardening as bh
             cache = bh.TTLCache(ttl=_MANIFEST_TTL)
+            cache._frontier_pin = pin
             if app is not None:
                 app.state.szl_frontier_manifest_cache = cache
             else:
@@ -1159,31 +1174,39 @@ def _fabric_window_elapsed(snapshot: dict) -> bool:
 def build_manifest(app=None) -> dict:
     """Cached entrypoint: serve the last real composition for _MANIFEST_TTL seconds.
 
-    Reuse the prior composition only while the cache and its receipt windows
-    remain current and signer observations agree. If the cache is unavailable,
+    Reuse a composition only while its model, digest, forward, receipt windows
+    and signer observations remain current. If the cache is unavailable,
     compose a fresh manifest."""
     compose = lambda: _build_manifest(app)
-    try:
-        cache = _manifest_cache(app)
-        snapshot = cache.get_or_compute(compose)
-        signer_changed = False
-        if app is not None:
-            # A cached READY must not outlive its signer/verifier observation.
-            # This is a read-only recheck: it never mints or verifies a receipt.
-            live, _ = _safe(lambda: _tile_governance(app))
-            cached = next((tile for tile in snapshot.get("capabilities", [])
-                           if tile.get("category") == "governance"), {})
-            live_ready = live.get("signature_verified") is True if live else False
-            cached_ready = cached.get("signature_verified") is True
-            live_identity = (live.get("signer_health") or {}).get("signer_identity") if live else None
-            cached_identity = (cached.get("signer_health") or {}).get("signer_identity")
-            signer_changed = (live_ready, live_identity) != (cached_ready, cached_identity)
-        if signer_changed or _fabric_window_elapsed(snapshot):
-            cache.invalidate()
+    for _ in range(2):
+        pin = _manifest_pin()
+        try:
+            cache = _manifest_cache(app)
+            if getattr(cache, "_frontier_pin", None) != pin:
+                continue
             snapshot = cache.get_or_compute(compose)
-        return snapshot
-    except Exception:  # noqa: BLE001 — caching is an optimization, never a correctness gate
-        return compose()
+            signer_changed = False
+            if app is not None:
+                # A cached READY must not outlive its signer/verifier observation.
+                # This is a read-only recheck: it never mints or verifies a receipt.
+                live, _ = _safe(lambda: _tile_governance(app))
+                cached = next((tile for tile in snapshot.get("capabilities", [])
+                               if tile.get("category") == "governance"), {})
+                live_ready = live.get("signature_verified") is True if live else False
+                cached_ready = cached.get("signature_verified") is True
+                live_identity = (live.get("signer_health") or {}).get("signer_identity") if live else None
+                cached_identity = (cached.get("signer_health") or {}).get("signer_identity")
+                signer_changed = (live_ready, live_identity) != (cached_ready, cached_identity)
+            if signer_changed or _fabric_window_elapsed(snapshot):
+                cache.invalidate()
+                snapshot = cache.get_or_compute(compose)
+        except Exception:  # noqa: BLE001 — an unavailable cache cannot supply readiness
+            snapshot = compose()
+        # A rotation during a slow composition or signer read also invalidates
+        # the result. Retry once, then let handle_manifest report unavailable.
+        if _manifest_pin() == pin:
+            return snapshot
+    raise RuntimeError("compute inventory changed during manifest read")
 
 
 def handle_manifest(app=None) -> dict:

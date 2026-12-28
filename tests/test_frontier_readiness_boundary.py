@@ -113,11 +113,14 @@ def _assert_browser_accepts(browser_validator, explanation):
     assert json.loads(run.stdout) == explanation
 
 
-@pytest.mark.parametrize("read_s,ready", [
-    (30, True), (30.001, False), (-30, True), (-30.001, False),
+@pytest.mark.parametrize("read_s,change,ready", [
+    (30, None, True), (30.001, None, False), (-30, None, True), (-30.001, None, False),
+    (29, "same", True), (29, "model", False), (29, "digest", False),
+    (29, "missing", False), (29, "disabled", False), (29, "port", False),
+    (29, "mid_read", False),
 ])
 def test_cached_fabric_tracks_pool_receipt_window(
-    monkeypatch, tmp_path, browser_validator, read_s, ready,
+    monkeypatch, tmp_path, browser_validator, read_s, change, ready,
 ):
     """A simulated governed probe goes through real ingest, GETs and browser JS."""
     from datetime import datetime, timedelta, timezone
@@ -172,7 +175,13 @@ def test_cached_fabric_tracks_pool_receipt_window(
         "counts": {"nodes_total": 1, "nodes_reachable": 1, "gpu_nodes_reachable": 1,
                    "sovereign_gpu_nodes_reachable": 1},
     }
-    monkeypatch.setattr(bh, "probe_fabric_pool", lambda: fabric)
+    def inventory():
+        # The simulated transport answers only through the original forward.
+        if bh.blackwell_pin() is None or bh.blackwell_pin()[2] != 19765:
+            return {"nodes": [], "counts": {}}
+        return fabric
+
+    monkeypatch.setattr(bh, "probe_fabric_pool", inventory)
     monkeypatch.setattr(manifest, "_TILE_SPECS", [
         spec for spec in manifest._TILE_SPECS if spec[2] == "compute"
     ])
@@ -228,8 +237,26 @@ def test_cached_fabric_tracks_pool_receipt_window(
         evidence, = first["capabilities"][0]["inference_evidence"]
         assert evidence["receipt_sha256"] == sha256(raw).hexdigest()
         Clock.offset = read_s
-        assert client.get(pool_url).json()["nodes"][0]["ready"] is ready
+        if change == "model":
+            monkeypatch.setenv(bh.BLACKWELL_MODEL_ENV, "fixture:2")
+        elif change == "digest":
+            monkeypatch.setenv(bh.BLACKWELL_DIGEST_ENV, "b" * 64)
+        elif change == "missing":
+            monkeypatch.delenv(bh.BLACKWELL_DIGEST_ENV)
+        elif change == "disabled":
+            for env in (bh.BLACKWELL_MODEL_ENV, bh.BLACKWELL_PORT_ENV, bh.BLACKWELL_DIGEST_ENV):
+                monkeypatch.delenv(env)
+        elif change == "port":
+            monkeypatch.setenv(bh.BLACKWELL_PORT_ENV, "19766")
+        elif change == "mid_read":
+            def rotate_during_read(app):
+                monkeypatch.setenv(bh.BLACKWELL_PORT_ENV, "19766")
+                return {}
+            monkeypatch.setattr(manifest, "_tile_governance", rotate_during_read)
+        elif change == "same":
+            monkeypatch.setenv(bh.BLACKWELL_MODEL_ENV, model)
         second = client.get(url).json()
+        assert client.get(pool_url).json()["counts"]["ready"] == int(ready)
         card = second["capabilities"][0]
         explanation = card["operational_readiness"]
         assert explanation["ready"] is ready
@@ -238,6 +265,8 @@ def test_cached_fabric_tracks_pool_receipt_window(
         assert card["inference_evidence"] == ([evidence] if ready else [])
         if ready:
             assert first["cached_at"] == second["cached_at"]
+        elif change in {"disabled", "missing", "port", "mid_read"}:
+            assert "no_sovereign_gpu_reachable" in explanation["reasons"]
         else:
             assert "sovereign_gpu_inference_not_verified" in explanation["reasons"]
         assert len(sent) == 1 and stored.read_bytes() == raw
@@ -258,3 +287,66 @@ def test_cached_fabric_checks_every_receipt(monkeypatch, second, elapsed):
     cached = {"capabilities": [{"category": "compute", "inference_verified": True,
                                 "inference_evidence": evidence}]}
     assert manifest._fabric_window_elapsed(cached) is elapsed
+
+
+def test_inflight_manifest_cannot_republish_a_previous_binding(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from fastapi import FastAPI
+    import szl_backend_hardening as bh
+
+    app = FastAPI()
+    monkeypatch.setenv(bh.BLACKWELL_MODEL_ENV, "fixture:1")
+    monkeypatch.setenv(bh.BLACKWELL_DIGEST_ENV, "a" * 64)
+    monkeypatch.setenv(bh.BLACKWELL_PORT_ENV, "19765")
+    entered, release = Event(), Event()
+    observations = []
+
+    def compose(_app):
+        _, digest, _ = bh.blackwell_pin()
+        observations.append(digest)
+        if digest == "a" * 64:
+            entered.set()
+            assert release.wait(5)
+        return {"capabilities": [], "simulated_ready": digest == "a" * 64}
+
+    monkeypatch.setattr(manifest, "_build_manifest", compose)
+    monkeypatch.setattr(manifest, "_tile_governance", lambda app: {})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        old = pool.submit(manifest.build_manifest, app)
+        try:
+            assert entered.wait(2)
+            monkeypatch.setenv(bh.BLACKWELL_DIGEST_ENV, "b" * 64)
+            current = pool.submit(manifest.build_manifest, app).result(timeout=2)
+            assert current["simulated_ready"] is False
+        finally:
+            release.set()
+        assert old.result(timeout=2) is current
+    assert manifest.build_manifest(app) is current
+    assert observations == ["a" * 64, "b" * 64]
+    assert "19765" not in json.dumps(current) and "b" * 64 not in json.dumps(current)
+
+
+def test_repeated_rotation_is_bounded_and_discloses_no_binding(monkeypatch):
+    from fastapi import FastAPI
+    import szl_backend_hardening as bh
+
+    app = FastAPI()
+    monkeypatch.setenv(bh.BLACKWELL_MODEL_ENV, "fixture:1")
+    monkeypatch.setenv(bh.BLACKWELL_DIGEST_ENV, "a" * 64)
+    monkeypatch.setenv(bh.BLACKWELL_PORT_ENV, "19765")
+    reads = []
+
+    def rotate(_app):
+        reads.append(True)
+        monkeypatch.setenv(bh.BLACKWELL_PORT_ENV, str(19765 + len(reads)))
+        return {"capabilities": [], "simulated_ready": True}
+
+    monkeypatch.setattr(manifest, "_build_manifest", rotate)
+    monkeypatch.setattr(manifest, "_tile_governance", lambda app: {})
+    result = manifest.handle_manifest(app)
+    assert result["ok"] is False and "capabilities" not in result
+    assert "compute inventory changed" in result["error"]
+    assert len(reads) == 2
+    assert "fixture:1" not in json.dumps(result) and "1976" not in result["error"]
