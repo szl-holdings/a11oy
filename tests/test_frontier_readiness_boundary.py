@@ -289,6 +289,62 @@ def test_cached_fabric_checks_every_receipt(monkeypatch, second, elapsed):
     assert manifest._fabric_window_elapsed(cached) is elapsed
 
 
+@pytest.mark.parametrize("path", ["rebuild", "fallback", "pin_read"])
+@pytest.mark.parametrize("age_us,valid", [
+    (30_000_000, True), (30_000_001, False), (-30_000_000, True), (-30_000_001, False),
+])
+def test_receipts_at_manifest_return(monkeypatch, path, age_us, valid):
+    """The last credited row must still qualify when the manifest leaves the handler."""
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    clock = [start]
+    builds = []
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0].astimezone(tz)
+
+    def compose(app):
+        builds.append(True)
+        observed = clock[0]
+        if path != "pin_read":
+            # The first composition needs replacement. The second may expire too.
+            delta = 31_000_000 if path == "rebuild" and len(builds) == 1 else age_us
+            clock[0] += timedelta(microseconds=delta)
+        evidence = [{"observed_at": clock[0].isoformat()}, {"observed_at": observed.isoformat()}]
+        return {"ok": True, "capabilities": [{"category": "compute", "inference_verified": True,
+                                             "inference_evidence": evidence}]}
+
+    def pin():
+        if path == "pin_read" and builds:
+            clock[0] = start + timedelta(microseconds=age_us)
+        return None
+
+    def unavailable(app):
+        raise RuntimeError("cache unavailable")
+
+    monkeypatch.setenv("A11OY_POOL_RECEIPT_MAX_AGE_S", "30")
+    monkeypatch.setattr(manifest, "datetime", SimpleNamespace(datetime=Clock, timezone=timezone))
+    monkeypatch.setattr(manifest, "_manifest_pin", pin)
+    monkeypatch.setattr(manifest, "_build_manifest", compose)
+    monkeypatch.setattr(manifest, "_tile_governance", lambda app: {})
+    if path == "fallback":
+        monkeypatch.setattr(manifest, "_manifest_cache", unavailable)
+    result = manifest.handle_manifest(FastAPI())
+    assert len(builds) == (2 if path == "rebuild" else 1)
+    assert result["ok"] is valid
+    if valid:
+        assert result["capabilities"][0]["inference_verified"] is True
+    else:
+        assert "capabilities" not in result and "summary" not in result
+        assert "compute evidence outside" in result["error"]
+
+
 def test_inflight_manifest_cannot_republish_a_previous_binding(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event

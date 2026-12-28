@@ -1205,6 +1205,10 @@ def build_manifest(app=None) -> dict:
         # A rotation during a slow composition or signer read also invalidates
         # the result. Retry once, then let handle_manifest report unavailable.
         if _manifest_pin() == pin:
+            # A replacement, uncached build or final pin read can outlast a
+            # receipt. Fail closed here without starting another composition.
+            if _fabric_window_elapsed(snapshot):
+                raise RuntimeError("compute evidence outside freshness window")
             return snapshot
     raise RuntimeError("compute inventory changed during manifest read")
 
