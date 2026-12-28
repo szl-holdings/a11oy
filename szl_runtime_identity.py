@@ -23,7 +23,9 @@ import threading
 import time
 
 from szl_readiness_artifact import (EvidenceBlocked, Transport, REPOSITORY_ID, digest,
-                                    require, strict, validate_archive)
+                                    require, strict, validate_archive, _complete,
+                                    publisher_event, require_completion_admission,
+                                    COMPLETION_PUBLISHER)
 
 ROOT = Path(__file__).resolve().parent
 MARKER = ".szl-runtime-marker.json"
@@ -235,10 +237,16 @@ def fetch_binding(transport, marker):
     run = transport.json(f"/actions/runs/{marker['run_id']}/attempts/{marker['run_attempt']}")
     require(run.get("id") == marker["run_id"] and run.get("run_attempt") == marker["run_attempt"]
             and run.get("head_sha") == marker["source_sha"] and run.get("head_branch") == "main"
-            and run.get("path") == WORKFLOW and run.get("event") in ("push", "workflow_dispatch")
+            and run.get("path") == WORKFLOW and publisher_event(run)
             and run.get("repository", {}).get("id") == REPOSITORY_ID
             and run.get("head_repository", {}).get("id") == REPOSITORY_ID,
             "RUNTIME_PUBLISHER_RUN_MISMATCH")
+    if run["event"] == "workflow_run":
+        require(marker["publisher_sha"] == COMPLETION_PUBLISHER, "RUNTIME_PUBLISHER_PIN_MISMATCH")
+        jobs = _complete(transport.json(
+            f"/actions/runs/{marker['run_id']}/attempts/{marker['run_attempt']}/jobs?per_page=100"
+        ), "jobs")
+        require_completion_admission(run, jobs)
     listing = transport.json(f"/actions/runs/{marker['run_id']}/artifacts?per_page=100")
     artifacts = listing.get("artifacts")
     require(type(artifacts) is list and listing.get("total_count") == len(artifacts)

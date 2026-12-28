@@ -372,6 +372,50 @@ def validate_verdict(payload, matrix, *, source, now, job, execution_bundle=None
     return compact
 
 
+# This exact publisher checks the upstream Solo Green Merge event, path,
+# repository, success, protected ref and deployment target before publication.
+# A new publisher needs an explicit review of that invocation contract.
+COMPLETION_PUBLISHER = "12fd7665c0b925b636efcbecc68c21483d4fa60a"
+PUBLISHER_PATH = "szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml"
+SOURCE_ADMISSION = "Admit the queued source before provider mutation"
+ADMISSION_JOB = ("Deploy, source-bind, and attest exact surface / "
+                 "Admit only canonical A11oy or read-only source witness")
+
+
+def publisher_event(run):
+    if run.get("event") in ("push", "workflow_dispatch"):
+        return True
+    if (type(run.get("workflow_id")) is not int or run["workflow_id"] != 288177871
+            or type(run.get("id")) is not int or type(run.get("run_attempt")) is not int
+            or (run.get("status"), run.get("conclusion")) not in (
+                ("in_progress", None), ("completed", "success"))):
+        return False
+    refs = run.get("referenced_workflows")
+    if (run.get("event") != "workflow_run" or type(refs) is not list
+            or not all(type(ref) is dict and type(ref.get("path")) is str for ref in refs)):
+        return False
+    publisher = [ref for ref in refs if ref["path"].split("@", 1)[0] == PUBLISHER_PATH]
+    return (len(publisher) == 1 and publisher[0].get("sha") == COMPLETION_PUBLISHER
+            and publisher[0]["path"] == PUBLISHER_PATH + "@" + COMPLETION_PUBLISHER)
+
+
+def require_completion_admission(run, jobs):
+    if run["event"] != "workflow_run":
+        return
+    code = "PUBLISHER_COMPLETION_ADMISSION_MISMATCH"
+    ids = set()
+    for name in (SOURCE_ADMISSION, ADMISSION_JOB):
+        matches = [job for job in jobs if job.get("name") == name]
+        require(len(matches) == 1, code)
+        job = matches[0]
+        require(type(job.get("id")) is int and job["id"] > 0 and job["id"] not in ids
+                and type(job.get("run_id")) is int and job["run_id"] == run["id"]
+                and type(job.get("run_attempt")) is int and job["run_attempt"] == run["run_attempt"]
+                and job.get("head_sha") == run["head_sha"] and job.get("head_branch") == "main"
+                and job.get("status") == "completed" and job.get("conclusion") == "success", code)
+        ids.add(job["id"])
+
+
 def acquire(transport, source, matrix, *, now, execution_context_provider=None):
     require(digest(source, 40), "READINESS_SOURCE_INVALID")
     _main(transport, source)
@@ -385,7 +429,7 @@ def acquire(transport, source, matrix, *, now, execution_context_provider=None):
             "READINESS_RUN_ID_INVALID")
     run = transport.json(f"/actions/runs/{run_id}/attempts/{attempt}")
     require(run.get("id") == run_id and run.get("run_attempt") == attempt
-            and run.get("path") == WORKFLOW and run.get("event") in ("push", "workflow_dispatch")
+            and run.get("path") == WORKFLOW and publisher_event(run)
             and run.get("head_sha") == source and run.get("head_branch") == "main"
             and run.get("status") == "completed" and run.get("conclusion") == "success"
             and run.get("repository", {}).get("id") == REPOSITORY_ID
@@ -393,6 +437,7 @@ def acquire(transport, source, matrix, *, now, execution_context_provider=None):
             and run.get("head_repository", {}).get("id") == REPOSITORY_ID,
             "READINESS_RUN_UNQUALIFIED")
     jobs = _complete(transport.json(f"/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"), "jobs")
+    require_completion_admission(run, jobs)
     observed_jobs = {}
     for name in (PASSIVE_PRODUCER, PRODUCER, RELOCK):
         matches = [job for job in jobs if job.get("name") == name]
