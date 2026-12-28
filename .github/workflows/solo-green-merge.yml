@@ -117,6 +117,12 @@ jobs:
           def hold(message):
               raise SystemExit("HOLD: " + message)
 
+          class InventoryMoved(Exception):
+              # Peers were still registering while the pages were read. The
+              # read is discarded and repeated on the next poll; no verdict
+              # is taken from a partial inventory.
+              pass
+
           def api(path):
               try:
                   raw = subprocess.check_output(
@@ -146,7 +152,7 @@ jobs:
                       if not isinstance(candidate_total, int) or isinstance(candidate_total, bool) or candidate_total < 0:
                           hold(f"{label} missing/invalid total_count")
                       if total is not None and candidate_total != total:
-                          hold(f"{label} total_count changed during pagination")
+                          raise InventoryMoved(f"{label} total_count changed during pagination")
                       total = candidate_total
                       if label == "check-run" and total >= 1000:
                           hold("check-runs inventory at API suite cap; unable to prove completeness")
@@ -190,11 +196,16 @@ jobs:
               return path.startswith(prefix)
 
           for _ in range(MAX_POLLS):
-              checks = paged(
-                  f"repos/{repo}/commits/{sha}/check-runs?filter=all",
-                  "check_runs",
-                  "check-run",
-              )
+              try:
+                  checks = paged(
+                      f"repos/{repo}/commits/{sha}/check-runs?filter=all",
+                      "check_runs",
+                      "check-run",
+                  )
+              except InventoryMoved as moved:
+                  print(f"inventory not stable yet ({moved}); reading it again")
+                  time.sleep(POLL_SECONDS)
+                  continue
               newest = {}
               for row in checks:
                   if not isinstance(row, dict):

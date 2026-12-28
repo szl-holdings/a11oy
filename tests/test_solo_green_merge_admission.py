@@ -115,6 +115,53 @@ for label,checks,statuses,expect_allow,expected_pages in cases:
     if expected_pages:
         match=match and page_counts["statuses"]>=expected_pages
     results.append({"fixture":label,"expected":"ALLOW" if expect_allow else "DENY","observed":"ALLOW" if allow else "DENY","pass":match,"status_pages":page_counts["statuses"],"check_pages":page_counts["checks"],"diagnostic":diagnostic})
+
+# A peer that registers between two pages of one read moves total_count. That
+# read proves nothing either way: the lane has to discard it and read again,
+# still deny on a real failure, and still time out if the inventory never settles.
+def moving_inventory(label, late_state, settles, expect_allow, expect_text):
+    peers=[check(name="peer"+str(i),ident=i+1) for i in range(150)]
+    full=peers+[check(name="late",ident=999,state=late_state)]
+    seen={"checks":0,"sleeps":0}
+    def fake_check_output(cmd,text=True,**kwargs):
+        decoded=urllib.parse.urlsplit("https://api.github.com/"+cmd[-1].lstrip("/"))
+        page=int(urllib.parse.parse_qs(decoded.query).get("page",["1"])[0])
+        if decoded.path.endswith("/statuses"):
+            return json.dumps([])
+        if not decoded.path.endswith("/check-runs"):
+            raise AssertionError("unexpected API endpoint: "+cmd[-1])
+        seen["checks"]+=1
+        if page==1 and (not settles or seen["checks"]==1):
+            return json.dumps({"total_count":150,"check_runs":peers[:100]})
+        return json.dumps({"total_count":151,"check_runs":full[(page-1)*100:page*100]})
+    mod_sub=types.ModuleType("subprocess")
+    mod_sub.check_output=fake_check_output
+    mod_sub.PIPE=-1
+    mod_sub.CalledProcessError=RuntimeError
+    mod_time=types.ModuleType("time")
+    mod_time.sleep=lambda _:seen.__setitem__("sleeps",seen["sleeps"]+1)
+    mod_os=types.ModuleType("os")
+    mod_os.environ={"GITHUB_REPOSITORY":"szl-holdings/a11oy","HEAD_SHA":"deadbeef","SELF_RUN_ID":"999"}
+    real_import=builtins.__import__
+    def limited_import(name,*args,**kwargs):
+        return {"subprocess":mod_sub,"time":mod_time,"os":mod_os}.get(name) or real_import(name,*args,**kwargs)
+    builtins_fake=dict(vars(builtins))
+    builtins_fake["__import__"]=limited_import
+    out=io.StringIO()
+    try:
+        env={"__builtins__":builtins_fake}
+        with contextlib.redirect_stdout(out): exec(code,env,env)
+        allow=True;diagnostic=out.getvalue().strip()[-130:]
+    except SystemExit as e:
+        allow=False;diagnostic=str(e)[:130]
+    except Exception as e:
+        allow=False;diagnostic=type(e).__name__+":"+str(e)[:150]
+    results.append({"fixture":label,"expected":"ALLOW" if expect_allow else "DENY","observed":"ALLOW" if allow else "DENY",
+        "pass":allow==expect_allow and expect_text in diagnostic,"check_reads":seen["checks"],"sleeps":seen["sleeps"],"diagnostic":diagnostic})
+
+moving_inventory("inventory-moves-then-green","success",True,True,"peer check-runs and latest legacy statuses are green")
+moving_inventory("inventory-moves-then-failure","failure",True,False,"peer check failure")
+moving_inventory("inventory-never-settles","success",False,False,"timed out waiting for a stable green check set")
 import pytest
 
 @pytest.mark.parametrize("result", results, ids=[x["fixture"] for x in results])
