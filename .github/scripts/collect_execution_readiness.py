@@ -207,8 +207,16 @@ def bracket(client, context, *, hf_token=None):
         response._content = gate.acceptance.canonical(series)
         _relock().validate_route("series_a_status", response, context.source_revision, "SZL_GIT_SHA", ORIGIN,
                                  series_a_database="/tmp/a11oy-state/series-a/control-plane-v2.sqlite3")
-    except Exception:
-        raise CollectionBlocked("SERIES_A_PERSISTENCE_UNAVAILABLE") from None
+    except Exception as exc:
+        # A failed route may be an estate observation, not a storage outage.
+        # Map only reviewed validator codes. Never echo a provider exception.
+        if isinstance(exc, _relock().SeriesAStatusError) and exc.code in (
+            "SERIES_A_IDENTITY_UNAVAILABLE", "SERIES_A_ESTATE_UNAVAILABLE",
+            "SERIES_A_PERSISTENCE_UNAVAILABLE", "SERIES_A_STORE_IDENTITY_REQUIRED",
+            "SERIES_A_CHAIN_HEAD_INVALID",
+        ):
+            raise CollectionBlocked(exc.code) from None
+        raise CollectionBlocked("SERIES_A_VALIDATION_UNAVAILABLE") from None
     persisted = series.get("storage")
     require(type(persisted) is dict and re.fullmatch(r"store_[0-9a-f]{32}", str(persisted.get("instance_id"))) is not None
             and type(persisted.get("receipt_count")) is int and persisted["receipt_count"] >= 0
