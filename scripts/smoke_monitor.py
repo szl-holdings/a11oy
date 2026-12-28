@@ -14,7 +14,7 @@ Transport problems (non-200, timeouts, challenges) are retried; content verdicts
 This is reachability + freshness monitoring, not a readiness attestation.
 
 Environment (all optional):
-  SMOKE_LEDGER_MAX_AGE_HOURS  default 24
+  SMOKE_LEDGER_MAX_AGE_HOURS  positive finite hours, default 24
   SMOKE_CHALLENGE_POLICY      fail (default) | warn   - Cloudflare bot challenge seen by the monitor
   SMOKE_ATTEMPTS              default 3
   SMOKE_RETRY_DELAY           seconds between attempts, default 10
@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import sys
 import time
@@ -134,11 +135,12 @@ def parse_ts(value):
         return None
     try:
         dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        # A legal offset can move a year-1 or year-9999 value outside UTC's range.
         return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
 
 
 # Public codes from serve.healthz and tile names from szl_frontier_manifest.
@@ -205,7 +207,9 @@ def evaluate_healthz(body: dict) -> tuple[str, str]:
     return "PASS", "operational_readiness READY"
 
 
-def evaluate_ledger(body: dict, now: datetime, max_age_hours: float) -> tuple[str, str, dict]:
+def evaluate_ledger(body: dict, now: datetime, max_age_hours: float | None) -> tuple[str, str, dict]:
+    if max_age_hours is None or not math.isfinite(max_age_hours) or max_age_hours <= 0:
+        return "FAIL", "SMOKE_LEDGER_MAX_AGE_HOURS must be a positive finite number", {}
     if not isinstance(body, dict) or not isinstance(body.get("receipts"), list):
         return "FAIL", "ledger body has no receipts list", {}
     stamps = []
@@ -217,7 +221,7 @@ def evaluate_ledger(body: dict, now: datetime, max_age_hours: float) -> tuple[st
                     stamps.append(dt)
                     break
     if not stamps:
-        return "FAIL", "ledger returned no receipt with a parseable timestamp (count=%s)" % body.get("count"), {}
+        return "FAIL", "ledger returned no receipt with a parseable timestamp (count=%s)" % len(body["receipts"]), {}
     newest = max(stamps)
     age_h = (now - newest).total_seconds() / 3600.0
     detail = {"newest_receipt_utc": newest.isoformat(), "age_hours": round(age_h, 1), "max_age_hours": max_age_hours}
@@ -321,8 +325,13 @@ def run(cfg: dict, now: datetime | None = None, fetcher=fetch_with_retries) -> d
 
 def config_from_env(env=os.environ) -> dict:
     policy = (env.get("SMOKE_CHALLENGE_POLICY") or "fail").strip().lower()
+    try:
+        ledger_max_age_hours = float(env.get("SMOKE_LEDGER_MAX_AGE_HOURS") or 24)
+    except (ValueError, OverflowError):
+        # Let the ledger check fail in the report without losing the other probes.
+        ledger_max_age_hours = None
     return {
-        "ledger_max_age_hours": float(env.get("SMOKE_LEDGER_MAX_AGE_HOURS") or 24),
+        "ledger_max_age_hours": ledger_max_age_hours,
         "challenge_policy": policy if policy in ("fail", "warn") else "fail",
         "attempts": max(1, int(env.get("SMOKE_ATTEMPTS") or 3)),
         "retry_delay": float(env.get("SMOKE_RETRY_DELAY") or 10),

@@ -160,10 +160,11 @@
   .metric .lbl { margin-top:6px; }
 
   .nodes { display:flex; gap:10px; flex-wrap:wrap; }
-  .node { background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:10px 14px; min-width:170px; }
+  .node { max-width:100%; overflow-wrap:anywhere; background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:10px 14px; min-width:170px; }
   .node .nm { font-family:var(--mono); font-weight:700; }
   .node .st { font-size:12px; color:var(--dim); margin-top:4px; }
   .node.computing{ border-color:#1d4d39; box-shadow:0 0 0 1px #143a2a inset; }
+  .dispatch-note { color:var(--amber); font-size:12px; line-height:1.45; margin-top:5px; overflow-wrap:anywhere; }
   .node.degraded { border-color:#5a2222; }
 
   .grid-strip { display:flex; align-items:center; gap:18px; flex-wrap:wrap; }
@@ -284,7 +285,7 @@
   <section class="card span7">
     <h2>Operator</h2>
     <div class="playwrap">
-      <button class="playbtn" id="play" aria-pressed="false">PRESS PLAY</button>
+      <button class="playbtn" id="play" disabled aria-pressed="false">PRESS PLAY</button>
       <div class="playstate">
         <div><span class="rdot" id="run-dot"></span><span id="run-text">querying operator…</span></div>
         <div id="run-detail" style="margin-top:6px;color:var(--dim)">—</div>
@@ -342,7 +343,7 @@
   </section>
 
   <section class="card span5">
-    <h2>Nodes computing now</h2>
+    <h2>Operator nodes</h2>
     <div class="nodes" id="nodes"><div class="empty">querying operator status…</div></div>
   </section>
 
@@ -364,7 +365,7 @@
     <div class="feed">
       <table class="feed-t">
         <thead><tr><th>time</th><th>node</th><th>joules</th><th>would-charge</th><th>digest</th></tr></thead>
-        <tbody id="feed-body"><tr><td colspan="5" class="empty">no receipts yet — press play to mint the first JouleCharge</td></tr></tbody>
+        <tbody id="feed-body"><tr><td colspan="5" class="empty">Waiting for ledger records</td></tr></tbody>
       </table>
     </div>
   </section>
@@ -713,22 +714,28 @@ function markLive(ok) {
     var dot = document.getElementById("run-dot");
     var txt = document.getElementById("run-text");
     var det = document.getElementById("run-detail");
-    if (isErr(status)) {
+    if (isErr(status) || status.ok === false ||
+        (typeof status.running !== "boolean" &&
+         ![status.state, status.status].some(function (value) { return value === "running" || value === "stopped"; }))) {
+      renderNodes(null);
       running = null; dot.className = "rdot off";
       txt.textContent = "operator DEGRADED — NO-LIVE-DATA";
       det.innerHTML = '<span class="chip chip-degraded">DEGRADED</span> operator status unreachable';
-      playBtn.textContent = "PRESS PLAY"; playBtn.classList.remove("stop");
+      playBtn.textContent = "STATUS UNAVAILABLE"; playBtn.classList.remove("stop");
+      playBtn.disabled = true;
       playBtn.setAttribute("aria-pressed", "false");
       return;
     }
-    running = (status.running === true) || (status.state === "running") || (status.status === "running");
+    playBtn.disabled = busy;
+    running = typeof status.running === "boolean" ? status.running :
+      (status.state === "running" || status.status === "running");
     dot.className = "rdot " + (running ? "on" : "off");
     if (running) {
-      txt.textContent = "RUNNING — computing non-stop";
+      txt.textContent = status.stub_mode === true ? "RUNNING · sample mode" : "Operator running";
       playBtn.textContent = "STOP"; playBtn.classList.add("stop");
       playBtn.setAttribute("aria-pressed", "true");
     } else {
-      txt.textContent = "STOPPED — idle";
+      txt.textContent = "Operator stopped";
       playBtn.textContent = "PRESS PLAY"; playBtn.classList.remove("stop");
       playBtn.setAttribute("aria-pressed", "false");
     }
@@ -739,32 +746,66 @@ function markLive(ok) {
     var computing = (status.nodes_computing || []).length;
     var jobsField = status.jobs_running != null ? status.jobs_running
       : (status.active_jobs != null ? status.active_jobs : null);
-    det.textContent = "nodes: " + n + " · computing: " + computing +
+    det.textContent = n + " nodes · " + computing + " reporting activity" +
       (jobsField != null ? (" · active jobs: " + jobsField) : "");
     renderNodes(status);
   }
 
   playBtn.addEventListener("click", function () {
-    if (busy) return;
+    if (busy || running === null) return;
     var action = running ? "stop" : "start";
     busy = true; playBtn.disabled = true;
     poll(API + "/energy/operator/" + action, { method: "POST", body: "{}" })
       .then(function (d) {
-        busy = false; playBtn.disabled = false;
-        if (isErr(d)) {
+        busy = false;
+        // Discard any older poll still in flight when the action returned.
+        statusApplied = ++statusRequest;
+        if (isErr(d) || d.ok === false) {
+          playBtn.disabled = running === null;
           document.getElementById("run-detail").innerHTML =
             '<span class="chip chip-degraded">DEGRADED</span> ' + action + " failed (operator unreachable)";
           return;
         }
-        running = (action === "start");
+        running = null;
+        playBtn.disabled = true;
         refreshStatus();
       });
   });
 
+  var statusRequest = 0;
+  var statusApplied = 0;
   function refreshStatus() {
+    var request = ++statusRequest;
     return poll(API + "/energy/operator/status").then(function (d) {
-      markLive(!isErr(d)); renderRun(d);
+      if (request < statusApplied) return;
+      statusApplied = request;
+      if (!d || d.ok === false || typeof d !== "object" || Array.isArray(d) ||
+          ["nodes_computing", "nodes_standby", "nodes_degraded"].some(function (key) {
+            return d[key] != null && !Array.isArray(d[key]);
+          })) d = { __error: true };
+      renderRun(d);
+      markLive(running !== null);
+      renderTodayStatus(running === null ? null : d);
     });
+  }
+
+  // Use fixed messages only. A catalog skip never becomes a failed request.
+  function nodeNotes(status, name) {
+    var notes = [];
+    var probe = status.lung_probe && status.lung_probe[name];
+    if (probe && probe.reason === "metered_endpoint_excluded") notes.push("Metered endpoint excluded");
+    if (probe && probe.reason === "dns_failure") notes.push("Name lookup failed");
+    if (probe && probe.reason === "redirect_refused") notes.push("Redirect refused");
+    ["generate", "embed"].forEach(function (kind) {
+      var label = kind === "generate" ? "Generation" : "Embedding";
+      function matches(row) { return row && row.node === name && row.kind === kind; }
+      var block = Array.isArray(status.catalog_blocks) && status.catalog_blocks.find(matches);
+      if (block && block.reason === "model_not_advertised") notes.push(label + " skipped · model absent");
+      else if (block && block.reason === "catalog_unavailable") notes.push(label + " skipped · catalog unavailable");
+      if (Array.isArray(status.dispatch_failures) && status.dispatch_failures.some(matches))
+        notes.push(label + " · last request failed");
+    });
+    return notes;
   }
 
   function renderNodes(status) {
@@ -808,6 +849,12 @@ function markLive(ok) {
       if (bn.tokens != null) detail += " · " + fmt(num(bn.tokens), 0) + " tok";
       div.innerHTML = '<div class="nm">' + esc(name) + "</div>" +
         '<div class="st">' + chip + detail + "</div>";
+      nodeNotes(status, name).forEach(function (message) {
+        var note = document.createElement("div");
+        note.className = "dispatch-note";
+        note.textContent = message;
+        div.appendChild(note);
+      });
       box.appendChild(div);
     });
   }
@@ -905,10 +952,6 @@ function markLive(ok) {
     }
   }
 
-  function refreshToday() {
-    return poll(API + "/energy/operator/status").then(renderTodayStatus);
-  }
-
   // ===== PROJECTION: 1-day MODELED headline ==============================
   function refreshProjection() {
     return poll(API + "/energy/projection?window=running").then(function (d) {
@@ -984,7 +1027,7 @@ function markLive(ok) {
   }
 
   // ---- poll loop ---------------------------------------------------------
-  function tickFast() { refreshStatus(); refreshToday(); refreshLedger(); }
+  function tickFast() { refreshStatus(); refreshLedger(); }
   function tickSlow() { refreshProjection(); refreshGrid(); }
   tickFast(); tickSlow();
   setInterval(tickFast, 3000);

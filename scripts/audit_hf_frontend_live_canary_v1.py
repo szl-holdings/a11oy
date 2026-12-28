@@ -6,6 +6,9 @@ import json
 import re
 import shutil
 import urllib.request
+from hashlib import sha256
+from http.client import HTTPException
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +35,8 @@ SHA40 = re.compile(r"^[0-9a-f]{40}$")
 
 
 def _read_json(url: str, timeout: int = 30) -> dict[str, Any]:
+    if url in (IDENTITY_URLS["a11oy_space_build"], IDENTITY_URLS["a11oy_domain_build"]):
+        return _read_console_build(url, timeout)
     request = urllib.request.Request(
         url,
         headers={
@@ -95,6 +100,159 @@ def _build_identity(payload: dict[str, Any]) -> tuple[str | None, str | None, st
         str(source) if isinstance(source, str) else None,
         str(status) if isinstance(status, str) else None,
     )
+
+
+_ASSET_TYPES = {"js": ("text/javascript", "application/javascript"), "css": ("text/css",)}
+_ASSET_DIR = Path(__file__).resolve().parents[1] / "console" / "assets"
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise ValueError("unexpected redirect")
+
+
+def _read_console_bytes(
+    url: str, types: tuple[str, ...], limit: int, timeout: int = 12
+) -> bytes:
+    request = urllib.request.Request(url, headers={
+        "User-Agent": "SZL-HF-frontend-live-canary/1.0", "Accept-Encoding": "identity",
+    })
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    with opener.open(request, timeout=timeout) as response:
+        if response.status != 200 or response.headers.get_content_type() not in types:
+            raise ValueError("unexpected console response")
+        data = response.read(limit + 1)
+        if not data or len(data) > limit:
+            raise ValueError("console response outside bounds")
+        return data
+
+
+def _read_console_build(url: str, timeout: int = 12) -> dict[str, Any]:
+    def unique_keys(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("ambiguous build identity")
+        return obj
+
+    raw = _read_console_bytes(url, ("application/json",), 64_000, timeout)
+    payload = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
+    if not isinstance(payload, dict):
+        raise ValueError("expected build object")
+    return payload
+
+
+class _ProposalRefs(HTMLParser):
+    """Collect the two expected references. Never follow a URL from the page."""
+
+    def __init__(self):
+        super().__init__()
+        self.refs: dict[str, str] = {}
+        self.inert = 0
+
+    def handle_endtag(self, tag, /):
+        if tag in ("template", "noscript"):
+            self.inert = max(0, self.inert - 1)
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("template", "noscript"):
+            self.inert += 1
+        if self.inert:
+            return
+        if tag == "base":
+            raise ValueError("unexpected console base")
+        if tag not in ("script", "link"):
+            return
+        key = "src" if tag == "script" else "href"
+        urls = [v or "" for k, v in attrs if k == key]
+        if not any("szl-governed-proposal." in url for url in urls):
+            return
+        values = dict(attrs)
+        ext = "js" if tag == "script" else "css"
+        if len(values) != len(attrs) or ext in self.refs:
+            raise ValueError("ambiguous console asset")
+        if (values.get("type") or "").strip().lower() not in ("", *_ASSET_TYPES[ext]):
+            raise ValueError("unexpected console asset type")
+        if tag == "link" and (
+            (values.get("rel") or "").lower() != "stylesheet"
+            or (values.get("media") or "").strip().lower() not in ("", "all")
+            or "disabled" in values
+        ):
+            raise ValueError("expected active stylesheet")
+        if tag == "script" and ("nomodule" in values or "async" in values or "defer" not in values):
+            raise ValueError("expected deferred script")
+        path = f"/assets/szl-governed-proposal.{ext}"
+        match = re.fullmatch(re.escape(path) + r"\?v=([0-9a-f]{64})", urls[0])
+        if not match:
+            raise ValueError("unexpected console asset reference")
+        self.refs[ext] = match[1]
+
+
+def asset_status(target, before, after, expected, declared, observed) -> str:
+    if not all(isinstance(v, str) and SHA40.fullmatch(v) for v in (target, before, after)):
+        return "unknown"
+    if before != after:
+        return "changed"
+    for values in (expected, declared, observed):
+        if values.keys() != _ASSET_TYPES.keys() or not all(
+            isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v) for v in values.values()
+        ):
+            return "unknown"
+    if before != target or declared != expected or observed != expected:
+        return "drift"
+    return "match"
+
+
+def _observed_revision(payload):
+    if not isinstance(payload, dict):
+        return None
+    revision, source, status = _build_identity(payload)
+    if revision and source == "env:SZL_GIT_SHA" and status == "OBSERVED":
+        if payload["build"]["revision"] == revision:
+            return revision
+    return None
+
+
+def check_proposal_assets(identity: dict[str, Any], expected_source_sha: str):
+    """Bracket the Ask asset fetches with the existing and a fresh build observation."""
+    reports, failures = {}, []
+    expected = {}
+    for ext in _ASSET_TYPES:
+        path = _ASSET_DIR / f"szl-governed-proposal.{ext}"
+        try:
+            expected[ext] = sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            pass  # Missing local evidence blocks both origins.
+    for side in ("space", "domain"):
+        root = TARGETS[f"a11oy-{side}"]
+        key = f"a11oy_{side}_build"
+        before = _observed_revision(identity.get(key))
+        declared, observed = {}, {}
+        stage = "console"
+        after = None
+        try:
+            page = _read_console_bytes(root + "console?view=ask", ("text/html",), 4_000_000)
+            parser = _ProposalRefs()
+            parser.feed(page.decode("utf-8"))
+            parser.close()
+            declared = parser.refs
+            for ext, types in _ASSET_TYPES.items():
+                stage = ext
+                if ext in expected:
+                    # Request only the version from the checked-out source.
+                    url = root + f"assets/szl-governed-proposal.{ext}?v={expected[ext]}"
+                    observed[ext] = sha256(_read_console_bytes(url, types, 1_000_000)).hexdigest()
+            stage = "build"
+            after = _observed_revision(_read_console_build(IDENTITY_URLS[key]))
+            stage = "compare"
+        except (OSError, ValueError, RecursionError, HTTPException):
+            pass
+        status = asset_status(expected_source_sha, before, after, expected, declared, observed)
+        reports[side] = dict(status=status, before=before, after=after, expected=expected,
+                             declared=declared, observed=observed, stage=stage)
+        if status != "match":
+            failures.append({"code": "PROPOSAL_ASSET_IDENTITY_FAILED",
+                             "detail": {"origin": side, "status": status, "stage": stage}})
+    return reports, failures
 
 
 def evaluate_page_result(result: dict[str, Any]) -> list[dict[str, Any]]:
@@ -522,8 +680,10 @@ def audit(
         try:
             identity[name] = _read_json(url)
         except Exception as error:  # pragma: no cover - network boundary
-            identity[name] = {"error": str(error)}
+            identity[name] = {"error": type(error).__name__ if name.endswith("_build") else str(error)}
     identity_failures = evaluate_identity(identity, expected_source_sha)
+    proposal_assets, asset_failures = check_proposal_assets(identity, expected_source_sha)
+    identity_failures.extend(asset_failures)
     summary = build_summary(results, identity_failures)
     return {
         "schema": "szl.hf-frontend-live-canary/v1",
@@ -531,6 +691,7 @@ def audit(
         "expected_source_sha": expected_source_sha.strip().lower(),
         "summary": summary,
         "identity": identity,
+        "proposal_assets": proposal_assets,
         "identity_failures": identity_failures,
         "results": results,
     }

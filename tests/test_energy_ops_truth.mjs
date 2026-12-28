@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const page = readFileSync(new URL('../pages/energy-ops.html', import.meta.url), 'utf8');
-const declaration = page.match(/function renderTodayStatus\(t\) \{[\s\S]*?\n  \}\n\n  function refreshToday\(/)?.[0];
+const declaration = page.match(/function renderTodayStatus\(t\) \{[\s\S]*?\n  \}/)?.[0];
 assert.ok(declaration, 'operator status renderer exists');
 assert.match(page, /id="big-joules-chip">UNAVAILABLE/);
 assert.match(page, /id="m-joules-chip">UNAVAILABLE/);
@@ -30,7 +30,7 @@ const context = {
     return Number.isFinite(parsed) ? parsed : null; },
   setChip: (chip, label) => { chip.textContent = label; },
 };
-const fn = vm.runInNewContext(`(${declaration.replace(/\n\n  function refreshToday\($/, '')})`, context);
+const fn = vm.runInNewContext(`(${declaration})`, context);
 
 fn({ tokens_total: 8, jobs_done: 2, joules_measured_total: 0,
   joules_measured_label: 'UNAVAILABLE' });
@@ -119,3 +119,77 @@ renderLive({ __error: true, status: 530 });
 assert.equal(samples.at(-1).offline, true, 'failed API fetch must fail closed');
 assert.equal(gaugeReads.at(-1).available, false);
 console.log('energy ops downgrade and attribution truth: ok');
+
+// Exercise the same poll and DOM updates as the page, without a browser or a POST.
+const controls = page.slice(page.indexOf('  var running = null;'), page.indexOf('  // ===== LEDGER:'));
+assert.match(controls, /function refreshStatus/);
+assert.equal(page.split('poll(API + "/energy/operator/status")').length - 1, 1);
+function mockNode() {
+  return {
+    children: [], textContent: '', classList: { add() {}, remove() {} },
+    setAttribute() {}, addEventListener() {},
+    appendChild(child) { this.children.push(child); },
+    set innerHTML(html) { this.children = []; this.html = html; },
+  };
+}
+const dom = new Map();
+function get(id) {
+  if (!dom.has(id)) dom.set(id, mockNode());
+  return dom.get(id);
+}
+const queue = [];
+let totals;
+const dashboard = {
+  document: { getElementById: get, createElement: mockNode },
+  API: '/api/a11oy/v1', isErr: context.isErr, esc: String, markLive() {},
+  renderTodayStatus(d) { totals = d; },
+  poll(url) {
+    assert.equal(url, '/api/a11oy/v1/energy/operator/status');
+    return new Promise(resolve => queue.push(resolve));
+  },
+};
+const refresh = vm.runInNewContext(controls + '\nrefreshStatus;', dashboard);
+async function show(d) {
+  const pending = refresh();
+  queue.shift()(d);
+  await pending;
+}
+const name = 'Sovereign GPU 1';
+const blocked = {
+  running: true, jobs_done: 0, node_status: { [name]: 'DEGRADED' },
+  catalog_blocks: [
+    { node: name, kind: 'embed', reason: 'model_not_advertised' },
+    { node: name, kind: 'generate', reason: 'catalog_unavailable' },
+    { node: 'other', kind: 'generate', reason: 'model_not_advertised' },
+  ],
+  dispatch_failures: [{ node: name, kind: 'generate', reason: 'do-not-display' }],
+};
+const notes = () => get('nodes').children[0].children.map(node => node.textContent);
+const oldRequest = refresh();
+const delayed = queue.shift();
+await show(blocked);
+assert.equal(get('run-text').textContent, 'Operator running');
+assert.equal(totals, blocked);
+assert.deepEqual(notes(), [
+  'Generation skipped · catalog unavailable', 'Generation · last request failed',
+  'Embedding skipped · model absent',
+]);
+delayed({ running: false });
+await oldRequest;
+assert.equal(totals, blocked, 'a late poll must not rewind operator state');
+await show({ running: true, node_status: blocked.node_status,
+  lung_probe: { [name]: { reason: 'metered_endpoint_excluded' } } });
+assert.deepEqual(notes(), ['Metered endpoint excluded']);
+await show({ running: true, stub_mode: true, node_status: blocked.node_status });
+assert.match(get('run-text').textContent, /sample mode/);
+assert.deepEqual(notes(), [], 'last poll diagnostics must clear');
+for (const invalid of [{ __error: true }, {}, { running: true, nodes_degraded: 'bad' }]) {
+  await show(invalid);
+  assert.equal(get('nodes').children.length, 0);
+  assert.equal(totals, null);
+  assert.equal(get('play').disabled, true);
+}
+await show({ running: false });
+assert.equal(get('play').disabled, false);
+assert.equal(get('run-text').textContent, 'Operator stopped');
+console.log('operator polling and dispatch diagnostics passed');
