@@ -316,6 +316,41 @@ def collection_payloads(c):
             "execution_authorized": False, "passive_probe_modified": False}}
 
 
+@pytest.mark.parametrize("state,failures,storage_patch,expected", [
+    ("BLOCKED", ["github_inventory_unavailable"], {}, "SERIES_A_GITHUB_INVENTORY_UNAVAILABLE"),
+    ("BLOCKED", ["huggingface_inventory_unavailable"], {}, "SERIES_A_HF_INVENTORY_UNAVAILABLE"),
+    ("BLOCKED", ["canonical_a11oy_singleton_failed"], {}, "SERIES_A_SINGLETON_FAILED"),
+    ("BLOCKED", ["github_inventory_unavailable", "private-sentinel"], {}, "SERIES_A_ESTATE_UNAVAILABLE"),
+    ("BLOCKED", [{"error": "private-sentinel"}], {}, "SERIES_A_ESTATE_UNAVAILABLE"),
+    ("BLOCKED", "github_inventory_unavailable", {}, "SERIES_A_ESTATE_UNAVAILABLE"),
+    ("OBSERVED", ["github_inventory_unavailable"], {}, "SERIES_A_ESTATE_UNAVAILABLE"),
+    ("STALE", ["github_inventory_unavailable"], {}, "SERIES_A_ESTATE_UNAVAILABLE"),
+    ("BLOCKED", ["github_inventory_unavailable"], {"mount_verified": False}, "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+    ("BLOCKED", ["github_inventory_unavailable"], {"chain_head": None}, "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+    ("OBSERVED", [], {"receipt_count": True}, "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+])
+def test_series_a_refusal_before_export(combined, state, failures, storage_patch, expected):
+    import httpx
+    payloads = collection_payloads(combined)
+    series = payloads[a.ORIGIN + "/api/a11oy/v1/series-a/status"]
+    series.update(state=state, critical_failures=failures)
+    series["storage"].update(storage_patch)
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json=payloads[str(request.url)])
+
+    with FixtureHTTPClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(collector.CollectionBlocked) as caught:
+            collector.collect(client, combined["context"], operator_token="fixture-only-operator",
+                              tenant="fixture-only-tenant", now=combined["now"])
+    assert str(caught.value) == collector._safe_reason(caught.value) == expected
+    assert len(seen) == 4
+    assert all(r.method == "GET" and collector.EXPORT_PREFIX not in r.url.path
+               and "authorization" not in r.headers and "x-a11oy-tenant" not in r.headers for r in seen)
+
+
 def test_get_only_collector_validates_signatures_and_full_before_after_bracket(combined):
     import httpx
     c = combined

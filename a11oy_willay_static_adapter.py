@@ -171,11 +171,14 @@ async def _endpoint(request):
     # Same principal and tenant as Code plan, before reading a single byte.
     import a11oy_code_runloop as code
     h = request.headers
-    if any(len(h.getlist(key)) > 1 for key in (
+    # Proxies may independently set X-Request-ID. It is transport metadata
+    # and cannot identify a declaration submitted by the editor.
+    for key in (
         "authorization", "x-a11oy-tenant", "content-type", "content-length",
-        "x-willay-source-revision", "x-request-id", "sec-fetch-site",
-    )):
-        return _reject("AMBIGUOUS_HEADER")
+        "x-willay-source-revision", "x-willay-request-id", "sec-fetch-site",
+    ):
+        if len(h.getlist(key)) > 1:
+            return _reject("AMBIGUOUS_" + key.upper().replace("-", "_"))
     refusal = code._refused(request, "Willay declaration check")
     if refusal is None:
         refusal = code._tenant_refusal(request)
@@ -190,7 +193,7 @@ async def _endpoint(request):
         return _reject("PLAIN_TEXT_REQUIRED", 415)
     if h.get("x-willay-source-revision") != SOURCE_REVISION:
         return _reject("CHECKER_REVISION_MISMATCH", 409)
-    request_id = h.get("x-request-id", "")
+    request_id = h.get("x-willay-request-id", "")
     if not _REQUEST_ID.fullmatch(request_id):
         return _reject("INVALID_REQUEST_ID")
     size = h.get("content-length")
