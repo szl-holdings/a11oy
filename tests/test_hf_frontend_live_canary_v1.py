@@ -811,3 +811,21 @@ def test_missing_protected_files_block_both_origins(monkeypatch, tmp_path):
     assert len(failures) == 2
     assert all(item["status"] == "unknown" for item in evidence.values())
     assert MODULE.build_summary([], failures)["status"] == "BLOCKED"
+
+
+def test_proposal_references_inside_inactive_text_do_not_admit_assets(monkeypatch):
+    for tag in ("textarea", "title", "xmp", "iframe", "noembed", "noframes", "plaintext"):
+        item, failures = _exercise_assets(
+            monkeypatch,
+            transform=lambda html, tag=tag: f"<{tag}>" + html + f"</{tag}>",
+        )
+        assert item["status"] != "match" and failures, tag
+
+
+def test_active_proposal_references_after_closed_text_still_match(monkeypatch):
+    for tag in ("textarea", "title", "xmp", "iframe", "noembed", "noframes"):
+        item, failures = _exercise_assets(
+            monkeypatch,
+            transform=lambda html, tag=tag: f"<{tag}>" + html + f"</{tag}>" + html,
+        )
+        assert item["status"] == "match" and not failures, tag

@@ -144,6 +144,10 @@ def _read_console_build(url: str, timeout: int = 12) -> dict[str, Any]:
 class _ProposalRefs(HTMLParser):
     """Collect the two expected references. Never follow a URL from the page."""
 
+    CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + (
+        "textarea", "title", "xmp", "iframe", "noembed", "noframes",
+    )
+
     def __init__(self):
         super().__init__()
         self.refs: dict[str, str] = {}
@@ -160,6 +164,8 @@ class _ProposalRefs(HTMLParser):
             return
         if tag == "base":
             raise ValueError("unexpected console base")
+        if tag == "plaintext":
+            raise ValueError("inactive console document")
         if tag not in ("script", "link"):
             return
         key = "src" if tag == "script" else "href"
