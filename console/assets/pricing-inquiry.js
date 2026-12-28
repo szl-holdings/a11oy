@@ -11,7 +11,7 @@
   const draft = document.getElementById("inquiry-draft");
   const status = document.getElementById("inquiry-status");
   const mail = document.getElementById("inquiry-mail");
-  const address = document.getElementById("inquiry-address").textContent.trim();
+  const address = "stephen@szlholdings.com";
 
   function clearDraft() {
     preview.hidden = true;

@@ -64,6 +64,7 @@ class PricingBrowser(unittest.TestCase):
 
     def test_all_five_entry_points_and_encoding(self):
         page = self.open_page()
+        expect(page.locator("#inquiry-address")).to_have_text("stephen@szlholdings.com")
         actions = page.locator('a[href="#pilot-request"]')
         expect(actions).to_have_count(5)
         pilot = "Governed Evidence Pilot request"
