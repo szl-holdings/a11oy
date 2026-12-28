@@ -33,6 +33,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Tests: `tests/test_spend_admission.py` and
   `tests/test_spend_admission_state_store.py`, both in the demo-critical job.
 
+### Fixed - restraint canary records why its one POST was refused
+- A wrong operator key, a missing operator key and an unavailable signer all ended
+  as `HTTP_RESPONSE_REJECTED`, because the status check ran before the refusal body
+  was read. The result now adds `post_refusal` with the HTTP status and one fixed
+  reason, or `UNCLASSIFIED`. The error code, `post_effect`, the single-POST rule and
+  every readiness predicate are unchanged.
+
 ### Added - Khipu audit-trail export and an advisory second reader (ROADMAP, library only)
 - `szl_khipu_aat.py` exports a Khipu receipt chain as Agent Audit Trail
   records (draft-sharif-agent-audit-trail-11, an individual Internet-Draft,

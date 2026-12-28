@@ -21,6 +21,7 @@ class MaterialsAckConsistencyTests(unittest.TestCase):
         result = {"accepted": not duplicate, "duplicate": duplicate,
                   "receipt_id": self.rid, "organ": self.organ,
                   "state": "LOCAL_DUPLICATE" if duplicate else "LOCAL_ACKNOWLEDGED"}
+        result["receipt_body_hash"] = store.canonical_hash(dict(self.receipt, organ=self.organ))
         result.update(overrides)
         return result
 
