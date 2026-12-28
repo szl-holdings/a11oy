@@ -45,6 +45,9 @@ def db(pytestconfig):
     with psycopg.connect(DSN, autocommit=True) as conn:
         if conn.execute("SELECT to_regnamespace('p4_release')").fetchone()[0] is not None:
             pytest.fail("P4 tests require an empty disposable database")
+    from routers.release_lifecycle import apply_and_verify
+
+    assert apply_and_verify(DSN).ok
     pytestconfig._p4_fixture_dsn = DSN
     yield DSN
 
