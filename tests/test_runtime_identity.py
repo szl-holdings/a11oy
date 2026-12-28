@@ -209,12 +209,15 @@ def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world, event):
     run["event"] = event
     prefix = [run]
     if event == "workflow_run":
-        from szl_readiness_artifact import ADMISSION_JOB, COMPLETION_PUBLISHER
+        from szl_readiness_artifact import ADMISSION_JOB, SOURCE_ADMISSION
+        run.update(workflow_id=288177871, status="in_progress", conclusion=None)
         run["referenced_workflows"] = [{"path": identity.SIGNER + "@" + COMPLETION_PUBLISHER,
                                        "sha": COMPLETION_PUBLISHER}]
-        job = dict(name=ADMISSION_JOB, run_id=123, run_attempt=2, head_sha=run["head_sha"],
+        job = dict(id=10, name=ADMISSION_JOB, run_id=123, run_attempt=2,
+                   head_sha=run["head_sha"], head_branch="main",
                    status="completed", conclusion="success")
-        prefix.append({"total_count": 1, "jobs": [job]})
+        source = dict(job, id=9, name=SOURCE_ADMISSION)
+        prefix.append({"total_count": 2, "jobs": [source, job]})
     transport.json.side_effect = prefix + [{"artifacts": [meta], "total_count": 1}, meta]
     transport.archive.return_value = archive
     assert FETCH_BINDING(transport, world.marker) == canonical(world.body)
@@ -652,8 +655,8 @@ def test_opened_file_is_bounded_even_if_it_grows_after_path_check(world, monkeyp
 def test_completion_rejects_marker_pin_before_artifact_read(world):
     from szl_readiness_artifact import COMPLETION_PUBLISHER
     run = dict(id=123, run_attempt=2, head_sha="a" * 40, head_branch="main",
-               path=identity.WORKFLOW, event="workflow_run",
-               repository={"id": identity.REPOSITORY_ID},
+               path=identity.WORKFLOW, event="workflow_run", workflow_id=288177871,
+               status="in_progress", conclusion=None, repository={"id": identity.REPOSITORY_ID},
                head_repository={"id": identity.REPOSITORY_ID},
                referenced_workflows=[{"path": identity.SIGNER + "@" + COMPLETION_PUBLISHER,
                                       "sha": COMPLETION_PUBLISHER}])

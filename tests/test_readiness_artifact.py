@@ -648,9 +648,10 @@ def test_malformed_retry_hints_use_minimum_secondary_limit_wait(field, value):
 def completion_run(fake):
     pin = subject.COMPLETION_PUBLISHER
     ref = {"path": subject.PUBLISHER_PATH + "@" + pin, "sha": pin}
-    fake.run.update(event="workflow_run", referenced_workflows=[ref])
-    fake.jobs.append({**fake.passive_job, "name": subject.ADMISSION_JOB})
-    fake.jobs_count += 1
+    fake.run.update(event="workflow_run", workflow_id=288177871, referenced_workflows=[ref])
+    for job_id, name in enumerate((subject.SOURCE_ADMISSION, subject.ADMISSION_JOB), start=10):
+        fake.jobs.append({**fake.passive_job, "id": job_id, "head_branch": "main", "name": name})
+        fake.jobs_count += 1
 
 
 def test_completion_requires_exact_admission_and_full_evidence(combined):
@@ -664,6 +665,7 @@ def test_completion_requires_exact_admission_and_full_evidence(combined):
 
 @pytest.mark.parametrize("change", [
     {"run_id": 8}, {"run_attempt": 3}, {"head_sha": "b" * 40},
+    {"id": 10}, {"id": True}, {"run_id": 7.0}, {"run_attempt": 2.0}, {"head_branch": "topic"},
     {"status": "in_progress"}, {"conclusion": "skipped"}, {"name": "unrelated"},
 ])
 def test_completion_rejects_mismatched_admission(combined, change):
@@ -691,4 +693,21 @@ def test_completion_rejects_unbound_publisher(combined, case):
         fake.jobs.append(fake.jobs[-1])
         fake.jobs_count += 1
     with pytest.raises(subject.EvidenceBlocked, match="UNQUALIFIED|COMPLETION_ADMISSION"):
+        observe(fake)
+
+
+@pytest.mark.parametrize("change", [{"workflow_id": 1}, {"workflow_id": 288177871.0},
+                                    {"status": "completed", "conclusion": "failure"}])
+def test_completion_event_rejects_foreign_or_unsuccessful_workflow(combined, change):
+    fake = FakeTransport(combined)
+    completion_run(fake)
+    fake.run.update(change)
+    assert not subject.publisher_event(fake.run)
+
+
+def test_completion_needs_both_admissions_in_same_attempt(combined):
+    fake = FakeTransport(combined)
+    completion_run(fake)
+    fake.jobs[-2]["run_attempt"] = 1
+    with pytest.raises(subject.EvidenceBlocked, match="COMPLETION_ADMISSION"):
         observe(fake)

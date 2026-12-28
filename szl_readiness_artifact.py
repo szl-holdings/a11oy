@@ -377,6 +377,7 @@ def validate_verdict(payload, matrix, *, source, now, job, execution_bundle=None
 # A new publisher needs an explicit review of that invocation contract.
 COMPLETION_PUBLISHER = "12fd7665c0b925b636efcbecc68c21483d4fa60a"
 PUBLISHER_PATH = "szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml"
+SOURCE_ADMISSION = "Admit the queued source before provider mutation"
 ADMISSION_JOB = ("Deploy, source-bind, and attest exact surface / "
                  "Admit only canonical A11oy or read-only source witness")
 
@@ -384,6 +385,11 @@ ADMISSION_JOB = ("Deploy, source-bind, and attest exact surface / "
 def publisher_event(run):
     if run.get("event") in ("push", "workflow_dispatch"):
         return True
+    if (type(run.get("workflow_id")) is not int or run["workflow_id"] != 288177871
+            or type(run.get("id")) is not int or type(run.get("run_attempt")) is not int
+            or (run.get("status"), run.get("conclusion")) not in (
+                ("in_progress", None), ("completed", "success"))):
+        return False
     refs = run.get("referenced_workflows")
     if (run.get("event") != "workflow_run" or type(refs) is not list
             or not all(type(ref) is dict and type(ref.get("path")) is str for ref in refs)):
@@ -396,13 +402,18 @@ def publisher_event(run):
 def require_completion_admission(run, jobs):
     if run["event"] != "workflow_run":
         return
-    matches = [job for job in jobs if job.get("name") == ADMISSION_JOB]
-    require(len(matches) == 1 and matches[0].get("status") == "completed"
-            and matches[0].get("conclusion") == "success"
-            and matches[0].get("run_id") == run["id"]
-            and matches[0].get("run_attempt") == run["run_attempt"]
-            and matches[0].get("head_sha") == run["head_sha"],
-            "PUBLISHER_COMPLETION_ADMISSION_MISMATCH")
+    code = "PUBLISHER_COMPLETION_ADMISSION_MISMATCH"
+    ids = set()
+    for name in (SOURCE_ADMISSION, ADMISSION_JOB):
+        matches = [job for job in jobs if job.get("name") == name]
+        require(len(matches) == 1, code)
+        job = matches[0]
+        require(type(job.get("id")) is int and job["id"] > 0 and job["id"] not in ids
+                and type(job.get("run_id")) is int and job["run_id"] == run["id"]
+                and type(job.get("run_attempt")) is int and job["run_attempt"] == run["run_attempt"]
+                and job.get("head_sha") == run["head_sha"] and job.get("head_branch") == "main"
+                and job.get("status") == "completed" and job.get("conclusion") == "success", code)
+        ids.add(job["id"])
 
 
 def acquire(transport, source, matrix, *, now, execution_context_provider=None):
