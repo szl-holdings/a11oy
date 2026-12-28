@@ -498,6 +498,10 @@ class Reader:
         self.fetch, self.transport_factory, self.interval = fetch, transport_factory, interval
         self.lock, self.lifecycle = threading.Lock(), threading.Lock()
         self.stop_event, self.thread = threading.Event(), None
+        self._refresh_lock = threading.Lock()
+        # Preserve only the monotonic deadline and fixed code across worker restarts.
+        self._resume_at = 0.0
+        self._cooldown_reason = None
         self.state = {"verdict": None, "reason": "NOT_OBSERVED", "evidence": None}
         self.execution_context_provider = None
 
@@ -548,7 +552,24 @@ class Reader:
         return state
 
     def refresh(self):
+        # An overlapping refresh must not race a provider refusal or publish stale evidence.
+        if not self._refresh_lock.acquire(blocking=False):
+            return
+        try:
+            self._refresh()
+        finally:
+            self._refresh_lock.release()
+
+    def _refresh(self):
+        with self.lock:
+            stop = self.stop_event
+            if stop.is_set():
+                return
+            if time.monotonic() < self._resume_at:
+                self.state = {"verdict": None, "reason": self._cooldown_reason, "evidence": None}
+                return
         source = self.env.get("SZL_GIT_SHA", "")
+        cooldown = None
         transport = None
         try:
             require(hosted(self.env), "CANONICAL_SPACE_REQUIRED")
@@ -556,16 +577,21 @@ class Reader:
                     "CANONICAL_ORIGIN_REQUIRED")
             token = next((self.env.get(k, "").strip() for k in
                           ("SZL_READINESS_GH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN") if self.env.get(k)), "")
-            transport = self.transport_factory(token, self.stop_event)
+            transport = self.transport_factory(token, stop)
             with MATRIX.open("rb") as stream:
                 matrix = strict(stream.read(MAX_JSON + 1))
             options = {"execution_context_provider": self.execution_context_provider} if self.execution_context_provider else {}
             state = self.fetch(transport, source, matrix, now=datetime.now(timezone.utc), **options)
             require(source == self.env.get("SZL_GIT_SHA") and hosted(self.env)
                     and self.env.get("SZL_READINESS_CANONICAL_ORIGIN", ORIGIN) == ORIGIN
-                    and not self.stop_event.is_set(), "READINESS_IDENTITY_CHANGED")
+                    and not stop.is_set(), "READINESS_IDENTITY_CHANGED")
         except EvidenceBlocked as error:
             state = {"verdict": None, "reason": str(error), "evidence": None}
+            delay = error.retry_after
+            if (str(error) in {"GITHUB_READ_RATE_LIMITED", "GITHUB_READ_UPSTREAM_UNAVAILABLE",
+                               "ARTIFACT_DOWNLOAD_RATE_LIMITED", "ARTIFACT_DOWNLOAD_UPSTREAM_UNAVAILABLE"}
+                    and type(delay) in (int, float) and 0 < delay < math.inf):
+                cooldown = time.monotonic() + delay
         except Exception:
             state = {"verdict": None, "reason": "READINESS_EVIDENCE_UNAVAILABLE", "evidence": None}
         finally:
@@ -575,13 +601,19 @@ class Reader:
                 except Exception:
                     pass
         with self.lock:
-            if not self.stop_event.is_set():
+            if cooldown is not None:
+                self._resume_at = cooldown
+                self._cooldown_reason = state["reason"]
+            if self.stop_event is stop and not stop.is_set():
                 self.state = state
 
     def _loop(self):
         while not self.stop_event.is_set():
             self.refresh()
-            self.stop_event.wait(self.interval)
+            with self.lock:
+                remaining = self._resume_at - time.monotonic()
+            # Recheck very long delays in interruptible chunks without fetching early.
+            self.stop_event.wait(min(86400, max(self.interval, remaining)))
 
     def start(self):
         with self.lifecycle:

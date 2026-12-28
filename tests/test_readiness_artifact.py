@@ -508,6 +508,125 @@ def test_hosted_route_independently_rejects_stale_cached_verdict(monkeypatch, co
     assert response["probe_verdict_available"] is False
 
 
+@pytest.mark.parametrize("status,headers,delay,reason", [
+    (429, {"retry-after": "600"}, 600, "GITHUB_READ_RATE_LIMITED"),
+    (403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1900"}, 900,
+     "GITHUB_READ_RATE_LIMITED"),
+    (503, {"retry-after": "720"}, 720, "GITHUB_READ_UPSTREAM_UNAVAILABLE"),
+])
+def test_reader_cooldown_blocks_early_refresh_and_reopens_once(monkeypatch, status, headers, delay, reason):
+    from types import SimpleNamespace
+    clock = [100.0]
+    monkeypatch.setattr(subject, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    clients = []
+    calls = []
+
+    def respond(request):
+        calls.append(clock[0])
+        if len(calls) == 1:
+            return httpx.Response(status, headers=headers, content=b"private response")
+        return httpx.Response(200, json={"verdict": None, "reason": "OBSERVED", "evidence": None})
+
+    def factory(token, stop):
+        clients.append(httpx.Client(transport=httpx.MockTransport(respond)))
+        return subject.Transport(token, stop, client=clients[-1], wall_clock=lambda: 1000)
+
+    reader = subject.Reader(environ=dict(ENV), transport_factory=factory,
+                            fetch=lambda transport, *args, **kwargs: transport.json("/fixture"))
+    reader.state = {"verdict": {"old": True}, "reason": None, "evidence": {"old": True}}
+    reader.refresh()
+    blocked = {"verdict": None, "reason": reason, "evidence": None}
+    assert reader.snapshot() == blocked
+    clock[0] += delay - 1
+    reader.refresh()
+    assert len(clients) == 1 and calls == [100.0]
+    assert reader.snapshot() == blocked
+    clock[0] += 1
+    reader.refresh()
+    assert calls == [100.0, 100.0 + delay] and all(client.is_closed for client in clients)
+    assert reader.snapshot()["reason"] == "OBSERVED"
+
+
+@pytest.mark.parametrize("delay,expected", [(60, 240), (650, 650), (1e100, 86400)])
+def test_reader_cooldown_wait_is_interruptible_and_bounded(monkeypatch, delay, expected):
+    from types import SimpleNamespace
+    monkeypatch.setattr(subject, "time", SimpleNamespace(monotonic=lambda: 10.0))
+    waits = []
+
+    def limited(*args, **kwargs):
+        raise subject.EvidenceBlocked("ARTIFACT_DOWNLOAD_RATE_LIMITED", retry_after=delay)
+
+    reader = subject.Reader(environ=dict(ENV), fetch=limited,
+                            transport_factory=lambda *_: SimpleNamespace(close=lambda: None))
+
+    def stop_during_wait(seconds):
+        waits.append(seconds)
+        reader.stop_event.set()
+        return True
+
+    monkeypatch.setattr(reader.stop_event, "wait", stop_during_wait)
+    reader._loop()
+    assert waits == [expected]
+    assert reader.snapshot()["verdict"] is None
+
+
+def test_reader_cooldown_overlapping_refresh_cannot_replace_refusal():
+    from types import SimpleNamespace
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def limited(*args, **kwargs):
+        calls.append(1)
+        entered.set()
+        assert release.wait(3)
+        raise subject.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=720)
+
+    reader = subject.Reader(environ=dict(ENV), fetch=limited,
+                            transport_factory=lambda *_: SimpleNamespace(close=lambda: None))
+    first = threading.Thread(target=reader.refresh)
+    first.start()
+    try:
+        assert entered.wait(1)
+        reader.refresh()
+        assert calls == [1]
+    finally:
+        release.set()
+        first.join(3)
+    assert not first.is_alive()
+    assert reader.snapshot() == {"verdict": None, "reason": "GITHUB_READ_RATE_LIMITED", "evidence": None}
+
+
+def test_reader_cooldown_survives_stop_start_without_retaining_green(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(subject, "time", SimpleNamespace(monotonic=lambda: 10.0))
+    calls = []
+
+    def limited(*args, **kwargs):
+        calls.append(1)
+        raise subject.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=3600)
+
+    reader = subject.Reader(environ=dict(ENV), fetch=limited,
+                            transport_factory=lambda *_: SimpleNamespace(close=lambda: None))
+    reader.refresh()
+    reader.stop()
+    waiting = threading.Event()
+    original_wait = threading.Event.wait
+
+    def wait(event, seconds=None):
+        if event is reader.stop_event:
+            waiting.set()
+        return original_wait(event, seconds)
+
+    monkeypatch.setattr(threading.Event, "wait", wait)
+    try:
+        assert reader.start() and waiting.wait(1)
+        assert reader.snapshot() == {"verdict": None, "reason": "GITHUB_READ_RATE_LIMITED", "evidence": None}
+        assert calls == [1]
+    finally:
+        reader.stop()
+    assert reader.thread is None
+
+
 def test_lifecycle_single_worker_stop_restart_and_fresh_identity():
     calls = []; ready = threading.Event(); env = dict(ENV)
     reader = subject.Reader(environ=env, interval=60)
