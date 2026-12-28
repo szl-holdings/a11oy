@@ -200,6 +200,12 @@ MAX_TOKENS = 10_000_000
 MAX_PROBLEMS = 20
 MAX_EXPIRE_BATCH = 1000
 MAX_REASON = 200
+PERSISTENT_ENV = "A11OY_REQUIRE_PERSISTENT_STORAGE"
+STATE_STORE_MODE = "STATE_STORE"
+# AGENTS.md: never open a database under the /data bucket mount for writing.
+BUCKET_MOUNT = Path("/data")
+# Mirrors a11oy_state_store CLAIM_CLEAN, CLAIM_FIRST_BOOT, CLAIM_UNCLEAN (pinned by a test).
+CLAIM_KINDS = ("CLEAN", "FIRST_BOOT", "UNCLEAN_HANDOVER")
 
 ADMITTED, REFUSED, UNAVAILABLE, RECORDED = "ADMITTED", "REFUSED", "UNAVAILABLE", "RECORDED"
 RESERVED, COMMITTED, REFUNDED, ABANDONED, EXPIRED = (
@@ -208,6 +214,7 @@ RESERVED, COMMITTED, REFUNDED, ABANDONED, EXPIRED = (
 _OPERATION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{7,127}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _CODE = re.compile(r"[A-Z][A-Z0-9_]{2,79}")
+_OPERATOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}")
 
 _SCHEMA_SQL = (
     "CREATE TABLE spend_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -227,6 +234,10 @@ _SCHEMA_SQL = (
     "CREATE INDEX spend_reservations_open ON spend_reservations (state, provider, expires_at_ms)",
     "CREATE TABLE spend_events (seq INTEGER PRIMARY KEY, kind TEXT NOT NULL,"
     " body TEXT NOT NULL, digest TEXT NOT NULL UNIQUE, envelope TEXT NOT NULL)",
+    "CREATE INDEX spend_events_kind ON spend_events (kind, seq)",
+    # Charges booked outside a reservation (rearm's unrecorded estimate), keyed by event seq.
+    "CREATE TABLE spend_adjustments (seq INTEGER PRIMARY KEY, kind TEXT NOT NULL,"
+    " charged_micros INTEGER NOT NULL CHECK (charged_micros >= 0))",
 )
 
 
@@ -346,6 +357,9 @@ class FileConnections:
     def exists(self) -> bool:
         return self.path.is_file()
 
+    def write_blocked(self) -> Optional[str]:
+        return None
+
     @contextlib.contextmanager
     def open(self, write: bool) -> Iterator[sqlite3.Connection]:
         # Mirrors a11oy_state_store.sqlite_connection: reads never create the file.
@@ -367,6 +381,98 @@ class FileConnections:
             connection.close()
 
 
+class ManagedConnections:
+    """The ledger file as one a11oy_state_store store: permit, fence and snapshots (ADR-0001)."""
+
+    mode = STATE_STORE_MODE
+
+    def __init__(self, store: Any, label: str = STORE_LABEL):
+        self._store = store
+        self.label = label
+
+    def _require_registered(self) -> None:
+        if self.label not in self._store.stores:
+            raise LedgerUnavailable("SPEND_STORE_NOT_REGISTERED")
+
+    def _fence_code(self) -> Optional[str]:
+        import a11oy_state_store as ss
+        store = self._store
+        if store.mode != ss.MODE_FENCED or type(store.epoch) is not int or store.epoch < 1:
+            # Two unfenced containers could each admit up to the cap.
+            return "STATE_STORE_UNFENCED"
+        return None
+
+    def epoch(self) -> tuple[int, str]:
+        store = self._store
+        epoch = store.epoch if type(store.epoch) is int else 0
+        return epoch, str(store.claim_kind or "")
+
+    def exists(self) -> bool:
+        self._require_registered()
+        return self._store.local_path(self.label).is_file()
+
+    def write_blocked(self) -> Optional[str]:
+        if self.label not in self._store.stores:
+            return "SPEND_STORE_NOT_REGISTERED"
+        code = self._fence_code()
+        if code is None and not self._store.writable():
+            code = self._store.fence_reason()
+        return code
+
+    @contextlib.contextmanager
+    def open(self, write: bool) -> Iterator[sqlite3.Connection]:
+        self._require_registered()
+        if write:
+            code = self._fence_code()
+            if code is not None:
+                raise LedgerUnavailable(code)
+        store = self._store
+        with store.sqlite_connection(self.label, store.local_path(self.label), write=write) as connection:
+            yield connection
+
+
+class _Unavailable:
+    """Connections for a ledger that could not be opened: every call answers the same code."""
+
+    mode = "UNAVAILABLE"
+
+    def __init__(self, code: str):
+        self.code = code if isinstance(code, str) and _CODE.fullmatch(code) else "SPEND_LEDGER_ERROR"
+
+    def epoch(self) -> None:
+        return None
+
+    def exists(self) -> bool:
+        raise LedgerUnavailable(self.code)
+
+    def write_blocked(self) -> str:
+        return self.code
+
+    @contextlib.contextmanager
+    def open(self, write: bool) -> Iterator[sqlite3.Connection]:
+        raise LedgerUnavailable(self.code)
+        yield  # pragma: no cover - makes this a generator
+
+
+def _hold_reason(epoch: int, claim: str, previous: Optional[int]) -> Optional[str]:
+    if claim == "UNCLEAN_HANDOVER":
+        return "UNCLEAN_HANDOVER"
+    if claim not in CLAIM_KINDS:
+        return "CLAIM_UNKNOWN"
+    if previous is not None and epoch > previous + 1:
+        # An epoch the ledger never saw may have ended in an unclean handover.
+        return "EPOCH_GAP"
+    return None
+
+
+def _within(path: Path, root: Path) -> bool:
+    return path == root or root in path.parents
+
+
+def _truthy(value: Any) -> bool:
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 class SpendLedger:
     """Reserve before a paid call; commit, refund, abandon or expire after it."""
 
@@ -377,6 +483,11 @@ class SpendLedger:
         self._policy = policy
         self._clock = clock
         self._signer = signer or _dsse_signer
+
+    @classmethod
+    def unavailable(cls, code: str, policy: Policy) -> "SpendLedger":
+        """A ledger that answers UNAVAILABLE with ``code`` to every write and in status()."""
+        return cls(_Unavailable(code), policy)
 
     # -- plumbing ------------------------------------------------------------
 
@@ -390,12 +501,52 @@ class SpendLedger:
             connection.execute("BEGIN IMMEDIATE")
             self._ensure_schema(connection)
             now_ms = self._now_ms()
+            # EPOCH and HOLD record what the store observed, so they outlive a refusal.
+            self._observe_epoch(connection, now_ms)
+            connection.execute("SAVEPOINT spend_operation")
             try:
                 return operation(connection, now_ms)
             except _Refused as refusal:
                 if not refusal.keep:
-                    connection.rollback()
+                    connection.execute("ROLLBACK TO spend_operation")
                 return refusal.decision
+
+    @staticmethod
+    def _last_epoch(connection: sqlite3.Connection) -> Optional[int]:
+        row = connection.execute("SELECT body FROM spend_events WHERE kind = 'EPOCH'"
+                                 " ORDER BY seq DESC LIMIT 1").fetchone()
+        return None if row is None else int(json.loads(row[0])["data"]["epoch"])
+
+    @staticmethod
+    def _hold(connection: sqlite3.Connection) -> Optional[tuple[int, str]]:
+        """(seq, reason) of the HOLD in force: held while the last HOLD is newer than the last REARM."""
+        hold = connection.execute("SELECT seq, body FROM spend_events WHERE kind = 'HOLD'"
+                                  " ORDER BY seq DESC LIMIT 1").fetchone()
+        if hold is None:
+            return None
+        rearm = connection.execute("SELECT MAX(seq) FROM spend_events WHERE kind = 'REARM'").fetchone()[0]
+        if rearm is not None and rearm > hold[0]:
+            return None
+        return int(hold[0]), str(json.loads(hold[1])["data"]["reason"])
+
+    def _observe_epoch(self, connection: sqlite3.Connection, now_ms: int) -> None:
+        observed = self._connections.epoch()
+        if observed is None:
+            return
+        epoch, claim = observed
+        if type(epoch) is not int or epoch < 1 or not isinstance(claim, str):
+            raise LedgerUnavailable("STATE_STORE_EPOCH_INVALID")
+        previous = self._last_epoch(connection)
+        if previous is not None and epoch < previous:
+            raise LedgerUnavailable("STATE_STORE_EPOCH_REGRESSED")
+        if previous == epoch:
+            return
+        self._append_event(connection, "EPOCH",
+                           {"epoch": epoch, "claim": claim, "previous_epoch": previous}, now_ms)
+        reason = _hold_reason(epoch, claim, previous)
+        if reason is not None:
+            self._append_event(connection, "HOLD", {"reason": reason, "epoch": epoch, "claim": claim,
+                                                    "previous_epoch": previous}, now_ms)
 
     @staticmethod
     def _has_schema(connection: sqlite3.Connection) -> bool:
@@ -496,6 +647,9 @@ class SpendLedger:
         request = (payload_digest, provider, max_input_tokens, max_output_tokens)
 
         def operation(connection: sqlite3.Connection, now_ms: int) -> Decision:
+            hold = self._hold(connection)
+            if hold is not None:
+                raise _Refused(_refused("SPEND_HELD", operation_id, detail={"hold_reason": hold[1]}))
             row = connection.execute("SELECT * FROM spend_reservations WHERE operation_id = ?",
                                      (operation_id,)).fetchone()
             if row is not None:
@@ -667,6 +821,58 @@ class SpendLedger:
                            " reserved_micros = reserved_micros - ? WHERE id = 1", (held, held))
         return receipt
 
+    # -- epochs and holds ------------------------------------------------------
+
+    @_guarded
+    def observe_epoch(self) -> Decision:
+        """Record this writer's epoch (and a HOLD if it calls for one). Meant to run at boot."""
+        if self._connections.epoch() is None:
+            s = self.status()
+            return Decision(RECORDED, detail={"epoch": None, "claim": None, "held": s["held"],
+                                              "hold_reason": s["hold_reason"]})
+
+        def operation(connection: sqlite3.Connection, now_ms: int) -> Decision:
+            epoch, claim = self._connections.epoch()
+            hold = self._hold(connection)
+            return Decision(RECORDED, detail={"epoch": epoch, "claim": claim, "held": hold is not None,
+                                              "hold_reason": hold[1] if hold else None})
+
+        return self._write(operation)
+
+    @_guarded
+    def rearm(self, *, operator_id: str, reason: str, unrecorded_usd: str = "0") -> Decision:
+        """Lift a HOLD and book an estimate of what the lost writes may have spent.
+
+        The ledger does not authenticate the operator; the caller must (ADR-0020).
+        """
+        if (not isinstance(operator_id, str) or not _OPERATOR.fullmatch(operator_id)
+                or not _valid_reason(reason) or not isinstance(unrecorded_usd, str)):
+            return _refused("INPUT_INVALID")
+        try:
+            unrecorded = _whole(parse_usd(unrecorded_usd) * MICROS, ROUND_CEILING)
+        except ValueError:
+            return _refused("INPUT_INVALID")
+        if self._connections.epoch() is None and not self._connections.exists():
+            return _refused("NOT_HELD")
+
+        def operation(connection: sqlite3.Connection, now_ms: int) -> Decision:
+            hold = self._hold(connection)
+            if hold is None:
+                raise _Refused(_refused("NOT_HELD"))
+            observed = self._connections.epoch()
+            receipt = self._append_event(connection, "REARM", {
+                "operator_id": operator_id, "reason": reason, "unrecorded_micros": unrecorded,
+                "hold_seq": hold[0], "hold_reason": hold[1],
+                "epoch": observed[0] if observed else None}, now_ms)
+            connection.execute("INSERT INTO spend_adjustments (seq, kind, charged_micros)"
+                               " VALUES (?, 'REARM', ?)", (receipt["seq"], unrecorded))
+            connection.execute("UPDATE spend_totals SET charged_micros = charged_micros + ?"
+                               " WHERE id = 1", (unrecorded,))
+            return Decision(RECORDED, None, None, None, None, usd_text(unrecorded), receipt=receipt,
+                            detail={"hold_reason": hold[1], "operator_id": operator_id})
+
+        return self._write(operation)
+
     # -- read paths: read-only, never create the file, never sign -------------
 
     def status(self) -> dict[str, Any]:
@@ -676,18 +882,33 @@ class SpendLedger:
             "database": "ABSENT", "cap_usd": usd_text(policy.cap_micros),
             "charged_usd": usd_text(0), "reserved_usd": usd_text(0),
             "headroom_usd": usd_text(policy.cap_micros), "open_reservations": 0,
-            "overdue_reservations": 0, "held": False,
+            "overdue_reservations": 0, "held": False, "hold_reason": None, "epoch": None,
             "kill_file_engaged": kill_file_engaged(policy.kill_file),
             "policy_valid": policy.error is None, "providers": sorted(policy.providers),
             "events": 0, "head": GENESIS}
         try:
+            blocked = self._connections.write_blocked()
+            if blocked is not None:
+                out.update(available=False, reason=blocked)
+            observed = self._connections.epoch()
+            if observed is not None and type(observed[0]) is int and observed[0] >= 1:
+                out["epoch"] = observed[0]
+            else:
+                observed = None
             if not self._connections.exists():
+                _pending_hold(out, observed, None)
                 return out
             out["database"] = "PRESENT"
             with self._connections.open(write=False) as connection:
                 if not self._has_schema(connection):
+                    _pending_hold(out, observed, None)
                     return out
                 self._check_schema(connection)
+                # Read-only: report the hold the next write would record, then any in force.
+                _pending_hold(out, observed, self._last_epoch(connection))
+                hold = self._hold(connection)
+                if hold is not None:
+                    out.update(held=True, hold_reason=hold[1])
                 charged, reserved = self._totals(connection)
                 head = connection.execute("SELECT COUNT(*), (SELECT digest FROM spend_events"
                                           " ORDER BY seq DESC LIMIT 1) FROM spend_events").fetchone()
@@ -779,7 +1000,9 @@ class SpendLedger:
             "SELECT COALESCE(SUM(CASE WHEN state != 'RESERVED' THEN charged_micros END), 0),"
             " COALESCE(SUM(CASE WHEN state = 'RESERVED' THEN reserved_micros END), 0)"
             " FROM spend_reservations").fetchone()
-        from_rows = (int(rows[0]), int(rows[1]))
+        adjusted = connection.execute(
+            "SELECT COALESCE(SUM(charged_micros), 0) FROM spend_adjustments").fetchone()[0]
+        from_rows = (int(rows[0]) + int(adjusted), int(rows[1]))
         if self._totals(connection) != from_rows:
             out["totals_consistent"] = False
             out["problems"].append("totals row does not match the reservations")
@@ -800,4 +1023,50 @@ def _apply_event(kind: str, data: Mapping[str, Any], charged: int, reserved: int
         return charged, reserved + int(data["reserved_micros"])
     if kind in _CLOSED_STATE:
         return charged + int(data["charged_micros"]), reserved - int(data["reserved_micros"])
+    if kind == "REARM":
+        return charged + int(data["unrecorded_micros"]), reserved
     return charged, reserved
+
+
+def _pending_hold(out: dict[str, Any], observed: Optional[tuple[int, str]],
+                  previous: Optional[int]) -> None:
+    if observed is None:
+        return
+    epoch, claim = observed
+    if previous is not None and epoch < previous:
+        raise LedgerUnavailable("STATE_STORE_EPOCH_REGRESSED")
+    if previous == epoch:
+        return
+    reason = _hold_reason(epoch, claim, previous)
+    if reason is not None:
+        out.update(held=True, hold_reason=reason)
+
+
+def open_default(environ: Optional[Mapping[str, str]] = None) -> SpendLedger:
+    """The ledger this process should use. Anything unusable answers UNAVAILABLE, never a guess."""
+    env = os.environ if environ is None else environ
+    policy = Policy.from_environ(env)
+    import a11oy_state_store as ss
+    if ss.enabled(env):
+        store = ss.active()
+        if store is None:
+            return SpendLedger.unavailable("STATE_STORE_NOT_ACTIVE", policy)
+        if STORE_LABEL not in store.stores:
+            return SpendLedger.unavailable("SPEND_STORE_NOT_REGISTERED", policy)
+        return SpendLedger(ManagedConnections(store), policy)
+    raw = (env.get(DB_ENV) or "").strip()
+    if not raw:
+        return SpendLedger.unavailable("SPEND_LEDGER_PATH_UNSET", policy)
+    try:
+        path = Path(raw)
+        if not path.is_absolute():
+            return SpendLedger.unavailable("SPEND_LEDGER_PATH_INVALID", policy)
+        candidates = (Path(os.path.normpath(path)), Path(os.path.realpath(path)))
+    except (OSError, ValueError):
+        return SpendLedger.unavailable("SPEND_LEDGER_PATH_INVALID", policy)
+    if any(_within(candidate, BUCKET_MOUNT) for candidate in candidates):
+        return SpendLedger.unavailable("SPEND_LEDGER_PATH_ON_BUCKET_MOUNT", policy)
+    if _truthy(env.get(PERSISTENT_ENV)):
+        # A plain local file does not survive a container restart.
+        return SpendLedger.unavailable("SPEND_LEDGER_NOT_DURABLE", policy)
+    return SpendLedger(FileConnections(candidates[1]), policy)
