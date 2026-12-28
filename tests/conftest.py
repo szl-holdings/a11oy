@@ -9,6 +9,8 @@ from __future__ import annotations
 import importlib.util
 import sys
 
+import pytest
+
 _ORIGINAL_MODULE_FROM_SPEC = importlib.util.module_from_spec
 
 
@@ -20,3 +22,11 @@ def _registered_module_from_spec(spec):
 
 
 importlib.util.module_from_spec = _registered_module_from_spec
+
+
+@pytest.fixture(autouse=True)
+def _isolated_frontier_fabric_flights(monkeypatch):
+    """A real sweep can outlive the test that began it; never let it answer the next one."""
+    manifest = sys.modules.get("szl_frontier_manifest")
+    if manifest is not None:
+        monkeypatch.setattr(manifest, "_FABRIC_FLIGHTS", {}, raising=False)

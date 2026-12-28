@@ -90,6 +90,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   votes. Error reasons clip upstream text.
 - `tests/test_ollama_voters.py` runs in the demo-critical job.
 
+### Fixed - one unreachable GPU node no longer hides every Frontier capability
+- A reachability sweep with one dead node takes about 7 s, and the manifest waited
+  for it, so `/healthz` (2.5 s budget) returned `HEALTH_PROBE_DEADLINE` with no
+  capability evidence at all. The compute tile now waits at most 1.5 s, then says
+  UNAVAILABLE with `reachability sweep in progress`; the other tiles keep their
+  evidence. One sweep per inventory runs in the background, and the first read
+  after it finishes recomposes the page. No old or partial node data is served,
+  and every readiness predicate is unchanged.
+
 ### Fixed - restraint canary records why its one POST was refused
 - A wrong operator key, a missing operator key and an unavailable signer all ended
   as `HTTP_RESPONSE_REJECTED`, because the status check ran before the refusal body

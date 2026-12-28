@@ -64,6 +64,8 @@ import json
 import math
 import sys
 import threading
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any, Callable
 
 # Honesty-label vocabulary (doctrine v11). Tests grep these exact strings.
@@ -694,14 +696,81 @@ def _fabric_inference_evidence(pool: dict) -> list[dict]:
     return evidence
 
 
+# A sweep with one dead node takes about seven seconds, longer than the health budget
+# for the whole manifest. Bound the wait, not the sweep.
+_FABRIC_WAIT_S = 1.5
+_FABRIC_PENDING = "reachability sweep in progress"
+_FABRIC_FLIGHTS: dict[Any, Future] = {}
+_FABRIC_FLIGHTS_LOCK = threading.Lock()
+
+
+class _FabricPending(RuntimeError):
+    """The current sweep has not finished, so there is no observation to report."""
+
+
+def _bounded_fabric_pool() -> dict:
+    """Return this sweep's result, or raise _FabricPending after _FABRIC_WAIT_S.
+
+    One sweep per inventory pin is outstanding at a time. A finished sweep leaves the
+    table at once: probe_fabric_pool owns caching and expiry, not this function.
+    """
+    import szl_backend_hardening as bh
+
+    pin = _manifest_pin()
+    with _FABRIC_FLIGHTS_LOCK:
+        flight = _FABRIC_FLIGHTS.get(pin)
+        if flight is None:
+            flight = Future()
+
+            def sweep(flight=flight):
+                value = error = None
+                try:
+                    value = bh.probe_fabric_pool()
+                except BaseException as exc:  # noqa: BLE001 — waiting readers must see it
+                    error = exc
+                # Leave the table first, so a reader that sees the result never
+                # finds this flight still listed as running.
+                with _FABRIC_FLIGHTS_LOCK:
+                    if _FABRIC_FLIGHTS.get(pin) is flight:
+                        del _FABRIC_FLIGHTS[pin]
+                if error is None:
+                    flight.set_result(value)
+                else:
+                    flight.set_exception(error)
+
+            _FABRIC_FLIGHTS[pin] = flight
+            try:
+                threading.Thread(target=sweep, daemon=True, name="frontier-fabric").start()
+            except BaseException:
+                del _FABRIC_FLIGHTS[pin]
+                raise
+    try:
+        return flight.result(timeout=_FABRIC_WAIT_S)
+    except FutureTimeout:
+        # A sweep may itself fail with TimeoutError; that is a result, not a wait.
+        if flight.done():
+            return flight.result()
+        raise _FabricPending(_FABRIC_PENDING) from None
+
+
+def _fabric_sweep_landed(snapshot: dict) -> bool:
+    """True when a snapshot still says pending but its sweep is no longer running."""
+    pending = any(tile.get("category") == "compute" and tile.get("error") == _FABRIC_PENDING
+                  for tile in snapshot.get("capabilities", []))
+    if not pending:
+        return False
+    pin = _manifest_pin()
+    with _FABRIC_FLIGHTS_LOCK:
+        return pin not in _FABRIC_FLIGHTS
+
+
 def _tile_compute_fabric() -> dict:
     # The transport probe tests process/TCP reachability only. Inference is
     # credited only from a verified compute-pool/v1 receipt bound to a reachable
     # node and a named model; nothing here can prove GPU ownership.
-    import szl_backend_hardening as bh
     from szl_compute_pool_contract import _iso, _transport_current
 
-    pool = bh.probe_fabric_pool()
+    pool = _bounded_fabric_pool()
     nodes = pool.get("nodes", []) or []
     transport_current = _transport_current(
         _iso(pool.get("cached_at")), datetime.datetime.now(datetime.timezone.utc)
@@ -1290,6 +1359,12 @@ def build_manifest(app=None) -> dict:
                 continue
             _refresh_cached_inventory(cache, pin)
             snapshot = cache.get_or_compute(compose)
+            if _fabric_sweep_landed(snapshot):
+                # Recompose once. Skip the invalidation when another reader has
+                # already replaced this snapshot, so readers do not undo each other.
+                if cache.peek() is snapshot:
+                    cache.invalidate()
+                snapshot = cache.get_or_compute(compose)
             signer_changed = False
             if app is not None:
                 # A cached READY must not outlive its signer/verifier observation.
