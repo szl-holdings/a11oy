@@ -39,7 +39,11 @@ from .nomos_1 import Nomos1Voter
 from .nemotron_super_49b import NemotronSuper49BVoter
 from .xiaomi_mimo import XiaomiMiMoVoter
 
+# ── Ollama-served voters (OLLAMA_API_KEY for ollama.com, or OLLAMA_HOST) ────
+from .ollama_cloud import KimiK31ProOllamaVoter, Nemotron35SuperOllamaVoter
+
 # Ordered: sovereign-default first, then local floor, then optional HF, then 9
+# cloud voters, then the two Ollama-served voters
 _ALL_VOTER_INSTANCES: List[BaseVoter] = [
     KhipuGGUFVoter(),           # sovereign-default: pinned GGUF CPU lab
     QwenLocalVoter(),           # local floor (stubs if vLLM unreachable)
@@ -55,11 +59,13 @@ _ALL_VOTER_INSTANCES: List[BaseVoter] = [
     Nomos1Voter(),
     NemotronSuper49BVoter(),
     XiaomiMiMoVoter(),
+    KimiK31ProOllamaVoter(),
+    Nemotron35SuperOllamaVoter(),
 ]
 
 _VOTER_MAP: Dict[str, BaseVoter] = {v.VOTER_ID: v for v in _ALL_VOTER_INSTANCES}
 
-VOTER_COUNT = len(_ALL_VOTER_INSTANCES)  # 14
+VOTER_COUNT = len(_ALL_VOTER_INSTANCES)  # 16
 
 
 def get_all_voters() -> List[BaseVoter]:
@@ -120,4 +126,6 @@ __all__ = [
     "Nomos1Voter",
     "NemotronSuper49BVoter",
     "XiaomiMiMoVoter",
+    "KimiK31ProOllamaVoter",
+    "Nemotron35SuperOllamaVoter",
 ]
