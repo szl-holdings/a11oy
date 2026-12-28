@@ -872,10 +872,10 @@ REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "e011ef01c90c2d8981dad3e77744f6a5fdaa5
 REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "47050a7683666de9caaedf6a8c724047082a28d07646ed3a3a9f03ad3e457ba2"
 REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # Reviewed GET-only handoff, collection, public authority materialization and crypto closure.
-    ".github/scripts/admit_execution_handoff.py": "89d9ef5f7b20a12edfb0a86851b78c58fdeffde1e91af2799fe4858ffedd0825",
+    ".github/scripts/admit_execution_handoff.py": "d90fc894028925d4ccb521dc0becfd07850c50866368fd40b797ab2fc95d5a44",
     # The first source-admission gate imports this pure plan parser by a fixed path.
     # Its complete bytes are part of the reviewed deployment helper closure.
-    "scripts/estate_repair_dispatch.py": "94bbbf48839e9d394264986255d87590e33a2b75aba3fd7d8d9a17b62e68982e",    ".github/scripts/collect_execution_readiness.py": "9c0bc06dc10d94556b4016537cdd7e411df00c9da0709ee4427051600dde6955",
+    "scripts/estate_repair_dispatch.py": "94bbbf48839e9d394264986255d87590e33a2b75aba3fd7d8d9a17b62e68982e",    ".github/scripts/collect_execution_readiness.py": "76e2ea639a17b307b2ae6e5f8f16f4c0b52d30267382e68b1927ea39dab206bb",
     ".github/scripts/materialize_execution_authority_pins.py": "70c0aa8857127ce4cec78e512b8f1ccc36affb78ab5ee334f6b8c6f003f448df",
     "szl_execution_readiness.py": "9b4b4102037ee1f941bf4a6e01ad05e163c9159722ab394a6833a58fb51e49cd",
     "observer_adapters.py": "84b80c124c8e6e70c0292934f150873ea93340a8995795e48cab477628e90b66",
