@@ -22,14 +22,14 @@ import tempfile
 import threading
 import time
 
-from szl_readiness_artifact import (EvidenceBlocked, Transport, REPOSITORY_ID, digest,
-                                    require, strict, validate_archive)
+from szl_readiness_artifact import (EvidenceBlocked, Transport, REPOSITORY_ID,
+                                    WORKFLOW as WORKFLOW, canonical_publisher_event,
+                                    digest, require, strict, validate_archive)
 
 ROOT = Path(__file__).resolve().parent
 MARKER = ".szl-runtime-marker.json"
 REPOSITORY = "szl-holdings/a11oy"
 TARGET = "SZLHOLDINGS/a11oy"
-WORKFLOW = ".github/workflows/hf-sync.yml"
 SIGNER = "szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml"
 METHOD = "GITHUB_ATTESTED_SOURCE_COPY_SET"
 REQUIRED = {"observer_runtime.py", "szl_runtime_identity.py", "serve.py", "gdw_runtime.py",
@@ -235,7 +235,7 @@ def fetch_binding(transport, marker):
     run = transport.json(f"/actions/runs/{marker['run_id']}/attempts/{marker['run_attempt']}")
     require(run.get("id") == marker["run_id"] and run.get("run_attempt") == marker["run_attempt"]
             and run.get("head_sha") == marker["source_sha"] and run.get("head_branch") == "main"
-            and run.get("path") == WORKFLOW and run.get("event") in ("push", "workflow_dispatch")
+            and canonical_publisher_event(run)
             and run.get("repository", {}).get("id") == REPOSITORY_ID
             and run.get("head_repository", {}).get("id") == REPOSITORY_ID,
             "RUNTIME_PUBLISHER_RUN_MISMATCH")
