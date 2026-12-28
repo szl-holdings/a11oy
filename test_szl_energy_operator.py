@@ -1313,6 +1313,114 @@ def test_missing_anchor_base_blocks_only_anchor_requests(monkeypatch):
                 transport.assert_not_called()
 
 
+def test_empty_sweeps_sleep_reset_and_persist_once(monkeypatch, tmp_path):
+    op = OP.OperatorDaemon(nodes=[_node_cfg("https://unused.invalid/v1")],
+                           state_path=str(tmp_path / "state.json"),
+                           job_interval_s=0.5, allow_stub=False)
+    waits = []
+    saves = []
+    def wait(seconds):
+        waits.append(seconds)
+        if len(waits) >= 9:
+            op._stop.set()
+    monkeypatch.setattr(op._stop, "wait", wait)
+    monkeypatch.setattr(op, "_persist", lambda: saves.append(True))
+    monkeypatch.setattr(op, "_get_rag", lambda: None)
+    monkeypatch.setattr(op, "_resolve_posture", lambda: (OP.WORK_MODE_BASELINE, "test"))
+    monkeypatch.setattr(OP, "_fetch_joule_meter", lambda: None)
+    monkeypatch.setattr(OP, "_http_reachable", lambda url: len(waits) == 7)
+    monkeypatch.setattr(op, "_run_real_job", lambda node, kind: {"kind": kind})
+    op._run()
+    assert waits == [1, 2, 4, 8, 16, 30, 30, 0.5, 1]
+    assert len(saves) == len(waits) + 1  # one per sweep, plus shutdown
+
+
+def test_private_preflight_preserves_worker_save(monkeypatch, tmp_path):
+    op = OP.OperatorDaemon(nodes=[_node_cfg("https://unused.invalid/v1")],
+                           state_path=str(tmp_path / "state.json"), allow_stub=False)
+    op._blackwell_only = True
+    op._blackwell = None
+    saves = []
+    waits = []
+    def wait(delay):
+        waits.append(delay)
+        op._stop.set()
+    monkeypatch.setattr(op._stop, "wait", wait)
+    monkeypatch.setattr(op, "_persist", lambda: saves.append(True))
+    op._run()
+    assert waits == [1]
+    assert saves == [True, True]  # failed preflight and shutdown
+    assert op.status()["jobs_done"] == 0
+
+
+def test_outage_never_reduces_grid_throttle(monkeypatch, tmp_path):
+    op = OP.OperatorDaemon(nodes=[_node_cfg("https://unused.invalid/v1")],
+                           state_path=str(tmp_path / "state.json"),
+                           job_interval_s=15, allow_stub=False)
+    op._work_mode = OP.WORK_MODE_THROTTLE
+    waits = []
+    def wait(seconds):
+        waits.append(seconds)
+        op._stop.set()
+    monkeypatch.setattr(op._stop, "wait", wait)
+    monkeypatch.setattr(op, "run_once", lambda: [])
+    monkeypatch.setattr(OP, "_throttle_sleep_mult", lambda: 3)
+    op._run()
+    assert waits == [45]
+
+
+def test_dispatch_status_strict_and_redacted(monkeypatch, tmp_path):
+    import httpx
+    node = _node_cfg("https://unused.invalid/v1")
+    op = OP.OperatorDaemon(nodes=[node], state_path=str(tmp_path / "state.json"),
+                           allow_stub=False)
+    req = httpx.Request("POST", "https://private.invalid/prompt")
+    monkeypatch.setattr(OP, "_fetch_joule_meter", lambda: None)
+    for status in (300, 400, 405, 422, 429, 503, 599):
+        response = httpx.Response(status, request=req, text="sensitive body")
+        err = httpx.HTTPStatusError("private detail", request=req, response=response)
+        with mock.patch.object(OP, "_ollama_generate", side_effect=err):
+            assert op._run_real_job(node, "generate") is None
+        state = op.status()
+        rows = state["dispatch_failures"]
+        assert len(rows) == 1 and rows[0]["http_status"] == status
+        assert "private" not in json.dumps(rows) and "sensitive" not in json.dumps(rows)
+        assert state["window_measured_jobs"] == state["jobs_done"] == 0
+    with mock.patch.object(OP, "_ollama_generate", side_effect=TimeoutError("private")):
+        assert op._run_real_job(node, "generate") is None
+    assert "http_status" not in op.status()["dispatch_failures"][0]
+    for invalid in (200, 600, "422", True, None):
+        exc = httpx.HTTPStatusError("private", request=req, response=mock.Mock(status_code=invalid))
+        assert OP._dispatch_http_status(exc) == {}
+
+
+def test_metered_catalog_does_not_authorize_energy_io(monkeypatch):
+    from szl_model_access import ModelAccessConfigurationError
+    monkeypatch.setenv("A11OY_GPU_TOKEN", "fixture-only")
+    with mock.patch("urllib.request.build_opener") as opener, mock.patch("httpx.Client") as client:
+        for base in ("https://inference.a-11-oy.com/v1",
+                     "https://INFERENCE.A-11-OY.COM.:443/v1/",
+                     "https://inference.a-11-oy.com:8443/v1"):
+            assert not OP._http_reachable(base)
+            assert OP._probe_outcome(base)["reason"] == "metered_endpoint_excluded"
+            for send in (OP._ollama_generate, OP._ollama_embed):
+                try:
+                    send(base, "fixture", "test")
+                except ModelAccessConfigurationError as exc:
+                    assert "fixture" not in str(exc)
+                else:
+                    raise AssertionError("metered energy dispatch allowed")
+        opener.assert_not_called()
+        client.assert_not_called()
+
+
+def test_metered_guard_scoped_to_managed_host():
+    for other in ("https://inference.a-11-oy.com.example.invalid/v1",
+                  "https://example.invalid/inference.a-11-oy.com",
+                  "http://127.0.0.1:11434/v1"):
+        assert not OP._metered_inference_origin(other)
+
+
 def test_energy_dispatch_codes_are_bounded():
     import httpx
 
@@ -1361,6 +1469,106 @@ def test_energy_dispatch_failure_is_per_kind_and_never_a_job(monkeypatch):
         assert status["jobs_done"] == 1
         assert status["window_measured_jobs"] == 0
         assert not status["window_fresh"]
+
+
+def test_shared_gateway_checks_exact_models_per_sweep_before_jobs_and_soak(monkeypatch, tmp_path):
+    from email.message import Message
+
+    origin = "https://gateway.invalid/v1"
+    monkeypatch.setenv("A11OY_MODEL_BASE_URL", origin)
+    monkeypatch.setenv("A11OY_BTW_GEN_MODEL", "chat-fixture")
+    monkeypatch.setenv("A11OY_BTW_EMBED_MODEL", "embed-fixture")
+    monkeypatch.setattr(OP, "_with_model_access_headers", lambda headers, url: headers)
+    monkeypatch.setattr(OP, "_fetch_joule_meter", lambda: None)
+    monkeypatch.setattr(OP, "_soak_batch_size", lambda: 3)
+    node, *others = OP._default_nodes()
+    assert node.require_catalog and not any(n.require_catalog for n in others)
+    op = OP.OperatorDaemon(nodes=[node], state_path=str(tmp_path / "state.json"), allow_stub=True)
+    monkeypatch.setattr(op, "_resolve_posture", lambda: (OP.WORK_MODE_SOAK, "fixture"))
+    monkeypatch.setattr(op, "_get_rag", lambda: None)
+    monkeypatch.setattr(op, "_update_grid_price", lambda meter: None)
+    jobs = []
+    batches = []
+    monkeypatch.setattr(op, "_run_real_job", lambda n, kind: jobs.append(kind))
+    monkeypatch.setattr(op, "_run_corpus_embed_batch",
+                        lambda n, count: batches.append(count) or [])
+    reads = []
+
+    def catalog(request, **kwargs):
+        reads.append((request.get_method(), request.full_url))
+        response = io.BytesIO(raw)
+        response.status = 200
+        response.getcode = lambda: 200
+        response.length = 0
+        response.headers = Message()
+        response.headers["Content-Type"] = "application/json"
+        return response
+
+    op._dispatch_failures[(node.name, "embed")] = {
+        "reason": "route_or_model_not_found", "observed_at": "earlier"}
+    with mock.patch("urllib.request.build_opener") as opener:
+        opener.return_value.open.side_effect = catalog
+        for ids, expected, extra in [
+            (["other", "chat-fixture:latest"], [], []),
+            (["chat-fixture"], ["generate"], []),
+            (["embed-fixture"], ["embed"], [3]),
+            (["chat-fixture", "embed-fixture"], ["generate", "embed"], [3]),
+            ([], [], []),
+        ]:
+            jobs.clear()
+            batches.clear()
+            reads.clear()
+            raw = json.dumps({"data": [{"id": name} for name in ids]}).encode()
+            assert op.run_once() == []
+            assert reads == [("GET", origin + "/models")]
+            assert jobs == expected and batches == extra
+            status = op.status()
+            blocks = status["catalog_blocks"]
+            assert {r["kind"] for r in blocks} == {"generate", "embed"} - set(expected)
+            assert all(r["reason"] == "model_not_advertised" for r in blocks)
+            assert "fixture" not in json.dumps(blocks) and "gateway" not in json.dumps(blocks)
+            assert status["dispatch_failures"][0]["observed_at"] == "earlier"
+            assert status["jobs_done"] == status["window_measured_jobs"] == 0
+            if blocks:
+                assert status["node_status"]["Sovereign GPU 1"] == "DEGRADED"
+        raw = b'{"data":[{"id":"chat-fixture"}],"data":[]}'
+        jobs.clear()
+        assert op.run_once() == [] and jobs == []
+        assert {r["reason"] for r in op.status()["catalog_blocks"]} == {"catalog_unavailable"}
+        assert op.status()["lung_probe"]["Sovereign GPU 1"]["reachable"] is True
+
+
+def test_shared_gateway_rejects_invalid_catalog_and_never_uses_root(monkeypatch):
+    from email.message import Message
+
+    for raw, status, media, remainder in [
+        (b'{"data":[]}', 206, "application/json", 0),
+        (b'{"data":[]}', 200, "text/html", 0),
+        (b'{"data":[]}', 200, "application/json", 1),
+        (b'{"data":[]}' + b" " * 65536, 200, "application/json", 0),
+        (b'{"data":[{"id":" x"}]}', 200, "application/json", 0),
+        (b'{"data":[{"id":"x"},{"id":"x"}]}', 200, "application/json", 0),
+        (b'{"data":[{"id":true}]}', 200, "application/json", 0),
+        (b'{"data":[],"error":{}}', 200, "application/json", 0),
+        (b'{"data":[],"x":NaN}', 200, "application/json", 0),
+    ]:
+        response = io.BytesIO(raw)
+        response.status, response.length = status, remainder
+        response.headers = Message()
+        response.headers["Content-Type"] = media
+        try:
+            OP._read_dispatch_catalog(response)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid model inventory accepted")
+
+    monkeypatch.delenv("A11OY_GPU_TOKEN", raising=False)
+    with _probe_server(lambda req: (404 if req.path.endswith("/models") else 200, {})) as (base, calls):
+        old = [frozenset({"chat-fixture"})]
+        assert OP._http_reachable(base, timeout=0.5, catalog=old) is False
+        assert old == []
+        assert calls == [("GET", "/v1/models", None)]
 
 
 def test_probe_failure_reasons_are_bounded_codes():
@@ -1802,6 +2010,7 @@ def test_watchdog_stop_stays_bounded_while_the_operator_lock_is_held():
 
 if __name__ == "__main__":
     import sys
+    from pathlib import Path
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
 
     class _MP:
@@ -1844,10 +2053,13 @@ if __name__ == "__main__":
     for fn in fns:
         mp = _MP()
         try:
-            if "monkeypatch" in fn.__code__.co_varnames[:fn.__code__.co_argcount]:
-                fn(mp)
+            params = fn.__code__.co_varnames[:fn.__code__.co_argcount]
+            kwargs = {"monkeypatch": mp} if "monkeypatch" in params else {}
+            if "tmp_path" in params:
+                with tempfile.TemporaryDirectory() as directory:
+                    fn(tmp_path=Path(directory), **kwargs)
             else:
-                fn()
+                fn(**kwargs)
             print(f"  PASS {fn.__name__}")
             passed += 1
         except Exception as e:  # noqa: BLE001

@@ -8,6 +8,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import h11
@@ -32,6 +33,7 @@ def public_github_collector(
     token: str = "synthetic-public-token",
     repository_status: int = 200,
     search_status: int = 200,
+    replies: list[control.httpx.Response] | None = None,
     validate_malformed_header: bool = False,
 ) -> tuple[control.Collector, list[control.httpx.Request]]:
     """Exercise the real collector against an offline fixed-origin transport."""
@@ -43,6 +45,8 @@ def public_github_collector(
 
     def respond(request: control.httpx.Request) -> control.httpx.Response:
         calls.append(request)
+        if replies:
+            return replies.pop(0)
         if validate_malformed_header:
             # Real protocol validation, offline: malformed headers may echo secrets.
             h11.Request(
@@ -53,7 +57,9 @@ def public_github_collector(
         if request.url.path.endswith("/repos"):
             return control.httpx.Response(repository_status, json=repositories)
         assert request.url.path == "/search/issues"
-        return control.httpx.Response(search_status, json={"total_count": 5})
+        return control.httpx.Response(search_status, json={
+            "total_count": 5, "incomplete_results": False, "items": [{"id": 17}],
+        })
 
     original_client = control.httpx.AsyncClient
     transport = control.httpx.MockTransport(respond)
@@ -617,6 +623,123 @@ def test_public_manifest_can_publish_honest_authentication_failure(
     assert status.json()["state"] == "BLOCKED"
     assert status.json()["counts"]["github_repositories"] is None
     assert status.json()["counts"]["github_open_pull_requests"] is None
+
+
+def accepts_public_snapshot(manifest):
+    payload = base64.b64encode(control._canonical(manifest)).decode()
+    return control._public_github_snapshot_ready({"manifest": manifest, "envelope": {"payload": payload}})
+
+
+@pytest.mark.parametrize("stage", ["REPOSITORIES", "PULL_REQUEST_SEARCH"])
+@pytest.mark.parametrize("status,headers,wait", [
+    (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1600", "Retry-After": "70"}, 600),
+    (403, {"Retry-After": "360"}, 360),
+    (403, {"Retry-After": "Thu, 01 Jan 1970 00:20:00 GMT"}, 200),
+    (429, {}, 60),
+    (429, {"Retry-After": "400"}, 400),
+])
+def test_github_throttle_is_stage_bound_and_resumes_with_a_new_full_read(
+    monkeypatch, stage, status, headers, wait
+):
+    replies = [] if stage == "REPOSITORIES" else [control.httpx.Response(200, json=[public_repository()])]
+    replies.append(control.httpx.Response(status, headers={**headers, "X-Trace": "private-header"},
+                                          json={"message": "private-body"}))
+    collector, calls = public_github_collector(monkeypatch, [public_repository()], replies=replies)
+    now = 100.0
+    monkeypatch.setattr(control, "time", SimpleNamespace(time=lambda: 1000, monotonic=lambda: now))
+    first = asyncio.run(collector.collect())
+    expected_calls = 1 if stage == "REPOSITORIES" else 2
+    assert len(calls) == expected_calls
+    assert first["github"]["detail"] == {
+        "code": "GITHUB_RATE_LIMITED", "stage": stage, "http_status": status,
+        "error_class": "GitHubHTTPError", "error": f"HTTP {status}",
+    }
+    now += wait - 1
+    deferred = asyncio.run(collector.collect())
+    assert len(calls) == expected_calls
+    assert deferred["github"]["detail"]["code"] == "GITHUB_RETRY_DEFERRED"
+    assert deferred["github"]["detail"]["stage"] == stage
+    for snapshot in (first, deferred):
+        assert accepts_public_snapshot(snapshot)
+        assert snapshot["status"] == "BLOCKED"
+        assert snapshot["critical_failures"] == ["github_inventory_unavailable"]
+        assert snapshot["counts"]["github_repositories"] is None
+        assert snapshot["counts"]["github_open_pull_requests"] is None
+        assert "private-" not in json.dumps(snapshot)
+        assert not accepts_public_snapshot({**snapshot, "status": "OBSERVED"})
+        assert not accepts_public_snapshot({**snapshot, "critical_failures": []})
+        detail = snapshot["github"]["detail"]
+        for mutation in ({"stage": "private-value"}, {"retry-after": "private-value"}):
+            changed = {**snapshot["github"], "detail": {**detail, **mutation}}
+            assert not accepts_public_snapshot({**snapshot, "github": changed})
+    now += 1
+    fresh = asyncio.run(collector.collect())
+    assert fresh["status"] == "OBSERVED"
+    assert fresh["counts"]["github_open_pull_requests"] == 5
+    assert [c.url.path for c in calls[expected_calls:]] == ["/orgs/szl-holdings/repos", "/search/issues"]
+
+
+@pytest.mark.parametrize("headers", [{}, {"Retry-After": "private-value"}, {"X-RateLimit-Remaining": "1"}])
+def test_ambiguous_forbidden_reports_stage_without_claiming_quota(monkeypatch, headers):
+    replies = [control.httpx.Response(200, json=[]), control.httpx.Response(403, headers=headers)]
+    collector, calls = public_github_collector(monkeypatch, [], replies=replies)
+    snapshot = asyncio.run(collector.collect())
+    assert len(calls) == 2 and snapshot["status"] == "BLOCKED"
+    assert accepts_public_snapshot(snapshot)
+    detail = snapshot["github"]["detail"]
+    assert detail["code"] == "GITHUB_HTTP_UNAVAILABLE"
+    assert detail.pop("stage") == "PULL_REQUEST_SEARCH"
+    assert accepts_public_snapshot(snapshot)  # original four-field diagnostic
+    assert "private-value" not in json.dumps(snapshot)
+
+
+@pytest.mark.parametrize("payload", [
+    None, [], {}, {"total_count": 5}, {"incomplete_results": False},
+    {"total_count": 1, "incomplete_results": True},
+    {"total_count": 0, "incomplete_results": 0},
+    *({"total_count": v, "incomplete_results": False} for v in (None, -1, 0.1, "2", True)),
+    pytest.param({"total_count": 0, "incomplete_results": False}, id="page-missing"),
+    pytest.param({"total_count": 0, "incomplete_results": False, "items": {}}, id="page-not-array"),
+    pytest.param({"total_count": 0, "incomplete_results": False, "items": [{"id": 17}]}, id="page-with-zero-total"),
+    pytest.param({"total_count": 7, "incomplete_results": False, "items": []}, id="page-empty-with-matches"),
+    pytest.param({"total_count": 7, "incomplete_results": False, "items": [None]}, id="page-malformed-row"),
+    pytest.param({"total_count": 7, "incomplete_results": False, "items": [{}, {}]}, id="page-over-limit"),
+])
+def test_github_incomplete_search_never_reports_a_count(monkeypatch, payload):
+    collector, calls = public_github_collector(monkeypatch, [], replies=[
+        control.httpx.Response(200, json=[public_repository()]),
+        control.httpx.Response(200, content=json.dumps(payload)),
+    ])
+    snapshot = asyncio.run(collector.collect())
+    assert len(calls) == 2 and snapshot["status"] == "BLOCKED"
+    assert accepts_public_snapshot(snapshot)
+    assert snapshot["github"]["state"] == "UNAVAILABLE"
+    assert snapshot["counts"]["github_repositories"] is None
+    assert snapshot["counts"]["github_open_pull_requests"] is None
+
+
+def test_malformed_repository_page_withholds_partial_count_and_recovers(monkeypatch) -> None:
+    replies = [control.httpx.Response(200, json=[public_repository(), None])]
+    collector, calls = public_github_collector(monkeypatch, [], replies=replies)
+    failed = asyncio.run(collector.collect())
+
+    assert len(calls) == 1
+    assert failed["status"] == "BLOCKED"
+    assert failed["github"] == {"state": "UNAVAILABLE", "detail": control._github_failure_detail()}
+    assert failed["counts"]["github_repositories"] is None
+    assert failed["counts"]["github_open_pull_requests"] is None
+    assert accepts_public_snapshot(failed)
+
+    replies.extend([
+        control.httpx.Response(200, json=[public_repository()]),
+        control.httpx.Response(200, json={"total_count": 0, "incomplete_results": False, "items": []}),
+    ])
+    recovered = asyncio.run(collector.collect())
+    assert recovered["github_inventory_scope"] == "public-only"
+    assert recovered["github"]["state"] == "OBSERVED"
+    assert recovered["counts"]["github_repositories"] == 1
+    assert recovered["counts"]["github_open_pull_requests"] == 0
+    assert accepts_public_snapshot(recovered)
 
 
 def test_github_public_inventory_retains_bounded_pagination(monkeypatch) -> None:

@@ -497,6 +497,8 @@ class Reader:
         self.env = os.environ if environ is None else environ
         self.fetch, self.transport_factory, self.interval = fetch, transport_factory, interval
         self.lock, self.lifecycle = threading.Lock(), threading.Lock()
+        self._refresh_lock = threading.Lock()
+        self._retry_at = 0.0
         self.stop_event, self.thread = threading.Event(), None
         self.state = {"verdict": None, "reason": "NOT_OBSERVED", "evidence": None}
         self.execution_context_provider = None
@@ -548,6 +550,12 @@ class Reader:
         return state
 
     def refresh(self):
+        with self._refresh_lock:
+            if self.stop_event.is_set() or time.monotonic() < self._retry_at:
+                return
+            self._refresh()
+
+    def _refresh(self):
         source = self.env.get("SZL_GIT_SHA", "")
         transport = None
         try:
@@ -565,6 +573,8 @@ class Reader:
                     and self.env.get("SZL_READINESS_CANONICAL_ORIGIN", ORIGIN) == ORIGIN
                     and not self.stop_event.is_set(), "READINESS_IDENTITY_CHANGED")
         except EvidenceBlocked as error:
+            if error.retry_after is not None:
+                self._retry_at = time.monotonic() + error.retry_after
             state = {"verdict": None, "reason": str(error), "evidence": None}
         except Exception:
             state = {"verdict": None, "reason": "READINESS_EVIDENCE_UNAVAILABLE", "evidence": None}
@@ -581,7 +591,11 @@ class Reader:
     def _loop(self):
         while not self.stop_event.is_set():
             self.refresh()
-            self.stop_event.wait(self.interval)
+            with self._refresh_lock:
+                delay = max(self.interval, self._retry_at - time.monotonic())
+            # Long provider holds may exceed the platform timeout. Each wake
+            # checks the same monotonic deadline before opening a transport.
+            self.stop_event.wait(min(delay, threading.TIMEOUT_MAX))
 
     def start(self):
         with self.lifecycle:

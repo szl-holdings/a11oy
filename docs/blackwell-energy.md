@@ -1,0 +1,99 @@
+# Blackwell energy operator
+
+This mode is off by default. It accepts a single private llama-server and a single
+GPU meter. It never opens a tunnel, fetches weights, starts an exporter, sends
+work to the normal Ollama pool, or runs embeddings, RAG or a CPU substitute.
+
+## Prerequisites
+
+* Run the operator only in a trusted network namespace. Provide two dedicated
+  loopback forwards to the same approved host over authenticated SSH with a
+  verified host key. A listener alone proves neither its destination nor the
+  identity of the weights. The operator's deployment must have access to both
+  forwards. A laptop listener is invisible to a remote Space.
+* Confirm that the server is using the selected GPU. Independently verify the
+  model file digest on the host against the approved release and check the ID
+  advertised by `GET /v1/models`. These are separate checks. This client can
+  check only the digest format and the advertised ID.
+* Use `box-scripts/omen_joule_exporter.py` on loopback with NVML counters,
+  `OMEN_ENGINE_NAME=blackwell-primary`, peer aggregation off, and synchronized
+  clocks. Allow two successful polls before probing. Set the exporter’s
+  `SZL_METER_HMAC_AUDIENCE` to the **client-side** origin
+  `http://127.0.0.1:<meter-forward-port>`. Provision its client key through
+  `SZL_METER_HMAC_CLIENT_KEYS`. In the operator secret store configure the
+  matching origin entry in `SZL_METER_HMAC_TARGETS` with fields `client_id` and
+  `key_hex` as defined in `szl_meter_access.py`. HMAC authenticates the GET
+  request. The trusted forward protects the response and the chat transport.
+
+## Read-only operator check
+
+Run `python -B -m tools.check_blackwell_operator` from the checkout in the
+operator environment. With only `A11OY_BLACKWELL_MODEL_ID` set, it compares
+the configured alias with the restricted gateway route for the fixed operator
+prompt. This default path performs no HTTP calls. A mismatch stops the check.
+Reconcile the approved release and the actual served model before continuing.
+Do not substitute an eligible alias for different weights.
+
+After independently verifying the artifact and both forwards, use
+`python -B -m tools.check_blackwell_operator --probe`. It requires the explicit
+configuration below, runs the full governance decision without emitting a
+receipt, then checks inventory and an authenticated meter GET. Exit 2 means a
+check blocked. Exit 0 applies only to the checks performed. No mode starts
+the daemon, requests inference, measures a job window or authorizes execution.
+The fixed JSON fields omit model and GPU identifiers, ports, keys and raw
+transport errors. The probe cannot certify a remote artifact or deployment.
+
+## Explicit activation
+
+Set the following in the operator deployment only after the prerequisites pass.
+
+| Variable | Required value |
+| --- | --- |
+| `A11OY_ENERGY_BLACKWELL_ONLY` | `1` for the private node alone. Absent or `0` selects normal behavior. Other values block dispatch. |
+| `A11OY_BLACKWELL_FORWARD_PORT` | Dedicated local model forward |
+| `A11OY_BLACKWELL_METER_FORWARD_PORT` | Separate local meter forward |
+| `A11OY_BLACKWELL_MODEL_ID` | Single model alias, without a path |
+| `A11OY_BLACKWELL_MODEL_SHA256` | Independently verified 64-character lowercase hex digest |
+| `A11OY_BLACKWELL_GPU_UUID` | Exact NVML `GPU-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` identifier |
+
+Ports must be distinct, between 1024 and 65535, excluding 11434. No port is
+inferred. Use the authenticated operator control route
+`POST /api/a11oy/v1/energy/operator/start`. Boot and watchdog starts are disabled
+in this mode. A read-only probe checks the inventory and a signed meter GET at
+`/` without generating tokens. A running worker waits at least 60 seconds
+between sweeps. Use the corresponding `/stop` route before changing configuration.
+Removing the opt-in restores the existing default pool and autostart policy on
+restart, so keep it set while isolating a broken forward.
+
+## Dispatch policy
+
+Both manual start and every inference require governance. The operator evaluates
+the fixed prompt through the read-only governed turn with a RESTRICTED floor.
+The gateway must select the configured model by its exact ID in the AIRGAP zone.
+A reachable server that advertises a different model cannot satisfy that check.
+Do not rename a model to match an eligible ID.
+
+The turn must allow execution, pass both input guards, agree with the
+constitution’s locked formulas and score bounds, and clear the Lambda tripwire.
+The codename scan and the complete file-backed Colang policy must also pass.
+Disabled governance, missing checks, a review decision or any denial blocks
+the POST and reports `governance_denied`. The approval emits no receipt.
+Only the separate post-completion turn can record a completed job’s governance.
+
+## Evidence
+
+A sweep sends a fixed READY prompt with a 64-token limit, checks the exact model,
+assistant answer, stop reason and usage, and waits for a fresh counter poll.
+Only a positive NVML delta on the same GPU and counter epoch bracketing the chat
+emits a job. A rejected or incomplete attempt may have consumed resources and
+produces no verified window. Check `nodes_degraded`, `window_fresh` and
+`window_measured_jobs` in operator status. Windows include other host work.
+Per-job joules remain unavailable and nonbillable. A verified window alone
+establishes no hardware ownership, signed composite receipt, restraint approval
+or production readiness.
+
+Public ledger job metadata is limited to the documented accounting fields. Private jobs display the public node and model labels. New charge decisions use the public node label so clients can hash the complete decision. If a historical decision commits private or unrecognized fields, the public receipt retains its original digest and reports `decision_withheld: true`. The individual receipt endpoint verifies the stored original. The internal ledger retains the original evidence.
+
+The same rule applies to forensic reset receipts. The published v1 reset decision can include the generation and manifest digests, retained-file names, sizes and hashes, structured parse errors, and the prior chain verdict and retention anchor. Unknown nested fields or an unexpected structure withhold the decision; ordinary reset decisions remain independently hashable. Unsigned extensions are omitted from public ledger and receipt reads.
+
+A public receipt lookup reports whether the stored decision re-hashed correctly and whether its decision bytes are available for independent public re-hashing. A historical model needs consistent public node identity to be displayed. An unreadable historical numeric contribution makes only its aggregate unavailable. Malformed receipt containers use the existing writer quarantine and verifiable reset path.
