@@ -133,6 +133,50 @@ test("adds x402 CORS headers to inference origin responses", async () => {
   assert.equal(response.headers.get("access-control-expose-headers"), "PAYMENT-REQUIRED, PAYMENT-RESPONSE");
 });
 
+// REPORTED, not re-run here: the copy read back on 2026-11-24 rewrites this
+// challenge when run under this test (it adds extensions.bazaar, overwrites
+// resource.mimeType, sets content-length and re-encodes PAYMENT-REQUIRED).
+// The challenge below is a fixture, not live payment terms.
+test("an unpaid x402 challenge on the inference paths passes through byte for byte", async () => {
+  for (const path of ["/v1/chat/completions", "/v1/completions", "/v1/responses"]) {
+    const body = new TextEncoder().encode(JSON.stringify({
+      x402Version: 2,
+      error: "PAYMENT-SIGNATURE header is required",
+      resource: { url: `https://inference.a-11-oy.com${path}` },
+      accepts: [{
+        scheme: "exact",
+        network: "eip155:8453",
+        amount: "20000",
+        asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        payTo: "0x0000000000000000000000000000000000000000",
+        maxTimeoutSeconds: 3600,
+        extra: { name: "USD Coin", version: "2" },
+      }],
+    }));
+    const paymentRequired = Buffer.from(body).toString("base64");
+    const env = recorder();
+    const response = await handleRequest(inferenceRequest("POST", path), env, async () => new Response(body, {
+      status: 402,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "content-length": String(body.byteLength),
+        "payment-required": paymentRequired,
+      },
+    }), () => 1);
+    assert.equal(response.status, 402, path);
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), body, path);
+    assert.equal(response.headers.get("payment-required"), paymentRequired, path);
+    assert.equal(response.headers.get("content-type"), "application/json; charset=utf-8", path);
+    assert.equal(response.headers.get("content-length"), String(body.byteLength), path);
+    assert.equal(response.headers.get("access-control-allow-origin"), "*", path);
+    assert.equal(response.headers.get("access-control-expose-headers"), "PAYMENT-REQUIRED, PAYMENT-RESPONSE", path);
+    assert.equal(response.headers.get("x-szl-tracker"), "written", path);
+    assert.equal(env.points.length, 1, path);
+    assert.deepEqual(env.points[0].blobs.slice(1, 4), ["POST", path, "inference.a-11-oy.com"], path);
+    assert.equal(env.points[0].doubles[1], 402, path);
+  }
+});
+
 test("an origin failure is passed through, not replaced, and is still recorded", async () => {
   const env = recorder();
   await assert.rejects(handleRequest(tracked(), env, async () => { throw new TypeError("network"); }, () => 1),
