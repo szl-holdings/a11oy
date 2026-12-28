@@ -68,6 +68,15 @@
       .mob a { display:flex; min-height:2.75rem; color:var(--muted); }
     }
     .obs-table td, .obs-table th { vertical-align:top; overflow-wrap:anywhere; }
+    .obs-table th:nth-child(2) { width:11rem; min-width:11rem; }
+    @media (max-width:48rem) {
+      .obs-table, .obs-table tbody, .obs-table tr, .obs-table td, .obs-table th { display:block; }
+      .obs-table caption { display:block; }
+      .obs-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+      .obs-table tbody tr { padding:.9rem 0; border-top:1px solid var(--border); }
+      .obs-table tbody th, .obs-table td { padding:.25rem 0; border:0; }
+      .obs-src { text-transform:none; }
+    }
     .obs-table summary { cursor:pointer; color:var(--teal); padding:.4rem 0; }
     .obs-table summary:focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
     .obs-table ul { padding-left:1.1rem; margin:.25rem 0 .5rem; }
@@ -75,7 +84,7 @@
     .obs-scroll { overflow:auto; max-width:100%; }
     .obs-scroll:focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
     footer a, #observed-runtime a, #main p a { text-decoration:underline; text-underline-offset:2px; }
-    .obs-label { display:inline-block; font-family:var(--mono); font-size:.68rem; letter-spacing:.06em; border:1px solid var(--border); border-radius:4px; padding:.15rem .4rem; color:var(--muted); background:var(--panel-2); }
+    .obs-label { display:inline-block; max-width:100%; font-family:var(--mono); font-size:.68rem; letter-spacing:.06em; border:1px solid var(--border); border-radius:4px; padding:.15rem .4rem; color:var(--muted); background:var(--panel-2); }
     .obs-label[data-tone="warn"] { color:var(--signal); border-color:rgba(228,211,165,.35); }
     .obs-label[data-tone="bad"] { color:var(--deny); border-color:rgba(226,92,92,.35); }
     .obs-src { font-family:var(--mono); font-size:.72rem; color:var(--muted); display:block; margin-top:.2rem; }
@@ -550,6 +559,10 @@ function paintObserved(){
       more.append(obsCell("summary", "View reported reasons"), list);
       detail.append(more);
     }
+    tr.setAttribute("role", "row");
+    th.setAttribute("role", "rowheader");
+    lab.setAttribute("role", "cell");
+    detail.setAttribute("role", "cell");
     tr.append(th, lab, detail);
     body.append(tr);
   });
@@ -561,9 +574,9 @@ function observedSection(){
   <p class="muted">These read-only checks count responses. Each service reports its own status. A service can respond and still report UNAVAILABLE. Failed reads show the request error.</p>
   <p class="muted mono" id="observed-status" role="status" aria-live="polite">Loading read-only observations…</p>
   <div class="obs-scroll" tabindex="0" role="region" aria-label="Reported state per source">
-  <table class="obs-table"><caption class="muted" style="text-align:left;padding:.25rem 0">Reported state per source</caption>
-  <thead><tr><th scope="col">Source</th><th scope="col">Reported label</th><th scope="col">Detail</th></tr></thead>
-  <tbody id="observed-body"><tr><td colspan="3" class="muted">Waiting for readback.</td></tr></tbody></table></div>
+  <table class="obs-table" role="table"><caption class="muted" style="text-align:left;padding:.25rem 0">Reported state per source</caption>
+  <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Source</th><th role="columnheader" scope="col">Reported label</th><th role="columnheader" scope="col">Detail</th></tr></thead>
+  <tbody id="observed-body" role="rowgroup"><tr><td colspan="3" class="muted">Waiting for readback.</td></tr></tbody></table></div>
   <p style="margin-top:.75rem"><button class="btn btn-g" type="button" id="observed-refresh">Refresh observations</button></p>
   </section>`;
 }

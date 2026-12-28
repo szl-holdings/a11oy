@@ -207,6 +207,12 @@ class ObservedRuntimeTests(unittest.TestCase):
         self.open()
         width = self.page.evaluate("document.documentElement.scrollWidth")
         self.assertLessEqual(width, 320)
+        self.assertEqual(self.page.get_by_role("table", name="Reported state per source").count(), 1)
+        self.assertEqual(self.page.locator("#observed-body").get_by_role("rowheader").count(), 6)
+        self.assertTrue(self.page.locator(".obs-scroll").evaluate("e => e.scrollWidth <= e.clientWidth"))
+        self.page.set_viewport_size({"width": 1280, "height": 900})
+        self.assertTrue(self.page.locator(".obs-label").evaluate_all(
+            "els => els.every(e => e.offsetHeight < parseFloat(getComputedStyle(e).lineHeight) * 2)"))
 
 
 if __name__ == "__main__":
