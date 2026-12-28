@@ -508,6 +508,13 @@ jobs:
         with:
           path: ~/.cache/szl-chromium-debs
           key: ${{ steps.chromium-debs.outputs.cache-primary-key }}
+      - name: Verify pricing inquiries offline in the system browser
+        # Use the runner-installed browser with its OS sandbox profile.
+        env:
+          PRICING_BROWSER: chrome
+        run: |
+          python -B tests/browser_pricing_inquiry.py -v
+          python -B -m unittest discover -s tests -p test_commercial_funnel.py -v
       - name: Verify evidence inspector and runtime API browser contract
         env:
           SZL_REQUIRE_EVIDENCE_BROWSER: "1"
