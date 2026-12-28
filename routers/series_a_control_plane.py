@@ -1000,10 +1000,16 @@ def _github_backoff(response: httpx.Response) -> float | None:
     """A bare 403 is ambiguous. Retain only a wait duration on a throttle."""
     if response.status_code not in (403, 429):
         return None
-    headers = response.headers
+    # Bound each field independently. One malformed instruction must not
+    # discard a longer valid wait from a different provider field.
+    headers = {}
+    for name in ("date", "retry-after", "x-ratelimit-remaining", "x-ratelimit-reset"):
+        value = response.headers.get(name, "")
+        if len(value) <= 128:
+            headers[name] = value
     if response.status_code == 403 and headers.get("x-ratelimit-remaining", "").strip() != "0":
         retry = headers.get("retry-after", "").strip()
-        if not retry or len(retry) > 128:
+        if not retry:
             return None
         if not (retry.isascii() and retry.isdecimal()):
             try:

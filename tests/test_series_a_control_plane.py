@@ -26,6 +26,20 @@ def app(tmp_path: Path) -> FastAPI:
     return value
 
 
+@pytest.mark.parametrize("status", [403, 429])
+@pytest.mark.parametrize("bad,sibling,delay", [
+    ("Retry-After", {"X-RateLimit-Reset": "1900"}, 900),
+    ("Date", {"X-RateLimit-Reset": "1900"}, 900),
+    ("X-RateLimit-Reset", {"Retry-After": "600"}, 600),
+])
+def test_github_backoff_keeps_valid_sibling_wait(monkeypatch, status, bad, sibling, delay):
+    monkeypatch.setattr(control.time, "time", lambda: 1000.0)
+    response = control.httpx.Response(
+        status, headers={"X-RateLimit-Remaining": "0", bad: "x" * 129, **sibling}
+    )
+    assert control._github_backoff(response) == delay
+
+
 def public_github_collector(
     monkeypatch,
     repositories: list[object],
