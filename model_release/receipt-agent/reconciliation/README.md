@@ -44,6 +44,16 @@ serving, general quality, autonomous safety, independent owner identity, or
 promotion readiness. A later public-head revision is not automatically trusted;
 the runtime fails closed until a new frozen reconciliation is reviewed.
 
+## Runtime compatibility
+
+The frozen CPU receipt tests the public proposal format. Each of its three
+successful proposals uses `decision`, `claim` and endpoint labels. The A11oy
+runtime expects `szl.forge-receipt-draft.v1` with admitted evidence IDs and
+explicit uncertainty, abstention and tool fields. The regression test passes
+those three proposals to the runtime validator and confirms it rejects them.
+Keep the original proposals intact. A controller must establish evidence
+identity independently before it can accept a draft.
+
 ## Offline check
 
 ```powershell

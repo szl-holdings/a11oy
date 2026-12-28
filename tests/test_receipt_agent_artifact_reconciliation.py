@@ -64,6 +64,25 @@ def test_ayllu_and_family_track_the_verified_receipt_agent_revision():
     assert family["promotion"]["automatic"] is False
 
 
+def test_reconciled_public_proposals_cannot_enter_the_v1_runtime_directly():
+    """A qualified public proposal is a different contract from an evidence-bound draft."""
+    spec = importlib.util.spec_from_file_location("receipt_runtime", PROGRAM / "receipt_runtime.py")
+    assert spec and spec.loader
+    runtime = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runtime)
+
+    qualification = load(QUALIFICATION)
+    assert qualification["result"] == "PASS"
+    cases = [case for case in qualification["cases"] if case["kind"] == "CONFORMANCE"]
+    assert len(cases) == 3
+    for case in cases:
+        proposal = json.loads(case["output"])
+        assert proposal["decision"] == "DRAFT"
+        assert proposal["executed"] is False
+        with pytest.raises(runtime.ReceiptRuntimeError, match="draft keys mismatch"):
+            runtime.validate_draft(proposal)
+
+
 def test_signature_artifact_and_public_head_claims_remain_distinct():
     stored = load(ARTIFACT)
     assert set(stored["receipt_signature_validity"]) == {
