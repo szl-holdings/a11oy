@@ -127,9 +127,13 @@ class BaselineCaptureTests(unittest.TestCase):
             result = self.capture(*steps)
             self.assertEqual(set(result), M.BASELINE_FIELDS)
             self.assertNotIn("identity_diagnostic", self.summary)
-        value = self.pending()
-        value["storage"]["alert"] = True
-        result = self.capture(lambda: value)
+
+        def storage_alert():
+            value = self.pending()
+            value["storage"]["alert"] = True
+            return value
+
+        result = self.capture(storage_alert)
         self.assertEqual(result["reason"], "STORAGE_NOT_HEALTHY")
         self.assertNotIn("identity_diagnostic", result)
         self.assertNotIn("identity_diagnostic", self.summary)
