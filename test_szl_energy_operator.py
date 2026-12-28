@@ -1313,6 +1313,114 @@ def test_missing_anchor_base_blocks_only_anchor_requests(monkeypatch):
                 transport.assert_not_called()
 
 
+def test_empty_sweeps_sleep_reset_and_persist_once(monkeypatch, tmp_path):
+    op = OP.OperatorDaemon(nodes=[_node_cfg("https://unused.invalid/v1")],
+                           state_path=str(tmp_path / "state.json"),
+                           job_interval_s=0.5, allow_stub=False)
+    waits = []
+    saves = []
+    def wait(seconds):
+        waits.append(seconds)
+        if len(waits) >= 9:
+            op._stop.set()
+    monkeypatch.setattr(op._stop, "wait", wait)
+    monkeypatch.setattr(op, "_persist", lambda: saves.append(True))
+    monkeypatch.setattr(op, "_get_rag", lambda: None)
+    monkeypatch.setattr(op, "_resolve_posture", lambda: (OP.WORK_MODE_BASELINE, "test"))
+    monkeypatch.setattr(OP, "_fetch_joule_meter", lambda: None)
+    monkeypatch.setattr(OP, "_http_reachable", lambda url: len(waits) == 7)
+    monkeypatch.setattr(op, "_run_real_job", lambda node, kind: {"kind": kind})
+    op._run()
+    assert waits == [1, 2, 4, 8, 16, 30, 30, 0.5, 1]
+    assert len(saves) == len(waits) + 1  # one per sweep, plus shutdown
+
+
+def test_private_preflight_preserves_worker_save(monkeypatch, tmp_path):
+    op = OP.OperatorDaemon(nodes=[_node_cfg("https://unused.invalid/v1")],
+                           state_path=str(tmp_path / "state.json"), allow_stub=False)
+    op._blackwell_only = True
+    op._blackwell = None
+    saves = []
+    waits = []
+    def wait(delay):
+        waits.append(delay)
+        op._stop.set()
+    monkeypatch.setattr(op._stop, "wait", wait)
+    monkeypatch.setattr(op, "_persist", lambda: saves.append(True))
+    op._run()
+    assert waits == [1]
+    assert saves == [True, True]  # failed preflight and shutdown
+    assert op.status()["jobs_done"] == 0
+
+
+def test_outage_never_reduces_grid_throttle(monkeypatch, tmp_path):
+    op = OP.OperatorDaemon(nodes=[_node_cfg("https://unused.invalid/v1")],
+                           state_path=str(tmp_path / "state.json"),
+                           job_interval_s=15, allow_stub=False)
+    op._work_mode = OP.WORK_MODE_THROTTLE
+    waits = []
+    def wait(seconds):
+        waits.append(seconds)
+        op._stop.set()
+    monkeypatch.setattr(op._stop, "wait", wait)
+    monkeypatch.setattr(op, "run_once", lambda: [])
+    monkeypatch.setattr(OP, "_throttle_sleep_mult", lambda: 3)
+    op._run()
+    assert waits == [45]
+
+
+def test_dispatch_status_strict_and_redacted(monkeypatch, tmp_path):
+    import httpx
+    node = _node_cfg("https://unused.invalid/v1")
+    op = OP.OperatorDaemon(nodes=[node], state_path=str(tmp_path / "state.json"),
+                           allow_stub=False)
+    req = httpx.Request("POST", "https://private.invalid/prompt")
+    monkeypatch.setattr(OP, "_fetch_joule_meter", lambda: None)
+    for status in (300, 400, 405, 422, 429, 503, 599):
+        response = httpx.Response(status, request=req, text="sensitive body")
+        err = httpx.HTTPStatusError("private detail", request=req, response=response)
+        with mock.patch.object(OP, "_ollama_generate", side_effect=err):
+            assert op._run_real_job(node, "generate") is None
+        state = op.status()
+        rows = state["dispatch_failures"]
+        assert len(rows) == 1 and rows[0]["http_status"] == status
+        assert "private" not in json.dumps(rows) and "sensitive" not in json.dumps(rows)
+        assert state["window_measured_jobs"] == state["jobs_done"] == 0
+    with mock.patch.object(OP, "_ollama_generate", side_effect=TimeoutError("private")):
+        assert op._run_real_job(node, "generate") is None
+    assert "http_status" not in op.status()["dispatch_failures"][0]
+    for invalid in (200, 600, "422", True, None):
+        exc = httpx.HTTPStatusError("private", request=req, response=mock.Mock(status_code=invalid))
+        assert OP._dispatch_http_status(exc) == {}
+
+
+def test_metered_catalog_does_not_authorize_energy_io(monkeypatch):
+    from szl_model_access import ModelAccessConfigurationError
+    monkeypatch.setenv("A11OY_GPU_TOKEN", "fixture-only")
+    with mock.patch("urllib.request.build_opener") as opener, mock.patch("httpx.Client") as client:
+        for base in ("https://inference.a-11-oy.com/v1",
+                     "https://INFERENCE.A-11-OY.COM.:443/v1/",
+                     "https://inference.a-11-oy.com:8443/v1"):
+            assert not OP._http_reachable(base)
+            assert OP._probe_outcome(base)["reason"] == "metered_endpoint_excluded"
+            for send in (OP._ollama_generate, OP._ollama_embed):
+                try:
+                    send(base, "fixture", "test")
+                except ModelAccessConfigurationError as exc:
+                    assert "fixture" not in str(exc)
+                else:
+                    raise AssertionError("metered energy dispatch allowed")
+        opener.assert_not_called()
+        client.assert_not_called()
+
+
+def test_metered_guard_scoped_to_managed_host():
+    for other in ("https://inference.a-11-oy.com.example.invalid/v1",
+                  "https://example.invalid/inference.a-11-oy.com",
+                  "http://127.0.0.1:11434/v1"):
+        assert not OP._metered_inference_origin(other)
+
+
 def test_energy_dispatch_codes_are_bounded():
     import httpx
 
