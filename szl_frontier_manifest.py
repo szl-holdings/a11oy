@@ -316,8 +316,38 @@ def _last_energy_probe_failures(status: dict) -> list[str]:
     return sorted(codes)
 
 
+def _window_expiry(status: dict, observed_at: str) -> str | None:
+    """Never extend a meter window by rebuilding or caching the manifest."""
+    age = _non_negative_seconds(status.get("window_age_s"))
+    limit = _non_negative_seconds(status.get("window_max_age_s"))
+    if age is None or limit is None or limit <= 0 or age > limit:
+        return None
+    try:
+        now = datetime.datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+        last = datetime.datetime.fromisoformat(status["last_window_measured_at"].replace("Z", "+00:00"))
+        if last.utcoffset() != datetime.timedelta(0) or last > now:
+            return None
+        deadline = min(last + datetime.timedelta(seconds=limit),
+                       now + datetime.timedelta(seconds=limit - age))
+        return deadline.astimezone(datetime.timezone.utc).isoformat()
+    except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def _expired_energy_window(tile: dict, now: str) -> bool:
+    if tile.get("name") != "Energy operator" or tile.get("label") != MEASURED:
+        return False
+    try:
+        end = datetime.datetime.fromisoformat(tile["window_expires_at"])
+        current = datetime.datetime.fromisoformat(now)
+        return current >= end or current < datetime.datetime.fromisoformat(tile["window_observed_at"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return True
+
+
 def _tile_energy_operator() -> dict:
     import szl_energy_operator as eo
+    observed_at = _now_iso()
     st = eo.handle_status()
     running = st.get("running") is True
     measured_total = st.get("joules_measured_total")
@@ -370,6 +400,8 @@ def _tile_energy_operator() -> dict:
         measurement_scope=_WINDOW_SCOPE,
         running=running,
         window_measured_jobs=windows,
+        window_observed_at=observed_at,
+        window_expires_at=_window_expiry(st, observed_at) if window_ok else None,
         window_joules_measured_total=(round(window_total, 6)
                                       if window_total is not None else None),
         window_age_s=_non_negative_seconds(st.get("window_age_s")),
@@ -998,6 +1030,16 @@ def _build_manifest(app=None) -> dict:
                                     "frontier-concept", {}, c_err or "unknown error")
     tiles.append(concept)
 
+    # Composition may itself take longer than the remaining meter window.
+    # Downgrade before calculating both the card and the aggregate.
+    composed_at = _now_iso()
+    for tile in tiles:
+        if _expired_energy_window(tile, composed_at):
+            tile["label"] = UNAVAILABLE
+            evidence = tile["operational_evidence"]
+            evidence["satisfied"] = False
+            evidence["reasons"].append("measured_energy_window_stale")
+
     label_counts: dict[str, int] = {}
     for t in tiles:
         label_counts[t["label"]] = label_counts.get(t["label"], 0) + 1
@@ -1125,7 +1167,7 @@ def _build_manifest(app=None) -> dict:
             },
         },
         "capabilities": tiles,
-        "timestamp_utc": _now_iso(),
+        "timestamp_utc": composed_at,
     }
 
 
@@ -1153,6 +1195,10 @@ def build_manifest(app=None) -> dict:
             if (live_ready, live_identity) != (cached_ready, cached_identity):
                 cache.invalidate()
                 snapshot = cache.get_or_compute(compose)
+        now = _now_iso()
+        if any(_expired_energy_window(tile, now) for tile in snapshot.get("capabilities", [])):
+            cache.invalidate()
+            return cache.get_or_compute(compose)
         return snapshot
     except Exception:  # noqa: BLE001 — caching is an optimization, never a correctness gate
         return compose()
