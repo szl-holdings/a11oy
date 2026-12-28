@@ -33,7 +33,7 @@ def _digest(name: str, value: str) -> None:
 
 
 def _unit_or_none(name: str, value: float | None) -> None:
-    if value is not None and (not math.isfinite(value) or not 0.0 <= value <= 1.0):
+    if value is not None and (type(value) not in (int, float) or not 0.0 <= value <= 1.0):
         raise ValueError(f"{name} must be finite and between 0 and 1")
 
 
@@ -67,7 +67,7 @@ class ExperimentRecord:
         _digest("intervention_digest", self.intervention_digest)
         _digest("observation_digest", self.observation_digest)
         _nonempty("design_rationale", self.design_rationale)
-        if self.round_index < 1:
+        if type(self.round_index) is not int or self.round_index < 1:
             raise ValueError("round_index must be positive")
         if any(not isinstance(ref, str) or not ref.strip() for ref in self.evidence_refs):
             raise ValueError("evidence_refs must contain non-empty strings")
@@ -103,7 +103,7 @@ class HypothesisRevision:
         _nonempty("statement", self.statement)
         _nonempty("status", self.status)
         _nonempty("revision_reason", self.revision_reason)
-        if self.version < 1:
+        if type(self.version) is not int or self.version < 1:
             raise ValueError("version must be positive")
         if not self.supporting_experiments:
             raise ValueError("supporting_experiments must not be empty")
@@ -140,7 +140,7 @@ class DiscoveryEvaluation:
         _digest("final_law_digest", self.final_law_digest)
         _unit_or_none("held_out_prediction_score", self.held_out_prediction_score)
         _unit_or_none("explanation_score", self.explanation_score)
-        if self.max_rounds < 1:
+        if type(self.max_rounds) is not int or self.max_rounds < 1:
             raise ValueError("max_rounds must be positive")
         if not self.experiments:
             raise ValueError("at least one experiment is required")
@@ -258,6 +258,7 @@ class ScientificDiscoveryLedger:
 
     def __init__(self, *, ledger: HashChainLedger | None = None) -> None:
         self.ledger = ledger or HashChainLedger()
+        self._max_rounds: int | None = None
         self._experiments: dict[str, ExperimentRecord] = {}
         self._hypotheses: dict[str, list[HypothesisRevision]] = {}
         self._assessments: dict[str, CausalAssessment] = {}
@@ -279,7 +280,9 @@ class ScientificDiscoveryLedger:
         return dict(self._assessments)
 
     def record_experiment(self, experiment: ExperimentRecord, *, max_rounds: int) -> None:
-        if max_rounds < 1 or experiment.round_index > max_rounds:
+        if self._max_rounds is not None and max_rounds != self._max_rounds:
+            raise ValueError("round budget cannot change during a session")
+        if type(max_rounds) is not int or max_rounds < 1 or experiment.round_index > max_rounds:
             raise ValueError("experiment exceeds the configured round budget")
         if experiment.experiment_id in self._experiments:
             raise ValueError("experiment_id already recorded")
@@ -288,11 +291,12 @@ class ScientificDiscoveryLedger:
             for existing in self._experiments.values()
         ):
             raise ValueError("round_index already recorded")
-        self._experiments[experiment.experiment_id] = experiment
         self.ledger.append(
             "discovery.experiment",
-            {"digest": experiment.digest, "round_index": experiment.round_index},
+            {"digest": experiment.digest, "round_index": experiment.round_index, "max_rounds": max_rounds},
         )
+        self._max_rounds = max_rounds
+        self._experiments[experiment.experiment_id] = experiment
 
     def record_hypothesis(self, hypothesis: HypothesisRevision) -> None:
         revisions = self._hypotheses.setdefault(hypothesis.hypothesis_id, [])
@@ -320,15 +324,20 @@ class ScientificDiscoveryLedger:
         return assessment.label
 
     def close(self, evaluation: DiscoveryEvaluation) -> DiscoveryState:
+        # Membership alone permits hiding an inconvenient observation or revision.
+        if evaluation.max_rounds != self._max_rounds:
+            return DiscoveryState.BLOCKED
         experiment_digests = {item.digest for item in self._experiments.values()}
-        if any(item.digest not in experiment_digests for item in evaluation.experiments):
+        if (len(evaluation.experiments) != len(experiment_digests)
+                or {item.digest for item in evaluation.experiments} != experiment_digests):
             return DiscoveryState.BLOCKED
         hypothesis_digests = {
             item.digest
             for revisions in self._hypotheses.values()
             for item in revisions
         }
-        if any(item.digest not in hypothesis_digests for item in evaluation.hypotheses):
+        if (len(evaluation.hypotheses) != len(hypothesis_digests)
+                or {item.digest for item in evaluation.hypotheses} != hypothesis_digests):
             return DiscoveryState.BLOCKED
         state = DiscoveryState.REVIEW if evaluation.ready_for_review else DiscoveryState.BLOCKED
         self.ledger.append(

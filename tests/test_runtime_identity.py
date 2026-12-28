@@ -187,9 +187,13 @@ def test_fetch_rejects_foreign_repository_and_duplicate_artifact(world):
         FETCH_BINDING(transport, world.marker)
 
 
-def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world):
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch", "workflow_run"])
+def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world, event):
     import io
     import zipfile
+    if event == "workflow_run":
+        from szl_readiness_artifact import COMPLETION_PUBLISHER
+        world.marker["publisher_sha"] = COMPLETION_PUBLISHER
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as writer:
         writer.writestr("hf-runtime-binding.json", canonical(world.body))
@@ -202,15 +206,27 @@ def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world):
             "workflow_run": {"id": 123, "head_sha": "a" * 40, "head_branch": "main",
                              "repository_id": identity.REPOSITORY_ID, "head_repository_id": identity.REPOSITORY_ID}}
     transport = Mock()
-    transport.json.side_effect = [run, {"artifacts": [meta], "total_count": 1}, meta]
+    run["event"] = event
+    prefix = [run]
+    if event == "workflow_run":
+        from szl_readiness_artifact import ADMISSION_JOB, SOURCE_ADMISSION
+        run.update(workflow_id=288177871, status="in_progress", conclusion=None)
+        run["referenced_workflows"] = [{"path": identity.SIGNER + "@" + COMPLETION_PUBLISHER,
+                                       "sha": COMPLETION_PUBLISHER}]
+        job = dict(id=10, name=ADMISSION_JOB, run_id=123, run_attempt=2,
+                   head_sha=run["head_sha"], head_branch="main",
+                   status="completed", conclusion="success")
+        source = dict(job, id=9, name=SOURCE_ADMISSION)
+        prefix.append({"total_count": 2, "jobs": [source, job]})
+    transport.json.side_effect = prefix + [{"artifacts": [meta], "total_count": 1}, meta]
     transport.archive.return_value = archive
     assert FETCH_BINDING(transport, world.marker) == canonical(world.body)
     transport.archive.assert_called_once_with(7)
-    transport.json.side_effect = [run, {"artifacts": [meta], "total_count": 1}, {**meta, "expired": True}]
+    transport.json.side_effect = prefix + [{"artifacts": [meta], "total_count": 1}, {**meta, "expired": True}]
     with pytest.raises(identity.EvidenceBlocked, match="METADATA_MISMATCH"):
         FETCH_BINDING(transport, world.marker)
     for name in ["hf-runtime-identity-123-1", "other"]:
-        transport.json.side_effect = [run, {"artifacts": [{**meta, "name": name}], "total_count": 1}]
+        transport.json.side_effect = prefix + [{"artifacts": [{**meta, "name": name}], "total_count": 1}]
         with pytest.raises(identity.EvidenceBlocked, match="ARTIFACT_UNAVAILABLE"):
             FETCH_BINDING(transport, world.marker)
 
@@ -634,3 +650,18 @@ def test_opened_file_is_bounded_even_if_it_grows_after_path_check(world, monkeyp
     monkeypatch.setattr(identity.os, "open", racing_open)
     with pytest.raises(identity.EvidenceBlocked, match="TOO_LARGE"):
         identity.regular(world.root, "serve.py", 10)
+
+
+def test_completion_rejects_marker_pin_before_artifact_read(world):
+    from szl_readiness_artifact import COMPLETION_PUBLISHER
+    run = dict(id=123, run_attempt=2, head_sha="a" * 40, head_branch="main",
+               path=identity.WORKFLOW, event="workflow_run", workflow_id=288177871,
+               status="in_progress", conclusion=None, repository={"id": identity.REPOSITORY_ID},
+               head_repository={"id": identity.REPOSITORY_ID},
+               referenced_workflows=[{"path": identity.SIGNER + "@" + COMPLETION_PUBLISHER,
+                                      "sha": COMPLETION_PUBLISHER}])
+    transport = Mock()
+    transport.json.return_value = run
+    with pytest.raises(identity.EvidenceBlocked, match="PUBLISHER_PIN_MISMATCH"):
+        FETCH_BINDING(transport, world.marker)
+    transport.json.assert_called_once_with("/actions/runs/123/attempts/2")

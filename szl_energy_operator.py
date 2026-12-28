@@ -63,10 +63,12 @@ Pure stdlib + httpx (already a repo dep) + FastAPI. No Node, no CDN.
 """
 from __future__ import annotations
 
-import json
 import hashlib
+import http.client
+import json
 import math
 import os
+import re
 import signal
 import threading
 import time
@@ -107,6 +109,7 @@ except Exception:  # pragma: no cover — packaged import fallback
 # Doctrine constants.
 # ---------------------------------------------------------------------------
 DOCTRINE = "v11"
+_BLACKWELL = "blackwell-primary"
 # Legacy freshness window used by the shared joules-truth helper. This operator
 # applies a stricter per-GPU gate and never promotes host-window energy to billable
 # job energy without separately proven attribution.
@@ -219,6 +222,8 @@ def _govern_turn(kind: str, text: str, model: str,
         return _ungoverned("governed_turn returned non-dict")
     lam = res.get("lambda")
     receipt = res.get("receipt") if isinstance(res.get("receipt"), dict) else {}
+    if node_name == _BLACKWELL and receipt.get("chain_verified") is not True:
+        return _ungoverned("no verified chain receipt")
     receipt_id = receipt.get("digest")
     dsse = res.get("dsse") if isinstance(res.get("dsse"), dict) else {}
     keyid = None
@@ -344,6 +349,7 @@ _NODE_PUBLIC_NAMES = {
     "omen-betterwithage": "Sovereign GPU 2 (always-on anchor)",
     "omen": "Sovereign GPU 2 (always-on anchor)",
     "chaski": "Sovereign GPU 3 (tailnet)",
+    _BLACKWELL: "Sovereign GPU 4",
     "local-stub": "local-stub (no GPU)",
 }
 
@@ -386,6 +392,9 @@ def _public_job(job: Any) -> Any:
     if not isinstance(job, dict):
         return job
     j = dict(job)
+    if j.get("node") == _BLACKWELL:
+        j["model"] = "private chat model"
+        j.pop("window_evidence", None)  # UUID and epoch stay on the internal wire.
     if "node" in j:
         j["node"] = _public_node(j.get("node"))
     if "joules_evidence" in j:
@@ -417,6 +426,170 @@ class NodeCfg:
     embed_model: str       # embeddings model tag
     exporter_node: str     # label this node reports in the joule-meter engines list
     standby: bool = False   # configured but intentionally not started: unreachable => "standby", not DEGRADED
+
+
+_BLACKWELL_PROMPT = "Reply with the single word READY."
+
+
+def _blackwell_only() -> bool:
+    # A typo must never route work back to the default Ollama nodes.
+    return os.environ.get("A11OY_ENERGY_BLACKWELL_ONLY", "0") != "0"
+
+
+def _strict_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("ambiguous response")
+    return result
+
+
+def _invalid_number(_value):
+    raise ValueError("non-finite response")
+
+
+def _forward_json(port: int, path: str, *, body=None, timeout=4.0) -> dict:
+    """Dedicated operator-managed loopback forwards. No proxy, redirects or GPU token."""
+    headers = {"Accept": "application/json"}
+    if path == "/":
+        from szl_meter_access import meter_request_headers
+        headers.update(meter_request_headers(f"http://127.0.0.1:{port}/"))
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        body = json.dumps(body).encode()
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.request("GET" if body is None else "POST", path, body, headers)
+        with conn.getresponse() as response:
+            if response.status != 200 or response.headers.get_content_type() != "application/json":
+                raise ValueError("unexpected response")
+            raw = response.read(65537)
+            if len(raw) > 65536 or response.length:
+                raise ValueError("oversize or incomplete response")
+        doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_strict_fields,
+                         parse_constant=_invalid_number)
+        if not isinstance(doc, dict) or "error" in doc:
+            raise ValueError("invalid response")
+        return doc
+    finally:
+        conn.close()
+
+
+@dataclass(frozen=True)
+class _Blackwell:
+    model_port: int
+    meter_port: int
+    model: str
+    uuid: str
+    name = exporter_node = _BLACKWELL
+
+    @property
+    def base_url(self):
+        return f"http://127.0.0.1:{self.model_port}/v1"
+
+    @classmethod
+    def configured(cls):
+        model = os.getenv("A11OY_BLACKWELL_MODEL_ID", "")
+        digest = os.getenv("A11OY_BLACKWELL_MODEL_SHA256", "")
+        uuid = os.getenv("A11OY_BLACKWELL_GPU_UUID", "")
+        ports = [os.getenv(f"A11OY_BLACKWELL_{suffix}FORWARD_PORT", "") for suffix in ("", "METER_")]
+        # Inventory confirms an advertised ID only. The host operator independently
+        # verifies the configured artifact digest and the two SSH destinations.
+        if (os.getenv("A11OY_ENERGY_BLACKWELL_ONLY") != "1" or
+                not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", model) or
+                not re.fullmatch(r"[0-9a-f]{64}", digest) or
+                not re.fullmatch(r"GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", uuid) or
+                ports[0] == ports[1] or "11434" in ports or
+                any(not re.fullmatch(r"[1-9][0-9]{3,4}", p) or not 1024 <= int(p) <= 65535
+                    for p in ports)):
+            return None
+        return cls(int(ports[0]), int(ports[1]), model, uuid)
+
+    def sample(self, timeout=4.0):
+        meter = _forward_json(self.meter_port, "/", timeout=timeout)
+        engines = meter.get("engines")
+        if (not isinstance(engines, list) or len(engines) != 1 or
+                not isinstance(engines[0], dict) or engines[0].get("engine") != self.name):
+            raise ValueError("unexpected engine")
+        sample = _exporter_sample_for_node(meter, self.name)
+        if not sample or sample["gpu_uuids"] != (self.uuid,):
+            raise ValueError("invalid GPU sample")
+        return sample
+
+    def probe(self):
+        rows = _forward_json(self.model_port, "/v1/models").get("data")
+        if (not isinstance(rows, list) or len(rows) != 1 or
+                not isinstance(rows[0], dict) or rows[0].get("id") != self.model):
+            raise ValueError("inventory mismatch")
+        return self.sample()
+
+    def approved(self) -> bool:
+        """Evaluate this private action without emitting a completion receipt."""
+        if not _govern_enabled():
+            return False
+        try:
+            import a11oy_constitution as constitution
+            from a11oy_vertical_feeds import governed_turn
+            from szl_codename_gate import scan_text
+            from szl_colang_policy import get_policy
+            from szl_lambda_tripwire import run_gate_check
+
+            context = {"task": "energy-operator", "node": self.name, "model": self.model}
+            action = {**context, "action": "gpu-generate", "text": _BLACKWELL_PROMPT}
+            if scan_text(json.dumps(action, sort_keys=True)) != []:
+                return False
+            turn = governed_turn(GOVERN_VERTICAL, _BLACKWELL_PROMPT, declared="RESTRICTED",
+                                 action_kind=action["action"], context=context, emit_receipt=False)
+            # Require the real gateway route and both input guards. The feed's
+            # local fallback has no authority to select a private GPU model.
+            route, gates = turn["route"], turn["gates"]
+            if (turn["decision"] != "allow" or turn["mutation"] != "none" or len(gates) != 2 or
+                    turn["vertical"] != GOVERN_VERTICAL or route["airgap_required"] is not True or
+                    route["chosen"]["zone"] != "AIRGAP" or route["chosen"]["id"] != self.model or
+                    route["sensitivity"]["class"] != "RESTRICTED" or
+                    {g["gate"] for g in gates} != {"threat-signature-scan", "pii-egress-guard"} or
+                    any(g["decision"] != "allow" or g["fired"] is not False for g in gates)):
+                return False
+            score, doctrine = turn["lambda"], turn["doctrine"]
+            if (doctrine["locked_proven"] != constitution.LOCKED_8 or
+                    turn["lambda_pass"] is not True or type(score) not in (int, float) or
+                    doctrine["lambda_floor"] != turn["lambda_floor"] or
+                    not constitution.LAMBDA_HALT <= turn["lambda_floor"] <= score <= constitution.LAMBDA_CAP):
+                return False
+            check = run_gate_check("gate.evaluate", action, score)
+            if check["verdict"] != "ALLOW" or check["gate"] != "gate.evaluate" or check["lambda"] != score:
+                return False
+            policy = get_policy()
+            if policy.enforcement_ready is not True:
+                return False
+            # Record only the policy check just completed above. No operator
+            # authorization or human approval is inferred from the start request.
+            result = policy.evaluate({**action, "effecting": True, "events": [check["gate"]]})
+            flows = [f["name"] for f in policy.all_flows()]
+            return (bool(flows) and result["enforcement_ready"] is True and result["allow"] is True and
+                    result["decision"] == "allow" and result["fired_flows"] == [] and
+                    result["bundle_sha256"] == policy.bundle_sha256 and
+                    result["flows_evaluated"] == flows)
+        except Exception:  # Missing modules, invalid responses or a tripped guard deny dispatch.
+            return False
+
+    def generate(self):
+        doc = _forward_json(self.model_port, "/v1/chat/completions", timeout=30.0, body={
+            "model": self.model, "messages": [{"role": "user", "content": _BLACKWELL_PROMPT}],
+            "stream": False, "max_tokens": 64, "temperature": 0})
+        choices, usage = doc.get("choices"), doc.get("usage")
+        if (doc.get("model") != self.model or not isinstance(choices, list) or
+                len(choices) != 1 or not isinstance(choices[0], dict) or
+                choices[0].get("finish_reason") != "stop" or not isinstance(usage, dict)):
+            raise ValueError("invalid completion")
+        msg = choices[0].get("message")
+        tokens = usage.get("completion_tokens")
+        prompt_tokens = usage.get("prompt_tokens")
+        if (not isinstance(msg, dict) or msg.get("role") != "assistant" or
+                not isinstance(msg.get("content"), str) or msg["content"].strip() != "READY" or
+                type(tokens) is not int or not 1 <= tokens <= 64 or
+                type(prompt_tokens) is not int or prompt_tokens <= 0):
+            raise ValueError("invalid generation evidence")
+        return tokens
 
 
 def _default_nodes() -> list[NodeCfg]:
@@ -848,18 +1021,98 @@ _PROBE_UA = os.environ.get(
 
 
 def _with_model_access_headers(headers: dict, url: str) -> dict:
-    """Merge the opt-in CF Access pair when the request targets the declared
-    model origin (szl_model_access). A public origin behind Cloudflare Access
-    answers anonymous calls with a login redirect, so without this merge a
-    tunnel-fronted sovereign node is falsely DEGRADED no matter how reachable
-    it is. Scope is exact: the pair is sent ONLY for the declared origin; a
-    tailnet node is not behind that gate and never receives these
-    credentials. A partially configured pair raises instead of silently
-    sending an anonymous request (fail closed at the caller, honestly)."""
-    from szl_model_access import model_access_headers_for_origin
+    """Keep the shared gateway and the optional energy anchor separate."""
+    from szl_model_access import ModelAccessConfigurationError, model_access_headers_for_origin
     merged = dict(headers)
-    merged.update(model_access_headers_for_origin(url))
+    gateway = model_access_headers_for_origin(url)
+    anchor = _anchor_access_headers(url)
+    if gateway and anchor:
+        raise ModelAccessConfigurationError("ENERGY_ACCESS_ORIGIN_COLLISION")
+    merged.update(anchor or gateway)
     return merged
+
+
+def _anchor_access_headers(url: str) -> dict:
+    """An opt-in second Access application, scoped to the configured anchor.
+
+    Bind the dedicated pair to an independently declared HTTPS origin AND
+    the explicit OMEN base. Never infer an origin from a request or reuse the
+    model gateway pair. No change to the single-origin code client.
+    """
+    from urllib.parse import urlsplit
+
+    from szl_model_access import (
+        ACCESS_ID_ENV, ACCESS_ORIGIN_ENV, ACCESS_SECRET_ENV,
+        ModelAccessConfigurationError, model_access_headers,
+    )
+    config = {
+        ACCESS_ORIGIN_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_ORIGIN"),
+        ACCESS_ID_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_CLIENT_ID"),
+        ACCESS_SECRET_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_CLIENT_SECRET"),
+    }
+    if all(v is None for v in config.values()):
+        return {}
+    base = (os.environ.get("A11OY_OMEN_BASE_URL")
+            or os.environ.get("A11OY_ENERGY_OMEN_URL") or "").strip().rstrip("/")
+    # Match _default_nodes' fallback for classification only. Never authorize
+    # credentials from the fallback or from the declared origin alone.
+    root = (base or _OMEN_HARDENED_ENDPOINT.strip().rstrip("/")).removesuffix("/v1")
+    matches_route = url in (root + "/v1", root + "/v1/chat/completions", root + "/api/embeddings")
+    if not base:
+        try:
+            declared = urlsplit(config[ACCESS_ORIGIN_ENV] or "")
+            target = urlsplit(url)
+            same_origin = (declared.hostname and declared.hostname == target.hostname
+                           and declared.scheme == target.scheme == "https"
+                           and declared.port in (None, 443) and target.port in (None, 443))
+        except ValueError:
+            same_origin = False
+        if matches_route or same_origin:
+            raise ModelAccessConfigurationError("ENERGY_ACCESS_BASE_REQUIRED")
+        return {}
+    if not matches_route:
+        return {}
+    pair = model_access_headers(root, env=config)
+    if urlsplit(root).path:
+        raise ModelAccessConfigurationError("ENERGY_ACCESS_BASE_INVALID")
+    for header, key in (("CF-Access-Client-Id", ACCESS_ID_ENV),
+                        ("CF-Access-Client-Secret", ACCESS_SECRET_ENV)):
+        if pair[header] == os.environ.get(key):
+            raise ModelAccessConfigurationError("ENERGY_ACCESS_PAIR_REUSED")
+    return pair
+
+
+def _dispatch_failure_reason(exc: Exception) -> str:
+    """Fixed codes only. A provider body or exception may contain credentials."""
+    try:
+        import httpx
+        from szl_model_access import ModelAccessConfigurationError
+    except ImportError:
+        return "dispatch_error"
+    if isinstance(exc, ModelAccessConfigurationError):
+        return "access_configuration_error"
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = getattr(exc.response, "status_code", None)
+        if type(status) is not int:
+            return "http_error"
+        if status in (401, 403):
+            return "auth_refused"
+        if 300 <= status < 400:
+            return "redirect_refused"
+        if status == 404:
+            return "route_or_model_not_found"
+        if status == 429:
+            return "rate_limited"
+        if 500 <= status < 600:
+            return "upstream_error"
+        return "http_error"
+    if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        return "timeout"
+    if isinstance(exc, httpx.TransportError):
+        return "network_error"
+    if isinstance(exc, ValueError):
+        return "invalid_response"
+    return "dispatch_error"
 
 
 # A verified window older than this no longer counts as current measurement, so a
@@ -996,6 +1249,26 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None) -> bool:
     return False
 
 
+def _matches_ollama_model(result: dict, requested: str) -> bool:
+    """Older embedding replies omit the model. Ollama's default tag is latest."""
+    actual = result.get("model", requested)
+    if not isinstance(actual, str):
+        return False
+
+    def tagged(name: str) -> str:
+        return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+
+    return tagged(actual) == tagged(requested)
+
+
+def _reported_token_count(data: dict, key: str) -> int:
+    """Count only reported tokens. Older nodes can omit token usage."""
+    count = data.get(key, 0)
+    if type(count) is not int or count < 0:
+        raise ValueError(f"invalid Ollama {key}")
+    return count
+
+
 def _ollama_generate(base_url: str, model: str, prompt: str,
                      timeout: float = 60.0) -> tuple[int, str]:
     """REAL token generation via the OpenAI-compatible chat endpoint (same path the
@@ -1015,15 +1288,25 @@ def _ollama_generate(base_url: str, model: str, prompt: str,
                            headers=headers, json=body)
         resp.raise_for_status()
         data = resp.json()
-    text = ""
-    try:
-        text = data["choices"][0]["message"]["content"] or ""
-    except Exception:  # noqa: BLE001
-        text = ""
-    usage = data.get("usage") or {}
-    tokens = int(usage.get("completion_tokens") or usage.get("total_tokens")
-                 or max(1, len(text.split())))
-    return tokens, text
+    if not isinstance(data, dict) or "error" in data or not _matches_ollama_model(data, model):
+        raise ValueError("invalid Ollama chat result")
+    choices = data.get("choices")
+    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+        raise ValueError("expected a single Ollama chat choice")
+    if choices[0].get("finish_reason", "stop") not in ("stop", "length"):
+        raise ValueError("Ollama chat choice has no finished text completion")
+    message = choices[0].get("message")
+    if not isinstance(message, dict) or message.get("role", "assistant") != "assistant":
+        raise ValueError("invalid Ollama assistant message")
+    text = message.get("content")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("empty Ollama completion")
+    usage = data.get("usage")
+    if usage is None:
+        usage = {}
+    if not isinstance(usage, dict):
+        raise ValueError("invalid Ollama chat usage")
+    return _reported_token_count(usage, "completion_tokens"), text
 
 
 def _ollama_embed(base_url: str, model: str, text: str,
@@ -1043,8 +1326,14 @@ def _ollama_embed(base_url: str, model: str, text: str,
                            headers=headers, json={"model": model, "prompt": text})
         resp.raise_for_status()
         data = resp.json()
-    vec = data.get("embedding") or []
-    return len(vec), vec
+    if not isinstance(data, dict) or "error" in data or not _matches_ollama_model(data, model):
+        raise ValueError("invalid Ollama embedding result")
+    vec = data.get("embedding")
+    if not isinstance(vec, list) or not vec or not all(
+        type(value) in (int, float) and math.isfinite(value) for value in vec
+    ):
+        raise ValueError("invalid Ollama embedding vector")
+    return _reported_token_count(data, "prompt_eval_count"), vec
 
 
 # ---------------------------------------------------------------------------
@@ -1139,7 +1428,17 @@ class OperatorDaemon:
                  job_interval_s: float = 0.5,
                  stub_work: int = 200_000,
                  allow_stub: bool = True):
-        self.nodes = nodes if nodes is not None else _default_nodes()
+        self._blackwell_only = _blackwell_only()
+        # Never turn an explicitly supplied node list (including the CLI self-test)
+        # into a request to the private GPU. Conflicting selectors dispatch nothing.
+        self._blackwell = (_Blackwell.configured() if self._blackwell_only and nodes is None
+                           else None)
+        if self._blackwell_only:
+            self.nodes = [self._blackwell] if self._blackwell else []
+            allow_stub = False
+            job_interval_s = max(60.0, float(job_interval_s))
+        else:
+            self.nodes = nodes if nodes is not None else _default_nodes()
         self.state_path = state_path or _DEFAULT_STATE_PATH
         self.job_interval_s = max(0.0, float(job_interval_s))
         self._stub = _StubBackend(work=stub_work)
@@ -1161,6 +1460,7 @@ class OperatorDaemon:
         self._legacy_backup_required = False
         self._state = self._load_state()
         self._node_status: dict[str, str] = {n.name: "idle" for n in self.nodes}
+        self._dispatch_failures: dict[tuple[str, str], dict] = {}
         self._stub_mode = False
         self._last_records: list[dict] = []     # rolling tail for status/dashboards
         self._subscribers: list[Callable[[dict], None]] = []
@@ -1304,6 +1604,10 @@ class OperatorDaemon:
         commit, so a stopped retry cannot start the loop from a probe in flight,
         unless another start joined this transition while it probed."""
         with self._lock:
+            if self._blackwell_only and not operator_request:
+                return {**self.status(), "started": False, "reason": "operator_start_required"}
+            if self._blackwell_only and self._blackwell is None:
+                return {**self.status(), "started": False, "reason": "access_configuration_error"}
             if operator_request:
                 self._operator_hold = False
             if respect_operator_hold and self._operator_hold:
@@ -1326,6 +1630,7 @@ class OperatorDaemon:
             self._stop.clear()
         try:
             reachable = self.any_lung_reachable()
+            approved = not self._blackwell_only or (reachable and self._blackwell.approved())
         except BaseException:
             with self._lock:
                 self._starting = False
@@ -1342,6 +1647,8 @@ class OperatorDaemon:
                 return {**self.status(), "started": False, "reason": "start_cancelled_by_stop"}
             if not reachable:
                 return {**self.status(), "started": False, "reason": "no_lung_reachable"}
+            if not approved:
+                return {**self.status(), "started": False, "reason": "governance_denied"}
             self._started_at = time.time()
             worker = threading.Thread(target=self._run, name="szl-energy-operator", daemon=True)
             self._thread = worker
@@ -1395,11 +1702,67 @@ class OperatorDaemon:
         with self._lock:
             return self._operator_hold
 
+    def _blackwell_cycle(self, *, probe_only: bool) -> bool | list[dict]:
+        """Inventory and authenticated counters first. Never fall through to the Ollama loop."""
+        node = self._blackwell
+        if not node or (not probe_only and self._stop.is_set()):
+            return False if probe_only else []
+        try:
+            before = node.probe()
+            if probe_only:
+                _record_probe(node.base_url, True, "ok")
+                return True
+            if not node.approved():
+                with self._lock:
+                    self._node_status[node.name] = "DEGRADED"
+                    self._work_mode_reason = "governance_denied"
+                    self._last_power_w = None
+                return []
+            if self._stop.is_set():
+                return []
+            start = time.time()
+            tokens = node.generate()
+            end = time.time()
+            # The exporter samples on its own clock. Allow one or more real polls.
+            deadline = time.monotonic() + 6.0
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                after = node.sample(timeout=min(remaining, 4.0))
+                if after["exporter_last_seen_ts"] >= end:
+                    break
+                if self._stop.wait(0.25):
+                    return []
+            delta = _counter_window_joules(before, after, job_start_ts=start, job_end_ts=end)
+            if delta is None:
+                raise ValueError("invalid window")
+        except (ValueError, OSError, http.client.HTTPException, ImportError,
+                OverflowError, RecursionError) as exc:
+            _record_probe(node.base_url, False, _probe_failure_reason(exc))
+            with self._lock:
+                self._node_status[node.name] = "DEGRADED"
+                self._last_power_w = None
+            return False if probe_only else []
+        _record_probe(node.base_url, True, "ok")
+        governance = _govern_turn("generate", _BLACKWELL_PROMPT + "\nREADY", node.model, node.name)
+        rec = self._commit(node.name, node.model, "generate", tokens, end - start,
+                           after, delta, exporter_before_sample=before, job_start_ts=start,
+                           job_end_ts=end, governance=governance)
+        with self._lock:
+            self._node_status[node.name] = "computing"
+            self._work_mode_reason = "bounded private chat sweep"
+            self._last_power_w = after["power_w_sample"]
+        self._persist()
+        return [rec.to_dict()]
+
     def run_once(self) -> list[dict]:
         """Run exactly ONE dispatch sweep across all nodes (one job each, or stub).
 
         Used by tests and the loop body. Returns the list of JobRecord dicts produced
         this sweep. Honest: an unreachable node yields NO record (DEGRADED), never a fake."""
+        if self._blackwell_only:
+            return self._blackwell_cycle(probe_only=False)
         produced: list[dict] = []
         meter = _fetch_joule_meter()
         self._update_grid_price(meter)
@@ -1735,6 +2098,7 @@ class OperatorDaemon:
             _fetch_joule_meter(), node.exporter_node)
         rag_chunk_id: Optional[str] = None
         embed_vec: list[float] = []
+        dispatch_key = (node.name, "generate" if kind == "generate" else "embed")
         governed_text = ""  # the turn text handed to the governed turn (post-meter)
         t0 = time.time()
         try:
@@ -1753,11 +2117,17 @@ class OperatorDaemon:
                 tokens, embed_vec = _ollama_embed(node.base_url, node.embed_model, text)
                 model = node.embed_model
                 governed_text = (text or "").strip()
-        except Exception:  # noqa: BLE001 — node failed mid-job: DEGRADED, never faked
+        except Exception as exc:  # noqa: BLE001 — never record a failed job
+            reason = _dispatch_failure_reason(exc)
             with self._lock:
                 self._node_status[node.name] = "DEGRADED"
+                self._dispatch_failures[dispatch_key] = {
+                    "reason": reason, "observed_at": _now_iso(),
+                }
             return None
         job_end_ts = time.time()
+        with self._lock:
+            self._dispatch_failures.pop(dispatch_key, None)
         wall_s = job_end_ts - t0
         sample_after = (_post_job_sample(node.exporter_node, job_end_ts)
                         if sample_before is not None else None)
@@ -1894,6 +2264,12 @@ class OperatorDaemon:
                 "last_window_measured_at": self._last_window_measured_at,
                 "operator_hold": self._operator_hold,
                 "lung_probe": self._lung_probe_view(),
+                # Only failed attempts since the last successful response of
+                # the same kind. A probe or a different job cannot clear one.
+                "dispatch_failures": [
+                    {"node": _NODE_PUBLIC_NAMES.get(name, "other"), "kind": kind, **failure}
+                    for (name, kind), failure in sorted(self._dispatch_failures.items())
+                ],
                 "legacy_unverified_state_present": legacy is not None,
                 "legacy_unverified_joules_claimed": (
                     legacy.get("joules_measured_total") if isinstance(legacy, dict)
@@ -1944,7 +2320,8 @@ class OperatorDaemon:
                 ),
                 "governed_compute": _governed_compute_summary(self._last_records),
                 "recent_jobs": [_public_job(j) for j in self._last_records[-10:]],
-                "exporter": _JOULE_METER_PUBLIC,
+                "exporter": ("private GPU meter via loopback forward" if self._blackwell_only
+                             else _JOULE_METER_PUBLIC),
                 "honesty": (
                     "joules_measured_total is billable per-job energy and remains "
                     "unavailable without exclusive attribution. A direct NVML delta "
@@ -1967,6 +2344,8 @@ class OperatorDaemon:
         counts when its endpoint actually responds successfully. Standby posture
         does NOT change reachability (a standby-but-up node is still a reachable
         lung); it only changes how an UNREACHABLE node is labeled in status."""
+        if self._blackwell_only:
+            return self._blackwell_cycle(probe_only=True)
         for node in self.nodes:
             if _http_reachable(node.base_url):
                 return True
@@ -2012,8 +2391,9 @@ A11OY_ENERGY_OPERATOR_REQUIRED_ENV = "A11OY_ENERGY_OPERATOR_REQUIRED"
 
 
 def autostart_enabled() -> bool:
-    """True unless A11OY_ENERGY_AUTOSTART is explicitly falsey. Default ON."""
-    return (os.environ.get(A11OY_ENERGY_AUTOSTART_ENV, "1").strip().lower()
+    """Private Blackwell work always requires explicit operator start."""
+    return (not _blackwell_only() and
+            os.environ.get(A11OY_ENERGY_AUTOSTART_ENV, "1").strip().lower()
             not in ("0", "false", "no", "off", ""))
 
 

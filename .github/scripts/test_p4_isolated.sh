@@ -43,9 +43,12 @@ export P4_PREFLIGHT_FIXTURE_DSN="postgresql://p4@/p4_preflight_fixture?host=$wor
 suites=(tests/test_p4_release_lifecycle.py tests/test_p4_upgrade_preflight.py)
 if [[ -f routers/p4_outbox_dispatcher.py || -f tests/test_p4_runtime_gaps.py ]]; then
     suites+=(tests/test_p4_runtime_gaps.py)
+    if [[ -f tests/test_p4_schema_permissions.py ]]; then
+        suites+=(tests/test_p4_schema_permissions.py)
+    fi
 else
     # The original lifecycle fixture reads the runtime variable at import time.
     export A11OY_P4_DATABASE_URL=$dsn
 fi
-python -m pytest -q "${suites[@]}"
+python -B -m pytest -q -p no:cacheprovider "${suites[@]}"
 node --test tests/p4_release_lifecycle_ui.test.js

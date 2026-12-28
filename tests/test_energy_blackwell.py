@@ -1,0 +1,348 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Private chat-only operator. Only ephemeral loopback peers and synthetic GPU data."""
+import importlib.util
+import json
+import os
+import secrets
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+import szl_energy_operator as op
+import szl_energy_provenance as ep
+from szl_meter_access import MeterRequestVerifier
+
+GPU = "GPU-11223344-5566-7788-99aa-bbccddeeff00"
+MODEL = "qwen3-8b"
+
+
+@pytest.fixture
+def peers(tmp_path):
+    state = SimpleNamespace(calls=[], status=200, inventory={"data": [{"id": MODEL}]},
+                            before={}, after={}, completion={
+                                "model": MODEL, "usage": {"prompt_tokens": 7, "completion_tokens": 2},
+                                "choices": [{"finish_reason": "stop", "message": {
+                                    "role": "assistant", "content": "READY"}}]})
+
+    class Chat(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def respond(self, doc):
+            state.calls.append((self.command, self.path, self.headers))
+            raw = doc if isinstance(doc, bytes) else json.dumps(doc).encode()
+            self.send_response(state.status)
+            if state.status == 302:
+                self.send_header("Location", "/forbidden")
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self):
+            self.respond(state.inventory)
+
+        def do_POST(self):
+            state.request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            self.respond(state.completion)
+
+    path = Path(__file__).resolve().parents[1] / "box-scripts" / "omen_joule_exporter.py"
+    spec = importlib.util.spec_from_file_location("test_private_meter", path)
+    exporter = importlib.util.module_from_spec(spec)
+    with patch.dict(os.environ, {"OMEN_ENGINE_NAME": "blackwell-primary",
+                                 "OLLAMA_ENERGY_JSON": str(tmp_path / "absent")}, clear=True):
+        spec.loader.exec_module(exporter)
+    real_json = exporter._meter_json
+
+    def poll(mj):
+        ts = time.time()
+        exporter._record_sample([(0, GPU, "synthetic", 42.0)], now=ts, dt=0.25,
+                                counters_mj={0: {"mj": mj, "uuid": GPU, "ts": ts}})
+
+    def read():
+        completed = hasattr(state, "request")
+        poll(42500 if completed else 40000)
+        payload = real_json()
+        payload["engines"][0]["gpus"][0].update(state.after if completed else state.before)
+        return payload
+
+    poll(30000)
+    exporter._meter_json = read
+    with (ThreadingHTTPServer(("127.0.0.1", 0), Chat) as model,
+          ThreadingHTTPServer(("127.0.0.1", 0), exporter.Handler) as meter):
+        origin = f"http://127.0.0.1:{meter.server_port}"
+        key = secrets.token_hex(32)
+        meter.meter_verifier = MeterRequestVerifier(origin, json.dumps({"client": key}))
+        config = {
+            "A11OY_ENERGY_BLACKWELL_ONLY": "1", "A11OY_BLACKWELL_MODEL_ID": MODEL,
+            "A11OY_BLACKWELL_GPU_UUID": GPU, "A11OY_BLACKWELL_MODEL_SHA256": "a" * 64,
+            "A11OY_BLACKWELL_FORWARD_PORT": str(model.server_port),
+            "A11OY_BLACKWELL_METER_FORWARD_PORT": str(meter.server_port),
+            "SZL_METER_HMAC_TARGETS": json.dumps({origin: {"client_id": "client", "key_hex": key}}),
+            "A11OY_GOVERN_COMPUTE": "1", "A11OY_GPU_TOKEN": "never-send",
+            "HTTP_PROXY": "http://127.0.0.1:1", "NO_PROXY": "",
+            "A11OY_ENERGY_AUTOSTART": "1",
+        }
+        threads = [threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+                   for server in (model, meter)]
+        for thread in threads:
+            thread.start()
+        try:
+            with patch.dict(os.environ, config, clear=True):
+                state.daemon = op.OperatorDaemon(state_path=str(tmp_path / "operator.json"))
+                state.chain = ep.EnergyProvenanceChain()
+                ep.wire_operator_to_provenance(state.daemon, state.chain)
+                yield state
+        finally:
+            state.daemon.operator_stop()
+            for server in model, meter:
+                server.shutdown()
+            for thread in threads:
+                thread.join()
+
+
+def test_private_chat_measures_only_host_window(peers):
+    daemon = peers.daemon
+    assert not op.autostart_enabled() and not daemon.allow_stub
+    assert daemon.start()["reason"] == "operator_start_required"
+    assert peers.calls == [] and daemon.any_lung_reachable()
+    assert not hasattr(peers, "request")
+    job, = daemon.run_once()
+    assert [(method, path) for method, path, _ in peers.calls] == [
+        ("GET", "/v1/models"), ("GET", "/v1/models"), ("POST", "/v1/chat/completions")]
+    for _, _, headers in peers.calls:
+        assert not any(key.lower().startswith(("authorization", "x-szl-", "cf-")) for key in headers)
+    assert peers.request["model"] == MODEL and peers.request["stream"] is False
+    assert job["tokens"] == 2 and job["window_joules_measured"] == 2.5
+    assert job["joules_measured"] is None and job["joules_label"] == "SAMPLE"
+    assert job["window_evidence"]["gpu_windows"][0]["gpu_uuid"] == GPU
+    assert job["governance"]["governed"] is True and job["governance"]["receipt_id"]
+    assert peers.chain.verify()["ok"] and peers.chain.measured_window_entries() == 1
+    status = daemon.status()
+    assert status["window_fresh"] and status["measured_jobs"] == 0
+    assert status["node_status"] == {"Sovereign GPU 4": "computing"}
+    for value in (MODEL, GPU, "127.0.0.1", "counter_epoch", "never-send", "blackwell-primary"):
+        assert value not in json.dumps(status)
+
+
+def test_operator_start_only(peers):
+    event = threading.Event()
+    peers.daemon.subscribe(lambda _: event.set())
+    assert peers.daemon.operator_start()["started"]
+    assert event.wait(3)
+    assert not peers.daemon.operator_stop()["running"]
+    assert peers.daemon.operator_hold_active() and len(peers.chain) == 1
+
+
+@pytest.mark.parametrize("key,value", [
+    ("ENERGY_BLACKWELL_ONLY", "true"), ("BLACKWELL_FORWARD_PORT", "11434"),
+    ("BLACKWELL_METER_FORWARD_PORT", "0"), ("BLACKWELL_MODEL_SHA256", ""),
+    ("BLACKWELL_MODEL_ID", "/host/path"), ("BLACKWELL_GPU_UUID", "GPU-1"),
+    ("BLACKWELL_FORWARD_PORT", "same"),
+])
+def test_bad_config_never_falls_back(peers, monkeypatch, tmp_path, key, value):
+    if value == "same":
+        value = os.environ["A11OY_BLACKWELL_METER_FORWARD_PORT"]
+    monkeypatch.setenv("A11OY_" + key, value)
+    daemon = op.OperatorDaemon(state_path=str(tmp_path / "no-operator.json"))
+    assert not daemon.nodes and not daemon.any_lung_reachable()
+    assert daemon.operator_start()["reason"] == "access_configuration_error"
+    assert daemon.run_once() == [] and not daemon.allow_stub and not peers.calls
+
+
+@pytest.mark.parametrize("case", [
+    "missing_auth", "bad_auth", "redirect", "wrong_model", "multiple", "duplicate", "oversize",
+    "stale", "wrong_gpu", "modeled", "non_live",
+])
+def test_no_dispatch_without_verified_preflight(peers, case):
+    if case == "missing_auth":
+        del os.environ["SZL_METER_HMAC_TARGETS"]
+    elif case == "bad_auth":
+        config = json.loads(os.environ["SZL_METER_HMAC_TARGETS"])
+        next(iter(config.values()))["key_hex"] = secrets.token_hex(32)
+        os.environ["SZL_METER_HMAC_TARGETS"] = json.dumps(config)
+    elif case == "redirect":
+        peers.status = 302
+    elif case == "wrong_model":
+        peers.inventory = {"data": [{"id": "wrong"}]}
+    elif case == "multiple":
+        peers.inventory["data"] *= 2
+    elif case == "duplicate":
+        peers.inventory = b'{"data":[],"data":[{"id":"qwen3-8b"}]}'
+    elif case == "oversize":
+        peers.inventory["pad"] = "x" * 65536
+    else:
+        peers.before = {"stale": {"sample_ts": time.time() - 30}, "wrong_gpu": {"gpu_uuid": "other"},
+                        "modeled": {"joules_method": "POWER_INTEGRAL"}, "non_live": {"live": 1}}[case]
+    assert peers.daemon.run_once() == []
+    assert len(peers.calls) == 1 and not hasattr(peers, "request")
+    assert not peers.chain and peers.daemon.status()["nodes_degraded"] == ["Sovereign GPU 4"]
+
+
+@pytest.mark.parametrize("case", [
+    "tool", "truncated", "bool_tokens", "missing_usage", "model", "epoch", "reset", "zero", "gpu",
+])
+def test_invalid_completion_or_window_cannot_create_receipts(peers, case):
+    doc = peers.completion
+    if case == "tool":
+        doc["choices"][0]["message"]["role"] = "tool"
+    elif case == "truncated":
+        doc["choices"][0]["finish_reason"] = "length"
+    elif case == "bool_tokens":
+        doc["usage"]["completion_tokens"] = True
+    elif case == "missing_usage":
+        doc.pop("usage")
+    elif case == "model":
+        doc["model"] = "wrong"
+    else:
+        peers.after = {"epoch": {"counter_epoch": "reset"}, "reset": {"joules": 0},
+                       "zero": {"joules": 10.0}, "gpu": {"gpu_uuid": "other"}}[case]
+    assert peers.daemon.run_once() == []
+    assert hasattr(peers, "request") and not peers.chain
+    assert peers.daemon.status()["jobs_done"] == 0 and not peers.daemon.status()["window_fresh"]
+
+
+def test_default_remains_legacy_without_opt_in(peers, monkeypatch, tmp_path):
+    monkeypatch.delenv("A11OY_ENERGY_BLACKWELL_ONLY")
+    daemon = op.OperatorDaemon(nodes=[], state_path=str(tmp_path / "legacy.json"))
+    assert op.autostart_enabled() and daemon.allow_stub and not daemon.nodes
+    assert not daemon.any_lung_reachable() and peers.calls == []
+
+
+def test_digest_only_is_not_governance(peers, monkeypatch):
+    import a11oy_vertical_feeds as feeds
+
+    monkeypatch.setattr(feeds, "_HAS_KHIPU", False)
+    monkeypatch.setenv("A11OY_GOVERN_COMPUTE", "1")
+    job, = peers.daemon.run_once()
+    assert job["governance"]["governed"] is False
+    assert job["governance"]["receipt_id"] is None
+
+
+def test_stop_during_probe_aborts_before_post(peers, monkeypatch):
+    original = op._Blackwell.probe
+
+    def interrupted(node):
+        result = original(node)
+        peers.daemon.operator_stop()
+        return result
+
+    monkeypatch.setattr(op._Blackwell, "probe", interrupted)
+    assert peers.daemon.run_once() == []
+    assert not hasattr(peers, "request") and not peers.chain
+
+
+def test_wait_for_first_actual_post_poll(peers, monkeypatch):
+    original = op._Blackwell.sample
+    samples = []
+
+    def cached_once(node, **kwargs):
+        samples.append(samples[0] if len(samples) == 1 else original(node, **kwargs))
+        return samples[-1]
+
+    monkeypatch.setattr(op._Blackwell, "sample", cached_once)
+    job, = peers.daemon.run_once()
+    assert len(samples) == 3 and job["window_joules_measured"] == 2.5
+
+
+def test_private_mode_cannot_redirect_a_selftest_or_explicit_nodes(peers, tmp_path):
+    node = op.NodeCfg("fixture", "http://127.0.0.1:1/v1", "fake", "fake", "fixture")
+    for explicit in ([], [node]):
+        daemon = op.OperatorDaemon(nodes=explicit, state_path=str(tmp_path / "isolated.json"))
+        assert not daemon.any_lung_reachable()
+        assert daemon.run_once() == [] and not daemon.allow_stub and not peers.calls
+
+
+def test_real_preflight_precedes_post_and_completion_receipt(peers, monkeypatch):
+    import a11oy_vertical_feeds as feeds
+
+    calls, original = [], feeds.governed_turn
+
+    def observe(vertical, text, **kwargs):
+        result = original(vertical, text, **kwargs)
+        calls.append((hasattr(peers, "request"), text, result["mutation"], result["decision"]))
+        return result
+
+    monkeypatch.setattr(feeds, "governed_turn", observe)
+    job, = peers.daemon.run_once()
+    assert calls == [(False, op._BLACKWELL_PROMPT, "none", "allow"),
+                     (True, op._BLACKWELL_PROMPT + "\nREADY", "ledger_append", "allow")]
+    assert job["governance"]["receipt_id"] and len(peers.chain) == 1
+
+
+@pytest.mark.parametrize("failure", [
+    "disabled", "missing_module", "gateway_fallback", "exception", "missing_decision", "review",
+    "deny", "empty", "fired", "missing_guard", "wrong_model", "cloud", "constitution",
+    "nonfinite", "below_floor", "advisory_only", "tripwire", "codename", "policy_missing",
+    "policy_deny", "policy_invalid",
+])
+def test_no_private_dispatch_or_receipt_without_clearance(peers, monkeypatch, failure):
+    import sys
+    import a11oy_constitution as constitution
+    import a11oy_vertical_feeds as feeds
+    import szl_codename_gate as names
+    import szl_colang_policy as colang
+    import szl_lambda_tripwire as tripwire
+
+    original = feeds.governed_turn
+
+    def rejected(*args, **kwargs):
+        assert kwargs["emit_receipt"] is False
+        if failure == "exception":
+            raise RuntimeError("unavailable")
+        turn = original(*args, **kwargs)
+        if failure == "empty":
+            return None
+        if failure == "missing_decision":
+            del turn["decision"]
+        if failure in ("review", "deny"):
+            turn["decision"] = failure
+        if failure == "fired":
+            turn["gates"][0]["fired"] = True
+        if failure == "missing_guard":
+            turn["gates"].pop()
+        if failure in ("wrong_model", "cloud"):
+            chosen = {"id": "different"} if failure == "wrong_model" else {"zone": "CLOUD"}
+            turn["route"]["chosen"] = {**turn["route"]["chosen"], **chosen}
+        if failure == "nonfinite":
+            turn["lambda"] = float("nan")
+        if failure == "below_floor":
+            turn["lambda"] = 0.8
+        if failure == "advisory_only":
+            turn["lambda_pass"] = 1
+        return turn
+
+    monkeypatch.setattr(feeds, "governed_turn", rejected)
+    if failure == "disabled":
+        monkeypatch.setenv(op.GOVERN_COMPUTE_ENV, "0")
+    elif failure == "missing_module":
+        monkeypatch.setitem(sys.modules, "a11oy_vertical_feeds", None)
+    elif failure == "gateway_fallback":
+        monkeypatch.setattr(feeds, "_HAS_GW", False)
+    elif failure == "constitution":
+        monkeypatch.setattr(constitution, "LOCKED_8", [])
+    elif failure == "tripwire":
+        monkeypatch.setattr(tripwire, "run_gate_check", lambda *args: {"verdict": "FLAG"})
+    elif failure == "codename":
+        monkeypatch.setattr(names, "scan_text", lambda text: ["blocked"])
+    elif failure == "policy_missing":
+        monkeypatch.setattr(colang, "get_policy", lambda: None)
+    elif failure in ("policy_deny", "policy_invalid"):
+        evaluate = colang.ColangPolicy.evaluate
+
+        def refused(self, action):
+            result = evaluate(self, action)
+            result["allow"] = False if failure == "policy_deny" else "true"
+            return result
+
+        monkeypatch.setattr(colang.ColangPolicy, "evaluate", refused)
+    assert peers.daemon.operator_start()["reason"] == "governance_denied"
+    assert peers.daemon.run_once() == []
+    assert all(method == "GET" for method, _, _ in peers.calls)
+    assert not hasattr(peers, "request") and len(peers.chain) == 0
+    assert peers.daemon.status()["jobs_done"] == 0
