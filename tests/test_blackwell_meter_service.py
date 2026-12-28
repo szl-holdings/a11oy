@@ -162,7 +162,10 @@ class BlackwellMeterService(unittest.TestCase):
         def synthetic_hardware():
             module = load_exporter()
             module._read_gpu_power = lambda: [(0, self.gpu, "synthetic", 15.0)]
-            polls = iter([100, 102])
+            # Two startup polls, then an independent first reading for the live exporter.
+            polls = iter([100, 102, 104])
+            module.time = SimpleNamespace(time=lambda: 104)
+
             def counters():
                 ts = next(polls)
                 return {0: {"uuid": self.gpu, "mj": ts * 1000, "ts": ts}}
@@ -192,7 +195,10 @@ class BlackwellMeterService(unittest.TestCase):
                         self.assertEqual(response.status, expected)
                         body = response.read()
                         if signed:
-                            self.assertEqual(json.loads(body)["engines"][0]["engine"], "blackwell-primary")
+                            engine = json.loads(body)["engines"][0]
+                            self.assertEqual(engine["engine"], "blackwell-primary")
+                            self.assertIsNone(engine["joules"])
+                            self.assertEqual(engine["gpus"][0]["sample_ts"], 104)
                             self.assertNotIn(self.key.encode(), body)
                     finally:
                         conn.close()
