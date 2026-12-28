@@ -161,6 +161,42 @@ class Evaluate(unittest.TestCase):
         self.assertEqual(mon.evaluate_ledger(body, NOW, 24)[0], "FAIL")
         self.assertEqual(mon.evaluate_ledger(body, NOW, 48)[0], "PASS")
 
+    def test_ledger_invalid_age_limit_fails_in_the_report(self):
+        def fetcher(url, *args):
+            if url.endswith("/v1/ledger"):
+                return resp(200, jbody({"receipts": [{"ts_utc": "2025-12-15T12:00:00Z"}]}))
+            return resp(200, jbody(HEALTHY))
+
+        for raw in ("nan", "inf", "-inf", "1e999", "0", "-1", "invalid"):
+            with self.subTest(raw=raw):
+                cfg = mon.config_from_env({"SMOKE_LEDGER_MAX_AGE_HOURS": raw})
+                report = mon.run(cfg, NOW, fetcher)
+                self.assertEqual(report["overall"], "FAIL")
+                self.assertEqual(len(report["failures"]), 1)
+                self.assertIn("SMOKE_LEDGER_MAX_AGE_HOURS", report["failures"][0]["message"])
+                self.assertEqual(len(report["results"]), len(mon.JOURNEY_CHECKS) + len(mon.HF_CHECKS))
+                json.dumps(report, allow_nan=False)
+
+    def test_ledger_age_limit_defaults_and_inclusive_boundary(self):
+        for env in ({}, {"SMOKE_LEDGER_MAX_AGE_HOURS": ""}):
+            self.assertEqual(mon.config_from_env(env)["ledger_max_age_hours"], 24)
+        limit = mon.config_from_env({"SMOKE_LEDGER_MAX_AGE_HOURS": "0.5"})["ledger_max_age_hours"]
+        for age, expected in ((1800, "PASS"), (1801, "FAIL")):
+            row = {"ts": (NOW - timedelta(seconds=age)).isoformat()}
+            self.assertEqual(mon.evaluate_ledger({"receipts": [row]}, NOW, limit)[0], expected)
+
+    def test_ledger_utc_overflow_is_unparseable_and_aliases_still_work(self):
+        for stamp in ("0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"):
+            with self.subTest(stamp=stamp):
+                row = {"ts_utc": stamp}
+                body = {"receipts": [row], "count": "untrusted"}
+                status, message, _ = mon.evaluate_ledger(body, NOW, 24)
+                self.assertEqual(status, "FAIL")
+                self.assertIn("count=1", message)
+                row["created_at"] = NOW.isoformat()
+                self.assertEqual(mon.evaluate_ledger(body, NOW, 24)[0], "PASS")
+        self.assertEqual(mon.parse_ts("2026-12-15T04:00:00+01:00"), NOW)
+
     def test_ledger_future_dated_fails_closed(self):
         far = {"receipts": [{"ts_utc": (NOW + timedelta(minutes=11)).isoformat()}]}
         status, msg, _ = mon.evaluate_ledger(far, NOW, 24)
