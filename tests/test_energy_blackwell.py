@@ -396,3 +396,61 @@ def test_operator_check_refuses_unusable_inputs(peers, monkeypatch, capsys, case
     assert len(peers.calls) == int(case in {"meter_key", "gpu", "inventory"})
     assert all(method == "GET" for method, _, _ in peers.calls)
     assert not hasattr(peers, "request") and not peers.chain
+
+
+@pytest.mark.parametrize("model,expected", [
+    (None, "MODEL_ID_MISSING"), ("private/name", "MODEL_ID_INVALID"),
+    ("unlisted-private", "ROUTE_MODEL_MISMATCH"), (MODEL, "ROUTE_MATCH_ONLY"),
+])
+def test_public_route_check_is_passive_and_redacted(monkeypatch, model, expected):
+    import asyncio
+    from datetime import datetime
+    import httpx
+    from fastapi import FastAPI
+
+    if model is None:
+        monkeypatch.delenv("A11OY_BLACKWELL_MODEL_ID", raising=False)
+    else:
+        monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", model)
+    monkeypatch.setattr(op, "get_operator", lambda: None)
+    monkeypatch.setattr(op, "_forward_json", lambda *a, **kw: pytest.fail("GPU network call"))
+    monkeypatch.setattr(op._Blackwell, "configured", lambda: pytest.fail("operator probe"))
+    app = FastAPI()
+    op.register(app)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as client:
+            for prefix in ("/api/a11oy/v1", "/v1"):
+                path = prefix + "/energy/operator/blackwell-route"
+                r = await client.get(path, params={"model": "ignored", "probe": "1"})
+                assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+                doc = r.json()
+                assert doc == {"schema": "szl.blackwell-route/v1", "result": expected,
+                               "checked_at": doc["checked_at"]}
+                assert datetime.fromisoformat(doc["checked_at"].replace("Z", "+00:00")).tzinfo
+                assert (await client.post(path)).status_code == 405
+                assert all(v not in r.text for v in (MODEL, "private", "ignored", "127.0.0.1"))
+
+    asyncio.run(run())
+
+
+def test_public_route_check_rejects_ambiguous_or_changing_selection(monkeypatch):
+    import szl_governance_gateway as gateway
+    from tools import check_blackwell_operator as check
+
+    monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", MODEL)
+    selection = {"airgap_required": True, "sensitivity": {"class": "RESTRICTED"},
+                 "chosen": {"zone": "AIRGAP"}}
+    monkeypatch.setattr(gateway, "route", lambda *a, **kw: selection)
+    for invalid in (None, "", ["x"], "not/a/model"):
+        selection["chosen"]["id"] = invalid
+        assert op._blackwell_route_snapshot()["result"] == "PRIVATE_ROUTE_UNAVAILABLE"
+        assert check.check()["result"] == "PRIVATE_ROUTE_UNAVAILABLE"
+
+    def change(*args, **kwargs):
+        monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", "changed")
+        selection["chosen"]["id"] = MODEL
+        return selection
+
+    monkeypatch.setattr(gateway, "route", change)
+    assert op._blackwell_route_snapshot()["result"] == "PRIVATE_ROUTE_UNAVAILABLE"

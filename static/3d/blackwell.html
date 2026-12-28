@@ -412,6 +412,40 @@
       #poolState.ok {
         color: var(--green);
       }
+      .route-check {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 6px 18px;
+        margin-top: 16px;
+        padding-top: 16px;
+        border-top: 1px solid var(--edge);
+      }
+      .route-check h3 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .route-check .stamp {
+        color: var(--gold);
+        white-space: normal;
+      }
+      .route-check [data-match="true"] {
+        color: var(--cyan);
+      }
+      .route-check p {
+        grid-column: 1 / -1;
+        margin: 0;
+      }
+      .route-check small {
+        color: var(--soft);
+        grid-column: 1 / -1;
+      }
+      @media (max-width: 550px) {
+        .route-check {
+          grid-template-columns: 1fr;
+        }
+      }
       #poolMsg {
         max-width: 95ch;
       }
@@ -526,6 +560,12 @@
           </div>
         </div>
         <p id="poolMsg">Waiting for the Space to report its pool.</p>
+        <div class="route-check" aria-live="polite" aria-atomic="true">
+          <h3>Restricted model route</h3>
+          <span class="stamp" id="routeState">Unchecked</span>
+          <p id="routeMsg">Waiting for the Space configuration.</p>
+          <small id="routeTime">Configuration only</small>
+        </div>
       </section>
       <footer class="foot">
         <div>
@@ -984,6 +1024,76 @@
           release_authorized: false,
         };
       }
+      const routeLabels = new Map([
+        ['MODEL_ID_MISSING', ['Not configured', 'The Space has no private model selected.']],
+        ['MODEL_ID_INVALID', ['Invalid configuration', 'The configured model ID has an invalid format.']],
+        ['ROUTE_MODEL_MISMATCH', ['Model mismatch', 'The configured model differs from the restricted route selection.']],
+        ['PRIVATE_ROUTE_UNAVAILABLE', ['Unavailable', 'The Space could not confirm its restricted route.']],
+        ['ROUTE_MATCH_ONLY', ['Configuration matches', 'The selected model matches the restricted route. Live inventory, metering and inference still require separate checks.']],
+      ]);
+      function validateRoute(value) {
+        requireValue(value?.schema === 'szl.blackwell-route/v1' && routeLabels.has(value.result));
+        const t = instant(value.checked_at);
+        requireValue(t <= Date.now() + 5000 && t + freshness > Date.now());
+        return { result: value.result, checked_at: value.checked_at };
+      }
+      async function readRoute(signal) {
+        requireValue(/^https?:\/\//.test(origin));
+        const url = origin + '/api/a11oy/v1/energy/operator/blackwell-route';
+        const res = await fetch(url, {
+          signal, mode: 'same-origin', credentials: 'omit', cache: 'no-store',
+          redirect: 'error', referrerPolicy: 'no-referrer',
+        });
+        requireValue(res.ok && !res.redirected && res.url === url);
+        requireValue(res.headers.get('content-type')?.split(';')[0] === 'application/json');
+        return validateRoute(await res.json());
+      }
+      let routeReading = null, routeTimer, routeRequest = 0;
+      function showRoute(value, pending = false) {
+        clearTimeout(routeTimer);
+        routeReading = value;
+        const [label, msg] = value
+          ? routeLabels.get(value.result)
+          : pending
+            ? ['Checking…', 'Reading the Space configuration.']
+            : ['Unverified', 'No current route check. Refresh the Space to try again.'];
+        by('routeState').textContent = label;
+        by('routeState').dataset.match = String(value?.result === 'ROUTE_MATCH_ONLY');
+        by('routeMsg').textContent = msg;
+        by('routeTime').textContent = value
+          ? 'Configuration only · ' + value.checked_at.slice(0, 19).replace('T', ' ') + ' UTC'
+          : 'Configuration only';
+        if (value) routeTimer = setTimeout(expireRoute, Math.max(0, Date.parse(value.checked_at) + freshness - Date.now()));
+      }
+      function expireRoute() {
+        if (!routeReading) return;
+        const left = Date.parse(routeReading.checked_at) + freshness - Date.now();
+        if (left <= 0) showRoute(null);
+        else {
+          clearTimeout(routeTimer);
+          routeTimer = setTimeout(expireRoute, left);
+        }
+      }
+      async function refreshRoute() {
+        const id = ++routeRequest;
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 4000);
+        showRoute(null, true);
+        try {
+          const value = await readRoute(ctrl.signal);
+          if (id === routeRequest) showRoute(ctrl.signal.aborted ? null : value);
+        } catch {
+          if (id === routeRequest) showRoute(null);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      function snapshot(data) {
+        expireRoute();
+        const stamp = Date.parse(routeReading?.checked_at);
+        const aligned = [data.manifest_at, data.pool_at].every((t) => Math.abs(Date.parse(t) - stamp) <= 30000);
+        return { ...data, route_configuration: aligned ? routeReading : null, release_authorized: false };
+      }
       function update(data, message) {
         clearTimeout(expiration);
         observation = data;
@@ -1021,6 +1131,7 @@
         render();
       }
       function expire() {
+        expireRoute();
         if (!observation) return;
         if (Date.now() >= expiry) update(null, 'This reading expired. Refresh to check again.');
         else {
@@ -1048,6 +1159,7 @@
         if (by('reload').disabled) return;
         by('reload').disabled = true;
         by('reload').textContent = 'Checking…';
+        void refreshRoute();
         update(null, 'Requesting the manifest and compute pool…');
         const ctrl = new AbortController(),
           timer = setTimeout(() => ctrl.abort(), 18000);
@@ -1076,7 +1188,7 @@
         if (!observation) return;
         const a = document.createElement('a');
         a.href = URL.createObjectURL(
-          new Blob([JSON.stringify(observation, null, 2)], { type: 'application/json' }),
+          new Blob([JSON.stringify(snapshot(observation), null, 2)], { type: 'application/json' }),
         );
         a.download = 'a11oy-blackwell-checks.json';
         a.click();
