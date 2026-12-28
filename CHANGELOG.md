@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - Ollama-served Kimi K3.1 Pro and Nemotron 3.5 Super voters
+- The ensemble's Kimi and Nemotron voters reached those families only through
+  Moonshot, OpenRouter or NVIDIA NIM. Two new voters, `kimi-k3.1-pro-ollama`
+  and `nemotron-3.5-super-ollama`, share one Ollama `/api/chat` transport.
+  `OLLAMA_API_KEY` routes to `https://ollama.com` only; `OLLAMA_HOST` routes
+  to an Ollama daemon and never receives the key.
+- Both stay off by default. An incomplete or empty reply is reported as
+  `error`, never as an answer. Context sizes were measured from a live
+  daemon's `/api/show` on 2026-12-28; licenses are UNKNOWN because neither
+  model reports one. The registry grows from 14 to 16 voters.
+
 ### Fixed - Finance Space preserves upstream 429 and readiness cooldown
 - The public Finance projection treated an upstream HTTP 429 as
   `CANONICAL_SOURCE_UNAVAILABLE` because `_finance_get` only admitted
