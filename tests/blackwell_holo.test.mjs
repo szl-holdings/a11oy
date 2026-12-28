@@ -19,7 +19,7 @@ const { inspect, specs, read: fetchEvidence } = runInNewContext(
   script.slice(0, script.indexOf('new ResizeObserver')) + '\n({ inspect, specs, read });',
   {
     document: { getElementById },
-    location: { origin: 'https://example.test' },
+    location: { protocol: 'https:', origin: 'https://example.test' },
     URL,
     fetch(url, options) {
       requests.push({ url, options });
@@ -104,6 +104,96 @@ test('a 29-second gap preserves the earlier expiry, while a 31-second gap fails'
   m.timestamp_utc = new Date(Date.parse(p.generated_at) - 31000).toISOString();
   assert.throws(() => inspect(m, p), /Unverified response/);
 });
+
+function openViewer(location) {
+  const nodes = new Map();
+  const calls = [];
+  const replies = [];
+  const element = () => ({
+    getContext: () => null,
+    getBoundingClientRect: () => ({ width: 0, height: 0 }),
+    classList: { toggle() {} },
+    append() {},
+    replaceChildren() {},
+    querySelectorAll: () => [],
+  });
+  function get(id) {
+    if (!nodes.has(id)) nodes.set(id, element());
+    return nodes.get(id);
+  }
+  const context = {
+    document: {
+      getElementById: get, createElement: element, createTextNode: (text) => text, addEventListener() {},
+    },
+    location, URL,
+    window: { addEventListener() {} },
+    ResizeObserver: class { observe() {} },
+    devicePixelRatio: 1,
+    AbortController,
+    setTimeout: () => 1,
+    clearTimeout() {},
+    fetch(url, options) {
+      calls.push({ url, options });
+      return new Promise((resolve) => replies.push((data) => resolve({
+        ok: data !== null, url, redirected: false,
+        headers: { get: () => 'application/json' },
+        json: async () => data,
+      })));
+    },
+  };
+  const loaded = runInNewContext(script, context, { timeout: 1500 });
+  return { loaded, get, calls, replies };
+}
+
+for (const [protocol, origin] of [
+  ['file:', 'null'], ['data:', 'null'], ['https:', 'null'], ['blob:', 'https://example.test'],
+]) {
+  test('no requests, export, or source links on ' + protocol + ' ' + origin, async () => {
+    const { loaded, calls, get } = openViewer({ protocol, origin });
+    assert.equal(calls.length, 0);
+    await loaded;
+    await get('reload').onclick();
+    assert.equal(calls.length, 0);
+    for (const id of ['back', 'manifest', 'pool']) assert.equal(get(id).href, undefined);
+    assert.equal(get('save').disabled, true);
+    assert.equal(get('reload').disabled, true);
+    assert.equal(get('stamp').textContent, 'Unverified');
+    assert.match(get('notice').textContent, /Open this view/);
+  });
+}
+
+for (const origin of ['https://example.test', 'http://localhost:8080']) {
+  test('hosted viewer reads two same-origin sources and clears stale exports on ' + origin, async () => {
+    const { loaded, calls, get, replies } = openViewer({ origin, protocol: new URL(origin).protocol });
+    const { m, p } = fixture();
+    assert.equal(get('back').href, origin + '/energy-3d');
+    assert.deepEqual(calls.map((c) => c.url), [
+      origin + '/api/a11oy/v1/frontier/manifest', origin + '/api/a11oy/v1/compute-pool/v1',
+    ]);
+    for (const { options } of calls) {
+      assert.equal(options.mode, 'same-origin');
+      assert.equal(options.credentials, 'omit');
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.cache, 'no-store');
+      assert.equal(options.referrerPolicy, 'no-referrer');
+    }
+    replies.shift()(m);
+    replies.shift()(p);
+    await loaded;
+    assert.equal(get('node').textContent, 'Qualified');
+    assert.equal(get('save').disabled, false);
+
+    const next = get('reload').onclick();
+    assert.equal(get('save').disabled, true);
+    assert.equal(get('node').textContent, '—');
+    replies.shift()(m);
+    replies.shift()(null);
+    await next;
+    assert.equal(get('save').disabled, true);
+    assert.equal(get('poolState').textContent, 'Unknown');
+    assert.equal(get('reload').disabled, false);
+  });
+}
 
 test('even five passes and a qualifying receipt do not authorize a release', () => {
   const { m, p } = fixture();

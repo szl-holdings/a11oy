@@ -454,7 +454,7 @@
         <div class="brand">
           <svg viewBox="0 0 32 32" fill="none" stroke="#68e2eb" stroke-width="1.6">
             <path d="M16 2 30 10 16 18 2 10Z M2 16 16 24 30 16 M2 22 16 30 30 22" /></svg
-          ><a href="/energy-3d" id="back">A11oy <span> / Energy 3D</span></a>
+          ><a id="back">A11oy <span> / Energy 3D</span></a>
         </div>
         <div class="controls">
           <span class="stamp" id="stamp">Waiting for data</span><button id="reload">Refresh Space ↻</button>
@@ -850,9 +850,13 @@
       };
       // Keep pool membership separate from the five Space-wide checks.
       const origin = location.origin;
-      by('back').href = origin + '/energy-3d';
-      by('manifest').href = origin + '/api/a11oy/v1/frontier/manifest';
-      by('pool').href = origin + '/api/a11oy/v1/compute-pool/v1';
+      const hosted =
+        (location.protocol === 'https:' || location.protocol === 'http:') && origin !== 'null';
+      if (hosted) {
+        by('back').href = origin + '/energy-3d';
+        by('manifest').href = origin + '/api/a11oy/v1/frontier/manifest';
+        by('pool').href = origin + '/api/a11oy/v1/compute-pool/v1';
+      }
       const freshness = 120000;
       const levels = ['DECLARED', 'CONFIGURED', 'REACHABLE', 'DISCOVERED', 'QUALIFIED', 'SERVING'];
       const reasons = [
@@ -1029,7 +1033,7 @@
         }
       }
       async function read(id, signal) {
-        requireValue(origin !== 'null' && (id === 'manifest' || id === 'pool'));
+        requireValue(hosted && (id === 'manifest' || id === 'pool'));
         const url = by(id).href;
         requireValue(new URL(url).origin === origin);
         const res = await fetch(url, {
@@ -1045,6 +1049,12 @@
         return res.json();
       }
       async function refresh() {
+        if (!hosted) {
+          by('reload').disabled = true;
+          by('reload').textContent = 'Offline';
+          update(null, 'Open this view on the A11oy site to check the live Space.');
+          return;
+        }
         if (by('reload').disabled) return;
         by('reload').disabled = true;
         by('reload').textContent = 'Checking…';
