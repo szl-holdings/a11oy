@@ -121,7 +121,8 @@ def test_genuine_reset_and_legacy_extensions_on_public_routes(tmp_path, monkeypa
     app = FastAPI()
     ledger.register(app)
     with TestClient(app) as client:
-        for change in ("ordinary", "unsigned", "signed-file", "signed-error", "signed-chain", "shape"):
+        for change in ("ordinary", "unsigned", "signed-file", "signed-error", "signed-chain",
+                       "shape", "summary-shape", "missing-chain", "unsigned-shape"):
             entry = deepcopy(original)
             receipt = entry["receipt"]
             decision = receipt["decision"]
@@ -138,6 +139,14 @@ def test_genuine_reset_and_legacy_extensions_on_public_routes(tmp_path, monkeypa
                 decision["prior_chain"]["first_break"] = {"index": 0, "note": "private-fixture"}
             elif change == "shape":
                 decision["prior_files"] = ["private-fixture"]
+            elif change == "summary-shape":
+                decision["prior_chain"]["ok"] = {"private": "private-fixture"}
+                decision["reset_at"] = {"private": "private-fixture"}
+            elif change == "missing-chain":
+                decision["prior_chain"] = ["private-fixture"]
+            elif change == "unsigned-shape":
+                entry["job"] = ["private-fixture"]
+                entry["charge"] = ["private-fixture"]
             receipt["payload_digest"] = ledger.sha256_canon(decision)
             entry["entry_digest"] = ledger._entry_digest(entry["seq"], entry["prev_digest"], receipt["payload_digest"])
             path.write_text(json.dumps(entry) + "\n", encoding="utf-8")
@@ -154,6 +163,9 @@ def test_genuine_reset_and_legacy_extensions_on_public_routes(tmp_path, monkeypa
                 if change in ("ordinary", "unsigned"):
                     assert view == original
                     assert ledger.sha256_canon(view["receipt"]["decision"]) == view["receipt"]["payload_digest"]
+                elif change == "unsigned-shape":
+                    assert view["job"] == view["charge"] == {}
+                    assert view["receipt"] == original["receipt"]
                 else:
                     assert view["receipt"] == {"schema": receipt["schema"], "decision_withheld": True,
                                                "payload_digest": receipt["payload_digest"]}

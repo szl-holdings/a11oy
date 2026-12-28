@@ -407,13 +407,14 @@ class EnergyLedger:
             if isinstance(source_digest, str) and source_digest:
                 self._source_seen.setdefault(source_digest, entry)
             if decision.get("schema") == "SZL.Energy.LedgerReset.v1":
+                verdict = _as_object(decision.get("prior_chain")).get("ok")
                 self._recovery_info = {
                     "state": "RECOVERED_GENERATION",
-                    "prior_generation_sha256": decision.get("prior_generation_sha256"),
-                    "prior_chain_ok": decision.get("prior_chain", {}).get("ok"),
-                    "quarantine_manifest_sha256": decision.get("quarantine_manifest_sha256"),
-                    "reset_at": decision.get("reset_at"),
+                    "prior_chain_ok": verdict if isinstance(verdict, bool) else None,
                 }
+                for key in ("prior_generation_sha256", "quarantine_manifest_sha256", "reset_at"):
+                    value = decision.get(key)
+                    self._recovery_info[key] = value if isinstance(value, str) else None
 
     def _build_reset_entry(self, quarantine: dict, prior_verdict: dict) -> dict:
         decision = {
@@ -838,7 +839,7 @@ class EnergyLedger:
                 reset_records += 1
                 continue
             jobs += 1
-            job_meta = e.get("job", {})
+            job_meta = _as_object(e.get("job"))
             # New blocked receipts carry zero decision joules but preserve the
             # caller's unverified input in job metadata. Legacy entries have no
             # such field, so their original decision remains the history source.
@@ -846,7 +847,7 @@ class EnergyLedger:
                 job_meta.get("joules_input", d.get("joules_measured", 0.0)) or 0.0
             )
             tokens_total += int(job_meta.get("tokens", 0) or 0)
-            charge = e.get("charge", {})
+            charge = _as_object(e.get("charge"))
             status = charge.get("status")
             if e.get("billable"):
                 historical_billable_receipts += 1
