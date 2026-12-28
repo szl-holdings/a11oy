@@ -65,12 +65,13 @@ def _catalog_profile(tag, matched):
 
 
 @pytest.mark.parametrize("denial", [401, 403])
-def test_roster_denial_overrides_credentials_and_stale_matches(monkeypatch, denial):
+@pytest.mark.parametrize("state", ["MODEL_CATALOG_UNAUTHORIZED", "MODEL_CATALOG_OBSERVED"])
+def test_roster_denial_overrides_credentials_and_stale_matches(monkeypatch, denial, state):
     snapshot = {
         "mode": "live", "mode_scope": "GENERIC_ROUTER", "has_credential": True,
         "note": "real model answers",
         "forge_profiles": {
-            "catalog_state": "MODEL_CATALOG_UNAUTHORIZED",
+            "catalog_state": state,
             "catalog_denial_http_status": denial,
             "profiles": {"alpha": _catalog_profile("model", True)},
             "served_model_count": 1,
@@ -104,7 +105,6 @@ def test_roster_denial_overrides_credentials_and_stale_matches(monkeypatch, deni
     ({"catalog_state": "MODEL_CATALOG_UNAUTHORIZED"}, "DENIED"),
     ({"catalog_state": "MODEL_CATALOG_UNAVAILABLE"}, "UNAVAILABLE"),
     ({"catalog_state": "MODEL_CATALOG_MALFORMED"}, "MALFORMED"),
-    ({"catalog_state": "MODEL_CATALOG_OBSERVED", "catalog_denial_http_status": 401}, "DENIED"),
     ({"catalog_state": "MODEL_CATALOG_OBSERVED", "served_model_count": 1}, "UNKNOWN"),
 ])
 def test_roster_missing_catalog_never_reports_a_match(runtime, catalog):
