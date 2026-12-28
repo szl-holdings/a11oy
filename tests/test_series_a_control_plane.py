@@ -57,7 +57,9 @@ def public_github_collector(
         if request.url.path.endswith("/repos"):
             return control.httpx.Response(repository_status, json=repositories)
         assert request.url.path == "/search/issues"
-        return control.httpx.Response(search_status, json={"total_count": 5, "incomplete_results": False})
+        return control.httpx.Response(search_status, json={
+            "total_count": 5, "incomplete_results": False, "items": [{"id": 17}],
+        })
 
     original_client = control.httpx.AsyncClient
     transport = control.httpx.MockTransport(respond)
@@ -696,6 +698,12 @@ def test_ambiguous_forbidden_reports_stage_without_claiming_quota(monkeypatch, h
     {"total_count": 1, "incomplete_results": True},
     {"total_count": 0, "incomplete_results": 0},
     *({"total_count": v, "incomplete_results": False} for v in (None, -1, 0.1, "2", True)),
+    pytest.param({"total_count": 0, "incomplete_results": False}, id="page-missing"),
+    pytest.param({"total_count": 0, "incomplete_results": False, "items": {}}, id="page-not-array"),
+    pytest.param({"total_count": 0, "incomplete_results": False, "items": [{"id": 17}]}, id="page-with-zero-total"),
+    pytest.param({"total_count": 7, "incomplete_results": False, "items": []}, id="page-empty-with-matches"),
+    pytest.param({"total_count": 7, "incomplete_results": False, "items": [None]}, id="page-malformed-row"),
+    pytest.param({"total_count": 7, "incomplete_results": False, "items": [{}, {}]}, id="page-over-limit"),
 ])
 def test_github_incomplete_search_never_reports_a_count(monkeypatch, payload):
     collector, calls = public_github_collector(monkeypatch, [], replies=[
@@ -708,6 +716,30 @@ def test_github_incomplete_search_never_reports_a_count(monkeypatch, payload):
     assert snapshot["github"]["state"] == "UNAVAILABLE"
     assert snapshot["counts"]["github_repositories"] is None
     assert snapshot["counts"]["github_open_pull_requests"] is None
+
+
+def test_malformed_repository_page_withholds_partial_count_and_recovers(monkeypatch) -> None:
+    replies = [control.httpx.Response(200, json=[public_repository(), None])]
+    collector, calls = public_github_collector(monkeypatch, [], replies=replies)
+    failed = asyncio.run(collector.collect())
+
+    assert len(calls) == 1
+    assert failed["status"] == "BLOCKED"
+    assert failed["github"] == {"state": "UNAVAILABLE", "detail": control._github_failure_detail()}
+    assert failed["counts"]["github_repositories"] is None
+    assert failed["counts"]["github_open_pull_requests"] is None
+    assert accepts_public_snapshot(failed)
+
+    replies.extend([
+        control.httpx.Response(200, json=[public_repository()]),
+        control.httpx.Response(200, json={"total_count": 0, "incomplete_results": False, "items": []}),
+    ])
+    recovered = asyncio.run(collector.collect())
+    assert recovered["github_inventory_scope"] == "public-only"
+    assert recovered["github"]["state"] == "OBSERVED"
+    assert recovered["counts"]["github_repositories"] == 1
+    assert recovered["counts"]["github_open_pull_requests"] == 0
+    assert accepts_public_snapshot(recovered)
 
 
 def test_github_public_inventory_retains_bounded_pagination(monkeypatch) -> None:

@@ -24,7 +24,9 @@ def test_public_inventory_ignores_generic_runtime_token(monkeypatch, dedicated):
         assert "expired-generic-token" not in str(request.headers)
         assert request.headers.get("authorization") == (f"Bearer {dedicated}" if dedicated else None)
         if request.url.path == "/search/issues":
-            return httpx.Response(200, json={"total_count": 4, "incomplete_results": False})
+            return httpx.Response(200, json={
+                "total_count": 4, "incomplete_results": False, "items": [{"id": 17}],
+            })
         return httpx.Response(200, json=[{"name": "vertical-services", "private": False,
                                          "visibility": "public", "default_branch": "main"}])
     monkeypatch.setattr(control.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(response), **kw))

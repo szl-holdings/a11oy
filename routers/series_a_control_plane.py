@@ -1202,7 +1202,9 @@ class Collector:
                     )
                     if not isinstance(values, list):
                         raise RuntimeError("repository listing was not an array")
-                    repos.extend(item for item in values if isinstance(item, dict))
+                    if any(not isinstance(item, dict) for item in values):
+                        return Observation("UNAVAILABLE", detail=_github_failure_detail())
+                    repos.extend(values)
                     if len(values) < 100:
                         complete = True
                         break
@@ -1217,6 +1219,11 @@ class Collector:
                 )
             if (not isinstance(pr_data, dict) or pr_data.get("incomplete_results") is not False
                     or type(pr_data.get("total_count")) is not int or pr_data["total_count"] < 0):
+                return Observation("UNAVAILABLE", detail=_github_failure_detail())
+            # Page one requests one result. Its membership must agree with the reported total.
+            items = pr_data.get("items")
+            if (not isinstance(items, list) or len(items) != min(pr_data["total_count"], 1)
+                    or (items and not isinstance(items[0], dict))):
                 return Observation("UNAVAILABLE", detail=_github_failure_detail())
             rows = [
                 {
