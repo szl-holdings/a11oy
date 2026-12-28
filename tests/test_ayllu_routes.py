@@ -83,8 +83,12 @@ def test_roster_denial_overrides_credentials_and_stale_matches(monkeypatch, deni
         calls.append(1)
         return snapshot
 
+    # register() reads the mode for its startup message. Keep that read offline
+    # and count only the observations made by the HTTP request itself.
+    monkeypatch.setattr(ayllu_backend, "backend_status", lambda: {"mode": "stub"})
+    client = _client()
     monkeypatch.setattr(ayllu_backend, "backend_status", status)
-    response = _client().get("/api/a11oy/v1/ayllu/roster")
+    response = client.get("/api/a11oy/v1/ayllu/roster")
     assert response.status_code == 200
     body = response.json()
     assert calls == [1]
