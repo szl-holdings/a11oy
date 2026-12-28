@@ -445,3 +445,297 @@ def test_foreign_schema_is_unavailable(db, no_kill, clock, unsigned):
         connection.commit()
     d = reserve(make_ledger(db, make_policy(no_kill), clock))
     assert (d.status, d.reason) == ("UNAVAILABLE", "SPEND_SCHEMA_MISMATCH")
+
+
+# --------------------------------------------------------------------------- #
+# Task 3: close a reservation: commit, refund, abandon, expire; races
+# --------------------------------------------------------------------------- #
+
+import multiprocessing
+import threading
+from collections import Counter
+from pathlib import Path
+
+WIDE = {**PRICE, "max_concurrent": 64}
+
+
+def reservation(db, op="op-00000001"):
+    (row,) = rows(db, "SELECT state, reserved_micros, charged_micros, input_tokens, output_tokens"
+                      " FROM spend_reservations WHERE operation_id = ?", op)
+    return row
+
+
+def totals(db):
+    (row,) = rows(db, "SELECT charged_micros, reserved_micros FROM spend_totals")
+    return row
+
+
+def commit(ledger, op="op-00000001", tokens=(200, 100)):
+    return ledger.commit(operation_id=op, input_tokens=tokens[0], output_tokens=tokens[1])
+
+
+def test_commit_charges_actual_and_returns_the_rest(ledger, db):
+    reserve(ledger)
+    d = commit(ledger)
+    assert (d.status, d.reason, d.state, d.reserved_usd, d.charged_usd, d.replayed) == \
+        ("RECORDED", None, "COMMITTED", "0.001450", "0.001090", False)
+    assert totals(db) == (1090, 0)
+    assert reservation(db) == ("COMMITTED", 1450, 1090, 200, 100)
+    (_, first), (kind, body) = events(db)
+    assert (kind, body["seq"], d.receipt["seq"]) == ("COMMIT", 2, 2)
+    assert body["prev"] == hashlib.sha256(szl_dsse.canonical_json(first)).hexdigest()
+    assert body["data"] == {"operation_id": "op-00000001", "reserved_micros": 1450, "charged_micros": 1090,
+                            "input_tokens": 200, "output_tokens": 100, "overrun": False, "price": PRICE}
+    s = ledger.status()
+    assert (s["charged_usd"], s["reserved_usd"], s["headroom_usd"], s["open_reservations"]) == \
+        ("0.001090", "0.000000", "0.008910", 0)
+    v = ledger.verify()
+    assert (v["chain_intact"], v["totals_consistent"], v["events"]) == (True, True, 2)
+
+
+def test_overrun_is_charged_and_flagged(ledger, db):
+    reserve(ledger)
+    d = commit(ledger, tokens=(5000, 500))
+    assert (d.status, d.charged_usd, d.detail["overrun"]) == ("RECORDED", "0.002050", True)
+    assert events(db)[-1][1]["data"]["overrun"] is True
+    assert totals(db) == (2050, 0)
+    assert ledger.status()["headroom_usd"] == "0.007950"
+
+
+def test_overrun_past_the_cap_is_still_recorded(db, no_kill, clock, unsigned):
+    led = make_ledger(db, make_policy(no_kill, cap="0.0015"), clock)
+    reserve(led)
+    assert commit(led, tokens=(5000, 500)).charged_usd == "0.002050"
+    assert led.status()["headroom_usd"] == "-0.000550"
+    assert reserve(led, op="op-00000002", tokens=(0, 0)).reason == "CAP_EXCEEDED"
+    assert led.verify()["totals_consistent"] is True
+
+
+def test_refund_charges_nothing_and_frees_the_slot(ledger, db):
+    reserve(ledger), reserve(ledger, op="op-00000002")
+    assert reserve(ledger, op="op-00000003").reason == "PROVIDER_CONCURRENCY_FULL"
+    d = ledger.refund(operation_id="op-00000001", reason="provider unreachable")
+    assert (d.status, d.state, d.reserved_usd, d.charged_usd) == ("RECORDED", "REFUNDED", "0.001450", "0.000000")
+    assert events(db)[-1] == ("REFUND", events(db)[-1][1])
+    assert events(db)[-1][1]["data"] == {"operation_id": "op-00000001", "reserved_micros": 1450,
+                                         "charged_micros": 0, "reason": "provider unreachable"}
+    assert totals(db) == (0, 1450)
+    assert reserve(ledger, op="op-00000003").admitted
+
+
+def test_abandon_charges_the_full_reservation(ledger, db):
+    reserve(ledger)
+    d = ledger.abandon(operation_id="op-00000001", reason="worker lost the response")
+    assert (d.status, d.state, d.charged_usd) == ("RECORDED", "ABANDONED", "0.001450")
+    assert events(db)[-1][0] == "ABANDON" and totals(db) == (1450, 0)
+    assert reservation(db)[:3] == ("ABANDONED", 1450, 1450)
+
+
+def test_expired_reservation_is_charged_in_full(ledger, db, clock):
+    reserve(ledger), reserve(ledger, op="op-00000002")
+    assert reserve(ledger, op="op-00000003").reason == "PROVIDER_CONCURRENCY_FULL"
+    clock.advance(120)
+    s = ledger.status()
+    assert (s["open_reservations"], s["overdue_reservations"], s["reserved_usd"]) == (0, 2, "0.002900")
+    assert reserve(ledger, op="op-00000003").admitted
+    d = ledger.expire_due()
+    assert (d.status, d.state, d.detail["expired"], d.charged_usd) == ("RECORDED", "EXPIRED", 2, "0.002900")
+    assert [kind for kind, _ in events(db)] == ["RESERVE", "RESERVE", "RESERVE", "EXPIRE", "EXPIRE"]
+    assert events(db)[-1][1]["data"]["trigger"] == "EXPIRE_DUE"
+    assert totals(db) == (2900, 1450)
+    late = commit(ledger)
+    assert (late.status, late.reason, late.state) == ("REFUSED", "OPERATION_EXPIRED", "EXPIRED")
+    assert totals(db) == (2900, 1450) and len(events(db)) == 5
+    assert ledger.expire_due().detail["expired"] == 0 and len(events(db)) == 5
+    assert ledger.verify()["totals_consistent"] is True
+
+
+def test_expire_due_honours_its_limit(db, no_kill, clock, unsigned):
+    led = make_ledger(db, make_policy(no_kill, providers={"ollama-cloud": WIDE}), clock)
+    for i in range(5):
+        reserve(led, op=f"op-0000000{i}")
+    clock.advance(121)
+    assert [led.expire_due(limit=2).detail["expired"] for _ in range(4)] == [2, 2, 1, 0]
+
+
+@pytest.mark.parametrize("late", ["commit", "refund", "abandon", "reserve"])
+def test_late_report_expires_the_row_first(ledger, db, clock, late):
+    reserve(ledger)
+    clock.advance(121)
+    d = commit(ledger) if late == "commit" else reserve(ledger) if late == "reserve" else \
+        getattr(ledger, late)(operation_id="op-00000001", reason="late")
+    assert (d.status, d.reason, d.state, d.charged_usd) == ("REFUSED", "OPERATION_EXPIRED", "EXPIRED", "0.001450")
+    assert [kind for kind, _ in events(db)] == ["RESERVE", "EXPIRE"]
+    assert events(db)[-1][1]["data"]["trigger"] == late.upper()
+    assert totals(db) == (1450, 0) and ledger.verify()["totals_consistent"] is True
+
+
+def test_commit_replay_and_conflict(ledger, db):
+    reserve(ledger)
+    first, again = commit(ledger), commit(ledger)
+    assert (again.status, again.replayed, again.charged_usd, again.receipt) == \
+        ("RECORDED", True, "0.001090", first.receipt)
+    other = commit(ledger, tokens=(201, 100))
+    assert (other.status, other.reason) == ("REFUSED", "OPERATION_REUSE_CONFLICT")
+    assert commit(ledger, op="op-00000009").reason == "OPERATION_UNKNOWN"
+    closed = ledger.refund(operation_id="op-00000001", reason="never mind")
+    assert (closed.reason, closed.state) == ("OPERATION_ALREADY_CLOSED", "COMMITTED")
+    assert len(events(db)) == 2 and totals(db) == (1090, 0)
+
+
+@pytest.mark.parametrize("close", ["refund", "abandon"])
+def test_refund_and_abandon_replay_by_reason(ledger, db, close):
+    reserve(ledger)
+    first = getattr(ledger, close)(operation_id="op-00000001", reason="provider unreachable")
+    again = getattr(ledger, close)(operation_id="op-00000001", reason="provider unreachable")
+    assert (again.status, again.replayed, again.receipt) == ("RECORDED", True, first.receipt)
+    other = getattr(ledger, close)(operation_id="op-00000001", reason="something else")
+    assert other.reason == "OPERATION_REUSE_CONFLICT"
+    assert commit(ledger).reason == "OPERATION_ALREADY_CLOSED"
+    assert len(events(db)) == 2
+
+
+def test_closing_on_an_absent_ledger_writes_nothing(ledger, db):
+    assert commit(ledger).reason == "OPERATION_UNKNOWN"
+    assert ledger.abandon(operation_id="op-00000001", reason="x").reason == "OPERATION_UNKNOWN"
+    d = ledger.expire_due()
+    assert (d.status, d.detail["expired"]) == ("RECORDED", 0)
+    assert not db.exists()
+
+
+@pytest.mark.parametrize("call", [
+    lambda led: commit(led, tokens=(True, 1)),
+    lambda led: commit(led, tokens=(-1, 1)),
+    lambda led: commit(led, tokens=(1, 10_000_001)),
+    lambda led: commit(led, tokens=(1.0, 1)),
+    lambda led: commit(led, op="op 00000001"),
+    lambda led: led.refund(operation_id="op-00000001", reason=""),
+    lambda led: led.refund(operation_id="op-00000001", reason="x" * 201),
+    lambda led: led.refund(operation_id="op-00000001", reason="two\nlines"),
+    lambda led: led.abandon(operation_id="op-00000001", reason=7),
+    lambda led: led.abandon(operation_id="op-00000001", reason="nul\x00"),
+    lambda led: led.expire_due(limit=0),
+    lambda led: led.expire_due(limit=True),
+    lambda led: led.expire_due(limit=1001),
+    lambda led: led.expire_due(limit="5"),
+], ids=["bool-tokens", "negative-tokens", "too-many-tokens", "float-tokens", "bad-id", "empty-reason",
+        "long-reason", "newline-reason", "int-reason", "nul-reason", "limit-0", "limit-bool", "limit-1001",
+        "limit-str"])
+def test_invalid_close_input_is_refused(ledger, db, call):
+    reserve(ledger)
+    before = hashlib.sha256(db.read_bytes()).hexdigest()
+    d = call(ledger)
+    assert (d.status, d.reason) == ("REFUSED", "INPUT_INVALID")
+    assert hashlib.sha256(db.read_bytes()).hexdigest() == before
+
+
+def test_closing_works_while_kill_file_engaged(db, tmp_path, clock, unsigned):
+    kill = tmp_path / ".spend-KILL"
+    led = make_ledger(db, make_policy(str(kill), providers={"ollama-cloud": WIDE}), clock)
+    for i in range(1, 5):
+        assert reserve(led, op=f"op-0000000{i}").admitted
+    kill.write_text("")
+    assert reserve(led, op="op-00000009").reason == "KILL_FILE_ENGAGED"
+    assert commit(led, op="op-00000001").status == "RECORDED"
+    assert led.refund(operation_id="op-00000002", reason="stopped by the kill-file").status == "RECORDED"
+    assert led.abandon(operation_id="op-00000003", reason="stopped mid-call").status == "RECORDED"
+    clock.advance(121)
+    assert led.expire_due().detail["expired"] == 1
+    assert [kind for kind, _ in events(db)][-4:] == ["COMMIT", "REFUND", "ABANDON", "EXPIRE"]
+
+
+@pytest.mark.parametrize("later", [
+    {"A11OY_SPEND_LEDGER_PROVIDERS": "not json"},
+    {"A11OY_SPEND_LEDGER_PROVIDERS": "{}"},
+    {"A11OY_SPEND_LEDGER_CAP_USD": "0"},
+], ids=["policy-invalid", "provider-removed", "cap-zero"])
+def test_closing_ignores_the_current_policy(db, no_kill, clock, unsigned, later):
+    reserve(make_ledger(db, make_policy(no_kill), clock))
+    env = {"A11OY_SPEND_LEDGER_CAP_USD": "0.010000", "SZL_SPEND_KILL_FILE": no_kill,
+           **_providers({"ollama-cloud": PRICE}), **later}
+    d = commit(make_ledger(db, Policy.from_environ(env), clock))
+    assert (d.status, d.charged_usd) == ("RECORDED", "0.001090")
+
+
+def test_commit_uses_the_reservation_time_price(db, no_kill, clock, unsigned):
+    reserve(make_ledger(db, make_policy(no_kill), clock))
+    pricier = {**PRICE, "usd_per_call": "0.005", "usd_per_1m_input_tokens": "9", "usd_per_1m_output_tokens": "9"}
+    d = commit(make_ledger(db, make_policy(no_kill, providers={"ollama-cloud": pricier}), clock))
+    assert (d.status, d.charged_usd) == ("RECORDED", "0.001090")
+    assert events(db)[-1][1]["data"]["price"] == PRICE
+
+
+def test_closed_operation_cannot_be_reserved_again(ledger, db):
+    reserve(ledger)
+    commit(ledger)
+    d = reserve(ledger)
+    assert (d.status, d.reason, d.state) == ("REFUSED", "OPERATION_ALREADY_CLOSED", "COMMITTED")
+    assert totals(db) == (1090, 0) and len(events(db)) == 2
+
+
+def test_clock_step_back_never_uncharges(ledger, db, clock):
+    reserve(ledger)
+    clock.advance(121)
+    assert ledger.expire_due().detail["expired"] == 1
+    clock.advance(-3600 - 121)
+    s = ledger.status()
+    assert (s["charged_usd"], s["reserved_usd"], s["open_reservations"]) == ("0.001450", "0.000000", 0)
+    assert commit(ledger).reason == "OPERATION_EXPIRED"
+    assert ledger.expire_due().detail["expired"] == 0
+    assert reservation(db)[0] == "EXPIRED" and totals(db) == (1450, 0)
+
+
+def test_tampered_charge_is_caught_by_the_event_log(ledger, db):
+    reserve(ledger)
+    commit(ledger)
+    with closing(sqlite3.connect(db)) as connection:
+        connection.execute("UPDATE spend_reservations SET charged_micros = 1")
+        connection.execute("UPDATE spend_totals SET charged_micros = 1")
+        connection.commit()
+    v = ledger.verify()
+    assert (v["chain_intact"], v["totals_consistent"]) == (True, False)
+    assert "reservations do not match the event log" in v["problems"]
+
+
+def _race_reserve(db, kill, barrier, results, index):
+    szl_dsse._load_private_key = lambda: None
+    led = sa.SpendLedger(sa.FileConnections(Path(db)),
+                         make_policy(kill, cap="0.003", providers={"ollama-cloud": FLAT}))
+    barrier.wait(timeout=60)
+    d = led.reserve(operation_id=f"op-race-{index:04d}", payload_digest=DIGEST, provider="ollama-cloud",
+                    max_input_tokens=0, max_output_tokens=0)
+    results.put((d.status, d.reason))
+
+
+def test_processes_race_for_the_last_dollars(db, no_kill, clock, unsigned):
+    ctx = multiprocessing.get_context("spawn")
+    barrier, results = ctx.Barrier(8), ctx.Queue()
+    workers = [ctx.Process(target=_race_reserve, args=(str(db), no_kill, barrier, results, i)) for i in range(8)]
+    for process in workers:
+        process.start()
+    got = Counter(results.get(timeout=120) for _ in workers)
+    for process in workers:
+        process.join(60)
+        assert process.exitcode == 0
+    assert got == Counter({("ADMITTED", None): 3, ("REFUSED", "CAP_EXCEEDED"): 5})
+    assert totals(db) == (0, 3000)
+    v = make_ledger(db, make_policy(no_kill), clock).verify()
+    assert (v["chain_intact"], v["totals_consistent"], v["events"]) == (True, True, 3)
+
+
+def test_threads_race_on_one_operation_id(ledger, db):
+    barrier, replies = threading.Barrier(16), []
+
+    def worker():
+        barrier.wait(timeout=60)
+        replies.append(reserve(ledger))
+
+    threads = [threading.Thread(target=worker) for _ in range(16)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    assert [d.status for d in replies] == ["ADMITTED"] * 16
+    assert sorted(d.replayed for d in replies) == [False] + [True] * 15
+    assert len({d.receipt["digest"] for d in replies}) == 1
+    assert len(events(db)) == 1 and totals(db) == (0, 1450)

@@ -198,6 +198,8 @@ STORE_LABEL = "spend"
 GENESIS = "0" * 64
 MAX_TOKENS = 10_000_000
 MAX_PROBLEMS = 20
+MAX_EXPIRE_BATCH = 1000
+MAX_REASON = 200
 
 ADMITTED, REFUSED, UNAVAILABLE, RECORDED = "ADMITTED", "REFUSED", "UNAVAILABLE", "RECORDED"
 RESERVED, COMMITTED, REFUNDED, ABANDONED, EXPIRED = (
@@ -277,6 +279,16 @@ def _safe_operation(value: Any) -> Optional[str]:
 
 def _valid_tokens(value: Any) -> bool:
     return type(value) is int and 0 <= value <= MAX_TOKENS
+
+
+def _valid_reason(value: Any) -> bool:
+    return isinstance(value, str) and 1 <= len(value) <= MAX_REASON and value.isprintable()
+
+
+def _expired(row: sqlite3.Row) -> Decision:
+    held = int(row["reserved_micros"])
+    return Decision(REFUSED, "OPERATION_EXPIRED", row["operation_id"], EXPIRED, usd_text(held),
+                    usd_text(held if row["charged_micros"] is None else row["charged_micros"]))
 
 
 def _is_busy(error: BaseException) -> bool:
@@ -528,13 +540,132 @@ class SpendLedger:
                   row["max_output_tokens"])
         if stored != request:
             raise _Refused(_refused("OPERATION_REUSE_CONFLICT", operation_id))
+        if row["state"] == EXPIRED:
+            raise _Refused(_expired(row))
         if row["state"] != RESERVED:
             raise _Refused(_refused("OPERATION_ALREADY_CLOSED", operation_id, state=row["state"]))
         if row["expires_at_ms"] <= now_ms:
-            raise _Refused(_refused("OPERATION_EXPIRED", operation_id, state=RESERVED))
+            self._expire_row(connection, row, now_ms, "RESERVE")
+            raise _Refused(_expired(row), keep=True)
         return Decision(ADMITTED, None, operation_id, RESERVED, usd_text(row["reserved_micros"]),
                         replayed=True, receipt=self._receipt_at(connection, row["reserve_seq"]),
                         detail={"provider": row["provider"], "expires_at_ms": row["expires_at_ms"]})
+
+    # -- closing: records what already happened, so no admission gate applies --
+
+    @_guarded
+    def commit(self, *, operation_id: str, input_tokens: int, output_tokens: int) -> Decision:
+        if (not _safe_operation(operation_id) or not _valid_tokens(input_tokens)
+                or not _valid_tokens(output_tokens)):
+            return _refused("INPUT_INVALID", operation_id)
+
+        def charge(row: sqlite3.Row) -> tuple[int, dict[str, Any]]:
+            # The price the reservation was admitted at, not today's policy.
+            price = Price.from_json(json.loads(row["price_json"]))
+            charged = price.cost_micros(input_tokens, output_tokens)
+            return charged, {"overrun": charged > int(row["reserved_micros"]), "price": price.to_json()}
+
+        return self._close("COMMIT", operation_id,
+                           {"input_tokens": input_tokens, "output_tokens": output_tokens}, charge)
+
+    @_guarded
+    def refund(self, *, operation_id: str, reason: str) -> Decision:
+        if not _safe_operation(operation_id) or not _valid_reason(reason):
+            return _refused("INPUT_INVALID", operation_id)
+        return self._close("REFUND", operation_id, {"reason": reason}, lambda row: (0, {}))
+
+    @_guarded
+    def abandon(self, *, operation_id: str, reason: str) -> Decision:
+        if not _safe_operation(operation_id) or not _valid_reason(reason):
+            return _refused("INPUT_INVALID", operation_id)
+        return self._close("ABANDON", operation_id, {"reason": reason},
+                           lambda row: (int(row["reserved_micros"]), {}))
+
+    @_guarded
+    def expire_due(self, *, limit: int = 64) -> Decision:
+        """Charge in full every reservation whose deadline has passed (oldest first)."""
+        if type(limit) is not int or not 1 <= limit <= MAX_EXPIRE_BATCH:
+            return _refused("INPUT_INVALID")
+        if not self._connections.exists():
+            return Decision(RECORDED, None, None, EXPIRED, charged_usd=usd_text(0), detail={"expired": 0})
+
+        def operation(connection: sqlite3.Connection, now_ms: int) -> Decision:
+            due = connection.execute(
+                "SELECT * FROM spend_reservations WHERE state = 'RESERVED' AND expires_at_ms <= ?"
+                " ORDER BY expires_at_ms, operation_id LIMIT ?", (now_ms, limit)).fetchall()
+            receipt = None
+            for row in due:
+                receipt = self._expire_row(connection, row, now_ms, "EXPIRE_DUE")
+            return Decision(RECORDED, None, None, EXPIRED,
+                            charged_usd=usd_text(sum(int(row["reserved_micros"]) for row in due)),
+                            receipt=receipt, detail={"expired": len(due)})
+
+        return self._write(operation)
+
+    def _close(self, kind: str, operation_id: str, request: dict[str, Any],
+               charge: Callable[[sqlite3.Row], tuple[int, dict[str, Any]]]) -> Decision:
+        if not self._connections.exists():
+            return _refused("OPERATION_UNKNOWN", operation_id)
+        state = _CLOSED_STATE[kind]
+
+        def operation(connection: sqlite3.Connection, now_ms: int) -> Decision:
+            row = connection.execute("SELECT * FROM spend_reservations WHERE operation_id = ?",
+                                     (operation_id,)).fetchone()
+            if row is None:
+                raise _Refused(_refused("OPERATION_UNKNOWN", operation_id))
+            if row["state"] == RESERVED and row["expires_at_ms"] <= now_ms:
+                # A late report cannot lower the charge (ADR-0020, honest limits).
+                self._expire_row(connection, row, now_ms, kind)
+                raise _Refused(_expired(row), keep=True)
+            if row["state"] == EXPIRED:
+                raise _Refused(_expired(row))
+            if row["state"] != RESERVED:
+                return self._replay_close(connection, row, state, request)
+            held = int(row["reserved_micros"])
+            charged, extra = charge(row)
+            receipt = self._append_event(connection, kind, {
+                "operation_id": operation_id, "reserved_micros": held, "charged_micros": charged,
+                **request, **extra}, now_ms)
+            connection.execute(
+                "UPDATE spend_reservations SET state = ?, charged_micros = ?, input_tokens = ?,"
+                " output_tokens = ?, closed_at_ms = ?, close_seq = ? WHERE operation_id = ?",
+                (state, charged, request.get("input_tokens"), request.get("output_tokens"), now_ms,
+                 receipt["seq"], operation_id))
+            connection.execute("UPDATE spend_totals SET charged_micros = charged_micros + ?,"
+                               " reserved_micros = reserved_micros - ? WHERE id = 1", (charged, held))
+            return Decision(RECORDED, None, operation_id, state, usd_text(held), usd_text(charged),
+                            receipt=receipt, detail=_close_detail(extra))
+
+        return self._write(operation)
+
+    def _replay_close(self, connection: sqlite3.Connection, row: sqlite3.Row, state: str,
+                      request: dict[str, Any]) -> Decision:
+        operation_id = row["operation_id"]
+        if row["state"] != state:
+            raise _Refused(_refused("OPERATION_ALREADY_CLOSED", operation_id, state=row["state"]))
+        stored = connection.execute("SELECT body FROM spend_events WHERE seq = ?",
+                                    (row["close_seq"],)).fetchone()
+        data = json.loads(stored[0]).get("data", {}) if stored else {}
+        if any(data.get(key) != value for key, value in request.items()):
+            raise _Refused(_refused("OPERATION_REUSE_CONFLICT", operation_id, state=row["state"]))
+        return Decision(RECORDED, None, operation_id, state, usd_text(row["reserved_micros"]),
+                        usd_text(row["charged_micros"]), replayed=True,
+                        receipt=self._receipt_at(connection, row["close_seq"]),
+                        detail=_close_detail(data))
+
+    def _expire_row(self, connection: sqlite3.Connection, row: sqlite3.Row, now_ms: int,
+                    trigger: str) -> dict[str, Any]:
+        held = int(row["reserved_micros"])
+        receipt = self._append_event(connection, "EXPIRE", {
+            "operation_id": row["operation_id"], "reserved_micros": held, "charged_micros": held,
+            "expires_at_ms": row["expires_at_ms"], "trigger": trigger}, now_ms)
+        connection.execute(
+            "UPDATE spend_reservations SET state = 'EXPIRED', charged_micros = ?, closed_at_ms = ?,"
+            " close_seq = ? WHERE operation_id = ?",
+            (held, now_ms, receipt["seq"], row["operation_id"]))
+        connection.execute("UPDATE spend_totals SET charged_micros = charged_micros + ?,"
+                           " reserved_micros = reserved_micros - ? WHERE id = 1", (held, held))
+        return receipt
 
     # -- read paths: read-only, never create the file, never sign -------------
 
@@ -544,7 +675,8 @@ class SpendLedger:
             "schema": SCHEMA, "mode": self._connections.mode, "available": True, "reason": None,
             "database": "ABSENT", "cap_usd": usd_text(policy.cap_micros),
             "charged_usd": usd_text(0), "reserved_usd": usd_text(0),
-            "headroom_usd": usd_text(policy.cap_micros), "open_reservations": 0, "held": False,
+            "headroom_usd": usd_text(policy.cap_micros), "open_reservations": 0,
+            "overdue_reservations": 0, "held": False,
             "kill_file_engaged": kill_file_engaged(policy.kill_file),
             "policy_valid": policy.error is None, "providers": sorted(policy.providers),
             "events": 0, "head": GENESIS}
@@ -559,12 +691,15 @@ class SpendLedger:
                 charged, reserved = self._totals(connection)
                 head = connection.execute("SELECT COUNT(*), (SELECT digest FROM spend_events"
                                           " ORDER BY seq DESC LIMIT 1) FROM spend_events").fetchone()
+                now_ms = self._now_ms()
+                # Overdue reservations still count as reserved until expire_due charges them.
+                live, overdue = connection.execute(
+                    "SELECT COALESCE(SUM(expires_at_ms > ?), 0), COALESCE(SUM(expires_at_ms <= ?), 0)"
+                    " FROM spend_reservations WHERE state = 'RESERVED'", (now_ms, now_ms)).fetchone()
                 out.update(
                     charged_usd=usd_text(charged), reserved_usd=usd_text(reserved),
                     headroom_usd=usd_text(policy.cap_micros - charged - reserved),
-                    open_reservations=connection.execute(
-                        "SELECT COUNT(*) FROM spend_reservations WHERE state = 'RESERVED'"
-                        " AND expires_at_ms > ?", (self._now_ms(),)).fetchone()[0],
+                    open_reservations=live, overdue_reservations=overdue,
                     events=head[0], head=head[1] or GENESIS)
         except Exception as error:  # noqa: BLE001 - a status read reports, never raises
             out.update(available=False, reason=_error_code(error))
@@ -618,11 +753,14 @@ class SpendLedger:
                     out["unsigned_events"] += 1
             except (ValueError, TypeError, AttributeError):
                 problem = "unreadable event"
+            if not problem and out["chain_intact"]:
+                try:
+                    charged, reserved = _apply_event(kind, body["data"], charged, reserved)
+                except (KeyError, TypeError, ValueError):
+                    problem = "unreadable event data"
             if problem:
                 out["chain_intact"] = False
                 out["problems"].append(f"event {seq}: {problem}")
-            elif out["chain_intact"]:
-                charged, reserved = _apply_event(kind, body["data"], charged, reserved)
             expected_seq, prev = seq + 1, digest
         out["head"] = prev
         out["_events_totals"] = (charged, reserved)
@@ -650,9 +788,16 @@ class SpendLedger:
             out["problems"].append("reservations do not match the event log")
 
 
+_CLOSED_STATE = {"COMMIT": COMMITTED, "REFUND": REFUNDED, "ABANDON": ABANDONED, "EXPIRE": EXPIRED}
+
+
+def _close_detail(data: Mapping[str, Any]) -> dict[str, Any]:
+    return {"overrun": data["overrun"]} if "overrun" in data else {}
+
+
 def _apply_event(kind: str, data: Mapping[str, Any], charged: int, reserved: int) -> tuple[int, int]:
     if kind == "RESERVE":
         return charged, reserved + int(data["reserved_micros"])
-    if kind in (COMMITTED, REFUNDED, ABANDONED, EXPIRED, "COMMIT", "REFUND", "ABANDON", "EXPIRE"):
+    if kind in _CLOSED_STATE:
         return charged + int(data["charged_micros"]), reserved - int(data["reserved_micros"])
     return charged, reserved
