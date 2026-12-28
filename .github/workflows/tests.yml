@@ -1540,6 +1540,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+      - name: Check runtime and P4 lock parity offline
+        run: python -I -B tests/test_runtime_lock_parity.py
       - name: Install scoped test dependencies
         run: |
           pip install --require-hashes -r .github/requirements/ci-core.txt
