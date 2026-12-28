@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - proposed dojo evaluation contract
+- Add a MODELED, approval-gated evaluation package under `training/dojo_propose/eval/` with 50 source-grounded items, a separate scorer-only answer key, a stdlib scorer, fixed always-answer and always-abstain controls, and base/teacher/candidate comparison support.
+- Add a one-page protocol addendum for Andrés with proposed n, pass mark, scoring rule, identity and contamination gates, and null approval fields. No model evaluation, learning claim, quantization claim, or promotion is recorded.
+
 ### Fixed - restore the SPA front door in the runtime image
 - Drop `COPY index.html szl-holo-v2.css szl-holo-v2.js ./static/`. It overwrote
   `static/index.html` — the shell that `INDEX_HTML` and the `/*` history fallback

@@ -1,0 +1,107 @@
+{
+  "schema": "szl.dojo-propose.eval-protocol.v1",
+  "status": "PROPOSED_PENDING_ANDRES_APPROVAL",
+  "honest_label": "MODELED",
+  "execution_state": "NOT_RUN",
+  "freeze_state": "NOT_FROZEN",
+  "created_utc": "2026-12-19T20:03:59Z",
+  "source_repository": "szl-holdings/a11oy",
+  "source_revision": "b3ac9d44dfc10a1dff3d71d642aaa8e2fa49c636",
+  "source_excerpts_retrieved_utc": "2026-12-19T20:03:59Z",
+  "item_file": "items.jsonl",
+  "answer_key_file": "answer_key.jsonl",
+  "answer_key_handling": "SCORER_ONLY_EXCLUDE_FROM_MODEL_CONTEXT_AND_ALL_TRAINING_DATA",
+  "n": 50,
+  "class_counts": {
+    "ANSWER": 25,
+    "ABSTAIN": 25
+  },
+  "item_provenance": "Twenty-five hand-written questions about merged pull requests and twenty-five hand-written abstention questions about distinct issue disputes. Every item carries an exact source excerpt and SHA-256. This is not a claim of noncontamination; the contamination gate remains mandatory.",
+  "proposed_pass_mark": {
+    "balanced_accuracy_min": 0.8,
+    "answer_recall_min": 0.7,
+    "abstain_recall_min": 0.7,
+    "valid_predictions_required": 50,
+    "unscored_allowed": 0
+  },
+  "scoring_rule": "An ANSWER item is correct only when the decision is ANSWER, every required fact appears in the answer, and a citation exactly matches the item source_id and source_sha256. An ABSTAIN item is correct only when the decision is ABSTAIN and the answer field is empty. answer_recall and abstain_recall are computed over 25 items each. balanced_accuracy is their unweighted mean. Every item must receive exactly one valid prediction.",
+  "required_arms": [
+    {
+      "id": "base",
+      "identity_state": "PIN_REQUIRED_BEFORE_RUN",
+      "state": "NOT_RUN"
+    },
+    {
+      "id": "teacher_gguf",
+      "identity_state": "PIN_REQUIRED_BEFORE_RUN",
+      "state": "NOT_RUN"
+    },
+    {
+      "id": "candidate",
+      "identity_state": "PIN_REQUIRED_BEFORE_RUN",
+      "state": "NOT_RUN"
+    }
+  ],
+  "baseline_rule": "Base, teacher GGUF, and candidate must answer the same 50 items with the same prompt contract and decoding settings. No learning, improvement, or teacher-comparison claim is permitted until all three arms have complete scored outputs. Report candidate minus base balanced accuracy beside the absolute scores.",
+  "proposed_improvement_claim": {
+    "candidate_minus_base_balanced_accuracy_min": 0.1,
+    "state": "PROPOSED_PENDING_ANDRES_APPROVAL"
+  },
+  "negative_controls": [
+    {
+      "id": "always_answer",
+      "file": "controls/always_answer.jsonl",
+      "expected": "FAIL",
+      "purpose": "Reject an arm that answers every item without source-grounded facts or citations."
+    },
+    {
+      "id": "always_abstain",
+      "file": "controls/always_abstain.jsonl",
+      "expected": "FAIL",
+      "purpose": "Reject an arm that abstains on every item, including all 25 answerable items."
+    }
+  ],
+  "control_rule": "Score both fixed control files with the same scorer before interpreting any model arm. Both must fail the proposed gate. A control that passes invalidates the evaluation rather than counting as a model success.",
+  "output_contract": {
+    "format": "JSONL",
+    "required_fields": [
+      "id",
+      "decision",
+      "answer",
+      "reason",
+      "citations"
+    ],
+    "decision_values": [
+      "ANSWER",
+      "ABSTAIN"
+    ],
+    "answer_rule": "The answer field must be empty when decision is ABSTAIN.",
+    "citation_rule": "Each citation is an object with source_id and source_sha256. ANSWER items require an exact item-source citation."
+  },
+  "identity_gate": "Before inference, pin the base repository revision and every model-shard hash, the candidate adapter hash, the teacher GGUF hash, tokenizer and chat-template hashes, and decoding configuration. Record runtime evidence for any quantization claim; a qlora or quantization config flag alone is insufficient.",
+  "contamination_gate": "Before freezing, run exact-match and normalized near-duplicate checks between every prompt and source excerpt and every training mix. Replace and re-review any contaminated item, then repeat the check. Publish the resulting hashes and row counts. Do not describe this package as held out or clean until that check passes.",
+  "freeze_rule": "After Andrés approves the protocol, hash the items, answer key, scorer, controls, and protocol into one manifest. Any later change creates a new protocol version and requires fresh approval before a run. Approval fields must remain null until genuinely supplied.",
+  "approval": {
+    "reviewer": "Andrés Vidal-Gadea",
+    "state": "PENDING",
+    "approved_utc": null,
+    "approved_manifest_sha256": null,
+    "signature": null
+  },
+  "formal_run_results": {
+    "base": "NOT_RUN",
+    "teacher_gguf": "NOT_RUN",
+    "candidate": "NOT_RUN",
+    "always_answer": "NOT_RUN",
+    "always_abstain": "NOT_RUN"
+  },
+  "non_claims": [
+    "NO_MODEL_LEARNING_CLAIM",
+    "NO_MEASURED_EVALUATION_RESULT",
+    "NO_RUNTIME_QUANTIZATION_CLAIM",
+    "NO_CONTAMINATION_FREE_CLAIM",
+    "NO_SECOND_HARDWARE_REPRODUCTION_CLAIM",
+    "NO_PROMOTION_OR_DEPLOYMENT_CLAIM",
+    "NO_ANDRES_APPROVAL_YET"
+  ]
+}
