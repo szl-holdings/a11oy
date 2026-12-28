@@ -25,6 +25,24 @@ work to the normal Ollama pool, or runs embeddings, RAG or a CPU substitute.
   `key_hex` as defined in `szl_meter_access.py`. HMAC authenticates the GET
   request. The trusted forward protects the response and the chat transport.
 
+## Read-only operator check
+
+Run `python -B -m tools.check_blackwell_operator` from the checkout in the
+operator environment. With only `A11OY_BLACKWELL_MODEL_ID` set, it compares
+the configured alias with the restricted gateway route for the fixed operator
+prompt. This default path performs no HTTP calls. A mismatch stops the check.
+Reconcile the approved release and the actual served model before continuing.
+Do not substitute an eligible alias for different weights.
+
+After independently verifying the artifact and both forwards, use
+`python -B -m tools.check_blackwell_operator --probe`. It requires the explicit
+configuration below, runs the full governance decision without emitting a
+receipt, then checks inventory and an authenticated meter GET. Exit 2 means a
+check blocked. Exit 0 applies only to the checks performed. No mode starts
+the daemon, requests inference, measures a job window or authorizes execution.
+The fixed JSON fields omit model and GPU identifiers, ports, keys and raw
+transport errors. The probe cannot certify a remote artifact or deployment.
+
 ## Explicit activation
 
 Set the following in the operator deployment only after the prerequisites pass.
