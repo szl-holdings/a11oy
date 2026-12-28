@@ -1289,5 +1289,86 @@ class DerivedReleaseManifestTests(unittest.TestCase):
             self.run_verify(self.generated().replace(b"\n", b"\r\n"))
 
 
+class PublicationPreflightTests(unittest.TestCase):
+    base, old, first, second = (c * 40 for c in "abcd")
+    current = json.dumps({"ref": "refs/heads/main",
+                          "object": {"type": "commit", "sha": base}}).encode()
+    ahead = b'{"status":"ahead"}'
+
+    @staticmethod
+    def revision(sha):
+        return json.dumps({"sha": sha}).encode()
+
+    @staticmethod
+    def manifest(sha):
+        return json.dumps({"kind": MODULE.RELEASE_MANIFEST_KIND, "status": "GENERATED",
+                           "source": {"git_commit": sha}}, sort_keys=True, indent=2).encode() + b"\n"
+
+    def setUp(self):
+        self.lag = [self.revision(self.first), self.manifest(self.old), self.current, self.ahead]
+        self.pause = mock.Mock()
+
+    def observe(self, items, clock=lambda: 0):
+        return MODULE._await_pr_publication(
+            GITHUB_REPO, self.base, HF_REPO, opener=QueueOpener(items),
+            pause=self.pause, clock=clock)
+
+    def test_current_needs_no_wait(self):
+        self.assertEqual(self.observe([self.revision(self.first), self.manifest(self.base)]), self.first)
+        self.pause.assert_not_called()
+
+    def test_wait_for_exact_successor_of_confirmed_ancestor(self):
+        items = self.lag + [self.revision(self.first), self.revision(self.second),
+                            self.manifest(self.base), self.current]
+        self.assertEqual(self.observe(items), self.second)
+        self.assertEqual(self.pause.call_args_list, [mock.call(15), mock.call(15)])
+
+    def test_malformed_unrelated_or_superseded_fails_without_sleep(self):
+        for items in ([self.revision(self.first), b"{}"],
+                      [self.revision(self.first), self.manifest(None)],
+                      self.lag[:2] + [b"{}"], self.lag[:3] + [b'{"status":"diverged"}']):
+            with self.subTest(items=items), self.assertRaises(MODULE.ParityError):
+                self.observe(items)
+        self.pause.assert_not_called()
+
+    def test_never_follow_a_chain_of_other_publications(self):
+        for tail in ([self.manifest(self.old)], [self.manifest(self.base), b"{}"]):
+            with self.subTest(tail=tail), self.assertRaisesRegex(MODULE.ParityError, "PUBLICATION_LAG"):
+                self.observe(self.lag + [self.revision(self.second)] + tail)
+
+    def test_attempt_and_clock_bounds(self):
+        with self.assertRaisesRegex(MODULE.ParityError, "timed out"):
+            self.observe(self.lag + [self.revision(self.first)] * 8)
+        self.assertEqual(self.pause.call_count, 8)
+        self.pause.reset_mock()
+        with self.assertRaisesRegex(MODULE.ParityError, "timed out"):
+            self.observe(self.lag, clock=mock.Mock(side_effect=[0, 118]))
+        self.pause.assert_not_called()
+
+    def test_only_pr_base_waits_and_stable_read_is_still_mandatory(self):
+        args = MODULE.argparse.Namespace(github_repo=GITHUB_REPO, github_ref=self.base,
+                                         hf_repo=HF_REPO, base_ref="")
+        env = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_JOB": "hf-module-drift",
+               "SOURCE_REF": self.base}
+        with mock.patch.dict(MODULE.os.environ, env), \
+                mock.patch.object(MODULE, "_await_pr_publication", return_value=self.first) as wait, \
+                mock.patch.object(MODULE, "resolve_stable_revision", return_value=self.second) as stable:
+            with self.assertRaisesRegex(MODULE.ParityError, "moved"):
+                MODULE._admit_revision(args)
+            stable.return_value = self.first
+            self.assertEqual(MODULE._admit_revision(args), self.first)
+            stable.side_effect = MODULE.ParityError("unstable")
+            with self.assertRaisesRegex(MODULE.ParityError, "unstable"):
+                MODULE._admit_revision(args)
+            stable.side_effect = None
+            wait.reset_mock()
+            for key in env:
+                with mock.patch.dict(MODULE.os.environ, {key: "other"}):
+                    self.assertEqual(MODULE._admit_revision(args), self.first)
+            args.base_ref = self.old
+            self.assertEqual(MODULE._admit_revision(args), self.first)
+            wait.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
