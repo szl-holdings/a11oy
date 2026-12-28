@@ -324,6 +324,71 @@ def read_sample(budget):
     return strict_json(result.stdout)
 
 
+def identity_scope_valid(series):
+    identity = series.get("runtime_source_identity")
+    return (series.get("schema") == "szl.series-a-status/v1"
+            and type(identity) is dict
+            and identity.get("scope") == "FINAL_APP_SOURCE_COPY_FILES"
+            and all(identity.get(key) is False for key in
+                    ("hardware_attestation", "image_attestation", "execution_authority")))
+
+
+def pending_identity(sample):
+    """Called only after validate_sample passed storage and failed runtime identity."""
+    series, head = sample["series"], sample["head"]
+    if not identity_scope_valid(series):
+        return False
+    identity = series["runtime_source_identity"]
+    error = identity.get("error")
+    boot = series.get("runtime_boot_id")
+    return (
+        head["state"] == "ACTIVE" and head["claim"]["kind"] == "CLEAN"
+        and hex_value(series.get("source_revision"), 40)
+        and series["source_revision"] == head.get("source_revision")
+        and type(boot) is str and re.fullmatch(r"boot_[0-9a-f]{32}", boot) is not None
+        and identity.get("runtime_boot_id") == boot
+        and identity.get("status") == "BLOCKED"
+        and identity.get("method") == "GITHUB_ATTESTED_SOURCE_COPY_SET"
+        and identity.get("local_bytes_evidence") == "UNAVAILABLE"
+        and all(key in identity and identity[key] is None for key in
+                ("source_revision", "hf_revision", "marker_sha256", "binding_sha256"))
+        and error in ("RUNTIME_IDENTITY_NOT_VERIFIED", "GITHUB_READ_TIMEOUT",
+                      "GITHUB_READ_TRANSPORT_UNAVAILABLE", "GITHUB_READ_UPSTREAM_UNAVAILABLE",
+                      "ARTIFACT_DOWNLOAD_TIMEOUT", "ARTIFACT_DOWNLOAD_TRANSPORT_UNAVAILABLE",
+                      "ARTIFACT_DOWNLOAD_UPSTREAM_UNAVAILABLE")
+    )
+
+
+def capture_baseline():
+    """Allow a single full re-read while this boot verifies its source."""
+    deadline = time.monotonic() + SAMPLE_SECONDS
+    first = read_sample(SAMPLE_SECONDS)
+    try:
+        observed = validate_sample(first, now=time.time(), capture=True)
+    except Hold as exc:
+        if str(exc) != "RUNTIME_IDENTITY_UNAVAILABLE" or not pending_identity(first):
+            raise
+        require(deadline - time.monotonic() > POLL_SECONDS, "READ_DEADLINE_EXHAUSTED")
+        time.sleep(POLL_SECONDS)
+        remaining = deadline - time.monotonic()
+        require(remaining > 0, "READ_DEADLINE_EXHAUSTED")
+        second = read_sample(remaining)
+        observed = validate_sample(second, now=time.time(), capture=True)
+        identity = second["series"]["runtime_source_identity"]
+        require(identity_scope_valid(second["series"]) and "error" in identity
+                and all(hex_value(identity.get(key), 64) for key in ("marker_sha256", "binding_sha256")),
+                "RUNTIME_IDENTITY_UNAVAILABLE")
+        require(all(first[key] == second[key] for key in
+                    ("provider", "head_revision", "head_sha256", "head"))
+                and observed["runtime_boot_id"] == first["series"]["runtime_boot_id"]
+                and observed["source_revision"] == first["series"]["source_revision"]
+                and second["started_at"] > first["observed_at"]
+                and observed["heartbeat_at_unix"] >= first["heartbeat"]["at_unix"],
+                "BASELINE_CHANGED_DURING_CAPTURE")
+    require(time.monotonic() < deadline, "READ_DEADLINE_EXHAUSTED")
+    return observed
+
+
 def audit(status, **values):
     return {"schema": SCHEMA, "status": status, "origin": ORIGIN,
             "provider_writes": 0, "signature": "UNSIGNED",
@@ -520,8 +585,7 @@ def main(argv=None):
         if args.mode == "capture":
             require(not any((args.baseline, args.report, args.owner)), "ARGUMENTS_INVALID")
             valid_capture = True
-            report = audit("BASELINE_OBSERVED", observation=validate_sample(
-                read_sample(SAMPLE_SECONDS), now=time.time(), capture=True))
+            report = audit("BASELINE_OBSERVED", observation=capture_baseline())
         else:
             require(args.baseline is not None and len(args.report) == 1
                     and args.owner is not None, "ARGUMENTS_INVALID")
