@@ -94,6 +94,10 @@ def test_unmet_reason_projection_is_accepted_by_the_actual_browser_validator(
     ]
     assert summary["ready_tiles"] == [sibling["name"]]
 
+    _assert_browser_accepts(browser_validator, explanation)
+
+
+def _assert_browser_accepts(browser_validator, explanation):
     node = shutil.which("node")
     assert node, "Node is required to execute the served browser readiness validator"
     run = subprocess.run(
@@ -107,3 +111,150 @@ def test_unmet_reason_projection_is_accepted_by_the_actual_browser_validator(
     )
     assert run.returncode == 0, run.stdout + run.stderr
     assert json.loads(run.stdout) == explanation
+
+
+@pytest.mark.parametrize("read_s,ready", [
+    (30, True), (30.001, False), (-30, True), (-30.001, False),
+])
+def test_cached_fabric_tracks_pool_receipt_window(
+    monkeypatch, tmp_path, browser_validator, read_s, ready,
+):
+    """A simulated governed probe goes through real ingest, GETs and browser JS."""
+    from datetime import datetime, timedelta, timezone
+    from hashlib import sha256
+    from types import SimpleNamespace
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import szl_backend_hardening as bh
+    import szl_compute_pool_contract as pool
+    import szl_pool_receipt_ingest as ingest
+    from tools import mint_pool_receipt as mint
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    class Clock(datetime):
+        offset = 0
+
+        @classmethod
+        def now(cls, tz=None):
+            return (start + timedelta(seconds=cls.offset)).astimezone(tz)
+
+    for module in (mint, ingest, pool):
+        monkeypatch.setattr(module, "datetime", Clock)
+    monkeypatch.setattr(manifest, "datetime", SimpleNamespace(datetime=Clock, timezone=timezone))
+    ticks = iter((0.0, 0.05))
+    monkeypatch.setattr(mint, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    key = ec.generate_private_key(ec.SECP256R1())
+    public = key.public_key()
+    fmt = serialization.PublicFormat.SubjectPublicKeyInfo
+    node, model, key_id = bh.BLACKWELL_ID, "fixture:1", "a11oy-pool-attester-fixture-v1"
+    root = {
+        "keyid": key_id, "node_ids": [node],
+        "public_key_pem": public.public_bytes(serialization.Encoding.PEM, fmt).decode(),
+        "sha256": sha256(public.public_bytes(serialization.Encoding.DER, fmt)).hexdigest(),
+    }
+    for name in ("A11OY_POOL_RECEIPT_PUBLIC_KEY_PEM", "A11OY_POOL_RECEIPT_PUBLIC_KEY_SHA256"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("A11OY_POOL_RECEIPT_TRUST_ROOTS", json.dumps([root]))
+    monkeypatch.setenv("A11OY_COMPUTE_POOL_RECEIPT_DIR", str(tmp_path))
+    monkeypatch.setenv("A11OY_POOL_RECEIPT_MAX_AGE_S", "30")
+    monkeypatch.setenv(ingest.INGEST_TOKEN_ENV, "fixture-only")
+    monkeypatch.setenv(bh.BLACKWELL_PORT_ENV, "19765")
+    monkeypatch.setenv(bh.BLACKWELL_MODEL_ENV, model)
+    monkeypatch.setenv(bh.BLACKWELL_DIGEST_ENV, "a" * 64)
+    fabric = {
+        "nodes": [{"name": node, "kind": "sovereign-gpu", "reachable": True,
+                   "sovereign": True, "endpoint": "fixture"}],
+        "counts": {"nodes_total": 1, "nodes_reachable": 1, "gpu_nodes_reachable": 1,
+                   "sovereign_gpu_nodes_reachable": 1},
+    }
+    monkeypatch.setattr(bh, "probe_fabric_pool", lambda: fabric)
+    monkeypatch.setattr(manifest, "_TILE_SPECS", [
+        spec for spec in manifest._TILE_SPECS if spec[2] == "compute"
+    ])
+    monkeypatch.setattr(manifest, "_tile_governance", lambda app: {})
+    monkeypatch.setattr(manifest, "_concept_tile_inference_provenance", lambda: {
+        "name": "SIMULATED sibling", "category": "test", "label": manifest.MEASURED,
+        "status": "OK", "ok": True, "provenance": {},
+        "operational_evidence": {"predicate": "fixture", "satisfied": True, "reasons": []},
+    })
+    app = FastAPI()
+    ingest.register(app)
+    pool.register(app)
+    manifest.register(app)
+    prefix = "/api/a11oy/v1"
+    args = SimpleNamespace(
+        model=model, key_id=key_id, node_id=node, base_url="https://fixture.invalid",
+        token_file="fixture", ingest_token_file="fixture", timeout_ms=5000,
+        max_input_tokens=256, max_output_tokens=32, ingest_timeout_s=5,
+        ingest_url=prefix + "/compute-pool/receipts",
+    )
+    sent = []
+
+    def transport(url, *, method="GET", body=None, token=None, **kwargs):
+        if url == args.base_url + "/api/tags":
+            return 200, json.dumps({"models": [{"name": model, "digest": "a" * 64}]}).encode()
+        if url == args.base_url + "/v1/chat/completions":
+            assert method == "POST" and json.loads(body)["model"] == model
+            return 200, json.dumps({
+                "model": model, "usage": {"prompt_tokens": 16, "completion_tokens": 2},
+                "choices": [{"finish_reason": "stop",
+                             "message": {"role": "assistant", "content": "READY"}}],
+            }).encode()
+        assert url == args.ingest_url and method == "POST"
+        sent.append(body)
+        response = client.post(url, content=body, headers={
+            "Authorization": f"Bearer {token}", "Content-Type": "application/json",
+        })
+        return response.status_code, response.content
+
+    monkeypatch.setattr(mint, "_read_secret", lambda _: "fixture-only")
+    monkeypatch.setattr(mint, "_http_json", transport)
+    with TestClient(app) as client:
+        pool_url = prefix + "/compute-pool/v1"
+        url = prefix + "/frontier/manifest"
+        assert client.get(pool_url).json()["counts"]["ready"] == 0
+        assert mint.mint_once(args, key)
+        raw, = sent
+        stored, = tmp_path.glob("*.dsse.json")
+        assert stored.read_bytes() == raw
+        Clock.offset = 29
+        first = client.get(url).json()
+        assert first["summary"]["operational_readiness"]["ready"] is True
+        evidence, = first["capabilities"][0]["inference_evidence"]
+        assert evidence["receipt_sha256"] == sha256(raw).hexdigest()
+        Clock.offset = read_s
+        assert client.get(pool_url).json()["nodes"][0]["ready"] is ready
+        second = client.get(url).json()
+        card = second["capabilities"][0]
+        explanation = card["operational_readiness"]
+        assert explanation["ready"] is ready
+        assert second["summary"]["operational_readiness"]["ready"] is ready
+        assert card["ownership_verified"] is False
+        assert card["inference_evidence"] == ([evidence] if ready else [])
+        if ready:
+            assert first["cached_at"] == second["cached_at"]
+        else:
+            assert "sovereign_gpu_inference_not_verified" in explanation["reasons"]
+        assert len(sent) == 1 and stored.read_bytes() == raw
+    _assert_browser_accepts(browser_validator, explanation)
+
+
+@pytest.mark.parametrize("second,elapsed", [
+    (0, False), (31, True), (-300, True), (None, True), ("invalid", True),
+])
+def test_cached_fabric_checks_every_receipt(monkeypatch, second, elapsed):
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.setenv("A11OY_POOL_RECEIPT_MAX_AGE_S", "30")
+    now = datetime.now(timezone.utc)
+    observed = ((now - timedelta(seconds=second)).isoformat()
+                if isinstance(second, int) else second)
+    evidence = [{"observed_at": now.isoformat()}, {"observed_at": observed}]
+    cached = {"capabilities": [{"category": "compute", "inference_verified": True,
+                                "inference_evidence": evidence}]}
+    assert manifest._fabric_window_elapsed(cached) is elapsed

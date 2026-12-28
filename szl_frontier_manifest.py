@@ -1129,17 +1129,44 @@ def _build_manifest(app=None) -> dict:
     }
 
 
+def _fabric_window_elapsed(snapshot: dict) -> bool:
+    """Cached compute observations cannot extend a verified receipt's lifetime.
+
+    Recheck only the clock on reads. A full composition still owns verification
+    and the join to the reachable node. One expired row invalidates the entire
+    snapshot so the card, explanation and aggregate change together.
+    """
+    for tile in snapshot.get("capabilities", []):
+        if tile.get("category") != "compute" or not tile.get("inference_verified"):
+            continue
+        from szl_compute_pool_contract import _freshness_seconds, _iso, _RECEIPT_FUTURE_SKEW_S
+
+        rows = tile.get("inference_evidence")
+        if not isinstance(rows, list) or not rows:
+            return True
+        now = datetime.datetime.now(datetime.timezone.utc)
+        max_age = _freshness_seconds()
+        for row in rows:
+            observed = _iso(row.get("observed_at")) if isinstance(row, dict) else None
+            if observed is None:
+                return True
+            age = (now - observed).total_seconds()
+            if not -_RECEIPT_FUTURE_SKEW_S <= age <= max_age:
+                return True
+    return False
+
+
 def build_manifest(app=None) -> dict:
     """Cached entrypoint: serve the last real composition for _MANIFEST_TTL seconds.
 
-    A GET re-walks every tile at most once per TTL window; within it the prior real
-    manifest is returned verbatim (with a `cached_at` stamp). The cache is honest — it
-    only ever holds the output of a real _build_manifest() call. If the TTL helper is
-    unavailable for any reason, fall back to composing fresh (correctness over caching)."""
+    Reuse the prior composition only while the cache and its receipt windows
+    remain current and signer observations agree. If the cache is unavailable,
+    compose a fresh manifest."""
     compose = lambda: _build_manifest(app)
     try:
         cache = _manifest_cache(app)
         snapshot = cache.get_or_compute(compose)
+        signer_changed = False
         if app is not None:
             # A cached READY must not outlive its signer/verifier observation.
             # This is a read-only recheck: it never mints or verifies a receipt.
@@ -1150,9 +1177,10 @@ def build_manifest(app=None) -> dict:
             cached_ready = cached.get("signature_verified") is True
             live_identity = (live.get("signer_health") or {}).get("signer_identity") if live else None
             cached_identity = (cached.get("signer_health") or {}).get("signer_identity")
-            if (live_ready, live_identity) != (cached_ready, cached_identity):
-                cache.invalidate()
-                snapshot = cache.get_or_compute(compose)
+            signer_changed = (live_ready, live_identity) != (cached_ready, cached_identity)
+        if signer_changed or _fabric_window_elapsed(snapshot):
+            cache.invalidate()
+            snapshot = cache.get_or_compute(compose)
         return snapshot
     except Exception:  # noqa: BLE001 — caching is an optimization, never a correctness gate
         return compose()
