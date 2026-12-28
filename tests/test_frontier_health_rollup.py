@@ -342,6 +342,40 @@ def test_malformed_or_mismatched_not_runtime_verifiable_fails_closed(
     assert result["endpoints_live"] is None
 
 
+@pytest.mark.parametrize("mutation", [
+    lambda r: r.pop("not_runtime_verifiable"),
+    lambda r: r.update(not_runtime_verifiable=None),
+    lambda r: r.update(not_runtime_verifiable={}),
+    lambda r: r.update(ready_tiles=["running", "running"]),
+    lambda r: r.update(ready_tiles=["running", "unobserved"]),
+    lambda r: r.update(ready_tiles=["running"], not_runtime_verifiable=[{"name": "composite"}]),
+    lambda r: r.update(state="NOT_READY"),
+])
+def test_inconsistent_partition_cannot_report_ready(signal, monkeypatch, mutation):
+    observed = producer(monkeypatch, tile("running"))
+    mutation(observed["summary"]["operational_readiness"])
+    assert signal()["status"] == "unavailable"
+
+
+def test_blocked_capability_cannot_be_reclassified_as_exempt(signal, monkeypatch):
+    observed = producer(monkeypatch, tile("stopped", ready=False))
+    readiness = observed["summary"]["operational_readiness"]
+    readiness.update(ready=True, state="READY", blocked_tiles=[],
+                     not_runtime_verifiable=[{"name": "stopped"}])
+    assert signal()["status"] == "unavailable"
+
+
+def test_duplicate_card_and_matching_duplicate_name_fail_closed(signal, monkeypatch):
+    producer(monkeypatch, tile("running"), tile("running"))
+    assert signal()["status"] == "unavailable"
+
+
+def test_summary_can_list_the_same_ready_capabilities_in_another_order(signal, monkeypatch):
+    observed = producer(monkeypatch, tile("running"))
+    observed["summary"]["operational_readiness"]["ready_tiles"].reverse()
+    assert signal()["status"] == "ok"
+
+
 def test_health_deadline_is_shared_and_preserves_independent_observations(
         health_route, monkeypatch):
     import threading
