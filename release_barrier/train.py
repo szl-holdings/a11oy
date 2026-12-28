@@ -149,6 +149,10 @@ def evaluate_pr(pr: dict[str, Any], required: dict[str, str] | None = None) -> d
 def evaluate_merge_group(payload: dict[str, Any], required: dict[str, str] | None = None) -> dict[str, Any]:
     """Evaluate a merge_group snapshot assembled by the workflow hook."""
     reasons: list[str] = []
+    if payload.get("snapshot_confirmed") is not True:
+        reasons.append("SNAPSHOT_NOT_CONFIRMED")
+    if payload.get("errors"):
+        reasons.append("SNAPSHOT_ERRORS")
     target = payload.get("target_branch", "main")
     mg = payload.get("merge_group") or {}
     base_ref = mg.get("base_ref")

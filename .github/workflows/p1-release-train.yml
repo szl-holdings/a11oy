@@ -16,7 +16,7 @@ name: P1 release train and release barrier
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feat/p1-release-barrier]
     paths:
       - release_barrier/**
       - tests/test_p1_release_barrier.py
@@ -89,7 +89,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Admit batch built on the real target base (GET-only)
+      - name: Admit batch built on the real target base (read-only)
         env:
           GITHUB_TOKEN: ${{ github.token }}
           P1_TARGET_BRANCH: main

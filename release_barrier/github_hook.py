@@ -1,20 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 """Assemble a release-train snapshot from GitHub for a merge_group event.
 
-Read-only: uses GET requests only. Any API failure leaves the corresponding
+Read-only: REST GETs and a GraphQL query, never mutations. API failures leave the corresponding
 fact unknown, and unknown facts make admission fail closed.
 """
 from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import urllib.error
 import urllib.request
 from typing import Any
 
-QUEUE_REF = re.compile(r"^refs/heads/gh-readonly-queue/(?P<base>.+)/pr-(?P<pr>\d+)-(?P<sha>[0-9a-f]{40})$")
+from .queue_membership import read_membership
 
 
 def _get(url: str, token: str) -> Any:
@@ -76,64 +75,59 @@ def build_merge_group_snapshot(event: dict[str, Any], *, repo: str, token: str, 
         "merge_group_checks": [],
         "errors": [],
     }
+    snap["snapshot_confirmed"] = False
     try:
-        tip = _get(f"{api}/repos/{repo}/git/ref/heads/{target_branch}", token)["object"]["sha"]
+        membership = read_membership(api, repo, target_branch, mg.get("base_sha"), mg.get("head_sha"), token)
+        tip = membership["target_base_sha"]
         snap["target_base_sha"] = tip
-    except Exception as exc:  # noqa: BLE001
-        snap["errors"].append(f"target_base_unavailable:{type(exc).__name__}")
-        tip = None
-    base_sha, head_sha = mg.get("base_sha"), mg.get("head_sha")
-    try:
+        snap["membership"] = membership
+        base_sha, head_sha = mg.get("base_sha"), mg.get("head_sha")
         _git("fetch", "--no-tags", "origin", f"+refs/heads/{target_branch}:refs/remotes/origin/{target_branch}")
         snap["head_descends_from_base"] = _is_ancestor(base_sha, head_sha)
-        if tip:
-            snap["base_descends_from_target_tip"] = base_sha == tip or _is_ancestor(tip, base_sha)
-        # A stacked queue base is itself a merge of queued PRs: it has more than one parent
-        # or is reachable from the queue head but is not the target tip.
-        snap["base_is_queue_commit"] = bool(tip and base_sha != tip and _is_ancestor(tip, base_sha)
-                                            and _is_ancestor(base_sha, head_sha))
-    except Exception as exc:  # noqa: BLE001
-        snap["errors"].append(f"ancestry_unavailable:{type(exc).__name__}")
-
-    # Batch membership: commits in base..head; each non-merge commit maps to the PR that introduced it,
-    # and merge commits (merge method "merge") name the PR in their subject.
-    numbers: list[int] = []
-    try:
-        subjects = _git("log", "--format=%s", f"{base_sha}..{head_sha}").splitlines()
-        for s in subjects:
-            m = re.search(r"\(#(\d+)\)\s*$", s) or re.match(r"Merge pull request #(\d+) ", s)
-            if m and int(m.group(1)) not in numbers:
-                numbers.append(int(m.group(1)))
-        q = QUEUE_REF.match(str(mg.get("head_ref") or ""))
-        if q and int(q.group("pr")) not in numbers:
-            numbers.append(int(q.group("pr")))
-    except Exception as exc:  # noqa: BLE001
-        snap["errors"].append(f"batch_commits_unavailable:{type(exc).__name__}")
-    batch = []
-    for n in numbers:
-        try:
+        snap["base_descends_from_target_tip"] = base_sha == tip or _is_ancestor(tip, base_sha)
+        snap["base_is_queue_commit"] = membership["base_is_queue_commit"]
+        if snap["head_descends_from_base"] is not True:
+            raise ValueError("group ancestry unavailable")
+        observed = []
+        for member in membership["members"]:
+            n = member["number"]
             pr = _get(f"{api}/repos/{repo}/pulls/{n}", token)
-            reviews = _reviews(api, repo, n, token)
             head = pr["head"]["sha"]
-            batch.append({
-                "number": n,
-                "state": pr.get("state"),
-                "draft": pr.get("draft"),
-                "author": (pr.get("user") or {}).get("login"),
-                "head_sha": head,
-                "base_ref": (pr.get("base") or {}).get("ref"),
-                "reviews": [{"user": (r.get("user") or {}).get("login"), "state": r.get("state"),
-                             "commit_id": r.get("commit_id")} for r in reviews],
-                "checks": _checks(api, repo, head, token),
-            })
-        except Exception as exc:  # noqa: BLE001
-            snap["errors"].append(f"pr_{n}_unavailable:{type(exc).__name__}")
-    if numbers and len(batch) == len(numbers):
-        snap["batch"] = batch
-    try:
-        snap["merge_group_checks"] = _checks(api, repo, head_sha, token)
+            if head != member["head_sha"] or not _is_ancestor(head, member["queue_head_sha"]):
+                raise ValueError(f"pr_{n}_not_bound_to_queue_head")
+            reviews = _reviews(api, repo, n, token)
+            checks = _checks(api, repo, head, token)
+            observed.append((n, pr, reviews, checks))
+        group_checks = _checks(api, repo, head_sha, token)
+        # Independently timed API reads must agree before evidence is admitted.
+        for n, pr, reviews, checks in observed:
+            again = _get(f"{api}/repos/{repo}/pulls/{n}", token)
+            def binding(row):
+                return (row.get("state"), row.get("draft"), row.get("updated_at"),
+                        (row.get("head") or {}).get("sha"), (row.get("base") or {}).get("ref"))
+            if binding(again) != binding(pr):
+                raise ValueError(f"pr_{n}_changed_during_snapshot")
+            if _reviews(api, repo, n, token) != reviews or _checks(api, repo, pr["head"]["sha"], token) != checks:
+                raise ValueError(f"pr_{n}_evidence_changed_during_snapshot")
+        if _checks(api, repo, head_sha, token) != group_checks:
+            raise ValueError("group_checks_changed_during_snapshot")
+        if read_membership(api, repo, target_branch, base_sha, head_sha, token) != membership:
+            raise ValueError("queue_changed_during_snapshot")
+        snap["batch"] = [{
+            "number": n, "state": pr.get("state"), "draft": pr.get("draft"),
+            "author": (pr.get("user") or {}).get("login"), "head_sha": pr["head"]["sha"],
+            "base_ref": (pr.get("base") or {}).get("ref"),
+            "reviews": [{"user": (r.get("user") or {}).get("login"), "state": r.get("state"),
+                         "commit_id": r.get("commit_id")} for r in reviews],
+            "checks": checks,
+        } for n, pr, reviews, checks in observed]
+        snap["merge_group_checks"] = group_checks
+        snap["snapshot_confirmed"] = True
     except Exception as exc:  # noqa: BLE001
-        snap["errors"].append(f"merge_group_checks_unavailable:{type(exc).__name__}")
+        snap["errors"].append(f"snapshot_unavailable:{type(exc).__name__}:{str(exc)[:160]}")
+        snap["batch"] = None
+        snap["merge_group_checks"] = []
+
     return snap
 
 
