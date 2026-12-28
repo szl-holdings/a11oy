@@ -1032,11 +1032,7 @@ jobs:
         env:
           VERDICT_PATH: ${{ runner.temp }}/passive-evidence/readiness-verdict.json
           EXECUTION_EVIDENCE_DIR: ${{ runner.temp }}/execution-evidence
-        run: |
-          set -euo pipefail
-          test -s "$VERDICT_PATH"
-          test -s "$EXECUTION_EVIDENCE_DIR/execution-observations.json"
-          cp -- "$VERDICT_PATH" "$EXECUTION_EVIDENCE_DIR/readiness-verdict.json"
+        run: bash .github/scripts/stage_execution_evidence.sh
 
       - name: Upload immutable full probe evidence
         if: success()

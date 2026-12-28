@@ -439,10 +439,7 @@ def assert_execution_evidence_contract(jobs, source):
          "if": "success()",
          "env": {"VERDICT_PATH": "${{ runner.temp }}/passive-evidence/readiness-verdict.json",
                  "EXECUTION_EVIDENCE_DIR": "${{ runner.temp }}/execution-evidence"},
-         "run": 'set -euo pipefail\n'
-                'test -s "$VERDICT_PATH"\n'
-                'test -s "$EXECUTION_EVIDENCE_DIR/execution-observations.json"\n'
-                'cp -- "$VERDICT_PATH" "$EXECUTION_EVIDENCE_DIR/readiness-verdict.json"'},
+         "run": "bash .github/scripts/stage_execution_evidence.sh"},
         {"name": "Upload immutable full probe evidence", "if": "success()", "uses": UPLOAD,
          "with": {"name": "canonical-a11oy-readiness-${{ github.run_id }}-${{ github.run_attempt }}",
                   "path": "${{ runner.temp }}/execution-evidence/readiness-verdict.json\n${{ runner.temp }}/execution-evidence/execution-observations.json",
@@ -1367,6 +1364,7 @@ class DeployPathWorkflowTests(unittest.TestCase):
         assert_deploy_path_contract(self.source)
         job = workflow_document(self.source)["jobs"]["execution-readiness"]
         stage = named_step(job, "Stage unchanged passive evidence beside the execution export")
+        self.assertEqual(stage["run"], "bash .github/scripts/stage_execution_evidence.sh")
         for passive in (None, b"", b'{"passive":true}\n'):
             for bundle in (None, b"", b'{"execution":true}\n'):
                 with self.subTest(passive=passive, bundle=bundle), tempfile.TemporaryDirectory() as folder:
@@ -1380,10 +1378,10 @@ class DeployPathWorkflowTests(unittest.TestCase):
                     if bundle is not None:
                         export.write_bytes(bundle)
                     run = subprocess.run(
-                        ["bash", "--noprofile", "--norc", "-c", stage["run"]],
+                        ["bash", ".github/scripts/stage_execution_evidence.sh"],
                         env={"PATH": os.defpath, "VERDICT_PATH": str(verdict),
                              "EXECUTION_EVIDENCE_DIR": str(evidence)},
-                        capture_output=True, timeout=10, cwd=folder,
+                        capture_output=True, timeout=10,
                     )
                     if passive and bundle:
                         self.assertEqual(run.returncode, 0, run.stderr)
