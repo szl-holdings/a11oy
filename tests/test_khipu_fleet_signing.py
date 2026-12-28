@@ -3,15 +3,20 @@
 # (c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173
 """Fleet status reads consume retained observations; POSTs retain real crypto."""
 
+import asyncio
 import base64
+import contextvars
 import hashlib
 import json
+import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import httpx
 import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import serve
@@ -194,3 +199,154 @@ def test_post_verifier_rejects_tampering_without_signing(runtime, monkeypatch):
     assert response.status_code == 200
     assert response.json()["verified"] is False
     forbidden.assert_not_called()
+
+
+def _receipt_client(monkeypatch, sign, verify):
+    # Exercise the same registered endpoints as the full app tests above.
+    # Keep the service's warmers and unrelated middleware out of timing tests.
+    routes = serve._wh_aliases
+    monkeypatch.setattr(routes, "_dsse", SimpleNamespace(
+        sign_payload=sign, verify_envelope=verify, signing_available=lambda: True
+    ))
+    app = FastAPI()
+    routes.register(app, "a11oy", "fixture")
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture")
+
+
+def _signed_fixture(*_):
+    return {"signed": True, "signatures": [{"sig": "fixture"}]}
+
+
+def _verified_fixture(*_):
+    return {"verified": True}
+
+
+@pytest.mark.parametrize("path", ["/khipu/sign", "/khipu/verify"])
+def test_health_progresses_during_receipt_work(monkeypatch, path):
+    async def run():
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Event()
+        release = threading.Event()
+        trace = contextvars.ContextVar("trace", default=None)
+        trace.set("request")
+        observed = []
+
+        def slow(*args):
+            observed.append((threading.get_ident(), trace.get()))
+            loop.call_soon_threadsafe(entered.set)
+            if not release.wait(4):
+                raise RuntimeError("worker did not drain")
+            return _signed_fixture() if path.endswith("sign") else _verified_fixture()
+
+        async with _receipt_client(monkeypatch, slow, slow) as client:
+            pending = asyncio.create_task(client.post(path, json={"payload": "sample"}))
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=3)
+                health = await asyncio.wait_for(client.get("/healthz"), timeout=2)
+                assert health.status_code == 200
+                assert health.json()["service"] == "a11oy"
+                assert not pending.done()
+                assert len(observed) == 1
+                assert observed[0][0] != threading.get_ident()
+                assert observed[0][1] == "request"
+            finally:
+                release.set()
+                result = await pending
+            assert result.status_code == 200
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("envelope", [
+    {"signed": False, "signatures": []},
+    {"signed": True, "signatures": []},
+    {"signed": True, "signatures": [{"sig": ""}]},
+])
+def test_unavailable_signer_is_not_http_success(monkeypatch, envelope):
+    async def run():
+        async with _receipt_client(monkeypatch, lambda *_: envelope, _verified_fixture) as client:
+            result = await client.post("/khipu/sign", json={"payload": {"sample": True}})
+            assert result.status_code == 503
+            assert "envelope" not in result.json()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("path,other", [
+    ("/khipu/sign", "/khipu/verify"),
+    ("/khipu/verify", "/khipu/sign"),
+])
+def test_cancelled_client_does_not_release_worker_early(monkeypatch, path, other):
+    async def run():
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Event()
+        release = threading.Event()
+        lock = threading.Lock()
+        calls = 0
+
+        def slow(*args):
+            nonlocal calls
+            with lock:
+                calls += 1
+                if calls == 4:
+                    loop.call_soon_threadsafe(entered.set)
+            if not release.wait(8):
+                raise RuntimeError("worker did not drain")
+            return _signed_fixture() if path.endswith("sign") else _verified_fixture()
+
+        sign = slow if path.endswith("sign") else _signed_fixture
+        verify = slow if path.endswith("verify") else _verified_fixture
+        async with _receipt_client(monkeypatch, sign, verify) as client:
+            async def send():
+                return await client.post(path, json={"payload": "sample"})
+
+            pending = [asyncio.create_task(send()) for _ in range(4)]
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=4)
+                pending[0].cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await pending[0]
+                busy = await asyncio.wait_for(send(), timeout=2)
+                assert busy.status_code == 503
+                assert busy.headers["Retry-After"] == "1"
+                assert calls == 4
+                assert (await client.get("/healthz")).status_code == 200
+                result = await asyncio.wait_for(client.post(other, json={"payload": "sample"}), timeout=2)
+                assert result.status_code == 200
+            finally:
+                release.set()
+                results = await asyncio.gather(*pending, return_exceptions=True)
+            assert all(r.status_code == 200 for r in results[1:])
+            assert (await send()).status_code == 200
+
+    asyncio.run(run())
+
+
+def test_receipt_failure_is_redacted_and_capacity_recovers(monkeypatch):
+    def error(*_):
+        raise RuntimeError("internal fixture marker")
+
+    async def run():
+        async with _receipt_client(monkeypatch, error, error) as client:
+            for path in PATHS:
+                for _ in range(6):
+                    result = await client.post(path, json={"payload": "sample"})
+                    assert result.status_code == 503
+                    assert result.json() == {"error": "receipt service unavailable"}
+            serve._wh_aliases._dsse.sign_payload = _signed_fixture
+            assert (await client.post("/khipu/sign", json={})).status_code == 200
+
+    asyncio.run(run())
+
+
+def test_malformed_requests_do_not_reach_receipt_work(monkeypatch):
+    def unexpected(*_):
+        pytest.fail("malformed request reached receipt worker")
+
+    async def run():
+        async with _receipt_client(monkeypatch, unexpected, unexpected) as client:
+            for path in PATHS:
+                for raw in (b"{", b"null", b"[]"):
+                    assert (await client.post(path, content=raw)).status_code == 400
+
+    asyncio.run(run())
