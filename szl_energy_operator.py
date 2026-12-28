@@ -516,11 +516,14 @@ class _Blackwell:
             raise ValueError("invalid GPU sample")
         return sample
 
-    def probe(self):
-        rows = _forward_json(self.model_port, "/v1/models").get("data")
-        if (not isinstance(rows, list) or len(rows) != 1 or
-                not isinstance(rows[0], dict) or rows[0].get("id") != self.model):
+    def check_inventory(self):
+        from szl_backend_hardening import blackwell_inventory_matches
+
+        if not blackwell_inventory_matches(_forward_json(self.model_port, "/v1/models"), self.model):
             raise ValueError("inventory mismatch")
+
+    def probe(self):
+        self.check_inventory()
         return self.sample()
 
     def approved(self) -> bool:
@@ -587,8 +590,10 @@ class _Blackwell:
         prompt_tokens = usage.get("prompt_tokens")
         if (not isinstance(msg, dict) or msg.get("role") != "assistant" or
                 not isinstance(msg.get("content"), str) or msg["content"].strip() != "READY" or
+                msg.get("tool_calls") not in (None, []) or msg.get("function_call") is not None or
+                msg.get("refusal") is not None or
                 type(tokens) is not int or not 1 <= tokens <= 64 or
-                type(prompt_tokens) is not int or prompt_tokens <= 0):
+                type(prompt_tokens) is not int or not 1 <= prompt_tokens <= 256):
             raise ValueError("invalid generation evidence")
         return tokens
 
@@ -1807,6 +1812,8 @@ class OperatorDaemon:
             delta = _counter_window_joules(before, after, job_start_ts=start, job_end_ts=end)
             if delta is None:
                 raise ValueError("invalid window")
+            # Recheck after the final counter poll, before recording any success.
+            node.check_inventory()
         except (ValueError, OSError, http.client.HTTPException, ImportError,
                 OverflowError, RecursionError) as exc:
             _record_probe(node.base_url, False, _probe_failure_reason(exc))

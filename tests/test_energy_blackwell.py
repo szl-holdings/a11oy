@@ -114,7 +114,8 @@ def test_private_chat_measures_only_host_window(peers):
     assert not hasattr(peers, "request")
     job, = daemon.run_once()
     assert [(method, path) for method, path, _ in peers.calls] == [
-        ("GET", "/v1/models"), ("GET", "/v1/models"), ("POST", "/v1/chat/completions")]
+        ("GET", "/v1/models"), ("GET", "/v1/models"), ("POST", "/v1/chat/completions"),
+        ("GET", "/v1/models")]
     for _, _, headers in peers.calls:
         assert not any(key.lower().startswith(("authorization", "x-szl-", "cf-")) for key in headers)
     assert peers.request["model"] == MODEL and peers.request["stream"] is False
@@ -157,7 +158,7 @@ def test_bad_config_never_falls_back(peers, monkeypatch, tmp_path, key, value):
 
 @pytest.mark.parametrize("case", [
     "missing_auth", "bad_auth", "redirect", "wrong_model", "multiple", "duplicate", "oversize",
-    "stale", "wrong_gpu", "modeled", "non_live",
+    "stale", "wrong_gpu", "modeled", "non_live", "alternate_alias", "malformed_aliases",
 ])
 def test_no_dispatch_without_verified_preflight(peers, case):
     if case == "missing_auth":
@@ -172,6 +173,8 @@ def test_no_dispatch_without_verified_preflight(peers, case):
         peers.inventory = {"data": [{"id": "wrong"}]}
     elif case == "multiple":
         peers.inventory["data"] *= 2
+    elif case in {"alternate_alias", "malformed_aliases"}:
+        peers.inventory["data"][0]["aliases"] = [MODEL, "other"] if case == "alternate_alias" else MODEL
     elif case == "duplicate":
         peers.inventory = b'{"data":[],"data":[{"id":"qwen3-8b"}]}'
     elif case == "oversize":
@@ -186,11 +189,16 @@ def test_no_dispatch_without_verified_preflight(peers, case):
 
 @pytest.mark.parametrize("case", [
     "tool", "truncated", "bool_tokens", "missing_usage", "model", "epoch", "reset", "zero", "gpu",
+    "tool_calls", "function_call", "refusal", "excessive_input",
 ])
 def test_invalid_completion_or_window_cannot_create_receipts(peers, case):
     doc = peers.completion
     if case == "tool":
         doc["choices"][0]["message"]["role"] = "tool"
+    elif case in {"tool_calls", "function_call", "refusal"}:
+        doc["choices"][0]["message"][case] = "unexpected"
+    elif case == "excessive_input":
+        doc["usage"]["prompt_tokens"] = 257
     elif case == "truncated":
         doc["choices"][0]["finish_reason"] = "length"
     elif case == "bool_tokens":
@@ -205,6 +213,24 @@ def test_invalid_completion_or_window_cannot_create_receipts(peers, case):
     assert peers.daemon.run_once() == []
     assert hasattr(peers, "request") and not peers.chain
     assert peers.daemon.status()["jobs_done"] == 0 and not peers.daemon.status()["window_fresh"]
+
+
+@pytest.mark.parametrize("row", [
+    {"id": "other"}, {"id": MODEL, "aliases": ["other"]}, {"id": MODEL, "aliases": None},
+])
+def test_changed_inventory_after_completion_cannot_create_receipts(peers, monkeypatch, row):
+    original = op._Blackwell.generate
+
+    def rotate(node):
+        tokens = original(node)
+        peers.inventory = {"data": [row]}
+        return tokens
+
+    monkeypatch.setattr(op._Blackwell, "generate", rotate)
+    assert peers.daemon.run_once() == []
+    assert [method for method, _, _ in peers.calls] == ["GET", "POST", "GET"]
+    assert not peers.chain and peers.daemon.status()["jobs_done"] == 0
+    assert not peers.daemon.status()["window_fresh"]
 
 
 def test_default_remains_legacy_without_opt_in(peers, monkeypatch, tmp_path):
