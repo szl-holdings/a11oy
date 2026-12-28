@@ -17,14 +17,20 @@ route, and a11oy_state_store does not list its store yet, so the /ask fan-out
 in a11oy_v4_agent stays BLOCKED. Prices and the cap are the operator's: the
 default cap is $0 and no provider is priced, so every reservation is refused.
 """
+import base64
+import contextlib
+import functools
 import hashlib
 import json
 import os
 import re
-from dataclasses import dataclass
+import sqlite3
+import time
+from dataclasses import dataclass, field
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, localcontext
+from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Iterator, Mapping, Optional
 
 CAP_ENV = "A11OY_SPEND_LEDGER_CAP_USD"
 PROVIDERS_ENV = "A11OY_SPEND_LEDGER_PROVIDERS"
@@ -178,3 +184,475 @@ class Policy:
         body = {"cap_micros": self.cap_micros, "error": self.error, "kill_file": self.kill_file,
                 "providers": {name: price.to_json() for name, price in self.providers.items()}}
         return hashlib.sha256(canonical_json(body)).hexdigest()
+
+
+# --------------------------------------------------------------------------- #
+# Ledger
+# --------------------------------------------------------------------------- #
+
+SCHEMA = "szl.spend_admission/v1"
+EVENT_SCHEMA = "szl.spend_admission.event/v1"
+EVENT_PAYLOAD_TYPE = "application/vnd.szl.spend-admission.event.v1+json"
+# Reserved for the a11oy_state_store registration (ADR-0020, rollout step 1).
+STORE_LABEL = "spend"
+GENESIS = "0" * 64
+MAX_TOKENS = 10_000_000
+MAX_PROBLEMS = 20
+
+ADMITTED, REFUSED, UNAVAILABLE, RECORDED = "ADMITTED", "REFUSED", "UNAVAILABLE", "RECORDED"
+RESERVED, COMMITTED, REFUNDED, ABANDONED, EXPIRED = (
+    "RESERVED", "COMMITTED", "REFUNDED", "ABANDONED", "EXPIRED")
+
+_OPERATION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{7,127}")
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+_CODE = re.compile(r"[A-Z][A-Z0-9_]{2,79}")
+
+_SCHEMA_SQL = (
+    "CREATE TABLE spend_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    "CREATE TABLE spend_totals (id INTEGER PRIMARY KEY CHECK (id = 1),"
+    " charged_micros INTEGER NOT NULL CHECK (charged_micros >= 0),"
+    " reserved_micros INTEGER NOT NULL CHECK (reserved_micros >= 0))",
+    "CREATE TABLE spend_reservations (operation_id TEXT PRIMARY KEY,"
+    " payload_digest TEXT NOT NULL, provider TEXT NOT NULL,"
+    " max_input_tokens INTEGER NOT NULL, max_output_tokens INTEGER NOT NULL,"
+    " price_json TEXT NOT NULL, reserved_micros INTEGER NOT NULL CHECK (reserved_micros >= 0),"
+    " state TEXT NOT NULL CHECK (state IN"
+    " ('RESERVED', 'COMMITTED', 'REFUNDED', 'ABANDONED', 'EXPIRED')),"
+    " charged_micros INTEGER CHECK (charged_micros IS NULL OR charged_micros >= 0),"
+    " input_tokens INTEGER, output_tokens INTEGER, created_at_ms INTEGER NOT NULL,"
+    " expires_at_ms INTEGER NOT NULL, closed_at_ms INTEGER,"
+    " reserve_seq INTEGER NOT NULL, close_seq INTEGER)",
+    "CREATE INDEX spend_reservations_open ON spend_reservations (state, provider, expires_at_ms)",
+    "CREATE TABLE spend_events (seq INTEGER PRIMARY KEY, kind TEXT NOT NULL,"
+    " body TEXT NOT NULL, digest TEXT NOT NULL UNIQUE, envelope TEXT NOT NULL)",
+)
+
+
+class LedgerUnavailable(Exception):
+    """The ledger cannot decide. Callers see UNAVAILABLE with this fixed code."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class Decision:
+    """The ledger's answer. Anything but ADMITTED means: do not make the call."""
+
+    status: str
+    reason: Optional[str] = None
+    operation_id: Optional[str] = None
+    state: Optional[str] = None
+    reserved_usd: Optional[str] = None
+    charged_usd: Optional[str] = None
+    replayed: bool = False
+    receipt: Optional[dict[str, Any]] = None
+    detail: Mapping[str, Any] = field(default_factory=dict)
+
+    @property
+    def admitted(self) -> bool:
+        return self.status == ADMITTED
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"status": self.status, "reason": self.reason, "operation_id": self.operation_id,
+                "state": self.state, "reserved_usd": self.reserved_usd,
+                "charged_usd": self.charged_usd, "replayed": self.replayed,
+                "receipt": dict(self.receipt) if self.receipt else None,
+                "detail": dict(self.detail)}
+
+
+class _Refused(Exception):
+    """Inside a write: answer with this decision. Rolled back unless keep is set."""
+
+    def __init__(self, decision: Decision, keep: bool = False):
+        super().__init__(decision.reason)
+        self.decision = decision
+        self.keep = keep
+
+
+def _safe_operation(value: Any) -> Optional[str]:
+    return value if isinstance(value, str) and _OPERATION.fullmatch(value) else None
+
+
+def _valid_tokens(value: Any) -> bool:
+    return type(value) is int and 0 <= value <= MAX_TOKENS
+
+
+def _is_busy(error: BaseException) -> bool:
+    name = getattr(error, "sqlite_errorname", "") or ""
+    return name in ("SQLITE_BUSY", "SQLITE_LOCKED") or "locked" in str(error).lower()
+
+
+def _error_code(error: BaseException) -> str:
+    if isinstance(error, LedgerUnavailable):
+        return error.code
+    if isinstance(error, sqlite3.OperationalError) and _is_busy(error):
+        return "SPEND_LEDGER_BUSY"
+    if isinstance(error, sqlite3.Error):
+        return "SPEND_LEDGER_DB_ERROR"
+    code = getattr(error, "code", None)
+    # State-store fences (StateWriteUnavailable) carry fixed codes; pass them through.
+    if isinstance(code, str) and _CODE.fullmatch(code):
+        return code
+    return "SPEND_LEDGER_ERROR"
+
+
+def _refused(reason: str, operation_id: Any = None, **fields: Any) -> Decision:
+    return Decision(REFUSED, reason, _safe_operation(operation_id), **fields)
+
+
+def _guarded(method: Callable[..., Decision]) -> Callable[..., Decision]:
+    """Public write methods never raise: any failure is UNAVAILABLE, which callers treat as no."""
+
+    @functools.wraps(method)
+    def wrapper(self: "SpendLedger", *args: Any, **kwargs: Any) -> Decision:
+        try:
+            return method(self, *args, **kwargs)
+        except Exception as error:  # noqa: BLE001 - fail closed, never into the caller
+            return Decision(UNAVAILABLE, _error_code(error), _safe_operation(kwargs.get("operation_id")))
+    return wrapper
+
+
+def _dsse_signer(body: dict[str, Any]) -> dict[str, Any]:
+    import szl_dsse
+    return szl_dsse.sign_payload(body, payload_type=EVENT_PAYLOAD_TYPE)
+
+
+class FileConnections:
+    """A local SQLite file, for tests and local development only (no snapshot, no lease)."""
+
+    mode = "LOCAL_FILE"
+
+    def __init__(self, path: Path, *, busy_timeout_s: float = 30.0):
+        self.path = Path(path).absolute()
+        self.busy_timeout_s = float(busy_timeout_s)
+
+    def epoch(self) -> Optional[tuple[int, str]]:
+        return None
+
+    def exists(self) -> bool:
+        return self.path.is_file()
+
+    @contextlib.contextmanager
+    def open(self, write: bool) -> Iterator[sqlite3.Connection]:
+        # Mirrors a11oy_state_store.sqlite_connection: reads never create the file.
+        mode = "rwc" if write else "ro"
+        connection = sqlite3.connect(self.path.as_uri() + "?mode=" + mode, uri=True,
+                                     timeout=self.busy_timeout_s)
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA foreign_keys=ON")
+            connection.execute("PRAGMA synchronous=FULL" if write else "PRAGMA query_only=ON")
+            yield connection
+            if write:
+                connection.commit()
+        except BaseException:
+            with contextlib.suppress(sqlite3.Error):
+                connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+
+class SpendLedger:
+    """Reserve before a paid call; commit, refund, abandon or expire after it."""
+
+    def __init__(self, connections: Any, policy: Policy, *,
+                 clock: Callable[[], float] = time.time,
+                 signer: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None):
+        self._connections = connections
+        self._policy = policy
+        self._clock = clock
+        self._signer = signer or _dsse_signer
+
+    # -- plumbing ------------------------------------------------------------
+
+    def _now_ms(self) -> int:
+        return int(self._clock() * 1000)
+
+    def _write(self, operation: Callable[[sqlite3.Connection, int], Decision]) -> Decision:
+        with self._connections.open(write=True) as connection:
+            # Take the write lock before reading anything, so racing processes
+            # serialise on SQLite's own lock instead of on stale reads.
+            connection.execute("BEGIN IMMEDIATE")
+            self._ensure_schema(connection)
+            now_ms = self._now_ms()
+            try:
+                return operation(connection, now_ms)
+            except _Refused as refusal:
+                if not refusal.keep:
+                    connection.rollback()
+                return refusal.decision
+
+    @staticmethod
+    def _has_schema(connection: sqlite3.Connection) -> bool:
+        return connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table'"
+                                  " AND name = 'spend_meta'").fetchone() is not None
+
+    @staticmethod
+    def _check_schema(connection: sqlite3.Connection) -> None:
+        row = connection.execute("SELECT value FROM spend_meta WHERE key = 'schema'").fetchone()
+        if row is None or row[0] != SCHEMA:
+            raise LedgerUnavailable("SPEND_SCHEMA_MISMATCH")
+
+    def _ensure_schema(self, connection: sqlite3.Connection) -> None:
+        if self._has_schema(connection):
+            self._check_schema(connection)
+            return
+        for statement in _SCHEMA_SQL:
+            connection.execute(statement)
+        connection.execute("INSERT INTO spend_meta (key, value) VALUES ('schema', ?)", (SCHEMA,))
+        connection.execute("INSERT INTO spend_totals (id, charged_micros, reserved_micros)"
+                           " VALUES (1, 0, 0)")
+
+    def _envelope(self, body: dict[str, Any]) -> dict[str, Any]:
+        encoded = canonical_json(body)
+        try:
+            envelope = self._signer(body)
+            if (type(envelope) is not dict or envelope.get("payloadType") != EVENT_PAYLOAD_TYPE
+                    or base64.b64decode(envelope.get("payload", ""), validate=True) != encoded):
+                raise ValueError("EnvelopeMismatch")
+            json.dumps(envelope)
+            return envelope
+        except Exception as error:  # noqa: BLE001 - never fabricate; store an honest UNSIGNED
+            name = str(error) if str(error) == "EnvelopeMismatch" else type(error).__name__
+            return {"payloadType": EVENT_PAYLOAD_TYPE,
+                    "payload": base64.b64encode(encoded).decode("ascii"),
+                    "signatures": [], "signed": False,
+                    "honesty": f"UNSIGNED — signing failed ({name}); no signature fabricated."}
+
+    def _append_event(self, connection: sqlite3.Connection, kind: str,
+                      data: dict[str, Any], now_ms: int) -> dict[str, Any]:
+        last = connection.execute("SELECT seq, digest FROM spend_events"
+                                  " ORDER BY seq DESC LIMIT 1").fetchone()
+        seq, prev = (last[0] + 1, last[1]) if last else (1, GENESIS)
+        body = {"schema": EVENT_SCHEMA, "seq": seq, "kind": kind, "at_ms": now_ms,
+                "prev": prev, "data": data}
+        encoded = canonical_json(body)
+        digest = hashlib.sha256(encoded).hexdigest()
+        envelope = self._envelope(body)
+        connection.execute("INSERT INTO spend_events (seq, kind, body, digest, envelope)"
+                           " VALUES (?, ?, ?, ?, ?)",
+                           (seq, kind, encoded.decode("utf-8"), digest,
+                            json.dumps(envelope, sort_keys=True, separators=(",", ":"),
+                                       ensure_ascii=False)))
+        return {"seq": seq, "digest": digest, "signed": envelope.get("signed") is True}
+
+    @staticmethod
+    def _receipt_at(connection: sqlite3.Connection, seq: Optional[int]) -> Optional[dict[str, Any]]:
+        if seq is None:
+            return None
+        row = connection.execute("SELECT digest, envelope FROM spend_events WHERE seq = ?",
+                                 (seq,)).fetchone()
+        if row is None:
+            return None
+        return {"seq": seq, "digest": row[0], "signed": json.loads(row[1]).get("signed") is True}
+
+    @staticmethod
+    def _totals(connection: sqlite3.Connection) -> tuple[int, int]:
+        row = connection.execute("SELECT charged_micros, reserved_micros FROM spend_totals"
+                                 " WHERE id = 1").fetchone()
+        if row is None:
+            raise LedgerUnavailable("SPEND_LEDGER_DB_ERROR")
+        return int(row[0]), int(row[1])
+
+    # -- admission -----------------------------------------------------------
+
+    @_guarded
+    def reserve(self, *, operation_id: str, payload_digest: str, provider: str,
+                max_input_tokens: int, max_output_tokens: int,
+                deadline_seconds: Optional[int] = None) -> Decision:
+        if (not _safe_operation(operation_id) or not isinstance(payload_digest, str)
+                or not _DIGEST.fullmatch(payload_digest) or not isinstance(provider, str)
+                or not _valid_tokens(max_input_tokens) or not _valid_tokens(max_output_tokens)):
+            return _refused("INPUT_INVALID", operation_id)
+        policy = self._policy
+        if policy.error:
+            return _refused(policy.error, operation_id)
+        price = policy.providers.get(provider)
+        if price is None:
+            return _refused("PROVIDER_NOT_PRICED", operation_id)
+        deadline = price.max_call_seconds if deadline_seconds is None else deadline_seconds
+        if type(deadline) is not int or not 1 <= deadline <= price.max_call_seconds:
+            return _refused("INPUT_INVALID", operation_id)
+        estimate = price.cost_micros(max_input_tokens, max_output_tokens)
+        if kill_file_engaged(policy.kill_file):
+            return _refused("KILL_FILE_ENGAGED", operation_id)
+        if estimate > policy.cap_micros:
+            return _refused("CAP_EXCEEDED", operation_id)
+        request = (payload_digest, provider, max_input_tokens, max_output_tokens)
+
+        def operation(connection: sqlite3.Connection, now_ms: int) -> Decision:
+            row = connection.execute("SELECT * FROM spend_reservations WHERE operation_id = ?",
+                                     (operation_id,)).fetchone()
+            if row is not None:
+                return self._replay_reserve(connection, row, request, now_ms)
+            active = connection.execute(
+                "SELECT COUNT(*) FROM spend_reservations WHERE state = 'RESERVED'"
+                " AND provider = ? AND expires_at_ms > ?", (provider, now_ms)).fetchone()[0]
+            if active >= price.max_concurrent:
+                raise _Refused(_refused("PROVIDER_CONCURRENCY_FULL", operation_id))
+            charged, reserved = self._totals(connection)
+            exposure = charged + reserved + estimate
+            if exposure > policy.cap_micros:
+                raise _Refused(_refused("CAP_EXCEEDED", operation_id))
+            expires_at_ms = now_ms + deadline * 1000
+            receipt = self._append_event(connection, "RESERVE", {
+                "operation_id": operation_id, "payload_digest": payload_digest,
+                "provider": provider, "max_input_tokens": max_input_tokens,
+                "max_output_tokens": max_output_tokens, "reserved_micros": estimate,
+                "cap_micros": policy.cap_micros, "exposure_after_micros": exposure,
+                "expires_at_ms": expires_at_ms, "price": price.to_json(),
+                "policy_sha256": policy.digest()}, now_ms)
+            connection.execute(
+                "INSERT INTO spend_reservations (operation_id, payload_digest, provider,"
+                " max_input_tokens, max_output_tokens, price_json, reserved_micros, state,"
+                " created_at_ms, expires_at_ms, reserve_seq)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?, ?, ?)",
+                (operation_id, payload_digest, provider, max_input_tokens, max_output_tokens,
+                 json.dumps(price.to_json(), sort_keys=True), estimate, now_ms, expires_at_ms,
+                 receipt["seq"]))
+            connection.execute("UPDATE spend_totals SET reserved_micros = reserved_micros + ?"
+                               " WHERE id = 1", (estimate,))
+            return Decision(ADMITTED, None, operation_id, RESERVED, usd_text(estimate),
+                            receipt=receipt,
+                            detail={"provider": provider, "expires_at_ms": expires_at_ms})
+
+        return self._write(operation)
+
+    def _replay_reserve(self, connection: sqlite3.Connection, row: sqlite3.Row,
+                        request: tuple[str, str, int, int], now_ms: int) -> Decision:
+        operation_id = row["operation_id"]
+        stored = (row["payload_digest"], row["provider"], row["max_input_tokens"],
+                  row["max_output_tokens"])
+        if stored != request:
+            raise _Refused(_refused("OPERATION_REUSE_CONFLICT", operation_id))
+        if row["state"] != RESERVED:
+            raise _Refused(_refused("OPERATION_ALREADY_CLOSED", operation_id, state=row["state"]))
+        if row["expires_at_ms"] <= now_ms:
+            raise _Refused(_refused("OPERATION_EXPIRED", operation_id, state=RESERVED))
+        return Decision(ADMITTED, None, operation_id, RESERVED, usd_text(row["reserved_micros"]),
+                        replayed=True, receipt=self._receipt_at(connection, row["reserve_seq"]),
+                        detail={"provider": row["provider"], "expires_at_ms": row["expires_at_ms"]})
+
+    # -- read paths: read-only, never create the file, never sign -------------
+
+    def status(self) -> dict[str, Any]:
+        policy = self._policy
+        out: dict[str, Any] = {
+            "schema": SCHEMA, "mode": self._connections.mode, "available": True, "reason": None,
+            "database": "ABSENT", "cap_usd": usd_text(policy.cap_micros),
+            "charged_usd": usd_text(0), "reserved_usd": usd_text(0),
+            "headroom_usd": usd_text(policy.cap_micros), "open_reservations": 0, "held": False,
+            "kill_file_engaged": kill_file_engaged(policy.kill_file),
+            "policy_valid": policy.error is None, "providers": sorted(policy.providers),
+            "events": 0, "head": GENESIS}
+        try:
+            if not self._connections.exists():
+                return out
+            out["database"] = "PRESENT"
+            with self._connections.open(write=False) as connection:
+                if not self._has_schema(connection):
+                    return out
+                self._check_schema(connection)
+                charged, reserved = self._totals(connection)
+                head = connection.execute("SELECT COUNT(*), (SELECT digest FROM spend_events"
+                                          " ORDER BY seq DESC LIMIT 1) FROM spend_events").fetchone()
+                out.update(
+                    charged_usd=usd_text(charged), reserved_usd=usd_text(reserved),
+                    headroom_usd=usd_text(policy.cap_micros - charged - reserved),
+                    open_reservations=connection.execute(
+                        "SELECT COUNT(*) FROM spend_reservations WHERE state = 'RESERVED'"
+                        " AND expires_at_ms > ?", (self._now_ms(),)).fetchone()[0],
+                    events=head[0], head=head[1] or GENESIS)
+        except Exception as error:  # noqa: BLE001 - a status read reports, never raises
+            out.update(available=False, reason=_error_code(error))
+        return out
+
+    def verify(self) -> dict[str, Any]:
+        """Recompute the chain and the totals. Read-only; never signs."""
+        out: dict[str, Any] = {"chain_intact": True, "events": 0, "head": GENESIS,
+                               "signed_events": 0, "unsigned_events": 0, "signatures_verified": 0,
+                               "totals_consistent": True, "problems": []}
+        try:
+            if not self._connections.exists():
+                return out
+            with self._connections.open(write=False) as connection:
+                if not self._has_schema(connection):
+                    return out
+                self._check_schema(connection)
+                self._verify_chain(connection, out)
+                self._verify_totals(connection, out)
+        except Exception as error:  # noqa: BLE001 - a broken ledger is a finding, not a crash
+            out.update(chain_intact=False, totals_consistent=False)
+            out["problems"].append(_error_code(error))
+        out["problems"] = out["problems"][:MAX_PROBLEMS]
+        return out
+
+    def _verify_chain(self, connection: sqlite3.Connection, out: dict[str, Any]) -> None:
+        expected_seq, prev = 1, GENESIS
+        charged = reserved = 0
+        for seq, kind, text, digest, envelope_text in connection.execute(
+                "SELECT seq, kind, body, digest, envelope FROM spend_events ORDER BY seq"):
+            out["events"] += 1
+            problem = None
+            body: Any = None
+            try:
+                body = json.loads(text)
+                encoded = text.encode("utf-8")
+                if canonical_json(body) != encoded or hashlib.sha256(encoded).hexdigest() != digest:
+                    problem = "digest does not match body"
+                elif (seq != expected_seq or body.get("schema") != EVENT_SCHEMA
+                      or body.get("seq") != seq or body.get("kind") != kind
+                      or body.get("prev") != prev):
+                    problem = "link broken"
+                envelope = json.loads(envelope_text)
+                if (envelope.get("payloadType") != EVENT_PAYLOAD_TYPE
+                        or base64.b64decode(envelope.get("payload", ""), validate=True) != encoded):
+                    problem = problem or "envelope does not bind the body"
+                if envelope.get("signatures"):
+                    out["signed_events"] += 1
+                    out["signatures_verified"] += int(self._signature_verified(envelope))
+                else:
+                    out["unsigned_events"] += 1
+            except (ValueError, TypeError, AttributeError):
+                problem = "unreadable event"
+            if problem:
+                out["chain_intact"] = False
+                out["problems"].append(f"event {seq}: {problem}")
+            elif out["chain_intact"]:
+                charged, reserved = _apply_event(kind, body["data"], charged, reserved)
+            expected_seq, prev = seq + 1, digest
+        out["head"] = prev
+        out["_events_totals"] = (charged, reserved)
+
+    @staticmethod
+    def _signature_verified(envelope: dict[str, Any]) -> bool:
+        try:
+            import szl_dsse
+            return szl_dsse.verify_envelope(envelope).get("verified") is True
+        except Exception:  # noqa: BLE001 - unverifiable is not verified
+            return False
+
+    def _verify_totals(self, connection: sqlite3.Connection, out: dict[str, Any]) -> None:
+        events_totals = out.pop("_events_totals")
+        rows = connection.execute(
+            "SELECT COALESCE(SUM(CASE WHEN state != 'RESERVED' THEN charged_micros END), 0),"
+            " COALESCE(SUM(CASE WHEN state = 'RESERVED' THEN reserved_micros END), 0)"
+            " FROM spend_reservations").fetchone()
+        from_rows = (int(rows[0]), int(rows[1]))
+        if self._totals(connection) != from_rows:
+            out["totals_consistent"] = False
+            out["problems"].append("totals row does not match the reservations")
+        if out["chain_intact"] and events_totals != from_rows:
+            out["totals_consistent"] = False
+            out["problems"].append("reservations do not match the event log")
+
+
+def _apply_event(kind: str, data: Mapping[str, Any], charged: int, reserved: int) -> tuple[int, int]:
+    if kind == "RESERVE":
+        return charged, reserved + int(data["reserved_micros"])
+    if kind in (COMMITTED, REFUNDED, ABANDONED, EXPIRED, "COMMIT", "REFUND", "ABANDON", "EXPIRE"):
+        return charged + int(data["charged_micros"]), reserved - int(data["reserved_micros"])
+    return charged, reserved
