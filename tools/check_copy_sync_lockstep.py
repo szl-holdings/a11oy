@@ -886,7 +886,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # Read-only wait for the deployed revision after a convergence write.
     ".github/scripts/await_hf_runtime_serving.py": "2fb80ffe94124f359e55166f51e2c24105033348adc624421619a4311d42b98e",
     # Read-only observation after each configuration batch, including deferred writes.
-    ".github/scripts/await_hf_configuration_handover.py": "b0841fa4d4afb92f8eba8c760bdfdbf4ea75e07f97afa32204e2e37690184a91",
+    ".github/scripts/await_hf_configuration_handover.py": "af8cf05eb65d92c658780489712a642c9fea84742777063480180780ff39a530",
     # Zero-write post-cutover release admission, bound to private HEAD and canonical store health.
     ".github/scripts/admit_hf_fenced_runtime.py": "7936e60da45121f94c2c43f8d30aebcd238b6c31eaf9f571f7110aac0cd538e5",
     "scripts/configure_hf_series_a_runtime.py": "dc4d54b31beb794e62e66ec614bd46257353d0ecdf2645e7295655cb2d96f60c",

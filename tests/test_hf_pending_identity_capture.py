@@ -47,8 +47,9 @@ class BaselineCaptureTests(unittest.TestCase):
                   patch.object(M.time, "time", self.clock.wall),
                   patch.object(M.time, "monotonic", self.clock.now),
                   patch.object(M.time, "sleep", self.clock.sleep),
-                  redirect_stdout(io.StringIO())):
+                  redirect_stdout(io.StringIO()) as output_stream):
                 self.assertEqual(M.main(["capture", "--origin", M.ORIGIN, "--output", str(output)]), 0)
+            self.summary = json.loads(output_stream.getvalue())
             result = json.loads(output.read_text())
         self.assertEqual(result["provider_writes"], 0)
         self.assertIs(result["execution_authority"], False)
@@ -61,6 +62,77 @@ class BaselineCaptureTests(unittest.TestCase):
         self.assertEqual(result["reason"], reason)
         self.assertNotIn("observation", result)
         self.assertEqual(len(self.budgets), len(steps))
+
+    def test_rejected_identity_diagnostics_are_finite_and_do_not_trigger_reads(self):
+        for error, expected in (
+            ("GITHUB_READ_RATE_LIMITED", "RATE_LIMITED"),
+            ("ARTIFACT_DOWNLOAD_RATE_LIMITED", "RATE_LIMITED"),
+            ("RUNTIME_ATTESTATION_REJECTED", "ATTESTATION_UNVERIFIED"),
+            ("RUNTIME_BINDING_ARTIFACT_UNAVAILABLE", "SOURCE_UNAVAILABLE"),
+            ("untrusted-detail", "BLOCKED_OTHER"),
+            ({"text": "untrusted-detail"}, "INVALID_REPORT"),
+        ):
+            with self.subTest(expected=expected):
+                value = self.pending()
+                value["series"]["runtime_source_identity"]["error"] = error
+                result = self.capture(lambda: value)
+                self.assertEqual(self.budgets, [M.SAMPLE_SECONDS])
+                self.assertEqual(result["status"], "BASELINE_UNAVAILABLE")
+                self.assertEqual(result["reason"], "RUNTIME_IDENTITY_UNAVAILABLE")
+                self.assertNotIn("observation", result)
+                for output in (result, self.summary):
+                    self.assertEqual(output["identity_diagnostic"], expected)
+                    self.assertNotIn("untrusted-detail", json.dumps(output))
+                    self.assertNotIn(value["series"]["runtime_boot_id"], json.dumps(output))
+                    if isinstance(error, str):
+                        self.assertNotIn(error, json.dumps(output))
+
+    def test_only_final_identity_failure_is_classified(self):
+        for error, expected in (
+            ("GITHUB_READ_RATE_LIMITED", "RATE_LIMITED"),
+            ("ARTIFACT_DOWNLOAD_TIMEOUT", "SOURCE_UNAVAILABLE"),
+            ("RUNTIME_IDENTITY_NOT_VERIFIED", "PENDING"),
+        ):
+            with self.subTest(error=error):
+                def second():
+                    value = self.pending()
+                    value["series"]["runtime_source_identity"]["error"] = error
+                    return value
+
+                result = self.capture(self.pending, second)
+                self.assertEqual(self.budgets, [30, 20])
+                self.assertEqual(result["identity_diagnostic"], expected)
+                self.assertEqual(self.summary["identity_diagnostic"], expected)
+                self.assertEqual(result["reason"], "RUNTIME_IDENTITY_UNAVAILABLE")
+                self.assertNotIn("observation", result)
+
+    def test_inconsistent_identity_cannot_report_a_provider_failure(self):
+        for update, expected in (
+            ({"status": "REPORTED"}, "REPORTED_INCONSISTENT"),
+            ({"runtime_boot_id": "boot_" + "e" * 32}, "INVALID_REPORT"),
+            ({"execution_authority": True}, "INVALID_REPORT"),
+            ({"marker_sha256": "e" * 64}, "INVALID_REPORT"),
+        ):
+            with self.subTest(update=update):
+                value = self.pending()
+                value["series"]["runtime_source_identity"].update(
+                    error="GITHUB_READ_RATE_LIMITED", **update)
+                result = self.capture(lambda: value)
+                self.assertEqual(result["identity_diagnostic"], expected)
+                self.assertEqual(result["reason"], "RUNTIME_IDENTITY_UNAVAILABLE")
+                self.assertEqual(len(self.budgets), 1)
+
+    def test_success_and_storage_holds_keep_their_original_fields(self):
+        for steps in ((self.reported,), (self.pending, self.reported)):
+            result = self.capture(*steps)
+            self.assertEqual(set(result), M.BASELINE_FIELDS)
+            self.assertNotIn("identity_diagnostic", self.summary)
+        value = self.pending()
+        value["storage"]["alert"] = True
+        result = self.capture(lambda: value)
+        self.assertEqual(result["reason"], "STORAGE_NOT_HEALTHY")
+        self.assertNotIn("identity_diagnostic", result)
+        self.assertNotIn("identity_diagnostic", self.summary)
 
     def test_reported_identity_reads_once(self):
         result = self.capture(self.reported)
