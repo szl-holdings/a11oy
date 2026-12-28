@@ -3,8 +3,10 @@ from __future__ import annotations
 import importlib.util
 import os
 import tempfile
+import threading
 import types
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -20,6 +22,70 @@ cortex = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(cortex)
 
 REVISION = "a" * 40
+ISO_UTC = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"
+HEALTH = "/api/v2/governed-health"
+
+
+def reset_model_state():
+    cortex._MODEL = None
+    cortex._MODEL_IDENTITY = None
+    cortex._MODEL_STATE.clear()
+    cortex._MODEL_STATE.update(cortex._empty_model_state())
+
+
+@contextmanager
+def sparse_artifact():
+    # The pinned size without writing or reading 986 MB.
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / cortex.MODEL_FILENAME
+        with path.open("wb") as handle:
+            handle.truncate(cortex.MODEL_SIZE)
+        with mock.patch.dict(os.environ, {"A11OY_KHIPU_GGUF": str(path)}):
+            yield path
+
+
+@contextmanager
+def absent_artifact():
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / cortex.MODEL_FILENAME
+        with mock.patch.dict(os.environ, {"A11OY_KHIPU_GGUF": str(path)}):
+            yield path
+
+
+@contextmanager
+def fake_runtime(constructor=None, digest=cortex.MODEL_SHA256):
+    """Count digest passes and llama.cpp constructions without doing either."""
+    llama = types.SimpleNamespace(
+        Llama=mock.Mock(side_effect=constructor or (lambda **kwargs: object())),
+        __version__="0.3.38",
+    )
+    with (
+        mock.patch.object(cortex, "_hash_file", return_value=digest) as hash_file,
+        mock.patch.dict("sys.modules", {"llama_cpp": llama}),
+        mock.patch.object(cortex.importlib.metadata, "version", return_value="0.3.38"),
+    ):
+        yield hash_file, llama.Llama
+
+
+@contextmanager
+def ready_organs():
+    with (
+        mock.patch.object(cortex, "_load_formula_authority", side_effect=fake_authority),
+        mock.patch.object(cortex, "_load_nemo", return_value=FakeNemo),
+        mock.patch.object(cortex, "_brain_evidence", return_value=fake_evidence()),
+    ):
+        yield
+
+
+@contextmanager
+def reads_must_not_load():
+    """Any digest pass or model load inside this block fails the test."""
+    with (
+        mock.patch.object(cortex, "_load_model", side_effect=AssertionError("read loaded the model")) as load,
+        mock.patch.object(cortex, "verify_model_artifact", side_effect=AssertionError("read verified the artifact")) as verify,
+        mock.patch.object(cortex, "_hash_file", side_effect=AssertionError("read hashed the artifact")) as hash_file,
+    ):
+        yield load, verify, hash_file
 
 
 def fake_authority():
@@ -149,8 +215,10 @@ class CortexContractTests(unittest.TestCase):
         self.env.start()
         cortex._ANATOMY["observation_count"] = 0
         cortex._ANATOMY["last"] = None
+        reset_model_state()
 
     def tearDown(self):
+        reset_model_state()
         self.env.stop()
 
     def test_source_revision_is_exact_and_contract_is_honest(self):
@@ -481,13 +549,9 @@ class CortexContractTests(unittest.TestCase):
         self.assertNotIn(private_text, cortex.canonical_bytes(witness).decode())
 
     def test_health_fails_closed_and_succeeds_only_when_all_organs_ready(self):
-        identity = fake_identity()
-        with (
-            mock.patch.object(cortex, "_load_formula_authority", side_effect=fake_authority),
-            mock.patch.object(cortex, "_load_nemo", return_value=FakeNemo),
-            mock.patch.object(cortex, "_brain_evidence", return_value=fake_evidence()),
-            mock.patch.object(cortex, "_load_model", return_value=(object(), identity)),
-        ):
+        with sparse_artifact(), fake_runtime():
+            cortex._startup_load()
+        with ready_organs():
             body, status = cortex.health_payload()
         self.assertEqual(status, 200)
         self.assertEqual(body["status"], "READY")
@@ -502,12 +566,201 @@ class CortexContractTests(unittest.TestCase):
             ),
             mock.patch.object(cortex, "_load_nemo", return_value=FakeNemo),
             mock.patch.object(cortex, "_brain_evidence", return_value=fake_evidence()),
-            mock.patch.object(cortex, "_load_model", return_value=(object(), identity)),
         ):
             body, status = cortex.health_payload()
         self.assertEqual(status, 503)
         self.assertEqual(body["status"], "UNAVAILABLE")
         self.assertEqual(body["checks"]["formula_authority"]["error"], "formula_down")
+        self.assertEqual(body["checks"]["owned_model"]["state"], "READY")
+
+    def test_health_get_never_loads_or_hashes_a_cold_model(self):
+        app = FastAPI()
+        cortex.register(app)
+        with ready_organs(), reads_must_not_load() as (load, verify, hash_file):
+            response = TestClient(app).get(HEALTH)
+        self.assertEqual(response.status_code, 503)
+        body = response.json()
+        self.assertEqual(body["status"], "UNAVAILABLE")
+        for organ in ("source_revision", "formula_authority", "nemo", "second_brain"):
+            self.assertEqual(body["checks"][organ]["state"], "READY")
+        model = body["checks"]["owned_model"]
+        self.assertEqual(model["state"], "NOT_LOADED")
+        self.assertEqual(model["error"], "owned_model_not_loaded")
+        self.assertEqual(model["state_basis"], "LAST_KNOWN_PROCESS_STATE")
+        self.assertIs(model["loaded_by_this_request"], False)
+        self.assertIs(model["artifact_hashed_by_this_request"], False)
+        for key in (
+            "load_trigger",
+            "last_attempt_started_at",
+            "artifact_verified_at",
+            "loaded_at",
+            "last_error",
+        ):
+            self.assertIsNone(model[key], key)
+        self.assertNotIn("runtime", model)
+        self.assertNotIn("sha256", model)
+        load.assert_not_called()
+        verify.assert_not_called()
+        hash_file.assert_not_called()
+        self.assertIsNone(cortex._MODEL)
+
+    def test_health_reports_the_startup_load_without_reloading_or_rehashing(self):
+        app = FastAPI()
+        cortex.register(app)
+        with sparse_artifact() as path, fake_runtime() as (hash_file, constructor):
+            cortex._startup_load()
+            self.assertEqual((hash_file.call_count, constructor.call_count), (1, 1))
+            with ready_organs(), reads_must_not_load():
+                client = TestClient(app)
+                responses = [client.get(HEALTH) for _ in range(3)]
+            self.assertEqual((hash_file.call_count, constructor.call_count), (1, 1))
+        self.assertEqual(len({response.text for response in responses}), 1)
+        response = responses[0]
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(str(path), response.text)
+        body = response.json()
+        self.assertEqual(body["status"], "READY")
+        model = body["checks"]["owned_model"]
+        self.assertEqual(model["state"], "READY")
+        self.assertEqual(model["sha256"], cortex.MODEL_SHA256)
+        self.assertEqual(model["size"], cortex.MODEL_SIZE)
+        self.assertEqual(model["runtime"]["engine"], "llama-cpp-python")
+        self.assertEqual(model["state_basis"], "LAST_KNOWN_PROCESS_STATE")
+        self.assertIs(model["loaded_by_this_request"], False)
+        self.assertIs(model["artifact_hashed_by_this_request"], False)
+        self.assertEqual(model["load_trigger"], "STARTUP")
+        self.assertRegex(model["last_attempt_started_at"], ISO_UTC)
+        self.assertRegex(model["artifact_verified_at"], ISO_UTC)
+        self.assertRegex(model["loaded_at"], ISO_UTC)
+        self.assertLessEqual(model["artifact_verified_at"], model["loaded_at"])
+        self.assertIsNone(model["last_error"])
+        self.assertNotIn("error", model)
+
+    def test_failed_startup_load_is_reported_and_not_retried_by_health(self):
+        cases = (
+            ("artifact missing", absent_artifact, None, "owned_model_artifact_missing"),
+            ("digest mismatch", sparse_artifact, "0" * 64, "owned_model_sha256_mismatch"),
+        )
+        for name, artifact, digest, expected in cases:
+            with self.subTest(name=name):
+                reset_model_state()
+                app = FastAPI()
+                cortex.register(app)
+                with artifact(), fake_runtime(digest=digest or cortex.MODEL_SHA256) as (_, constructor):
+                    cortex._startup_load()
+                constructor.assert_not_called()
+                with ready_organs(), reads_must_not_load() as (load, verify, hash_file):
+                    client = TestClient(app)
+                    responses = [client.get(HEALTH) for _ in range(2)]
+                load.assert_not_called()
+                verify.assert_not_called()
+                hash_file.assert_not_called()
+                for response in responses:
+                    self.assertEqual(response.status_code, 503)
+                    body = response.json()
+                    self.assertEqual(body["status"], "UNAVAILABLE")
+                    model = body["checks"]["owned_model"]
+                    self.assertEqual(model["state"], "UNAVAILABLE")
+                    self.assertEqual(model["error"], expected)
+                    self.assertEqual(model["last_error"], expected)
+                    self.assertEqual(model["load_trigger"], "STARTUP")
+                    self.assertRegex(model["last_attempt_started_at"], ISO_UTC)
+                    self.assertIsNone(model["artifact_verified_at"])
+                    self.assertIsNone(model["loaded_at"])
+                    self.assertNotIn("runtime", model)
+                    self.assertNotIn("sha256", model)
+
+    def test_health_reports_loading_without_waiting_for_the_load(self):
+        app = FastAPI()
+        cortex.register(app)
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow_constructor(**kwargs):
+            entered.set()
+            if not release.wait(10):
+                raise RuntimeError("test release timed out")
+            return object()
+
+        with sparse_artifact(), fake_runtime(slow_constructor) as (hash_file, constructor):
+            loader = threading.Thread(target=cortex._startup_load, daemon=True)
+            loader.start()
+            try:
+                self.assertTrue(entered.wait(10))
+                with ready_organs():
+                    during = TestClient(app).get(HEALTH)
+            finally:
+                release.set()
+                loader.join(10)
+            with ready_organs():
+                after = TestClient(app).get(HEALTH)
+        self.assertFalse(loader.is_alive())
+        self.assertEqual(during.status_code, 503)
+        model = during.json()["checks"]["owned_model"]
+        self.assertEqual(model["state"], "LOADING")
+        self.assertEqual(model["error"], "owned_model_loading")
+        self.assertEqual(model["load_trigger"], "STARTUP")
+        self.assertRegex(model["artifact_verified_at"], ISO_UTC)
+        self.assertIsNone(model["loaded_at"])
+        self.assertEqual(after.status_code, 200)
+        self.assertEqual(after.json()["checks"]["owned_model"]["state"], "READY")
+        self.assertEqual((hash_file.call_count, constructor.call_count), (1, 1))
+
+    def test_governed_infer_still_loads_when_startup_did_not(self):
+        app = FastAPI()
+        cortex.register(app)
+        with absent_artifact():
+            cortex._startup_load()
+        model = mock.Mock()
+        model.create_chat_completion.return_value = {
+            "choices": [
+                {"message": {"content": "[node-a] Lambda remains Conjecture 1, advisory only."}}
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 9},
+        }
+        with (
+            sparse_artifact(),
+            fake_runtime(lambda **kwargs: model) as (hash_file, constructor),
+            ready_organs(),
+            mock.patch.object(cortex, "_citation_grammar", return_value=object()),
+        ):
+            client = TestClient(app)
+            before = client.get(HEALTH)
+            self.assertEqual((hash_file.call_count, constructor.call_count), (0, 0))
+            response = client.post(
+                "/api/v2/governed-infer",
+                json={"prompt": "Bounded request", "max_new_tokens": 32, "k": 1},
+            )
+            after = client.get(HEALTH)
+        self.assertEqual(before.status_code, 503)
+        self.assertEqual(before.json()["checks"]["owned_model"]["state"], "UNAVAILABLE")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["state"], "PROPOSAL")
+        self.assertEqual((hash_file.call_count, constructor.call_count), (1, 1))
+        self.assertEqual(after.status_code, 200)
+        owned = after.json()["checks"]["owned_model"]
+        self.assertEqual(owned["state"], "READY")
+        self.assertEqual(owned["load_trigger"], "GOVERNED_INFER")
+        self.assertIsNone(owned["last_error"])
+
+    def test_startup_event_starts_one_background_load(self):
+        app = FastAPI()
+        cortex.register(app)
+        self.assertEqual(cortex.register(app), "owned-khipu-cortex-already-registered")
+        self.assertEqual(app.router.on_startup.count(cortex._begin_startup_load), 1)
+        names = []
+        done = threading.Event()
+
+        def record():
+            names.append(threading.current_thread().name)
+            done.set()
+
+        with mock.patch.object(cortex, "_startup_load", side_effect=record):
+            with TestClient(app):
+                self.assertTrue(done.wait(10))
+            cortex._STARTUP_LOAD_THREAD.join(10)
+        self.assertEqual(names, ["a11oy-owned-khipu-startup-load"])
+        self.assertTrue(cortex._STARTUP_LOAD_THREAD.daemon)
 
     def test_routes_register_before_catchall_and_anatomy_is_digest_only(self):
         app = FastAPI()

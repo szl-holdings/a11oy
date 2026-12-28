@@ -6,6 +6,11 @@ formula authority, the exact szl-nemo E1-E10/R1-R5 witness, and the owned Khipu
 GGUF into one proposal-only CPU inference path. It never grants tool or action
 authority and never persists prompt, evidence text, model output, or private
 reasoning.
+
+The health read reports the last recorded model load and never loads or
+re-hashes the artifact. Loading runs once in a background thread at
+application startup and, when that has not succeeded, on the governed-infer
+path.
 """
 
 import hashlib
@@ -49,11 +54,28 @@ FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 RESERVED_TOKENS = ("<|im_start|>", "<|im_end|>", "<s>", "</s>")
 
 _MODEL_LOCK = threading.Lock()
+# Held only for short record updates, never during a digest pass or a load, so
+# a health read cannot queue behind a load in progress.
+_MODEL_STATE_LOCK = threading.Lock()
 _GENERATION_LOCK = threading.Lock()
 _ANATOMY_LOCK = threading.Lock()
 _MODEL: Any | None = None
 _MODEL_IDENTITY: dict[str, Any] | None = None
-_MODEL_ERROR: str | None = None
+
+
+def _empty_model_state() -> dict[str, Any]:
+    return {
+        "in_progress": False,
+        "load_trigger": None,
+        "last_attempt_started_at": None,
+        "artifact_verified_at": None,
+        "loaded_at": None,
+        "last_error": None,
+    }
+
+
+_MODEL_STATE = _empty_model_state()
+_STARTUP_LOAD_THREAD: threading.Thread | None = None
 _ANATOMY = {"observation_count": 0, "last": None}
 
 
@@ -216,15 +238,42 @@ def _hardware_fingerprint(artifact: Mapping[str, Any]) -> str:
     )
 
 
-def _load_model() -> tuple[Any, dict[str, Any]]:
-    global _MODEL, _MODEL_IDENTITY, _MODEL_ERROR
+def _utc_now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _record_model_state(**changes: Any) -> None:
+    with _MODEL_STATE_LOCK:
+        _MODEL_STATE.update(changes)
+
+
+def _model_state_snapshot() -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    with _MODEL_STATE_LOCK:
+        identity = (
+            deepcopy(_MODEL_IDENTITY)
+            if _MODEL is not None and _MODEL_IDENTITY is not None
+            else None
+        )
+        return identity, dict(_MODEL_STATE)
+
+
+def _load_model(*, trigger: str = "GOVERNED_INFER") -> tuple[Any, dict[str, Any]]:
+    global _MODEL, _MODEL_IDENTITY
     if _MODEL is not None and _MODEL_IDENTITY is not None:
         return _MODEL, deepcopy(_MODEL_IDENTITY)
     with _MODEL_LOCK:
         if _MODEL is not None and _MODEL_IDENTITY is not None:
             return _MODEL, deepcopy(_MODEL_IDENTITY)
+        # A timestamp from an earlier attempt must not vouch for this one.
+        _record_model_state(
+            in_progress=True,
+            load_trigger=trigger,
+            last_attempt_started_at=_utc_now(),
+            artifact_verified_at=None,
+        )
         try:
             artifact = verify_model_artifact()
+            _record_model_state(artifact_verified_at=_utc_now())
             import llama_cpp
 
             version = importlib.metadata.version("llama-cpp-python")
@@ -274,18 +323,40 @@ def _load_model() -> tuple[Any, dict[str, Any]]:
                 },
                 "artifact": artifact,
             }
-            _MODEL = model
-            _MODEL_IDENTITY = identity
-            _MODEL_ERROR = None
+            with _MODEL_STATE_LOCK:
+                _MODEL = model
+                _MODEL_IDENTITY = identity
+                _MODEL_STATE.update(loaded_at=_utc_now(), last_error=None)
             return _MODEL, deepcopy(_MODEL_IDENTITY)
         except CortexBoundaryError as exc:
-            _MODEL_ERROR = exc.code
+            _record_model_state(last_error=exc.code)
             raise
         except Exception as exc:
-            _MODEL_ERROR = f"{type(exc).__name__}"
-            raise CortexBoundaryError(
-                f"owned_model_runtime_unavailable:{type(exc).__name__}"
-            ) from exc
+            code = f"owned_model_runtime_unavailable:{type(exc).__name__}"
+            _record_model_state(last_error=code)
+            raise CortexBoundaryError(code) from exc
+        finally:
+            _record_model_state(in_progress=False)
+
+
+def _startup_load() -> None:
+    try:
+        _load_model(trigger="STARTUP")
+    except CortexBoundaryError:
+        # The failure is recorded; health reports it and governed-infer retries.
+        pass
+
+
+def _begin_startup_load() -> None:
+    # A background thread keeps the digest pass and llama.cpp load from
+    # delaying every other route while the server starts.
+    global _STARTUP_LOAD_THREAD
+    _STARTUP_LOAD_THREAD = threading.Thread(
+        target=_startup_load,
+        name="a11oy-owned-khipu-startup-load",
+        daemon=True,
+    )
+    _STARTUP_LOAD_THREAD.start()
 
 
 def _safe_fragment(value: Any, limit: int = 400) -> str:
@@ -775,7 +846,42 @@ def _error(
     )
 
 
-def health_payload(*, load_model: bool = True) -> tuple[dict[str, Any], int]:
+def _owned_model_check() -> dict[str, Any]:
+    # A public read must not be able to start a full-artifact digest pass or
+    # a llama.cpp load, so this reports what a load attempt last recorded.
+    identity, state = _model_state_snapshot()
+    if identity is not None:
+        check: dict[str, Any] = {
+            "state": "READY",
+            "repository": MODEL_REPOSITORY,
+            "revision": MODEL_REVISION,
+            "filename": MODEL_FILENAME,
+            "sha256": MODEL_SHA256,
+            "size": MODEL_SIZE,
+            "runtime": identity.get("runtime"),
+        }
+    elif state["in_progress"]:
+        check = {"state": "LOADING", "error": "owned_model_loading"}
+    elif state["last_error"] is not None:
+        check = {"state": "UNAVAILABLE", "error": state["last_error"]}
+    else:
+        check = {"state": "NOT_LOADED", "error": "owned_model_not_loaded"}
+    check.update(
+        {
+            "state_basis": "LAST_KNOWN_PROCESS_STATE",
+            "loaded_by_this_request": False,
+            "artifact_hashed_by_this_request": False,
+            "load_trigger": state["load_trigger"],
+            "last_attempt_started_at": state["last_attempt_started_at"],
+            "artifact_verified_at": state["artifact_verified_at"],
+            "loaded_at": state["loaded_at"],
+            "last_error": state["last_error"],
+        }
+    )
+    return check
+
+
+def health_payload() -> tuple[dict[str, Any], int]:
     revision = source_revision()
     checks: dict[str, Any] = {
         "source_revision": {
@@ -821,28 +927,9 @@ def health_payload(*, load_model: bool = True) -> tuple[dict[str, Any], int]:
     except CortexBoundaryError as exc:
         ready = False
         checks["second_brain"] = {"state": "UNAVAILABLE", "error": exc.code}
-    try:
-        if load_model:
-            _, identity = _load_model()
-        else:
-            artifact = verify_model_artifact()
-            identity = {"artifact": artifact, "runtime": {"state": "NOT_LOADED"}}
-        checks["owned_model"] = {
-            "state": "READY" if load_model else "ARTIFACT_VERIFIED",
-            "repository": MODEL_REPOSITORY,
-            "revision": MODEL_REVISION,
-            "filename": MODEL_FILENAME,
-            "sha256": MODEL_SHA256,
-            "size": MODEL_SIZE,
-            "runtime": identity.get("runtime"),
-        }
-    except CortexBoundaryError as exc:
+    checks["owned_model"] = _owned_model_check()
+    if checks["owned_model"]["state"] != "READY":
         ready = False
-        checks["owned_model"] = {
-            "state": "UNAVAILABLE",
-            "error": exc.code,
-            "last_error": _MODEL_ERROR,
-        }
     payload = {
         "schema": HEALTH_SCHEMA,
         "status": "READY" if ready else "UNAVAILABLE",
@@ -1194,9 +1281,13 @@ def register(app: FastAPI, ns: str = "a11oy") -> str:
     if "/api/v2/governed-health" in existing:
         return "owned-khipu-cortex-already-registered"
 
+    add_handler = getattr(getattr(app, "router", None), "add_event_handler", None)
+    if callable(add_handler):
+        add_handler("startup", _begin_startup_load)
+
     @app.get("/api/v2/governed-health")
     def governed_health() -> JSONResponse:
-        payload, status = health_payload(load_model=True)
+        payload, status = health_payload()
         return JSONResponse(payload, status_code=status, headers=_headers())
 
     @app.get("/api/v2/governed-contract")
