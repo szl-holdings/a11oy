@@ -231,14 +231,63 @@ def verify_attestation(raw, marker, token, *, stop=None, deadline=None):
         require(time.monotonic() < attempt_deadline, "RUNTIME_ATTESTATION_VERIFIER_UNAVAILABLE")
 
 
+# Only this reviewed contract checks the upstream Solo Green Merge event.
+# Review its event checks and admission names before rotating this pin.
+MERGE_PUBLISHER = "12fd7665c0b925b636efcbecc68c21483d4fa60a"
+MERGE_ADMISSIONS = (
+    "Admit the queued source before provider mutation",
+    "Deploy, source-bind, and attest exact surface / Admit only canonical A11oy "
+    "or read-only source witness",
+)
+
+
+def require_merge_admissions(transport, marker, run, attempt_path):
+    # The workflow can still be waiting for this boot. Both prerequisite
+    # jobs must already have succeeded before the publisher can write a marker.
+    mismatch = "RUNTIME_PUBLISHER_ADMISSION_MISMATCH"
+    state = (run.get("status"), run.get("conclusion"))
+    require(state in (("in_progress", None), ("completed", "success"))
+            and run.get("workflow_id") == 288177871
+            and run["repository"].get("full_name") == REPOSITORY
+            and run["head_repository"].get("full_name") == REPOSITORY
+            and marker["publisher_sha"] == MERGE_PUBLISHER, mismatch)
+    refs = run.get("referenced_workflows")
+    require(type(refs) is list and all(type(ref) is dict and type(ref.get("path")) is str
+                                      for ref in refs), mismatch)
+    signers = [ref for ref in refs if ref["path"].partition("@")[0] == SIGNER]
+    require(len(signers) == 1 and signers[0]["path"] == SIGNER + "@" + MERGE_PUBLISHER
+            and signers[0].get("sha") == MERGE_PUBLISHER, mismatch)
+
+    page = transport.json(attempt_path + "/jobs?per_page=100")
+    jobs = page.get("jobs")
+    require(type(jobs) is list and type(page.get("total_count")) is int
+            and page["total_count"] == len(jobs) <= 100
+            and all(type(job) is dict for job in jobs), mismatch)
+    seen = set()
+    for name in MERGE_ADMISSIONS:
+        matches = [job for job in jobs if job.get("name") == name]
+        require(len(matches) == 1, mismatch)
+        job = matches[0]
+        require(type(job.get("id")) is int and job["id"] > 0 and job["id"] not in seen
+                and type(job.get("run_id")) is int and job["run_id"] == marker["run_id"]
+                and type(job.get("run_attempt")) is int and job["run_attempt"] == marker["run_attempt"]
+                and job.get("head_sha") == marker["source_sha"] and job.get("head_branch") == "main"
+                and job.get("status") == "completed" and job.get("conclusion") == "success", mismatch)
+        seen.add(job["id"])
+
+
 def fetch_binding(transport, marker):
-    run = transport.json(f"/actions/runs/{marker['run_id']}/attempts/{marker['run_attempt']}")
-    require(run.get("id") == marker["run_id"] and run.get("run_attempt") == marker["run_attempt"]
+    attempt_path = f"/actions/runs/{marker['run_id']}/attempts/{marker['run_attempt']}"
+    run = transport.json(attempt_path)
+    require(type(run.get("id")) is int and run["id"] == marker["run_id"]
+            and type(run.get("run_attempt")) is int and run["run_attempt"] == marker["run_attempt"]
             and run.get("head_sha") == marker["source_sha"] and run.get("head_branch") == "main"
-            and run.get("path") == WORKFLOW and run.get("event") in ("push", "workflow_dispatch")
-            and run.get("repository", {}).get("id") == REPOSITORY_ID
-            and run.get("head_repository", {}).get("id") == REPOSITORY_ID,
+            and run.get("path") == WORKFLOW and run.get("event") in ("push", "workflow_dispatch", "workflow_run")
+            and type(run.get("repository")) is dict and run["repository"].get("id") == REPOSITORY_ID
+            and type(run.get("head_repository")) is dict and run["head_repository"].get("id") == REPOSITORY_ID,
             "RUNTIME_PUBLISHER_RUN_MISMATCH")
+    if run["event"] == "workflow_run":
+        require_merge_admissions(transport, marker, run, attempt_path)
     listing = transport.json(f"/actions/runs/{marker['run_id']}/artifacts?per_page=100")
     artifacts = listing.get("artifacts")
     require(type(artifacts) is list and listing.get("total_count") == len(artifacts)

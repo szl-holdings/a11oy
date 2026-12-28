@@ -187,30 +187,93 @@ def test_fetch_rejects_foreign_repository_and_duplicate_artifact(world):
         FETCH_BINDING(transport, world.marker)
 
 
-def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world):
+def publisher_evidence(world, event):
+    run = {"id": 123, "run_attempt": 2, "head_sha": "a" * 40, "head_branch": "main",
+           "path": identity.WORKFLOW, "event": event, "repository": {"id": identity.REPOSITORY_ID},
+           "head_repository": {"id": identity.REPOSITORY_ID}}
+    if event != "workflow_run":
+        return [run]
+    pin = "12fd7665c0b925b636efcbecc68c21483d4fa60a"
+    world.marker["publisher_sha"] = pin
+    run.update(workflow_id=288177871, status="in_progress", conclusion=None,
+               referenced_workflows=[{"path": identity.SIGNER + "@" + pin, "sha": pin},
+                                     {"path": "other/workflow.yml@main", "sha": "b" * 40}])
+    for field in ("repository", "head_repository"):
+        run[field]["full_name"] = identity.REPOSITORY
+    names = ("Admit the queued source before provider mutation",
+             "Deploy, source-bind, and attest exact surface / Admit only canonical A11oy "
+             "or read-only source witness")
+    jobs = [{"id": n, "name": name, "run_id": 123, "run_attempt": 2, "head_branch": "main",
+             "head_sha": "a" * 40, "status": "completed", "conclusion": "success"}
+            for n, name in enumerate(names, 1)]
+    return [run, {"total_count": len(jobs), "jobs": jobs}]
+
+
+@pytest.mark.parametrize("target,changes", [
+    ("run", {"workflow_id": 1}), ("run", {"path": ".github/workflows/other.yml"}),
+    ("run", {"head_sha": "f" * 40}), ("run", {"head_branch": "topic"}), ("run", {"run_attempt": 1}),
+    ("run", {"status": "completed", "conclusion": "failure"}), ("run", {"status": "queued"}),
+    ("repo", {"full_name": "other/a11oy"}), ("fork", {"full_name": "other/a11oy"}),
+    ("run", {"referenced_workflows": []}), ("run", {"referenced_workflows": [None]}),
+    ("ref", {"path": identity.SIGNER + "@main"}), ("ref", {"sha": "f" * 40}),
+    ("page", {"total_count": 3}), ("caller", {"name": "other"}), ("publisher", {"name": "other"}),
+    ("publisher", {"id": 1}), ("publisher", {"run_id": 124}), ("publisher", {"run_attempt": 1}),
+    ("publisher", {"head_sha": "f" * 40}), ("publisher", {"head_branch": "topic"}),
+    ("caller", {"conclusion": "failure"}), ("publisher", {"conclusion": "skipped"}),
+    ("publisher", {"status": "in_progress"}), ("duplicate_ref", {}), ("duplicate_job", {}),
+    ("unreviewed_pin", {}),
+])
+def test_merge_publication_requires_both_exact_admissions(world, target, changes):
+    run, page = publisher_evidence(world, "workflow_run")
+    ref = run["referenced_workflows"][0]
+    caller, publisher = page["jobs"]
+    if target == "duplicate_ref":
+        run["referenced_workflows"].append(ref)
+    elif target == "duplicate_job":
+        page["jobs"].append(dict(caller, id=3))
+        page["total_count"] += 1
+    elif target == "unreviewed_pin":
+        ref["sha"] = world.marker["publisher_sha"] = "f" * 40
+        ref["path"] = identity.SIGNER + "@" + ref["sha"]
+    else:
+        targets = {"run": run, "repo": run["repository"], "fork": run["head_repository"],
+                   "ref": ref, "caller": caller, "publisher": publisher, "page": page}
+        targets[target].update(changes)
+    transport = Mock()
+    transport.json.side_effect = [run, page]
+    with pytest.raises(identity.EvidenceBlocked, match="RUNTIME_PUBLISHER_"):
+        FETCH_BINDING(transport, world.marker)
+    transport.archive.assert_not_called()
+    assert transport.json.call_count <= 2
+
+
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch", "workflow_run", "completed_merge"])
+def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world, event):
+    prefix = publisher_evidence(world, "workflow_run" if event == "completed_merge" else event)
+    if event == "completed_merge":
+        prefix[0].update(status="completed", conclusion="success")
     import io
     import zipfile
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as writer:
         writer.writestr("hf-runtime-binding.json", canonical(world.body))
     archive = buffer.getvalue()
-    run = {"id": 123, "run_attempt": 2, "head_sha": "a" * 40, "head_branch": "main",
-           "path": identity.WORKFLOW, "event": "push", "repository": {"id": identity.REPOSITORY_ID},
-           "head_repository": {"id": identity.REPOSITORY_ID}}
     meta = {"id": 7, "expired": False, "name": "hf-runtime-identity-123-2",
             "digest": "sha256:" + hashlib.sha256(archive).hexdigest(), "size_in_bytes": len(archive),
             "workflow_run": {"id": 123, "head_sha": "a" * 40, "head_branch": "main",
                              "repository_id": identity.REPOSITORY_ID, "head_repository_id": identity.REPOSITORY_ID}}
     transport = Mock()
-    transport.json.side_effect = [run, {"artifacts": [meta], "total_count": 1}, meta]
+    transport.json.side_effect = [*prefix, {"artifacts": [meta], "total_count": 1}, meta]
     transport.archive.return_value = archive
     assert FETCH_BINDING(transport, world.marker) == canonical(world.body)
     transport.archive.assert_called_once_with(7)
-    transport.json.side_effect = [run, {"artifacts": [meta], "total_count": 1}, {**meta, "expired": True}]
+    if len(prefix) == 2:
+        assert transport.json.call_args_list[1].args == ("/actions/runs/123/attempts/2/jobs?per_page=100",)
+    transport.json.side_effect = [*prefix, {"artifacts": [meta], "total_count": 1}, {**meta, "expired": True}]
     with pytest.raises(identity.EvidenceBlocked, match="METADATA_MISMATCH"):
         FETCH_BINDING(transport, world.marker)
     for name in ["hf-runtime-identity-123-1", "other"]:
-        transport.json.side_effect = [run, {"artifacts": [{**meta, "name": name}], "total_count": 1}]
+        transport.json.side_effect = [*prefix, {"artifacts": [{**meta, "name": name}], "total_count": 1}]
         with pytest.raises(identity.EvidenceBlocked, match="ARTIFACT_UNAVAILABLE"):
             FETCH_BINDING(transport, world.marker)
 
