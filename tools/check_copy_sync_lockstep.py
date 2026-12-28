@@ -875,7 +875,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     ".github/scripts/admit_execution_handoff.py": "dd84ddcdd40fd68a87cfe59ed5b977e0cba9c24f58321f3f954d93a63ccf1a6e",
     # The first source-admission gate imports this pure plan parser by a fixed path.
     # Its complete bytes are part of the reviewed deployment helper closure.
-    "scripts/estate_repair_dispatch.py": "94bbbf48839e9d394264986255d87590e33a2b75aba3fd7d8d9a17b62e68982e",    ".github/scripts/collect_execution_readiness.py": "bf649b6caa1fa0a7440cb785809b96de25e42c7a08667b02d5e66403dea450c2",
+    "scripts/estate_repair_dispatch.py": "94bbbf48839e9d394264986255d87590e33a2b75aba3fd7d8d9a17b62e68982e",    ".github/scripts/collect_execution_readiness.py": "d2adf4d808f88aa4ec85fe7e40c3c9b6426e88b1df36f0397c7060515cc4bf4f",
     ".github/scripts/materialize_execution_authority_pins.py": "70c0aa8857127ce4cec78e512b8f1ccc36affb78ab5ee334f6b8c6f003f448df",
     "szl_execution_readiness.py": "9b4b4102037ee1f941bf4a6e01ad05e163c9159722ab394a6833a58fb51e49cd",
     "observer_adapters.py": "84b80c124c8e6e70c0292934f150873ea93340a8995795e48cab477628e90b66",
