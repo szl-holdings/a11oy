@@ -153,19 +153,26 @@ class _ProposalRefs(HTMLParser):
         self.refs: dict[str, str] = {}
         self.inert = 0
 
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag in self.CDATA_CONTENT_ELEMENTS:
+            self.set_cdata_mode(tag)
+        elif tag not in ("template", "noscript"):
+            self.handle_endtag(tag)
+
     def handle_endtag(self, tag, /):
         if tag in ("template", "noscript"):
             self.inert = max(0, self.inert - 1)
 
     def handle_starttag(self, tag, attrs):
+        if tag == "plaintext":
+            raise ValueError("inactive console document")
         if tag in ("template", "noscript"):
             self.inert += 1
         if self.inert:
             return
         if tag == "base":
             raise ValueError("unexpected console base")
-        if tag == "plaintext":
-            raise ValueError("inactive console document")
         if tag not in ("script", "link"):
             return
         key = "src" if tag == "script" else "href"

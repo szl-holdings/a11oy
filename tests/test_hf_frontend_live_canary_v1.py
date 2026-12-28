@@ -829,3 +829,21 @@ def test_active_proposal_references_after_closed_text_still_match(monkeypatch):
             transform=lambda html, tag=tag: f"<{tag}>" + html + f"</{tag}>" + html,
         )
         assert item["status"] == "match" and not failures, tag
+
+
+def test_self_closing_nonvoid_containers_keep_proposal_assets_inactive(monkeypatch):
+    for tag in ("textarea", "title", "xmp", "iframe", "noembed", "noframes", "style", "template", "noscript"):
+        item, failures = _exercise_assets(
+            monkeypatch,
+            transform=lambda html, tag=tag: f"<{tag}/>" + html,
+        )
+        assert item["status"] != "match" and failures, tag
+
+
+def test_plaintext_inside_an_inert_container_cannot_reactivate_assets(monkeypatch):
+    for tag in ("template", "noscript"):
+        item, failures = _exercise_assets(
+            monkeypatch,
+            transform=lambda html, tag=tag: f"<{tag}><plaintext></{tag}>" + html,
+        )
+        assert item["status"] != "match" and failures, tag
