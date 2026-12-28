@@ -626,6 +626,49 @@ def test_hosted_route_independently_rejects_stale_cached_verdict(monkeypatch, co
     assert response["probe_verdict_available"] is False
 
 
+def test_manual_refresh_cannot_publish_across_worker_restart():
+    """An old response arriving after restart belongs to the stopped lifecycle."""
+    from types import SimpleNamespace
+
+    entered, release = threading.Event(), threading.Event()
+    restarted, finish = threading.Event(), threading.Event()
+    payload, _, _ = fixture()
+    old = {"verdict": payload, "source": SOURCE, "evidence": None}
+    calls = []
+
+    def fetch(*args, **kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            entered.set()
+            assert release.wait(5)
+            return old
+        restarted.set()
+        assert finish.wait(5)
+        raise subject.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=600)
+
+    reader = subject.Reader(environ=dict(ENV), fetch=fetch,
+                            transport_factory=lambda *_: SimpleNamespace(close=lambda: None))
+    previous = threading.Thread(target=reader.refresh)
+    previous.start()
+    try:
+        assert entered.wait(3)
+        reader.stop()
+        assert reader.start()
+        release.set()
+        assert restarted.wait(3)
+        previous.join(timeout=3)
+        assert not previous.is_alive()
+        assert reader.snapshot(now=subject.timestamp(CHECKED)) == {
+            "verdict": None, "reason": "NOT_OBSERVED", "evidence": None}
+    finally:
+        release.set()
+        finish.set()
+        previous.join(timeout=5)
+        reader.stop()
+    assert reader.thread is None
+    assert len(calls) == 2
+
+
 def test_lifecycle_single_worker_stop_restart_and_fresh_identity():
     calls = []; ready = threading.Event(); env = dict(ENV)
     reader = subject.Reader(environ=env, interval=60)
