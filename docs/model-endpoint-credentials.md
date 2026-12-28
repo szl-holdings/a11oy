@@ -118,3 +118,33 @@ This source change provisions no credentials and claims no live qualification.
 Cloudflare's [service-token contract](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)
 documents the two headers and Service Auth policy. The two-header mode preserves
 the model gateway's independent `Authorization` header.
+
+## Separate energy operator anchor
+
+The energy operator may use a second Cloudflare Access application for the
+always-on node. Leave all three settings absent to keep the existing behavior.
+This does not change the code engine's single-origin credential contract.
+
+| Setting | Kind | Meaning |
+| --- | --- | --- |
+| `A11OY_OMEN_CF_ACCESS_ORIGIN` | Variable | Bare HTTPS origin for the anchor, port 443 |
+| `A11OY_OMEN_CF_ACCESS_CLIENT_ID` | Secret | Dedicated anchor service token ID |
+| `A11OY_OMEN_CF_ACCESS_CLIENT_SECRET` | Secret | Matching dedicated secret |
+
+Use an explicit `A11OY_OMEN_BASE_URL` or its existing energy alias. It must
+match the anchor origin and may end in `/v1`. Confirm the anchor's Service Auth
+policy and the allowed paths before provisioning. The operator uses the pair
+only for the configured catalog probe, chat completion and native embedding
+routes. The GPU bearer remains separate. Keep the gateway and anchor origins
+distinct and use different credentials. A partial pair or mismatched origin
+blocks the anchor request. Remove the three optional settings together during
+a coordinated handover to roll back. Do not copy the gateway pair to the anchor.
+
+The operator status field `dispatch_failures` lists the most recent unresolved
+failure per public node and operation in the current process. Each row contains
+a fixed reason, job kind and UTC observation time. A successful response clears
+only the matching operation. A failure can predate a subsequent probe, so
+compare timestamps and check the measurement window separately. A 404 can
+mean a missing route or model. Verify the provider's catalog and API support
+before changing routing. No model, URL, prompt, exception body or credential
+is included in these rows.
