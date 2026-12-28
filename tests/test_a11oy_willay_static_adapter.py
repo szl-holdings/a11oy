@@ -28,7 +28,7 @@ IR = "3ffa657e52739e410cca679648416351943c1e5ce25983f6fe2250993cbfea6f"
 REQUEST_ID = "c74e75c6-29c9-4818-b747-0ce9ddeece8b"
 HEADERS = {
     "Content-Type": "text/plain",
-    "X-Request-ID": REQUEST_ID,
+    "X-Willay-Request-ID": REQUEST_ID,
     "X-Willay-Source-Revision": service.SOURCE_REVISION,
     "Authorization": "Bearer test-operator",
     "X-A11oy-Tenant": "fixture",
@@ -126,11 +126,11 @@ class WillayCheckTests(unittest.TestCase):
     def test_authority_and_headers_before_stream_read(self):
         with patch.object(Request, "stream", side_effect=AssertionError("body read")):
             for key, status in (("Authorization", 401), ("X-A11oy-Tenant", 403),
-                                ("X-Request-ID", 400), ("X-Willay-Source-Revision", 409)):
+                                ("X-Willay-Request-ID", 400), ("X-Willay-Source-Revision", 409)):
                 self.post(headers={k: v for k, v in HEADERS.items() if k != key}, status=status)
             for extra, status in (({"Authorization": "Bearer wrong"}, 401),
                                   ({"X-A11oy-Tenant": "other"}, 403),
-                                  ({"X-Request-ID": "anything"}, 400),
+                                  ({"X-Willay-Request-ID": "anything"}, 400),
                                   ({"X-Willay-Source-Revision": "f"*40}, 409),
                                   ({"Content-Encoding": "gzip"}, 415),
                                   ({"Content-Type": "application/json"}, 415),
@@ -140,6 +140,55 @@ class WillayCheckTests(unittest.TestCase):
                 self.post(status=503)
             self.post(headers=[*HEADERS.items(), ("X-A11oy-Tenant", "other")], status=400)
             self.post(b"x"*65537, status=413)
+
+    def test_transport_trace_is_independent_of_editor_request(self):
+        trace = [("X-Request-ID", "edge"), ("X-Request-ID", "upstream")]
+        admitted = self.post(headers=[*HEADERS.items(), *trace])
+        self.assertEqual(admitted["status"], "STATIC_CHECKED_UNQUALIFIED")
+        with patch.object(Request, "stream", side_effect=AssertionError("body read")):
+            missing = {k: v for k, v in HEADERS.items() if k != "X-Willay-Request-ID"}
+            result = self.post(headers={**missing, "X-Request-ID": REQUEST_ID}, status=400)
+            self.assertEqual(result["reason"], "INVALID_REQUEST_ID")
+            anonymous = [(k, v) for k, v in HEADERS.items() if k != "Authorization"]
+            self.post(headers=[*anonymous, *trace], status=401)
+            joined = {**HEADERS, "X-Willay-Request-ID": f"{REQUEST_ID}, {REQUEST_ID}"}
+            self.assertEqual(self.post(headers=joined, status=400)["reason"], "INVALID_REQUEST_ID")
+            for key in HEADERS:
+                with self.subTest(key=key):
+                    duplicate = [*HEADERS.items(), (key.lower(), HEADERS[key]), *trace]
+                    result = self.post(headers=duplicate, status=400)
+                    self.assertEqual(result, {"status": "HOLD",
+                                             "reason": "AMBIGUOUS_" + key.upper().replace("-", "_")})
+
+    def test_interleaved_requests_keep_their_own_declaration_and_identity(self):
+        from httpx import ASGITransport, AsyncClient
+
+        async def check(client, index):
+            name = f"item{index}"
+            request_id = f"f8541b4c-117d-4aa2-904d-{index:012x}"
+            data = f"source {name} is Synthetic\nshow {name}\n".encode()
+
+            async def chunks():
+                yield data[:12]
+                await asyncio.sleep(0)
+                yield data[12:]
+
+            response = await client.post(service.ROUTE, content=chunks(), headers={
+                **HEADERS, "X-Willay-Request-ID": request_id, "X-Request-ID": "shared-proxy",
+            })
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertEqual(body["request_id"], request_id)
+            self.assertEqual(body["declaration_sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(body["status"], "STATIC_CHECKED_UNQUALIFIED")
+            self.assertEqual([row["id"] for row in body["outputs"]], [name])
+
+        async def exercise():
+            transport = ASGITransport(app=self.client.app)
+            async with AsyncClient(transport=transport, base_url="https://test.invalid") as client:
+                await asyncio.gather(*(check(client, n) for n in range(12)))
+
+        asyncio.run(exercise())
 
     def test_stream_limits_and_exact_boundary(self):
         self.post(b"", status=400)

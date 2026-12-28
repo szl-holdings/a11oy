@@ -231,6 +231,21 @@ jobs:
           output-file: a11oy-image-sbom.cyclonedx.json
           upload-artifact: true
 
+      - name: Check Willay declarations in the isolated PR image
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ env.IMAGE }}:pr-${{ steps.ver.outputs.sha7 }}"
+          IMAGE_ID="$(docker image inspect --format '{{.Id}}' "${TAG}")"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "${IMAGE_ID}")" = "${GITHUB_SHA}"
+          git show "${GITHUB_SHA}:.github/scripts/smoke_willay_image.py" |
+            docker run --rm -i --pull never --network none --read-only \
+              --cap-drop ALL --security-opt no-new-privileges --pids-limit 128 --memory 2g \
+              --tmpfs /tmp:rw,nosuid,nodev,size=128m --tmpfs /app/data:rw,nosuid,nodev,size=128m \
+              --entrypoint python "${IMAGE_ID}" -I -B -
+
       - name: Rehearse required POST contracts in isolated PR image
         if: github.event_name == 'pull_request'
         timeout-minutes: 8

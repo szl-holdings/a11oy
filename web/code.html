@@ -214,7 +214,9 @@ hr{border:0;border-top:1px solid var(--gold-line);margin:14px 0;}
   <section id="willay" class="evidence-card text-sm" aria-labelledby="willayTitle">
     <h2 class="evidence-card__title" id="willayTitle">Willay declaration checker</h2>
     <p>Trace the labels that reach each output. Edit the sample below or paste your own declaration.
-      This check runs no models or tools and grants no execution authority.</p>
+      This check runs no models or tools and grants no execution authority.
+      For safety verdicts, open the <a href="/willay" referrerpolicy="no-referrer">Willay safety gateway</a>.
+      The link does not send your draft or access details to the gateway.</p>
     <div class="willay-grid">
       <div class="field">
         <label class="field__label" for="willayDeclaration">Declaration</label>
@@ -751,14 +753,43 @@ loadProfiles();
     if (status.textContent === "DRAFT") return;
     show("HOLD", "The draft or access details changed. Check again.");
   }
-  for (const field of [source, tenant, token]) field.addEventListener("input", invalidate);
+  for (const field of [source, tenant, token]) {
+    field.addEventListener("input", invalidate);
+    field.addEventListener("change", invalidate);
+  }
   window.addEventListener("pagehide", invalidate);
+
+  // Match the v1 response contract in a11oy_willay_static_adapter.py. Unknown
+  // diagnostics and schema extensions cannot supply text for a receipt preview.
+  const unverified = ["measurement_verified","proof_verified","production_authority",
+    "identity_verified","freshness_verified"];
+  const notEmitted = ["signature","archive","projection"];
+  const resultFields = ["schema","status","reason","checker_binding","expected_checker_source_revision",
+    "ir_sha256","declaration_sha256","declaration_bytes","outputs","line","request_id",
+    "execution_authority","deployment",...unverified,...notEmitted];
+  const holdCodes = new Set([
+    "INVALID_DOCUMENT_SIZE", "NUMBER_NOT_SUPPORTED", "INVALID_FIELDS",
+    "INVALID_LIST_SIZE", "INVALID_IDENTIFIER", "DUPLICATE_REFERENCE",
+    "DUPLICATE_KEY", "INVALID_SCHEMA", "DUPLICATE_DEFINITION", "INVALID_LABEL",
+    "EFFECTS_NOT_SUPPORTED", "OP_NOT_SUPPORTED", "UNRESOLVED_REFERENCE",
+    "UNRESOLVED_OUTPUT", "INVALID_JSON", "INVALID_ENCODING",
+    "INVALID_CONTROL_CHARACTER", "LINE_LIMIT", "LINE_BYTE_LIMIT",
+    "SOURCE_AFTER_DEFINITION", "INPUT_LIMIT", "DEFINITION_AFTER_SHOW",
+    "NODE_LIMIT", "JOIN_ARITY", "INVALID_JOIN_REFERENCE", "OUTPUT_LIMIT",
+    "INVALID_STATEMENT", "IR_BYTE_LIMIT"
+  ]);
+  const unavailableCodes = new Set(["CHECKER_IMPORT_UNAVAILABLE", "CHECKER_UNAVAILABLE"]);
+
+  function exactFields(value, fields) {
+    return value !== null && typeof value === "object" && !Array.isArray(value) &&
+      Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key));
+  }
 
   function validOutputs(rows) {
     const names = new Set();
     const allowed = ["Measured", "Reported", "Synthetic", "Unavailable"];
     return rows.length > 0 && rows.length <= 128 && rows.every(row => {
-      if (!row || Object.keys(row).length !== 3 || typeof row.id !== "string" ||
+      if (!exactFields(row, ["id","source_labels","contains_unavailable"]) || typeof row.id !== "string" ||
           !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(row.id) || names.has(row.id)) return false;
       names.add(row.id);
       const labels = row.source_labels;
@@ -769,13 +800,12 @@ loadProfiles();
   }
 
   function bound(result, http, id, size, digest) {
-    if (!result || result.schema !== "a11oy.code.willay-static-check/v1" ||
+    if (!exactFields(result, resultFields) || result.schema !== "a11oy.code.willay-static-check/v1" ||
         result.request_id !== id || result.declaration_bytes !== size ||
         result.declaration_sha256 !== digest || result.expected_checker_source_revision !== revision ||
         result.execution_authority !== "NONE" || result.deployment !== "HOLD" ||
-        !["measurement_verified","proof_verified","production_authority","identity_verified","freshness_verified"]
-          .every(key => result[key] === false) ||
-        !["signature","archive","projection"].every(key => result[key] === "NOT_EMITTED") ||
+        !unverified.every(key => result[key] === false) ||
+        !notEmitted.every(key => result[key] === "NOT_EMITTED") ||
         !Array.isArray(result.outputs)) return false;
     const pinned = http === 200 && result.checker_binding === "PINNED_LOCAL_BYTES";
     if (result.status === "STATIC_CHECKED_UNQUALIFIED") {
@@ -783,12 +813,12 @@ loadProfiles();
         typeof result.ir_sha256 === "string" && /^[a-f0-9]{64}$/.test(result.ir_sha256) &&
         validOutputs(result.outputs);
     }
-    if (result.ir_sha256 !== null || result.outputs.length ||
-        typeof result.reason !== "string" || !/^[A-Z][A-Z0-9_]{0,63}$/.test(result.reason)) return false;
+    if (result.ir_sha256 !== null || result.outputs.length) return false;
     if (result.status === "UNAVAILABLE") {
-      return http === 503 && result.checker_binding === "UNAVAILABLE" && result.line === null;
+      return http === 503 && result.checker_binding === "UNAVAILABLE" && result.line === null &&
+        unavailableCodes.has(result.reason);
     }
-    return pinned && result.status === "HOLD" && (result.line === null ||
+    return pinned && result.status === "HOLD" && holdCodes.has(result.reason) && (result.line === null ||
       (Number.isInteger(result.line) && result.line >= 1 && result.line <= 1024));
   }
 
@@ -827,15 +857,17 @@ loadProfiles();
         method: "POST", body: bytes, signal: request.signal, cache: "no-store",
         mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
         headers: {
-          "Content-Type": "text/plain", "X-Willay-Source-Revision": revision, "X-Request-ID": id,
+          "Content-Type": "text/plain", "X-Willay-Source-Revision": revision, "X-Willay-Request-ID": id,
           "X-A11oy-Tenant": owner, "Authorization": "Bearer " + bearer
         }
       });
       if (!current()) return;
       const http = response.status;
       if (http === 401 || http === 403) return show("HOLD", "Access denied. Check the tenant and operator token.");
+      if (http === 409) return show("HOLD", "The checker revision changed. Save your draft and refresh the editor.");
+      if (http === 400) return show("HOLD", "The request was rejected. Save your draft and refresh the editor if this continues.");
       if (http !== 200 && http !== 503) {
-        return show(http === 400 || http === 413 || http === 422 ? "HOLD" : "UNAVAILABLE",
+        return show(http === 413 || http === 415 || http === 422 ? "HOLD" : "UNAVAILABLE",
           "The checker could not accept this request (HTTP " + http + ").");
       }
       if (!/^application\/json(?:;|$)/i.test(response.headers.get("content-type") || "")) {
