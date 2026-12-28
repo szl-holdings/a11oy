@@ -34,6 +34,7 @@ Run offline:  python szl_energy_ledger.py        (self-test: chain verify + tamp
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import threading
@@ -268,28 +269,58 @@ def _entry_digest(seq: int, prev_digest: str, payload_digest: str) -> str:
 
 _PRIVATE_NODE = "blackwell-primary"
 _PUBLIC_PRIVATE_NODE = "Sovereign GPU 4"
-_PUBLIC_CHARGE_DECISION_FIELDS = {
-    "receipt_type", "node", "joules_measured", "joules_label", "kwh",
-    "grid_price_eur_mwh", "grid_paid_us_to_compute", "price_per_kwh_cents",
-    "amount_cents", "currency", "ts", "source_job_digest",
+# A None leaf is a JSON scalar. Lists have a single item schema; a one-item
+# tuple permits a nullable object. A published decision must match in full.
+_PUBLIC_CHARGE_DECISION = {
+    **dict.fromkeys(("receipt_type", "node", "joules_measured", "joules_label", "kwh",
+                     "grid_price_eur_mwh", "grid_paid_us_to_compute", "price_per_kwh_cents",
+                     "amount_cents", "currency", "ts", "source_job_digest")),
+    "honesty": dict.fromkeys(("sovereign", "lambda", "free_energy", "revenue")),
 }
-_PUBLIC_HONESTY_FIELDS = {"sovereign", "lambda", "free_energy", "revenue"}
+_PUBLIC_RESET_DECISION = {
+    **dict.fromkeys(("schema", "reason", "reset_at", "prior_generation_sha256",
+                     "quarantine_manifest_sha256", "authorization", "billable",
+                     "sovereign", "lambda_status")),
+    "prior_files": [dict.fromkeys(("name", "bytes", "sha256"))],
+    "strict_errors": [dict.fromkeys(("file", "line", "column", "reason"))],
+    "prior_chain": {
+        **dict.fromkeys(("ok", "length", "links_intact", "receipts_intact", "genesis_prev")),
+        "first_break": (dict.fromkeys(("index", "reason")),),
+        "retention_anchor": ({
+            **dict.fromkeys(("first_seq", "external_prev_digest", "evidence")),
+            "retained_segments": [None],
+        },),
+    },
+}
+
+
+def _public_shape(value, shape) -> bool:
+    if isinstance(shape, dict):
+        return isinstance(value, dict) and all(
+            key in shape and _public_shape(item, shape[key]) for key, item in value.items()
+        )
+    if isinstance(shape, list):
+        return isinstance(value, list) and all(_public_shape(item, shape[0]) for item in value)
+    if isinstance(shape, tuple):
+        return value is None or _public_shape(value, shape[0])
+    return value is None or type(value) in (str, int, float, bool)
+
+
+def _as_object(value) -> dict:
+    return value if isinstance(value, dict) else {}
 
 
 def _public_scalars(record: dict, keys) -> dict:
-    return {key: record[key] for key in keys if key in record and
-            (record[key] is None or type(record[key]) in (str, int, float, bool))}
+    return {key: record[key] for key in keys if key in record and _public_shape(record[key], None)}
 
 
 def _public_entry(entry: dict) -> dict:
-    """Project a job without changing its durable record or receipt hash."""
-    job = entry.get("job") or {}
-    receipt = entry.get("receipt") or {}
-    decision = receipt.get("decision") or {}
+    """Project a ledger entry without changing its durable record or receipt hash."""
+    job = _as_object(entry.get("job"))
+    receipt = _as_object(entry.get("receipt"))
+    decision = _as_object(receipt.get("decision"))
     private_names = (_PRIVATE_NODE, _PUBLIC_PRIVATE_NODE)
     private = job.get("node") in private_names or decision.get("node") in private_names
-    if not private and decision.get("schema") == "SZL.Energy.LedgerReset.v1":
-        return entry  # The existing forensic reset record is not a job.
 
     public = _public_scalars(entry, ("seq", "prev_digest", "billable", "reason",
                                      "idempotency_key", "entry_digest"))
@@ -300,19 +331,17 @@ def _public_entry(entry: dict) -> dict:
         public["job"]["node"] = _PUBLIC_PRIVATE_NODE
         if "model" in job:
             public["job"]["model"] = "private chat model"
-    public["charge"] = _public_scalars(entry.get("charge") or {}, ("status", "reason",
+    public["charge"] = _public_scalars(_as_object(entry.get("charge")), ("status", "reason",
                                      "would_charge_cents", "amount_cents"))
-    public_receipt = _public_scalars(receipt, ("payload_digest",))
-    allowed_decision = _public_scalars(decision, _PUBLIC_CHARGE_DECISION_FIELDS)
-    honesty = decision.get("honesty")
-    if isinstance(honesty, dict):
-        allowed_decision["honesty"] = _public_scalars(honesty, _PUBLIC_HONESTY_FIELDS)
-    # A modified decision would fail independent hashing. Publish the complete
-    # public-format decision or disclose that the original is retained privately.
-    if (decision.get("receipt_type") == "SZL.Energy.JouleCharge.v1" and
-            (not private or decision.get("node") == _PUBLIC_PRIVATE_NODE) and
-            allowed_decision == decision):
-        public_receipt["decision"] = allowed_decision
+    public_receipt = _public_scalars(receipt, ("schema", "payload_digest"))
+    charge_is_public = (decision.get("receipt_type") == "SZL.Energy.JouleCharge.v1" and
+                        (not private or decision.get("node") == _PUBLIC_PRIVATE_NODE) and
+                        _public_shape(decision, _PUBLIC_CHARGE_DECISION))
+    reset_is_public = (not private and decision.get("schema") == "SZL.Energy.LedgerReset.v1" and
+                       _public_shape(decision, _PUBLIC_RESET_DECISION))
+    # A redacted decision would not hash to the original digest.
+    if charge_is_public or reset_is_public:
+        public_receipt["decision"] = copy.deepcopy(decision)
     else:
         public_receipt["decision_withheld"] = True
     public["receipt"] = public_receipt

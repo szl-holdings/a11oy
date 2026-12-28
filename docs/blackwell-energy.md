@@ -75,3 +75,5 @@ establishes no hardware ownership, signed composite receipt, restraint approval
 or production readiness.
 
 Public ledger job metadata is limited to the documented accounting fields. Private jobs display the public node and model labels. New charge decisions use the public node label so clients can hash the complete decision. If a historical decision commits private or unrecognized fields, the public receipt retains its original digest and reports `decision_withheld: true`. The individual receipt endpoint verifies the stored original. The internal ledger retains the original evidence.
+
+The same rule applies to forensic reset receipts. The published v1 reset decision can include the generation and manifest digests, retained-file names, sizes and hashes, structured parse errors, and the prior chain verdict and retention anchor. Unknown nested fields or an unexpected structure withhold the decision; ordinary reset decisions remain independently hashable. Unsigned extensions are omitted from public ledger and receipt reads.

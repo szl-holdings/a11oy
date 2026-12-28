@@ -106,3 +106,69 @@ def test_public_job_metadata_does_not_inherit_unlisted_fields(tmp_path):
     historical["private_extension"] = "private"
     assert ledger._public_entry(historical) == entry
     assert ledger.sha256_canon(entry["receipt"]["decision"]) == entry["receipt"]["payload_digest"]
+
+def test_genuine_reset_and_legacy_extensions_on_public_routes(tmp_path, monkeypatch):
+    import json
+
+    path = tmp_path / "forensic.jsonl"
+    path.write_bytes(b'{"incomplete":')
+    writer = ledger.EnergyLedger(path=str(path))
+    original, = writer.entries()
+    original = deepcopy(original)
+    assert original["receipt"]["decision"]["prior_files"]
+    assert original["receipt"]["decision"]["strict_errors"]
+    assert original["receipt"]["decision"]["prior_chain"]["first_break"] is None
+    app = FastAPI()
+    ledger.register(app)
+    with TestClient(app) as client:
+        for change in ("ordinary", "unsigned", "signed-file", "signed-error", "signed-chain", "shape"):
+            entry = deepcopy(original)
+            receipt = entry["receipt"]
+            decision = receipt["decision"]
+            if change == "unsigned":
+                entry["human_notes"] = "private-fixture"
+                entry["job"]["debug"] = "private-fixture"
+                entry["charge"]["debug"] = "private-fixture"
+                receipt["debug"] = "private-fixture"
+            elif change == "signed-file":
+                decision["prior_files"][0]["internal_path"] = "private-fixture"
+            elif change == "signed-error":
+                decision["strict_errors"][0]["internal_message"] = "private-fixture"
+            elif change == "signed-chain":
+                decision["prior_chain"]["first_break"] = {"index": 0, "note": "private-fixture"}
+            elif change == "shape":
+                decision["prior_files"] = ["private-fixture"]
+            receipt["payload_digest"] = ledger.sha256_canon(decision)
+            entry["entry_digest"] = ledger._entry_digest(entry["seq"], entry["prev_digest"], receipt["payload_digest"])
+            path.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+            raw = path.read_bytes()
+            reader = ledger.EnergyLedger(path=str(path))
+            assert reader.verify()["ok"]
+            monkeypatch.setattr(ledger, "_LEDGER", reader)
+            base = "/api/a11oy/v1/energy"
+            for suffix in ("/ledger", "/ledger/summary", "/receipt/" + entry["idempotency_key"]):
+                response = client.get(base + suffix)
+                assert response.status_code == 200 and "private-fixture" not in response.text
+                data = response.json()
+                view = data["entry"] if "entry" in data else data["receipts"][0]
+                if change in ("ordinary", "unsigned"):
+                    assert view == original
+                    assert ledger.sha256_canon(view["receipt"]["decision"]) == view["receipt"]["payload_digest"]
+                else:
+                    assert view["receipt"] == {"schema": receipt["schema"], "decision_withheld": True,
+                                               "payload_digest": receipt["payload_digest"]}
+                if "rehash" in data:
+                    assert data["rehash"]["matches"]
+            assert reader.entries() == [entry] and path.read_bytes() == raw
+
+
+@pytest.mark.parametrize("field", ["job", "charge", "receipt", "decision"])
+def test_nonobject_legacy_metadata_does_not_escape_or_break_projection(field):
+    entry = {"receipt": {"decision": {}}, "job": {}, "charge": {}}
+    if field == "decision":
+        entry["receipt"]["decision"] = ["private-fixture"]
+    else:
+        entry[field] = ["private-fixture"]
+    result = ledger._public_entry(entry)
+    assert "private-fixture" not in repr(result)
+    assert result["receipt"]["decision_withheld"]
