@@ -2,7 +2,9 @@
 
 The Council is implemented as a deterministic authority kernel, not as one privileged language model.
 
-Models and other advisers may submit assessments. They do not receive execution authority. The kernel owns capability checks, exact-target authorization, role coverage, categorical vetoes, correlation-aware diversity, decision state, minority reports, budgets, and receipts.
+Models and other advisers may submit assessments. The kernel owns capability checks, exact-target authorization, role coverage, categorical vetoes, correlation-aware diversity, decision state, minority reports, budgets, and receipts.
+
+The kernel cannot tell which members are model-backed. `AdvisoryCouncil` compiles a roster that declares each seat's backing, so that model-backed seats can tighten a decision but never authorize one. See [ADVISORY.md](ADVISORY.md).
 
 ## Council roles
 
