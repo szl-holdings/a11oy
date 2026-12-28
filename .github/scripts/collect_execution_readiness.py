@@ -199,6 +199,16 @@ def bracket(client, context, *, hf_token=None):
         _relock().validate_state_store_status(storage)
     except Exception:
         raise CollectionBlocked("FENCED_STORAGE_UNAVAILABLE") from None
+    # The route validator also checks the estate snapshot. A terminal refusal
+    # from the collector is not evidence of disk failure. Keep the fenced-store
+    # check above first and never copy upstream messages into a public reason.
+    if series.get("terminal") is True and series.get("state") == "BLOCKED":
+        failures = series.get("critical_failures")
+        if failures == ["github_inventory_unavailable"]:
+            raise CollectionBlocked("SERIES_A_GITHUB_INVENTORY_UNAVAILABLE")
+        if failures == ["huggingface_inventory_unavailable"]:
+            raise CollectionBlocked("SERIES_A_HF_INVENTORY_UNAVAILABLE")
+        raise CollectionBlocked("SERIES_A_ESTATE_BLOCKED")
     try:
         response = _relock().requests.Response()
         response.status_code = 200
@@ -208,7 +218,6 @@ def bracket(client, context, *, hf_token=None):
         _relock().validate_route("series_a_status", response, context.source_revision, "SZL_GIT_SHA", ORIGIN,
                                  series_a_database="/tmp/a11oy-state/series-a/control-plane-v2.sqlite3")
     except Exception as exc:
-        # A failed route may be an estate observation, not a storage outage.
         # Map only reviewed validator codes. Never echo a provider exception.
         if isinstance(exc, _relock().SeriesAStatusError) and exc.code in (
             "SERIES_A_IDENTITY_UNAVAILABLE", "SERIES_A_ESTATE_UNAVAILABLE",

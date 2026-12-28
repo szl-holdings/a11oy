@@ -17,6 +17,14 @@ looking up the nonce. Read the collector's fixed error code before taking action
 
 | Code | Meaning | Next step |
 |---|---|---|
+| `SERIES_A_GITHUB_INVENTORY_UNAVAILABLE` or `SERIES_A_HF_INVENTORY_UNAVAILABLE` | The terminal snapshot names a single unavailable inventory. | Match the status digest to the manifest and check the named public observation. Wait for a fresh successful observation before verification. |
+| `SERIES_A_ESTATE_BLOCKED` | The terminal snapshot is blocked for another or multiple reasons. | Review the matching manifest. This code does not certify storage health. |
+| `SERIES_A_IDENTITY_UNAVAILABLE` | The route rejected the source, schema or signing identity. | Recheck the exact deployed source and approved runtime identity. |
+| `SERIES_A_ESTATE_UNAVAILABLE` | The snapshot was not a complete, clean observation. | Check terminal state and the critical failure list against the matching manifest. |
+| `SERIES_A_PERSISTENCE_UNAVAILABLE` | The storage descriptor, database, mount or journal contract failed validation. | Verify the configured database path and read back the required mount and journal mode. |
+| `SERIES_A_STORE_IDENTITY_REQUIRED` | Store identity, creation time or receipt counters are invalid. | Verify the store instance and confirm the receipt count is positive and no greater than the last sequence. |
+| `SERIES_A_CHAIN_HEAD_INVALID` | The receipt chain head is absent or malformed. | Check the current chain against independently retained receipts. |
+| `SERIES_A_VALIDATION_UNAVAILABLE` | The validator failed outside the known refusal classes. | Investigate the exact validator revision in isolation. Keep execution blocked. |
 | `OPERATOR_REQUIRED` | The runtime did not recognize the caller as an operator. | Check the approved operator credential binding. This result tells you nothing about whether an export exists. |
 | `TENANT_REQUIRED` | The tenant check failed. | Verify that the operator and the collector use the configured tenant. |
 | `OPERATOR_BINDING_CHANGED` | The current operator reference differs from the original one. | Stop and verify the original tenant and admission record. |
