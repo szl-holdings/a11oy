@@ -299,3 +299,14 @@ def test_proxy_environment_is_not_used(monkeypatch):
         server.server_close()
     assert result["status"] == "ok", result["reason"]
     assert result["text"] == "ready"
+
+
+@pytest.mark.parametrize("done", [False, None, "true", 1])
+def test_non_final_reply_is_not_a_vote(endpoint, done):
+    body = {"model": "kimi-k3.1-pro:cloud", "message": {"role": "assistant", "content": "partial answer"}}
+    if done is not None:
+        body["done"] = done
+    result, _ = _vote(KimiK31ProVoter(), lambda r: httpx.Response(200, json=body))
+    assert result["status"] == "error"
+    assert result["text"] is None
+    assert "non-final" in result["reason"]

@@ -18,8 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is recorded in the tree.
 - The reply is bounded while it streams (1,000,000 bytes, checked against `Content-Length`
   first), must not be compressed, must finish within 120 s in total, and is not sent through
-  proxy variables. Redirects, other models' replies, duplicate JSON keys, empty answers and
-  answers cut off at the token budget are errors, not votes. Error reasons clip upstream text.
+  proxy variables. Redirects, other models' replies, duplicate JSON keys, non-final replies
+  (`done` not true), empty answers and answers cut off at the token budget are errors, not
+  votes. Error reasons clip upstream text.
 - `tests/test_ollama_voters.py` runs in the demo-critical job.
 
 ### Fixed - restraint canary records why its one POST was refused

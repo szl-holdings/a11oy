@@ -16,7 +16,7 @@ budget and concurrency admission exists. Calling ``vote()`` directly is an
 operator-side library path. The hosted Space joins no tailnet, so an endpoint
 reachable only over the tailnet is UNAVAILABLE there.
 
-It never fabricates text. An empty or cut-off answer, a reply naming a
+It never fabricates text. An empty, cut-off or non-final answer, a reply naming a
 different model, a redirect, a non-200 status, a compressed, oversized or
 malformed body, a JSON object with duplicate keys, or a reply that does not
 finish within ``TIMEOUT_SECONDS`` is an error, not a vote. The size bound is
@@ -144,6 +144,8 @@ class OllamaChatVoter(BaseVoter):
         served = body.get("model")
         if served not in self.accepted_model_names():
             raise RuntimeError(f"Ollama served {_clip(served)}, not {self.MODEL_ID!r}")
+        if body.get("done") is not True:
+            raise RuntimeError("Ollama returned a non-final reply (done is not true)")
 
         message = body.get("message")
         content = message.get("content") if isinstance(message, dict) else None
