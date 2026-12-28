@@ -152,6 +152,10 @@ class SeriesAStatusError(RelockError):
         self.code = code
 
 
+class SeriesAEstateError(RelockError):
+    """Series-A passed the persistence checks but lacks a clean estate observation."""
+
+
 @lru_cache(maxsize=1)
 def execution_validator():
     spec = importlib.util.spec_from_file_location("_relock_execution_readiness", REPOSITORY_ROOT / "szl_execution_readiness.py")
@@ -953,13 +957,6 @@ def validate_route(
         ):
             raise SeriesAStatusError("SERIES_A_IDENTITY_UNAVAILABLE")
         if (
-            payload.get("terminal") is not True
-            or payload.get("state") != "OBSERVED"
-            or not isinstance(critical_failures, list)
-            or critical_failures
-        ):
-            raise SeriesAStatusError("SERIES_A_ESTATE_UNAVAILABLE")
-        if (
             payload.get("database") != series_a_database
             or not isinstance(storage, Mapping)
             or storage.get("persistence_required") is not True
@@ -986,6 +983,10 @@ def validate_route(
             raise SeriesAStatusError("SERIES_A_STORE_IDENTITY_REQUIRED")
         if re.fullmatch(r"[0-9a-f]{64}", str(storage.get("chain_head") or "")) is None:
             raise SeriesAStatusError("SERIES_A_CHAIN_HEAD_INVALID", "Series-A receipt chain head is invalid")
+        # Check storage first so an estate outage cannot hide a broken chain.
+        if (payload.get("terminal") is not True or payload.get("state") != "OBSERVED"
+                or not isinstance(critical_failures, list) or critical_failures):
+            raise SeriesAEstateError("Series-A estate state is incomplete or blocked")
         evidence["source_bound"] = True
         evidence["estate_state"] = payload["state"]
         evidence["critical_failures"] = list(critical_failures)

@@ -83,7 +83,9 @@ class CollectorReasonCodes(unittest.TestCase):
             ({}, {"last_receipt_sequence": 2}, "SERIES_A_STORE_IDENTITY_REQUIRED"),
             ({}, {"chain_head": "private detail"}, "SERIES_A_CHAIN_HEAD_INVALID"),
             ({"signing_key_source": "unknown"}, {"chain_head": None}, "PROCESS_IDENTITY_MISMATCH"),
-            ({"state": "PENDING"}, {"mount_verified": False}, "SERIES_A_ESTATE_UNAVAILABLE"),
+            ({"state": "PENDING"}, {"mount_verified": False}, "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+            ({"terminal": False, "state": "BLOCKED", "critical_failures": ["github_inventory_unavailable"]},
+             {}, "SERIES_A_ESTATE_UNAVAILABLE"),
         ):
             with self.subTest(reason=reason), self.assertRaises(self.c.CollectionBlocked) as caught:
                 run(fields, items)
