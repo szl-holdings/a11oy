@@ -550,12 +550,14 @@ class Reader:
         return state
 
     def refresh(self):
+        # Bind queued and in-flight reads to the lifecycle that requested them.
+        stop = self.stop_event
         with self._refresh_lock:
-            if self.stop_event.is_set() or time.monotonic() < self._retry_at:
+            if stop.is_set() or time.monotonic() < self._retry_at:
                 return
-            self._refresh()
+            self._refresh(stop)
 
-    def _refresh(self):
+    def _refresh(self, stop):
         source = self.env.get("SZL_GIT_SHA", "")
         transport = None
         try:
@@ -564,14 +566,14 @@ class Reader:
                     "CANONICAL_ORIGIN_REQUIRED")
             token = next((self.env.get(k, "").strip() for k in
                           ("SZL_READINESS_GH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN") if self.env.get(k)), "")
-            transport = self.transport_factory(token, self.stop_event)
+            transport = self.transport_factory(token, stop)
             with MATRIX.open("rb") as stream:
                 matrix = strict(stream.read(MAX_JSON + 1))
             options = {"execution_context_provider": self.execution_context_provider} if self.execution_context_provider else {}
             state = self.fetch(transport, source, matrix, now=datetime.now(timezone.utc), **options)
             require(source == self.env.get("SZL_GIT_SHA") and hosted(self.env)
                     and self.env.get("SZL_READINESS_CANONICAL_ORIGIN", ORIGIN) == ORIGIN
-                    and not self.stop_event.is_set(), "READINESS_IDENTITY_CHANGED")
+                    and not stop.is_set(), "READINESS_IDENTITY_CHANGED")
         except EvidenceBlocked as error:
             if error.retry_after is not None:
                 self._retry_at = time.monotonic() + error.retry_after
@@ -585,7 +587,7 @@ class Reader:
                 except Exception:
                     pass
         with self.lock:
-            if not self.stop_event.is_set():
+            if self.stop_event is stop and not stop.is_set():
                 self.state = state
 
     def _loop(self):
@@ -601,8 +603,8 @@ class Reader:
         with self.lifecycle:
             if self.thread is not None and self.thread.is_alive():
                 return False
-            self.stop_event = threading.Event()
             with self.lock:
+                self.stop_event = threading.Event()
                 self.state = {"verdict": None, "reason": "NOT_OBSERVED", "evidence": None}
             if not hosted(self.env):
                 return False
