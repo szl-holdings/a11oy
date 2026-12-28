@@ -180,12 +180,32 @@ assert.equal(totals, blocked, 'a late poll must not rewind operator state');
 await show({ running: true, node_status: blocked.node_status,
   lung_probe: { [name]: { reason: 'metered_endpoint_excluded' } } });
 assert.deepEqual(notes(), ['Metered endpoint excluded']);
+await show({ running: false, node_status: { A: 'idle', B: 'idle', C: 'idle' },
+  lung_probe: {
+    A: { reachable: false, reason: 'redirect_refused' },
+    B: { reachable: false, reason: 'dns_failure' },
+    C: { reachable: false, reason: 'metered_endpoint_excluded' },
+    unrelated: { reachable: true, reason: 'ok' },
+  } });
+assert.equal(get('probe-detail').textContent, 'Last probes · 0 reached · 2 failed · 1 excluded');
+assert.match(notes()[0], /Redirect refused/);
+for (const [reason, message] of [
+  ['auth_refused', /Authorization refused/], ['access_configuration_error', /check preflight/],
+  ['timeout', /timed out/], ['<do-not-display>', /^Probe failed$/],
+]) {
+  await show({ running: true, node_status: { A: 'idle', B: 'idle', C: 'idle' },
+    lung_probe: { A: { reachable: false, reason }, B: { reachable: true, reason: 'ok' } } });
+  assert.match(notes()[0], message);
+  assert.equal(get('probe-detail').textContent, 'Last probes · 1 reached · 1 failed · 1 unknown');
+}
 await show({ running: true, stub_mode: true, node_status: blocked.node_status });
+assert.match(get('probe-detail').textContent, /Sample mode/);
 assert.match(get('run-text').textContent, /sample mode/);
 assert.deepEqual(notes(), [], 'last poll diagnostics must clear');
 for (const invalid of [{ __error: true }, {}, { running: true, nodes_degraded: 'bad' }]) {
   await show(invalid);
   assert.equal(get('nodes').children.length, 0);
+  assert.equal(get('probe-detail').textContent, '');
   assert.equal(totals, null);
   assert.equal(get('play').disabled, true);
 }
