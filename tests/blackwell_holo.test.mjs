@@ -169,3 +169,135 @@ for (const [name, mutate] of Object.entries({
     assert.throws(() => inspect(data.m, data.p), /Unverified response/);
   });
 }
+
+// Drive the shipped handlers with a manually advanced clock. The fetch stub
+// deliberately ignores cancellation so the deadline must stand on its own.
+function deadlineViewer() {
+  let wall = Date.now();
+  let elapsed = 0;
+  const timers = new Map();
+  const nodes = new Map();
+  const pending = [];
+  const snapshots = [];
+  const element = () => ({
+    getContext: () => null,
+    getBoundingClientRect: () => ({ width: 0, height: 0 }),
+    classList: { toggle(_key, value) { this.active = value; } },
+    append() {}, replaceChildren() {}, click() {}, querySelectorAll: () => [],
+  });
+  function get(id) {
+    if (!nodes.has(id)) nodes.set(id, element());
+    return nodes.get(id);
+  }
+  class SnapshotURL extends URL {
+    static createObjectURL(blob) {
+      snapshots.push(blob);
+      return 'blob:fixture';
+    }
+  }
+  const context = {
+    document: { getElementById: get, createElement: element, createTextNode: (s) => s, addEventListener() {} },
+    window: { addEventListener() {} },
+    location: { protocol: 'https:', origin: 'https://example.test' },
+    ResizeObserver: class { observe() {} },
+    devicePixelRatio: 1, AbortController, URL: SnapshotURL, Blob,
+    Date: class extends Date { static now() { return wall; } },
+    performance: { now: () => elapsed },
+    setTimeout(fn, delay) { timers.set(fn, delay); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+    fetch(url, { signal }) {
+      return new Promise((resolve) => pending.push({
+        signal,
+        finish: (data) => resolve({
+          ok: true, url, redirected: false,
+          headers: { get: () => 'application/json' },
+          json: async () => data,
+        }),
+      }));
+    },
+  };
+  return {
+    loaded: runInNewContext(script, context, { timeout: 1500 }),
+    get, pending, snapshots,
+    advance(ms, wallMs = ms) { elapsed += ms; wall += wallMs; },
+    deadline() {
+      const active = [...timers].filter(([, delay]) => delay === 18000);
+      assert.equal(active.length, 1);
+      active[0][0]();
+    },
+  };
+}
+
+test('counts keep serving separate and never attribute a peer receipt to Blackwell', async () => {
+  for (const target of ['qualified', 'peer', 'serving']) {
+    const { m, p, n } = fixture();
+    if (target === 'serving') {
+      n.state = 'SERVING';
+      p.counts.serving = 1;
+    } else if (target === 'peer') {
+      p.nodes.push({ ...n, node_id: 'peer', state: 'SERVING' });
+      for (const key of Object.keys(p.counts)) p.counts[key]++;
+    }
+    const h = deadlineViewer();
+    h.pending[0].finish(m);
+    h.pending[1].finish(p);
+    await h.loaded;
+    const node = target === 'serving' ? 'Serving' : 'Qualified';
+    assert.equal(h.get('poolState').textContent, node);
+    assert.equal(h.get('poolState').classList.active, target === 'serving');
+    assert.equal(h.get('qualified').textContent, p.counts.qualified);
+    assert.equal(h.get('serving').textContent, p.counts.serving);
+    h.get('save').onclick();
+    const saved = JSON.parse(await h.snapshots[0].text());
+    assert.equal(saved.pool.node, node);
+    assert.equal(saved.pool.serving, p.counts.serving);
+    assert.equal(saved.release_authorized, false);
+    h.advance(121000);
+    h.get('save').onclick();
+    assert.equal(h.snapshots.length, 1);
+    assert.equal(h.get('serving').textContent, '—');
+    assert.equal(h.get('save').disabled, true);
+  }
+});
+
+test('an uncooperative reader cannot block retry or overwrite the next snapshot', async () => {
+  const h = deadlineViewer();
+  const first = fixture();
+  first.n.state = 'SERVING';
+  first.p.counts.serving = 1;
+  h.advance(18000);
+  h.deadline();
+  await h.loaded;
+  assert.equal(h.pending.length, 2);
+  assert.ok(h.pending.every((r) => r.signal.aborted));
+  assert.match(h.get('notice').textContent, /timed out/);
+  assert.equal(h.get('reload').disabled, false);
+  h.get('save').onclick();
+  assert.equal(h.snapshots.length, 0);
+  const second = fixture();
+  const retry = h.get('reload').onclick();
+  h.pending[2].finish(second.m);
+  h.pending[3].finish(second.p);
+  await retry;
+  h.pending[0].finish(first.m);
+  h.pending[1].finish(first.p);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.get('poolState').textContent, 'Qualified');
+  assert.equal(h.get('serving').textContent, 0);
+  assert.equal(h.get('save').disabled, false);
+});
+
+test('timer delay, wall clock rollback and suspension cannot revive late evidence', async () => {
+  for (const [elapsed, wall] of [[18000, 18000], [18001, -1000], [1000, 18001]]) {
+    const h = deadlineViewer();
+    const { m, p } = fixture();
+    h.pending[0].finish(m);
+    h.advance(elapsed, wall);
+    h.pending[1].finish(p);
+    await h.loaded;
+    assert.match(h.get('notice').textContent, /timed out/);
+    assert.equal(h.get('poolState').textContent, 'Unknown');
+    assert.equal(h.get('save').disabled, true);
+    assert.equal(h.get('reload').disabled, false);
+  }
+});
