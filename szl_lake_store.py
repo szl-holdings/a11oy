@@ -949,14 +949,23 @@ class ReceiptLedger:
 
         with self._lock, self._organ_lock(org, write=False):
             for path in self._iter_partition_files(org):
-                with open(path, "r", encoding="utf-8") as fh:
+                # Match recovery byte-for-byte. Universal newline mode would
+                # silently convert a torn CRLF ending into a valid LF.
+                with open(path, "rb") as fh:
                     for lineno, raw in enumerate(fh, 1):
                         line = raw.strip()
                         if not line:
                             continue
                         pos += 1
+                        if not raw.endswith(b"\n"):
+                            broken.append({
+                                "position": pos,
+                                "kind": "unterminated_record",
+                                "detail": f"{os.path.basename(path)}:{lineno}",
+                            })
+                            continue
                         try:
-                            env = strict_json_loads(line)
+                            env = strict_json_loads(line.decode("utf-8"))
                         except (ValueError, RecursionError):
                             broken.append({
                                 "position": pos,

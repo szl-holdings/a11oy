@@ -988,7 +988,9 @@ def _load_lines(root: str) -> tuple[Optional[list[dict]], Optional[str]]:
             raw = open(path, "rb").read()
         except OSError as exc:
             return None, type(exc).__name__
-        for line in raw.splitlines():
+        if not raw.endswith(b"\n") and raw.rsplit(b"\n", 1)[-1].strip():
+            return None, "unterminated receipt line"
+        for line in raw.split(b"\n"):
             if not line.strip():
                 continue
             try:

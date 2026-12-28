@@ -481,7 +481,10 @@ class CodeRunloopAdmission(unittest.TestCase):
     def test_legacy_log_extends_with_body_bound_receipt(self):
         self._post_fixed()
         path = next(self.log.rglob("*.ndjson"))
-        first = json.loads(path.read_bytes())
+        complete = path.read_bytes()
+        path.write_bytes(complete.removesuffix(b"\n"))
+        self.assertFalse(journey.verify_ledger(str(self.log))["ok"])
+        first = json.loads(complete)
         self.assertEqual(first["schema"], "szl.lake.receipt/v2")
         first.pop("receipt_body_hash")
         first["schema"] = "szl.lake.receipt/v1"
