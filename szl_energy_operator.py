@@ -1023,9 +1023,25 @@ _PROBE_UA = os.environ.get(
     "Mozilla/5.0 (compatible; szl-energy-operator/1.0; +https://a-11-oy.com)")
 
 
+def _metered_inference_origin(url: str) -> bool:
+    """The public inference gateway is a billing surface, not an autonomous worker.
+
+    Its catalog is readable without authorization to generate. Do not send
+    operator credentials, initiate purchases or select a fallback on its behalf.
+    """
+    from urllib.parse import urlsplit
+    try:
+        host = urlsplit(url).hostname or ""
+        return host.encode("idna").decode("ascii").lower().rstrip(".") == "inference.a-11-oy.com"
+    except (ValueError, UnicodeError):
+        return False  # Leave validation of malformed URLs to the transport.
+
+
 def _with_model_access_headers(headers: dict, url: str) -> dict:
     """Keep the shared gateway and the optional energy anchor separate."""
     from szl_model_access import ModelAccessConfigurationError, model_access_headers_for_origin
+    if _metered_inference_origin(url):
+        raise ModelAccessConfigurationError("ENERGY_METERED_ENDPOINT")
     merged = dict(headers)
     gateway = model_access_headers_for_origin(url)
     anchor = _anchor_access_headers(url)
@@ -1083,6 +1099,19 @@ def _anchor_access_headers(url: str) -> dict:
         if pair[header] == os.environ.get(key):
             raise ModelAccessConfigurationError("ENERGY_ACCESS_PAIR_REUSED")
     return pair
+
+
+def _dispatch_http_status(exc: Exception) -> dict[str, int]:
+    """Expose only a bounded integer. Never include a response, URL or body."""
+    try:
+        import httpx
+    except ImportError:
+        return {}
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = getattr(exc.response, "status_code", None)
+        if type(code) is int and 300 <= code <= 599:
+            return {"http_status": code}
+    return {}
 
 
 def _dispatch_failure_reason(exc: Exception) -> str:
@@ -1229,6 +1258,10 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None, *,
     import urllib.error as _e
     import urllib.request as _u
     from szl_model_access import ModelAccessConfigurationError
+
+    if _metered_inference_origin(base_url):
+        _record_probe(base_url, False, "metered_endpoint_excluded")
+        return False
 
     class _NoRedirect(_u.HTTPRedirectHandler):
         def redirect_request(self, request, fp, code, msg, headers, newurl):
@@ -1879,23 +1912,31 @@ class OperatorDaemon:
                     rag.warm_demo_queries()
                 except Exception:  # noqa: BLE001 — warming is best-effort, never fatal
                     pass
-        # Persist after every sweep so counts are durable regardless of entry point
-        # (the loop also persists; direct run_once() callers/tests get the same).
+        # Commit once per sweep, including calls made outside the worker.
         self._persist()
         return produced
 
     def _run(self) -> None:
-        """The non-stop loop body. Graceful: re-checks the stop flag each sweep."""
+        """Run sweeps with interruptible backoff during an outage."""
+        empty_sweeps = 0
         try:
             while not self._stop.is_set():
-                self.run_once()
-                self._persist()
+                produced = self.run_once()
+                # The private worker saves a completed job itself. Failed
+                # preflights return early, before the ordinary sweep's save.
+                if self._blackwell_only and not produced:
+                    self._persist()
+                empty_sweeps = 0 if produced else min(6, empty_sweeps + 1)
                 # Backpressure: gentle inter-sweep sleep, interruptible by stop().
                 # THROTTLE genuinely backs the loop off (longer sleep) so an expensive
                 # grid window is honored, not just labeled.
                 sleep_s = self.job_interval_s
                 if self._work_mode == WORK_MODE_THROTTLE:
                     sleep_s = self.job_interval_s * _throttle_sleep_mult()
+                # Never shorten the existing grid throttle or configured interval.
+                # No model response means no jobs. Retry in 1, 2, 4, 8, 16, 30 s.
+                if empty_sweeps:
+                    sleep_s = max(sleep_s, min(30.0, 2.0 ** (empty_sweeps - 1)))
                 self._stop.wait(sleep_s)
         finally:
             with self._lock:
@@ -2181,6 +2222,7 @@ class OperatorDaemon:
                 self._node_status[node.name] = "DEGRADED"
                 self._dispatch_failures[dispatch_key] = {
                     "reason": reason, "observed_at": _now_iso(),
+                    **_dispatch_http_status(exc),
                 }
             return None
         job_end_ts = time.time()
