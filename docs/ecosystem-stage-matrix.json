@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-12-28T03:57:41Z",
+  "observedAt": "2026-12-28T18:46:14Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
@@ -27,7 +27,7 @@
     "githubReadinessEntries": 19,
     "huggingFacePublic": {
       "models": 123,
-      "datasets": 160,
+      "datasets": 156,
       "spaces": 92,
       "kernels": 14
     },
@@ -2558,16 +2558,6 @@
       ]
     },
     {
-      "id": "SZLHOLDINGS/governed-sft-mix-v2",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/governed-sft-mix-v2"
-      ]
-    },
-    {
       "id": "SZLHOLDINGS/high-value-systems-corpus-v1",
       "repoType": "dataset",
       "stage": "inventory",
@@ -2998,16 +2988,6 @@
       ]
     },
     {
-      "id": "SZLHOLDINGS/rag-corpus-v2",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/rag-corpus-v2"
-      ]
-    },
-    {
       "id": "SZLHOLDINGS/readiness-runs",
       "repoType": "dataset",
       "stage": "inventory",
@@ -3135,26 +3115,6 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/datasets/SZLHOLDINGS/szl-artifacts"
-      ]
-    },
-    {
-      "id": "SZLHOLDINGS/szl-distill-abstention-v3-calib",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/szl-distill-abstention-v3-calib"
-      ]
-    },
-    {
-      "id": "SZLHOLDINGS/szl-distill-v4-calib",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/szl-distill-v4-calib"
       ]
     },
     {
