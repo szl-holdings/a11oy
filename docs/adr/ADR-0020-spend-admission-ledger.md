@@ -5,7 +5,7 @@
 
 - **Status:** Proposed 2026-12-28. The owner chose "ledger first, spending still blocked". The code is a **library only** and is **ROADMAP** in production. Nothing imports it, it serves no route, and the state store does not list it yet. `/ask` fan-out in `a11oy_v4_agent.py` stays BLOCKED.
 - **Code:** `szl_spend_admission.py` (governance layer: a deny-by-default admission guard).
-- **Tests:** `tests/test_spend_admission.py`. All offline. They cover processes racing for the last dollars, and a real state store taken over uncleanly.
+- **Tests:** `tests/test_spend_admission.py` (policy, reserve, closing, receipts, races) and `tests/test_spend_admission_state_store.py` (a real `StateStore` on a fake CAS dataset: unclean takeover, hold, rearm, fencing, `open_default`). All offline. They cover processes racing for the last dollars, and a real state store taken over uncleanly.
 - **Related:** `szl_spend_cap.py` (in-process cap, unchanged), ADR-0001 (state store).
 
 ## Context
@@ -65,15 +65,17 @@ So the first write in each epoch records an `EPOCH` event. It also records a `HO
 - the claim kind is unknown;
 - epochs were skipped since the last one the ledger saw.
 
+The `EPOCH` and `HOLD` events record what the store reported, so they are kept even when the write that observed them is refused. `observe_epoch()` records them without any other change; rollout step 2 calls it at boot. An epoch lower than the last one recorded means the store and the ledger disagree. Every write, closings included, then answers `UNAVAILABLE: STATE_STORE_EPOCH_REGRESSED` until an operator looks.
+
 While held, new reservations are refused (`SPEND_HELD`). An operator lifts the hold with `rearm(operator_id, reason, unrecorded_usd)`. `unrecorded_usd` books an estimate of what may have been lost. A hold persists in the ledger, so a later clean deploy does not lift it silently. The ledger does not authenticate the operator; the route that calls `rearm` must.
 
 ### Receipts
 
 Every state change appends an event to a SHA-256 hash chain (`prev` to `digest`, genesis 64 zeros). The changes are reserve, commit, refund, abandon, expire, epoch, hold and rearm. Each event carries a DSSE envelope from `szl_dsse.sign_payload`: ECDSA-P256 when the signing key is present, otherwise an honest UNSIGNED envelope. If signing raises, the event is stored UNSIGNED with the failure named. No signature is ever fabricated.
 
-Refusals change no state and write nothing. A flood of refused requests cannot grow the database.
+Refusals change no state and write nothing of their own. The one exception is the `EPOCH` and `HOLD` events above, which a write records before it is refused, at most once per epoch. A flood of refused requests cannot grow the database.
 
-`status()` and `verify()` are read paths. They open the database read-only, never create it and never sign. `verify()` recomputes the chain and cross-checks the running totals against the reservations.
+`status()` and `verify()` are read paths. They open the database read-only, never create it and never sign. `verify()` recomputes the chain and cross-checks the running totals against the reservations and the event log. It counts signatures that verify against the trust ring separately from signatures that are merely present.
 
 ## Approaches considered
 
@@ -85,7 +87,7 @@ Refusals change no state and write nothing. A flood of refused requests cannot g
 
 `a11oy_state_store.STORES` is unchanged in this step, deliberately. Registering a store changes the live `/api/a11oy/v1/storage/status` payload and the HEAD claim origins. `.github/scripts/await_hf_configuration_handover.py` and `.github/scripts/verify_canonical_a11oy.py` both compare those against an exact store list. The capture step in `hf-sync.yml` runs the new script against the old image, so registering needs a transition that accepts both lists. HEAD validation also rejects labels it does not know. Once a spend snapshot exists, an image without the label cannot boot from that HEAD. That rollback rule belongs in the same step.
 
-Until then, `open_default()` returns `UNAVAILABLE: SPEND_STORE_NOT_REGISTERED` whenever the state store is enabled. The managed path is tested against a real `StateStore` built with an extra spec.
+Until then, `open_default()` returns `UNAVAILABLE: SPEND_STORE_NOT_REGISTERED` whenever the state store is enabled. The managed path is tested against a real `StateStore` built with an extra spec. Because HEAD validation reads the module's store list, those tests also add the label to `a11oy_state_store.STORES` for their own duration. That simulates the registration; it does not test it.
 
 ## Honest limits
 
@@ -94,6 +96,7 @@ Until then, `open_default()` returns `UNAVAILABLE: SPEND_STORE_NOT_REGISTERED` w
 - **Late reports.** After its deadline, a reservation is charged in full. A later commit cannot lower the charge, and a later overrun above the reservation is not recorded. The caller's own hard timeout must be shorter than the deadline.
 - **Wall clock.** Deadlines use the writer's wall clock. Skew between containers moves expiry by the skew.
 - **Handover.** While the state store drains for a handover, commits are refused like other new writes. Those reservations expire and are charged in full.
+- **False holds.** The ledger cannot see the claim of an epoch it never wrote in. So it holds after skipped epochs even when every handover was clean, until `observe_epoch()` runs at each boot (rollout step 2).
 - **No periodic budget.** The cap only grows when an operator raises it.
 
 ## Rollout (ROADMAP, each a separate PR with the owner's approval)

@@ -754,6 +754,8 @@ jobs:
           tests/test_x402_origin_admission.py
           tests/test_x402_admission_cache_contract.py
           tests/test_spend_cap.py
+          tests/test_spend_admission.py
+          tests/test_spend_admission_state_store.py
           -q
       - name: Verify signing state route no-write guard in isolation
         # The original process-wide no-write assertion is unchanged and the
