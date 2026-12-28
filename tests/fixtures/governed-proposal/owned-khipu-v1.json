@@ -162,15 +162,10 @@
     "tool_execution": false,
     "authority_state": "NO_ACTION_AUTHORITY",
     "model": {
-      "id": "SZLHOLDINGS/SZL-Khipu-1.5B-GGUF/SZL-Khipu-1.5B-Q4_K_M.gguf",
       "repository": "SZLHOLDINGS/SZL-Khipu-1.5B-GGUF",
       "revision": "67d60ec577730747055491640cfb91fc4a4b5d25",
       "filename": "SZL-Khipu-1.5B-Q4_K_M.gguf",
       "sha256": "13c1a1993063e1dff92f7413ccf48eaca6d48efc8801ae9af35961ae3396623a",
-      "size": 986047904,
-      "adapter_revision": "none",
-      "tokenizer_revision": "67d60ec577730747055491640cfb91fc4a4b5d25",
-      "template_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "ownership": "SZL_HOLDINGS_OWNED_ARTIFACT"
     },
     "runtime": {
@@ -190,7 +185,7 @@
       "private_graph_present": false,
       "query_latency": {
         "label": "MEASURED",
-        "value_ms": 2.0
+        "value_ms": 2
       }
     },
     "evidence_handles": [
