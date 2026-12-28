@@ -190,7 +190,7 @@ test("the source config pins the live Worker's name, routes and dataset", async 
   const config = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
   assert.equal(config.name, "szl-revenue-tracker");
   assert.equal(config.main, "src/index.mjs");
-  assert.equal(config.compatibility_date, "2024-09-01");
+  assert.equal(config.compatibility_date, "2026-11-19");
   assert.equal(config.workers_dev, false);
   assert.deepEqual(config.routes.map((route) => route.pattern),
     ["a-11-oy.com/api/a11oy/v1/*", "a-11-oy.com/v1/*", "inference.a-11-oy.com/v1/*"]);
