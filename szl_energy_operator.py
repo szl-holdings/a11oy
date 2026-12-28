@@ -1288,6 +1288,8 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None, *,
     import urllib.request as _u
     from szl_model_access import ModelAccessConfigurationError
 
+    if catalog is not None:
+        catalog.clear()
     if _metered_inference_origin(base_url):
         _record_probe(base_url, False, "metered_endpoint_excluded")
         return False
@@ -1296,8 +1298,6 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None, *,
         def redirect_request(self, request, fp, code, msg, headers, newurl):
             return None
 
-    if catalog is not None:
-        catalog.clear()
     if timeout is None:
         timeout = _PROBE_TIMEOUT_S
     headers = {"User-Agent": _PROBE_UA}
