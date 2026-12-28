@@ -105,3 +105,6 @@ same Windows user that performed installation; a SYSTEM task cannot decrypt that
 user's DPAPI data. The canonical client's matching target configuration must be
 provisioned separately through the hosting provider's secret mechanism. Do not
 print decrypted configuration, put keys in command arguments, or commit it.
+
+For an operator-owned Linux Blackwell host with a private SSH forward, see the
+[Linux Blackwell meter staging and service runbook](BLACKWELL_METER_LINUX.md).

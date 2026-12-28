@@ -542,10 +542,11 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def main():
+def main(*, verifier=None):
     # Configuration validation precedes every listener, sampler and GPU read.
     try:
-        verifier = MeterRequestVerifier.from_environment()
+        if verifier is None:
+            verifier = MeterRequestVerifier.from_environment()
         if not _client_allowed(BIND):
             raise MeterAuthConfigurationError("invalid exporter bind address")
     except MeterAuthConfigurationError:
