@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {buildContract, handleRequest} from '../cloudflare/a11oy-governed-inference-worker.mjs';
 const require = createRequire(import.meta.url);
@@ -571,4 +572,64 @@ test('a Khipu response must be bound to the request, public evidence, witnesses 
     assert.doesNotMatch(h.status(), /PROPOSAL RECEIVED/);
     h.api.destroy();
   }
+});
+
+// Rebind the fields the browser computes from synthetic evidence. The fixture's
+// opaque engine observations stay fixed. No signing or model call takes place.
+function withEvidence(handles) {
+  const proposal = clone(owned.proposal);
+  const payload = proposal.receipt.payload;
+  const event = proposal.anatomy_observation.event;
+  function hash(value) {
+    const json = JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
+    return createHash('sha256').update(json).digest('hex');
+  }
+  proposal.evidence_handles = handles;
+  proposal.evidence_set_sha256 = event.evidence_set_sha256 = payload.evidence_set_sha256 = hash(handles);
+  proposal.request_id = event.request_id = payload.request_id = hash({
+    source_revision: proposal.source_revision, prompt_sha256: payload.prompt_sha256,
+    evidence_set_sha256: payload.evidence_set_sha256, model_revision: proposal.model.revision,
+    max_new_tokens: 64, k: 3
+  }).slice(0, 32);
+  event.receipt_sha256 = proposal.receipt.receipt_sha256 = hash(payload);
+  return proposal;
+}
+
+test('Khipu can cite the fourth public handle while k stays three', async () => {
+  const cited = owned.proposal.evidence_handles[0];
+  const seeds = Array.from({length: 4}, (_, i) => ({
+    node_id: 'seed-' + i, source: 'https://example.invalid/seed/' + i,
+    sha256: createHash('sha256').update('seed-' + i).digest('hex')
+  }));
+  async function submit(proposal, failure) {
+    const h = await ready(owned);
+    try {
+      h.get('prompt').value = 'Review public evidence.';
+      h.setPost(async () => Response.json(proposal, {headers: owned.headers}));
+      await h.form().fire('submit');
+      assert.equal(postCalls(h).length, 1);
+      assert.equal(JSON.parse(postCalls(h)[0].body).k, 3);
+      if (failure) {
+        assert.match(h.status(), failure);
+        assert.ok(!h.container.textContent.includes(proposal.output));
+      } else {
+        assert.match(h.status(), /^PROPOSAL RECEIVED/);
+        assert.ok(h.container.textContent.includes(cited.source));
+        assert.ok(!h.container.textContent.includes(seeds[0].source));
+        assert.ok(h.container.textContent.includes(proposal.receipt.receipt_sha256));
+      }
+    } finally { h.api.destroy(); }
+  }
+  for (let n = 1; n <= 4; n++) {
+    await submit(withEvidence([...seeds.slice(0, n - 1), cited]));
+  }
+  const inconsistent = /citations are missing or inconsistent/;
+  await submit(withEvidence([]), inconsistent);
+  await submit(withEvidence(seeds), inconsistent);
+  await submit(withEvidence([...seeds, cited]), inconsistent);
+  await submit(withEvidence([{...seeds[0], node_id: cited.node_id}, cited]), inconsistent);
+  const altered = withEvidence([...seeds.slice(0, 3), {...cited}]);
+  altered.evidence_handles[3].source = 'https://example.invalid/changed';
+  await submit(altered, /evidence for a different request/);
 });

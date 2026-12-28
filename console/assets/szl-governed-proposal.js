@@ -31,6 +31,8 @@
   // Match the v1 CPU contract verified by scripts/verify_owned_khipu_cortex_live.py.
   var OWNED = 'szl.a11oy.owned-khipu-cortex-';
   var CPU = 'OWNED_KHIPU_GGUF_LOCAL_CPU';
+  // BrainIndex combines seed matches with ranked hits. The cortex caps that union at MAX_EVIDENCE.
+  var KHIPU_MAX_EVIDENCE = 4;
   var EPHEMERAL = 'EPHEMERAL_PROCESS_MEMORY_ONLY';
   var NEMO = '810231a531188bb569e3faa17396386eb0a5e260';
   function ownedModel(v) {
@@ -260,11 +262,12 @@
       event.private_reasoning_present === false, 'Khipu observation is inconsistent.');
     var handles = body.evidence_handles, cites = body.citations;
     var cited = Array.from(new Set(Array.from(body.output.matchAll(/\[([^\[\]]*)\]/g), function (m) { return m[1]; })));
-    requireThat(Array.isArray(handles) && handles.length > 0 && handles.length <= request.k &&
+    requireThat(Array.isArray(handles) && handles.length > 0 && handles.length <= KHIPU_MAX_EVIDENCE &&
       handles.every(function (item) {
         return onlyKeys(item, ['node_id','source','sha256']) && typeof item.node_id === 'string' &&
           item.node_id.trim() && typeof item.source === 'string' && digest(item.sha256);
-      }) && Array.isArray(cites) && cites.length && JSON.stringify(cited) === JSON.stringify(cites) &&
+      }) && new Set(handles.map(function (item) { return item.node_id; })).size === handles.length &&
+      Array.isArray(cites) && cites.length && JSON.stringify(cited) === JSON.stringify(cites) &&
       cites.every(function (id) { return handles.some(function (h) { return h.node_id === id; }); }) &&
       Array.isArray(body.claims) && body.claims.length === 1 && body.claims[0].label === 'MODELED' &&
       body.claims[0].statement_sha256 === body.output_sha256, 'Khipu citations are missing or inconsistent.');
@@ -386,7 +389,7 @@
       if (!capability) return;
       if (capability.efforts.indexOf(effort.value) === -1) { laneInfo.textContent = 'Choose an available model lane. LoRA is experimental and requires explicit selection.'; return; }
       if (capability.owned) {
-        laneInfo.textContent = 'Khipu 1.5B runs on the Space CPU. It retrieves up to three public evidence handles per prompt.';
+        laneInfo.textContent = 'Khipu 1.5B runs on the Space CPU. It can return up to ' + KHIPU_MAX_EVIDENCE + ' public evidence handles per prompt.';
         return;
       }
       var runtime = capability.contract.runtime, isLora = effort.value === 'lora';
