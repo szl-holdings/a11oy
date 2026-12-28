@@ -38,12 +38,16 @@ stdlib + (optional) szl_hf_bucket. Apache-2.0 — SZL Holdings 2026.
 # defines Starlette route handlers (KNOWN_GOTCHAS #3: lazy PEP-563 annotations
 # break FastAPI/Pydantic validation at runtime).
 
+import asyncio
 import json
 import os
 import sys
 import threading
 
-from szl_lake_store import get_default_ledger, receipt_write_metadata
+from szl_lake_store import (
+    ReceiptIdentityConflict, canonical_hash, get_default_ledger,
+    receipt_write_metadata, strict_json_loads,
+)
 
 API_PREFIX = "/api/lake/v1"
 
@@ -115,6 +119,23 @@ def record_receipt(receipt, organ="a11oy"):
             raise ValueError("receipt must be a JSON object")
         rec = dict(receipt)
         rec.setdefault("organ", organ)
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        return _rejected("invalid_receipt")
+    return _append_one(rec)
+
+
+def _rejected(error):
+    return {"accepted": False, "duplicate": False, "state": "REJECTED",
+            "write_attempted": False, "error": error,
+            "mirror": {"state": "NOT_ATTEMPTED", "publication": "NOT_ACKNOWLEDGED"}}
+
+
+def _append_one(receipt):
+    # Freeze nested objects before the storage call. The mirror must receive
+    # the very same body, even if the caller changes its input during fsync.
+    try:
+        rec = strict_json_loads(json.dumps(receipt, allow_nan=False))
+        body_hash = canonical_hash(rec)
         normalized_organ, rid, _, _ = receipt_write_metadata(rec)
     except Exception as exc:
         return {"accepted": False, "duplicate": False, "state": "REJECTED",
@@ -125,6 +146,10 @@ def record_receipt(receipt, organ="a11oy"):
     try:
         led = get_default_ledger()
         result = led.append(rec)
+    except ReceiptIdentityConflict:
+        # The canonical store raises this before writing the conflicting row.
+        return dict(_rejected("receipt_identity_conflict"),
+                    receipt_id=rid, organ=normalized_organ)
     except Exception as exc:
         # The append may have reached write/flush/fsync before raising. An
         # absent or failed readback never proves that no bytes were persisted.
@@ -147,13 +172,20 @@ def record_receipt(receipt, organ="a11oy"):
             result = json.loads(json.dumps(result, allow_nan=False))
         except (ValueError, TypeError, OverflowError, RecursionError):
             result = {"state": "UNKNOWN", "reason": "append status was not strict JSON"}
-    acknowledged = (result.get("accepted") is True
+    # A legacy or contradictory status cannot authorize publication.
+    try:
+        unchanged = canonical_hash(rec) == body_hash
+    except (TypeError, ValueError, RecursionError, OverflowError):
+        unchanged = False
+    bound = (result.get("receipt_body_hash") == body_hash and unchanged
+             and "error" not in result and result.get("ok", True) is True)
+    acknowledged = (bound and result.get("accepted") is True
                     and result.get("duplicate") is False
                     and result.get("receipt_id") == rid
                     and result.get("organ") == normalized_organ
                     and ("write_attempted" not in result or result["write_attempted"] is True)
                     and result.get("state") in (None, "LOCAL_ACKNOWLEDGED"))
-    duplicate = (result.get("duplicate") is True
+    duplicate = (bound and result.get("duplicate") is True
                  and result.get("accepted") is False
                  and result.get("receipt_id") == rid
                  and result.get("organ") == normalized_organ
@@ -163,12 +195,17 @@ def record_receipt(receipt, organ="a11oy"):
                        "LOCAL_DUPLICATE" if duplicate else "UNKNOWN")
     if result["state"] == "UNKNOWN":
         # A contradictory or foreign append contract cannot authorize mirroring.
-        result.update(accepted=False, duplicate=False, receipt_id=rid,
-                      organ=normalized_organ, write_attempted=True)
+        result = dict(accepted=False, duplicate=False, receipt_id=rid,
+                      organ=normalized_organ, state="UNKNOWN", write_attempted=True)
         result["mirror"] = {"state": "NOT_ATTEMPTED",
                             "publication": "NOT_ACKNOWLEDGED"}
     else:
-        result["mirror"] = _mirror_to_dataset(rec)
+        try:
+            mirror = _mirror_to_dataset(rec)
+            # Do not surface transport exception text on the public HTTP route.
+            result["mirror"] = {k: mirror[k] for k in ("ok", "queued", "state") if k in mirror}
+        except Exception:
+            result["mirror"] = {"ok": False, "state": "UNKNOWN"}
         result["mirror"]["publication"] = "NOT_ACKNOWLEDGED"
     return result
 
@@ -218,47 +255,250 @@ def hydrate_from_dataset(limit=0):
             return {"ok": False, "reason": "hydrate error: %r" % (e,)}
 
 
-def _parse_body(raw, content_type):
+# Admission and cancellation handling follow szl-lake 474e03ed.
+MAX_INGEST_BYTES = 1024 * 1024
+MAX_INGEST_FRAMES = 4096
+INGEST_YIELD_EVERY_FRAMES = 32
+MAX_INGEST_RECEIPTS = 256
+MAX_INGEST_NESTING = 64
+INGEST_BODY_TIMEOUT_SECONDS = 5.0
+_INGEST_SLOTS = threading.BoundedSemaphore(16)
+_INGEST_WORKERS: set[asyncio.Task] = set()
+_INGEST_WORKERS_LOCK = threading.Lock()
+
+
+class _IngressRejected(ValueError):
+    def __init__(self, status: int, code: str):
+        super().__init__(code)
+        self.status = status
+        self.code = code
+
+
+def _declared_length(request) -> int | None:
+    # ASGI sees server-decoded body events and the headers still visible
+    # at that boundary; this does not attest the original HTTP wire framing.
+    # Normalize names here even if a synthetic/middleware scope retains case.
+    values = []
+    transfers = []
+    for name, value in request.headers.raw:
+        if name.lower() == b"content-length":
+            values.append(value.decode("latin-1"))
+        elif name.lower() == b"transfer-encoding":
+            transfers.append(value)
+    if transfers:
+        if values:
+            raise _IngressRejected(400, "ambiguous_transfer_framing")
+        if (request.scope.get("http_version") != "1.1"
+                or len(transfers) != 1
+                or transfers[0].strip(b" \t").lower() != b"chunked"):
+            raise _IngressRejected(400, "unsupported_transfer_framing")
+        # A sole HTTP/1.1 chunked marker may remain visible after the ASGI
+        # server has dechunked. Consume its body bytes, not chunk syntax.
+    if not values:
+        return None
+    if len(values) != 1 or not values[0].isascii() or not values[0].isdigit():
+        raise _IngressRejected(400, "invalid_content_length")
+    digits = values[0].lstrip("0") or "0"
+    if len(digits) > len(str(MAX_INGEST_BYTES)):
+        raise _IngressRejected(413, "receipt_body_too_large")
+    size = int(digits)
+    if size > MAX_INGEST_BYTES:
+        raise _IngressRejected(413, "receipt_body_too_large")
+    return size
+
+
+def _check_body_deadline(deadline: float) -> None:
+    if asyncio.get_running_loop().time() >= deadline:
+        raise _IngressRejected(408, "receipt_body_timeout")
+
+
+async def _read_ingest_body(request, deadline: float) -> bytes:
+    from starlette.requests import ClientDisconnect
+    _check_body_deadline(deadline)
+    declared = _declared_length(request)
+    body = bytearray()
+    for frame in range(1, MAX_INGEST_FRAMES + 1):
+        # Starlette stream() filters empty frames; receive can be immediately
+        # ready without yielding. Count and time-check every ASGI message.
+        _check_body_deadline(deadline)
+        message = await request.receive()
+        _check_body_deadline(deadline)
+        if not isinstance(message, dict):
+            raise _IngressRejected(400, "invalid_body_event")
+        if message.get("type") == "http.disconnect":
+            raise ClientDisconnect()
+        if message.get("type") != "http.request":
+            raise _IngressRejected(400, "invalid_body_event")
+        chunk = message.get("body", b"")
+        more = message.get("more_body", False)
+        if not isinstance(chunk, bytes) or type(more) is not bool:
+            raise _IngressRejected(400, "invalid_body_event")
+        if len(chunk) > MAX_INGEST_BYTES - len(body):
+            raise _IngressRejected(413, "receipt_body_too_large")
+        if declared is not None and len(chunk) > declared - len(body):
+            raise _IngressRejected(400, "content_length_mismatch")
+        body.extend(chunk)
+        if not more:
+            break
+        if frame == MAX_INGEST_FRAMES:
+            raise _IngressRejected(413, "receipt_body_too_many_frames")
+        if frame % INGEST_YIELD_EVERY_FRAMES == 0:
+            await asyncio.sleep(0)
+    else:
+        raise _IngressRejected(413, "receipt_body_too_many_frames")
+    if declared is not None and len(body) != declared:
+        raise _IngressRejected(400, "content_length_mismatch")
+    _check_body_deadline(deadline)
+    return bytes(body)
+
+
+def _validate_batch(receipts: list[dict]) -> list[dict]:
+    if not receipts:
+        raise ValueError("no receipts found in body")
+    if len(receipts) > MAX_INGEST_RECEIPTS:
+        raise _IngressRejected(413, "receipt_batch_too_large")
+    # A bounded wire body can still contain a deeply nested structure that
+    # cannot be canonicalized safely. Validate before any receipt is appended.
+    stack = [(receipt, 1) for receipt in receipts]
+    while stack:
+        value, depth = stack.pop()
+        if depth > MAX_INGEST_NESTING:
+            raise ValueError("receipt nesting exceeds limit")
+        if isinstance(value, dict):
+            stack.extend((child, depth + 1) for child in value.values())
+        elif isinstance(value, list):
+            stack.extend((child, depth + 1) for child in value)
+    return receipts
+
+def _parse_body(raw: bytes, content_type: str) -> list[dict]:
     """Parse a request body into a list of receipt dicts.
 
-    Supports a single JSON object, a JSON array of objects, or NDJSON (one JSON
-    object per line — signalled by content-type or detected heuristically)."""
+    Supports: a single JSON object, a JSON array of objects, or NDJSON (one
+    JSON object per line — signalled by content-type or detected heuristically).
+    """
     text = raw.decode("utf-8").strip()
     if not text:
         raise ValueError("empty request body")
 
     ct = (content_type or "").lower()
-    is_ndjson = "ndjson" in ct
+    is_ndjson = "ndjson" in ct or "application/x-ndjson" in ct
 
     if not is_ndjson:
+        # Try strict JSON first (object or array).
         try:
-            parsed = json.loads(text)
+            parsed = strict_json_loads(text)
         except json.JSONDecodeError:
             is_ndjson = True  # fall through to line parsing
         else:
             if isinstance(parsed, dict):
-                return [parsed]
+                return _validate_batch([parsed])
             if isinstance(parsed, list):
                 if not all(isinstance(x, dict) for x in parsed):
                     raise ValueError("JSON array must contain only objects")
-                return parsed
+                return _validate_batch(parsed)
             raise ValueError("body must be a JSON object, array, or NDJSON")
 
-    receipts = []
+    receipts: list[dict] = []
     for n, line in enumerate(text.splitlines(), 1):
         line = line.strip()
         if not line:
             continue
         try:
-            obj = json.loads(line)
+            obj = strict_json_loads(line)
         except json.JSONDecodeError as e:
-            raise ValueError("NDJSON line %d is not valid JSON: %s" % (n, e))
+            raise ValueError(f"NDJSON line {n} is not valid JSON: {e}")
         if not isinstance(obj, dict):
-            raise ValueError("NDJSON line %d is not a JSON object" % n)
+            raise ValueError(f"NDJSON line {n} is not a JSON object")
+        if len(receipts) >= MAX_INGEST_RECEIPTS:
+            raise _IngressRejected(413, "receipt_batch_too_large")
         receipts.append(obj)
-    if not receipts:
-        raise ValueError("no receipts found in body")
-    return receipts
+    return _validate_batch(receipts)
+
+
+def _ingest(request, raw):
+    """Parse and preflight the whole batch before the first local append."""
+    from starlette.responses import JSONResponse
+    try:
+        rows = _parse_body(raw, request.headers.get("content-type", ""))
+        seen = {}
+        for row in rows:
+            organ, rid, _, _ = receipt_write_metadata(row)
+            body = canonical_hash(row)
+            if seen.setdefault((organ, rid), body) != body:
+                return JSONResponse(_rejected("receipt_identity_conflict"), status_code=409)
+    except _IngressRejected as error:
+        return JSONResponse(_rejected(error.code), status_code=error.status)
+    except (ValueError, TypeError, OverflowError, RecursionError, OSError):
+        return JSONResponse(_rejected("invalid_receipt"), status_code=400)
+
+    results = []
+    for row in rows:
+        result = _append_one(row)
+        results.append(result)
+        if result["state"] in ("UNKNOWN", "REJECTED"):
+            status = 503 if result["state"] == "UNKNOWN" else 409
+            if len(rows) == 1:
+                return JSONResponse(result, status_code=status)
+            # A committed prefix is possible. Never claim batch success or
+            # send it again after a partial or ambiguous outcome.
+            return JSONResponse({"error": result.get("error", "unconfirmed_write"),
+                                 "state": "UNKNOWN", "results": results,
+                                 "total": len(rows), "retry_admitted": False},
+                                status_code=status)
+    if len(results) == 1:
+        return JSONResponse(results[0])
+    accepted = sum(row["accepted"] for row in results)
+    return JSONResponse({"accepted": accepted, "duplicates": len(results) - accepted,
+                         "total": len(results), "results": results})
+
+
+async def _post_receipts(request):
+    from starlette.concurrency import run_in_threadpool
+    from starlette.requests import ClientDisconnect
+    from starlette.responses import JSONResponse
+    slot = _INGEST_SLOTS
+    if not slot.acquire(blocking=False):
+        return JSONResponse(status_code=503, content={"error": "ingest_busy"},
+                            headers={"Retry-After": "1"})
+    handed_off = False
+    try:
+        try:
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + INGEST_BODY_TIMEOUT_SECONDS
+            raw = await asyncio.wait_for(
+                _read_ingest_body(request, deadline),
+                timeout=max(0.0, deadline - loop.time()))
+            # wait_for alone is not a deadline fence if receive never yields.
+            # Recheck immediately before durable-worker admission.
+            _check_body_deadline(deadline)
+        except asyncio.TimeoutError:
+            return JSONResponse(status_code=408, content={"error": "receipt_body_timeout"})
+        except ClientDisconnect:
+            return JSONResponse(status_code=400, content={"error": "receipt_body_disconnected"})
+        except _IngressRejected as exc:
+            return JSONResponse(status_code=exc.status, content={"error": exc.code})
+        # Keep the admission slot until actual worker completion, even if
+        # the requester cancels while fsync is running. A lost response does
+        # not undo a durable append; the existing receipt idempotency applies.
+        task = asyncio.create_task(run_in_threadpool(_ingest, request, raw))
+        with _INGEST_WORKERS_LOCK:
+            _INGEST_WORKERS.add(task)
+
+        def finished(worker: asyncio.Task) -> None:
+            with _INGEST_WORKERS_LOCK:
+                _INGEST_WORKERS.discard(worker)
+            try:
+                if not worker.cancelled():
+                    worker.exception()  # observe exceptions after caller cancellation
+            finally:
+                slot.release()
+
+        task.add_done_callback(finished)
+        handed_off = True
+        return await asyncio.shield(task)
+    finally:
+        if not handed_off:
+            slot.release()
 
 
 def register(app, ns="a11oy"):  # pragma: no cover
@@ -273,33 +513,13 @@ def register(app, ns="a11oy"):  # pragma: no cover
     except Exception:
         return {"registered": [], "status": "starlette-absent"}
 
-    async def _post_receipts(request):
-        raw = await request.body()
-        try:
-            receipts = _parse_body(raw, request.headers.get("content-type", ""))
-        except ValueError as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
-        led = get_default_ledger()
-        try:
-            if len(receipts) == 1:
-                result = led.append(receipts[0])
-                result["mirror"] = _mirror_to_dataset(receipts[0])
-                status = 200 if (result["accepted"] or result["duplicate"]) else 400
-                return JSONResponse(result, status_code=status)
-            batch = led.append_batch(receipts)
-            for r in receipts:
-                _mirror_to_dataset(r)
-            return JSONResponse(batch, status_code=200)
-        except ValueError as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
-
     async def _get_receipts(request):
         qp = request.query_params
         organ = qp.get("organ")
         since = qp.get("since")
         if "receipt_id" in qp:
             try:
-                result = get_default_ledger().lookup_receipt(qp["receipt_id"], organ)
+                result = await asyncio.to_thread(get_default_ledger().lookup_receipt, qp["receipt_id"], organ)
             except ValueError as exc:
                 return JSONResponse({"error": str(exc)}, status_code=400)
             return JSONResponse(result, headers={"Cache-Control": "no-store"})
@@ -309,7 +529,7 @@ def register(app, ns="a11oy"):  # pragma: no cover
             limit = 100
         limit = max(0, min(limit, 10000))
         try:
-            results = get_default_ledger().query(organ=organ, since=since, limit=limit)
+            results = await asyncio.to_thread(get_default_ledger().query, organ=organ, since=since, limit=limit)
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         return JSONResponse({"organ": organ, "since": since, "limit": limit,
@@ -320,12 +540,12 @@ def register(app, ns="a11oy"):  # pragma: no cover
         if not organ:
             return JSONResponse({"error": "missing required query param 'organ'"}, status_code=400)
         try:
-            return JSONResponse(get_default_ledger().chain_head(organ))
+            return JSONResponse(await asyncio.to_thread(get_default_ledger().chain_head, organ))
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
 
     async def _health(request=None):
-        return JSONResponse(get_default_ledger().health())
+        return JSONResponse(await asyncio.to_thread(get_default_ledger().health))
 
     # Register the canonical /api/lake/v1/* paths (the form documented in the env
     # contract) plus the post-strip /v1/lake/* alias, mirroring the multi-form
