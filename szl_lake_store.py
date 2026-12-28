@@ -694,8 +694,9 @@ class ReceiptLedger:
         """
         if not isinstance(receipt, dict):
             raise ValueError("receipt must be a JSON object")
-        # Validate the whole body even when its identity is supplied or already
-        # present. Acknowledging non-finite values would poison JSON read APIs.
+        # Detach nested values before deriving any metadata or waiting for a
+        # lock. The acknowledged hash and persisted body must use one snapshot.
+        receipt = strict_json_loads(json.dumps(receipt, allow_nan=False))
         receipt_body_hash = canonical_hash(receipt)
         organ = normalize_organ(receipt.get("organ", "unknown"))
         rid = receipt_identity(receipt)
@@ -940,7 +941,8 @@ class ReceiptLedger:
              and v2 ``receipt_body_hash`` still equals SHA3-256 over the whole
              canonical body. This binds non-identity fields as well as IDs.
           5. the envelope passes recovery checks for this organ, and no
-             receipt identity appears twice in its history.
+             receipt identity appears twice in its history, and
+          6. this instance's previously observed head remains in the replay.
 
         HONEST SCOPE. This verifies hash-chain integrity + ordering and, for v2,
         the exact submitted receipt body. It does NOT verify DSSE signatures,
@@ -948,10 +950,11 @@ class ReceiptLedger:
         verify path). Legacy v1 records retain their documented identity-only
         scope when they carry an explicit ID.
 
-        Reads authoritative on-disk state directly (never the in-memory cache),
-        so it catches tampering done to the files behind a running process. It
-        holds the organ's writer lock while reading, so it sees a consistent
-        snapshot even while other processes append.
+        Replays authoritative on-disk records under the organ's writer lock,
+        retaining this instance's observed checkpoint and sticky corruption.
+        A fresh instance or reload cannot detect a self-consistent historical
+        rollback without an independently trusted head. Verification never
+        repairs or rewrites ledger bytes.
 
         Returns ``{organ, chain_alg, ok, count, chain_head, chain_index,
         broken:[{position, kind, detail}, ...]}``. ``ok`` is True iff
@@ -966,6 +969,9 @@ class ReceiptLedger:
         seen: set[str] = set()
 
         with self._lock, self._organ_lock(org, write=False):
+            # Recovery owns checkpoint comparison and sticky corruption. Keep
+            # its result alongside the detailed physical-record diagnostics.
+            state = self._refresh_locked(org)
             for path in self._iter_partition_files(org):
                 # Match recovery byte-for-byte. Universal newline mode would
                 # silently convert a torn CRLF ending into a valid LF.
@@ -1082,6 +1088,18 @@ class ReceiptLedger:
                         last_hash = stored_hash
                         if isinstance(ci, int):
                             last_index = ci
+
+            corruption = state.corruption
+            if corruption is not None and not any(
+                item["kind"] == corruption.reason
+                and item["position"] == corruption.position
+                for item in broken
+            ):
+                broken.append({
+                    "position": corruption.position,
+                    "kind": corruption.reason,
+                    "detail": corruption.detail,
+                })
 
         return {
             "organ": org,

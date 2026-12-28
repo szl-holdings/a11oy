@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - Lake append snapshots and observed checkpoints
+- Snapshot strict JSON before deriving receipt metadata and hashes so a caller's
+  nested mutation during a lock wait cannot change the persisted body.
+- Keep chain verification consistent with recovery's observed-head and sticky
+  corruption checks. A fresh instance or explicit reload still needs an
+  independently trusted head to detect a self-consistent historical rollback.
+
 ### Fixed - Finance Space preserves upstream 429 and readiness cooldown
 - The public Finance projection treated an upstream HTTP 429 as
   `CANONICAL_SOURCE_UNAVAILABLE` because `_finance_get` only admitted
