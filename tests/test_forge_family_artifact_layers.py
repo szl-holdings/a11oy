@@ -21,7 +21,7 @@ assert SPEC and SPEC.loader
 FORGE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(FORGE)
 
-PUBLIC_HEAD = "9dbf6240d26b025805c5619bd01e555d94ce4344"
+PUBLIC_HEAD = "ef4846e52ee8b9a9e4d2014a1339fb14781e54c8"
 
 
 def _signed_files() -> dict[str, bytes]:
