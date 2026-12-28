@@ -191,6 +191,9 @@ def test_fetch_rejects_foreign_repository_and_duplicate_artifact(world):
 def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world, event):
     import io
     import zipfile
+    if event == "workflow_run":
+        from szl_readiness_artifact import COMPLETION_PUBLISHER
+        world.marker["publisher_sha"] = COMPLETION_PUBLISHER
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as writer:
         writer.writestr("hf-runtime-binding.json", canonical(world.body))
@@ -207,7 +210,6 @@ def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world, event):
     prefix = [run]
     if event == "workflow_run":
         from szl_readiness_artifact import ADMISSION_JOB, COMPLETION_PUBLISHER
-        world.marker["publisher_sha"] = COMPLETION_PUBLISHER
         run["referenced_workflows"] = [{"path": identity.SIGNER + "@" + COMPLETION_PUBLISHER,
                                        "sha": COMPLETION_PUBLISHER}]
         job = dict(name=ADMISSION_JOB, run_id=123, run_attempt=2, head_sha=run["head_sha"],
