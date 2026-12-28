@@ -55,14 +55,32 @@ def _local_root(path: Path) -> Path:
     return path.resolve()
 
 
-def make_store(world, name, *, fenced=True):
+class Partition:
+    """A fake reached over a network that can be cut: every call then raises ``code``."""
+
+    def __init__(self, inner, code):
+        self.inner, self.code, self.cut = inner, code, False
+
+    def __getattr__(self, name):
+        attr = getattr(self.inner, name)
+        if not callable(attr):
+            return attr
+
+        def call(*args, **kwargs):
+            if self.cut:
+                raise ss.StorageBlocked(self.code)
+            return attr(*args, **kwargs)
+        return call
+
+
+def make_store(world, name, *, fenced=True, objects=None, backend=None):
     settings = ss.Settings(root=world["tmp"] / name / "state", bucket="TEST/bucket",
                            dataset="TEST/state", legacy_root=world["tmp"] / "legacy", poll_s=3.0,
                            stale_s=120.0, heartbeat_s=15.0, debounce_s=30.0, periodic_s=300.0,
                            boot_deadline_s=600.0, drain_s=1.0)
     clock = world["clock"]
-    return ss.StateStore(settings=settings, objects=world["objects"],
-                         head_backend=world["backend"] if fenced else None, environ={},
+    return ss.StateStore(settings=settings, objects=objects or world["objects"],
+                         head_backend=(backend or world["backend"]) if fenced else None, environ={},
                          specs=ss.STORES, clock=clock.time, monotonic=clock.monotonic,
                          sleep=clock.sleep, local_root_check=_local_root, source_revision="a" * 40)
 
@@ -70,6 +88,9 @@ def make_store(world, name, *, fenced=True):
 def boot(world, name, **kwargs):
     store = make_store(world, name, **kwargs)
     store.boot()
+    # A writer confirms its lease from its own heartbeat (confirmed_writer), as the loop in
+    # StateStore.start() publishes it in production.
+    store.heartbeat_once()
     return store
 
 
@@ -365,3 +386,37 @@ def test_epoch_regression_is_reported_while_held(tmp_path, world):
     assert (led.status()["available"], led.status()["reason"]) == (False, "STATE_STORE_EPOCH_REGRESSED")
     assert led.commit(operation_id="op-00000001", input_tokens=1, output_tokens=1).reason == \
         "STATE_STORE_EPOCH_REGRESSED"
+
+
+def test_superseded_writer_is_refused_before_it_learns(world, registered):
+    a, led_a, b, _ = unclean_takeover(world)
+    assert a.role == ss.ROLE_WRITER  # no heartbeat since B took over, so A still thinks it writes
+    before = a.local_path("spend").read_bytes()
+    d = reserve(led_a, "op-00000003")
+    assert (d.status, d.reason) == ("UNAVAILABLE", "STATE_CONFIRMED_HEAD_CHANGED")
+    assert led_a.commit(operation_id="op-00000001", input_tokens=1, output_tokens=1).reason == \
+        "STATE_CONFIRMED_HEAD_CHANGED"
+    assert a.local_path("spend").read_bytes() == before
+
+
+@pytest.mark.parametrize("cut", ["dataset", "dataset and bucket"])
+def test_writer_cut_off_from_the_dataset_stops_admitting(world, registered, cut):
+    backend = Partition(world["backend"], "STATE_DATASET_UNREACHABLE")
+    objects = Partition(world["objects"], "STATE_BUCKET_UNREACHABLE")
+    a = make_store(world, "a", objects=objects, backend=backend)
+    a.boot()
+    a.heartbeat_once()
+    led_a = ledger(world, a)
+    assert reserve(led_a, "op-00000001").admitted
+    a.snapshot_once(force=True)
+    a.heartbeat_once()
+    backend.cut, objects.cut = True, cut == "dataset and bucket"
+    world["clock"].advance(200)
+    a.heartbeat_once()  # fails quietly: A keeps the WRITER role
+    assert a.role == ss.ROLE_WRITER
+    b = boot(world, "b")
+    assert (b.claim_kind, b.epoch) == (ss.CLAIM_UNCLEAN, 2)
+    before = a.local_path("spend").read_bytes()
+    d = reserve(led_a, "op-00000002")
+    assert (d.status, d.reason) == ("UNAVAILABLE", "STATE_DATASET_UNREACHABLE")
+    assert a.local_path("spend").read_bytes() == before

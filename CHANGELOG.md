@@ -18,12 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   until an operator configures both. The kill-file that `szl_spend_cap.py`
   honours refuses new reservations here too.
 - In production the ledger opens its file only through `a11oy_state_store`
-  and refuses an unfenced store. After an unclean takeover, an unknown claim
-  or a skipped epoch it holds new reservations until an operator re-arms it
-  with an estimate of what the lost writes spent.
+  and refuses an unfenced store. Every write first re-confirms the writer's
+  lease against the dataset, so a superseded or cut-off writer stops
+  admitting. After an unclean takeover, an unknown claim or a skipped epoch it
+  holds new reservations until an operator re-arms it with an estimate of
+  what the lost writes spent. A database file that belongs to something else
+  is refused, never adopted.
 - Every state change appends a hash-chained event with a DSSE envelope:
   signed only when the signing key is present, otherwise honestly UNSIGNED.
-  `status()` and `verify()` are read-only and never sign.
+  `status()` and `verify()` are read-only, never sign, and each reads one
+  consistent snapshot.
 - Not wired anywhere: nothing imports it, it serves no route, the spend store
   is not registered with the state store, and `/ask` fan-out stays BLOCKED.
   Tests: `tests/test_spend_admission.py` and

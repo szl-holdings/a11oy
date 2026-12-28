@@ -739,3 +739,96 @@ def test_threads_race_on_one_operation_id(ledger, db):
     assert sorted(d.replayed for d in replies) == [False] + [True] * 15
     assert len({d.receipt["digest"] for d in replies}) == 1
     assert len(events(db)) == 1 and totals(db) == (0, 1450)
+
+
+# --------------------------------------------------------------------------- #
+# Final review: foreign files, refusals on an empty file, one read snapshot
+# --------------------------------------------------------------------------- #
+import contextlib
+
+
+def _sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def test_foreign_database_is_refused_and_left_untouched(db, no_kill, clock, unsigned):
+    with closing(sqlite3.connect(db)) as connection:
+        connection.execute("CREATE TABLE owners (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+        connection.execute("INSERT INTO owners VALUES (1, 'a11oy')")
+        connection.commit()
+    before = _sha(db)
+    led = make_ledger(db, make_policy(no_kill), clock)
+    d = reserve(led)
+    assert (d.status, d.reason) == ("UNAVAILABLE", "SPEND_SCHEMA_MISMATCH")
+    assert commit(led).reason == "SPEND_SCHEMA_MISMATCH"
+    status = led.status()
+    assert (status["available"], status["reason"]) == (False, "SPEND_SCHEMA_MISMATCH")
+    check = led.verify()
+    assert (check["chain_intact"], check["problems"]) == (False, ["SPEND_SCHEMA_MISMATCH"])
+    assert _sha(db) == before
+    assert rows(db, "SELECT name FROM sqlite_master") == [("owners",)]
+
+
+def test_refusals_on_an_empty_file_write_nothing(db, no_kill, clock, unsigned):
+    db.write_bytes(b"")
+    led = make_ledger(db, make_policy(no_kill), clock)
+    assert commit(led).reason == "OPERATION_UNKNOWN"
+    assert led.refund(operation_id="op-00000001", reason="caller gave up").reason == "OPERATION_UNKNOWN"
+    assert led.rearm(operator_id="operator-1", reason="nothing is held").reason == "NOT_HELD"
+    assert db.read_bytes() == b""
+    assert reserve(led).admitted  # an empty file is still a fresh ledger
+    assert [kind for kind, _ in events(db)] == ["RESERVE"]
+
+
+class _Proxy:
+    def __init__(self, connection, owner):
+        self._connection, self._owner = connection, owner
+
+    def execute(self, sql, *args):
+        owner = self._owner
+        if not owner.fired and sql.startswith(owner.prefix):
+            owner.fired = True
+            owner.thread = threading.Thread(target=owner.writer)
+            owner.thread.start()
+            # Without one read transaction the write commits here, mid-read.
+            owner.thread.join(0.5)
+        return self._connection.execute(sql, *args)
+
+
+class _HookedConnections(sa.FileConnections):
+    """Starts a concurrent reserve just before one chosen read statement."""
+
+    def __init__(self, path, prefix, writer):
+        super().__init__(path)
+        self.prefix, self.writer, self.fired, self.thread = prefix, writer, False, None
+
+    @contextlib.contextmanager
+    def open(self, write):
+        with super().open(write) as connection:
+            yield connection if write else _Proxy(connection, self)
+
+
+@pytest.mark.parametrize("method,prefix", [
+    ("verify", "SELECT COALESCE(SUM(CASE WHEN state"),
+    ("verify", "SELECT COALESCE(SUM(charged_micros), 0) FROM spend_adjustments"),
+    ("status", "SELECT COALESCE(SUM(expires_at_ms > ?)"),
+])
+def test_reads_see_one_snapshot_while_a_write_lands(db, no_kill, clock, unsigned, method, prefix):
+    policy = make_policy(no_kill, cap="1", providers={"ollama-cloud": {**PRICE, "max_concurrent": 64}})
+    writer = make_ledger(db, policy, clock)
+    ops = iter(f"op-{n:08d}" for n in range(1, 100))
+    landed = []
+
+    def concurrent_reserve():
+        landed.append(reserve(writer, next(ops)))
+
+    for _ in range(3):
+        concurrent_reserve()
+    hooked = _HookedConnections(db, prefix, concurrent_reserve)
+    out = getattr(sa.SpendLedger(hooked, policy, clock=clock), method)()
+    hooked.thread.join(60)
+    assert hooked.fired and [d.status for d in landed] == ["ADMITTED"] * 4
+    if method == "verify":
+        assert (out["chain_intact"], out["totals_consistent"], out["problems"]) == (True, True, [])
+    else:
+        assert int(Decimal(out["reserved_usd"]) * 1_000_000) == 1450 * out["open_reservations"]

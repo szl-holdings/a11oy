@@ -422,11 +422,14 @@ class ManagedConnections:
     @contextlib.contextmanager
     def open(self, write: bool) -> Iterator[sqlite3.Connection]:
         self._require_registered()
+        store = self._store
         if write:
-            code = self._fence_code()
+            code = self.write_blocked()
             if code is not None:
                 raise LedgerUnavailable(code)
-        store = self._store
+            # The local role cannot see a takeover this writer has not heard about,
+            # so confirm the lease against the dataset; never while holding the permit.
+            store.confirmed_writer()
         with store.sqlite_connection(self.label, store.local_path(self.label), write=write) as connection:
             yield connection
 
@@ -500,16 +503,25 @@ class SpendLedger:
             # serialise on SQLite's own lock instead of on stale reads.
             connection.execute("BEGIN IMMEDIATE")
             self._ensure_schema(connection)
+            recorded = self._head_seq(connection)
             now_ms = self._now_ms()
             # EPOCH and HOLD record what the store observed, so they outlive a refusal.
             self._observe_epoch(connection, now_ms)
             connection.execute("SAVEPOINT spend_operation")
             try:
-                return operation(connection, now_ms)
+                decision = operation(connection, now_ms)
             except _Refused as refusal:
                 if not refusal.keep:
                     connection.execute("ROLLBACK TO spend_operation")
-                return refusal.decision
+                decision = refusal.decision
+            if self._head_seq(connection) == recorded:
+                # Every change carries a receipt, so a transaction with no event changes nothing.
+                connection.execute("ROLLBACK")
+            return decision
+
+    @staticmethod
+    def _head_seq(connection: sqlite3.Connection) -> int:
+        return connection.execute("SELECT COALESCE(MAX(seq), 0) FROM spend_events").fetchone()[0]
 
     @staticmethod
     def _last_epoch(connection: sqlite3.Connection) -> Optional[int]:
@@ -550,8 +562,13 @@ class SpendLedger:
 
     @staticmethod
     def _has_schema(connection: sqlite3.Connection) -> bool:
-        return connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table'"
-                                  " AND name = 'spend_meta'").fetchone() is not None
+        """True for a spend ledger, False for an empty database; any other file is refused."""
+        names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master")}
+        if "spend_meta" in names:
+            return True
+        if names:
+            raise LedgerUnavailable("SPEND_SCHEMA_MISMATCH")
+        return False
 
     @staticmethod
     def _check_schema(connection: sqlite3.Connection) -> None:
@@ -900,6 +917,8 @@ class SpendLedger:
                 return out
             out["database"] = "PRESENT"
             with self._connections.open(write=False) as connection:
+                # One read transaction: a write that lands mid-read must not mix two states.
+                connection.execute("BEGIN")
                 if not self._has_schema(connection):
                     _pending_hold(out, observed, None)
                     return out
@@ -935,6 +954,7 @@ class SpendLedger:
             if not self._connections.exists():
                 return out
             with self._connections.open(write=False) as connection:
+                connection.execute("BEGIN")  # one snapshot for the chain and the totals
                 if not self._has_schema(connection):
                     return out
                 self._check_schema(connection)

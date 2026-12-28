@@ -54,6 +54,8 @@ This is the authorize-then-capture flow that card payments use. It is not new.
 - In production the ledger opens its database only through `a11oy_state_store.StateStore.sqlite_connection(..., write=True)`. That inherits the write permit, the handover fence and the snapshots of ADR-0001.
 - Each write is one `BEGIN IMMEDIATE` transaction, so racing processes serialise on SQLite's own lock.
 - The ledger requires a **fenced** writer (CAS lease, epoch at least 1). A store running `SNAPSHOT_ONLY_UNFENCED` is refused, because two containers could each admit up to the cap.
+- A writer's local role cannot show a takeover it has not heard about yet. So every managed write first calls `StateStore.confirmed_writer()`, outside the write permit. That call re-reads HEAD from the dataset and the writer's own heartbeat from the bucket. A writer that has been superseded, or cannot reach the dataset, refuses with the store's code, for example `STATE_CONFIRMED_HEAD_CHANGED` or `STATE_DATASET_UNREACHABLE`.
+- A database file that holds other tables but no `spend_meta` is refused (`SPEND_SCHEMA_MISMATCH`), never adopted. A write transaction that records no event is rolled back, so a refusal never creates the schema either.
 - With the state store disabled (tests, local development), `A11OY_SPEND_LEDGER_DB` names a local file. That path is refused under `/data`, and refused when `A11OY_REQUIRE_PERSISTENT_STORAGE=1`.
 
 ### Hold after an unclean takeover
@@ -75,7 +77,7 @@ Every state change appends an event to a SHA-256 hash chain (`prev` to `digest`,
 
 Refusals change no state and write nothing of their own. The one exception is the `EPOCH` and `HOLD` events above, which a write records before it is refused, at most once per epoch. A flood of refused requests cannot grow the database.
 
-`status()` and `verify()` are read paths. They open the database read-only, never create it and never sign. `verify()` recomputes the chain and cross-checks the running totals against the reservations and the event log. It counts signatures that verify against the trust ring separately from signatures that are merely present.
+`status()` and `verify()` are read paths. They open the database read-only, never create it and never sign. Each reads inside one read transaction, so a write that lands mid-read waits instead of mixing two states. `verify()` recomputes the chain and cross-checks the running totals against the reservations and the event log. It counts signatures that verify against the trust ring separately from signatures that are merely present.
 
 ## Approaches considered
 
@@ -96,6 +98,7 @@ Until then, `open_default()` returns `UNAVAILABLE: SPEND_STORE_NOT_REGISTERED` w
 - **Late reports.** After its deadline, a reservation is charged in full. A later commit cannot lower the charge, and a later overrun above the reservation is not recorded. The caller's own hard timeout must be shorter than the deadline.
 - **Wall clock.** Deadlines use the writer's wall clock. Skew between containers moves expiry by the skew.
 - **Handover.** While the state store drains for a handover, commits are refused like other new writes. Those reservations expire and are charged in full.
+- **Lease confirmation.** Every managed write costs two remote reads, and nothing is admitted until the writer's first heartbeat after boot. While the dataset is unreachable, closings are refused as well, so those reservations are charged in full at their deadline. Confirmation and write are not atomic: a takeover that lands between the two is not seen. A successor can only take over once the old heartbeat is older than `stale_s`.
 - **False holds.** The ledger cannot see the claim of an epoch it never wrote in. So it holds after skipped epochs even when every handover was clean, until `observe_epoch()` runs at each boot (rollout step 2).
 - **No periodic budget.** The cap only grows when an operator raises it.
 
