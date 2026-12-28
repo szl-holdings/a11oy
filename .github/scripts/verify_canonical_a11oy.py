@@ -142,6 +142,16 @@ class RelockError(RuntimeError):
     """The live canonical deployment does not satisfy the reviewed contract."""
 
 
+class SeriesAStatusError(RelockError):
+    """Fixed diagnostic for the first rejected group in the canonical validator."""
+
+    def __init__(self, code: str, message: str = (
+        "Series-A estate state, signer, or persistent storage contract is incomplete"
+    )):
+        super().__init__(message)
+        self.code = code
+
+
 @lru_cache(maxsize=1)
 def execution_validator():
     spec = importlib.util.spec_from_file_location("_relock_execution_readiness", REPOSITORY_ROOT / "szl_execution_readiness.py")
@@ -937,21 +947,29 @@ def validate_route(
         critical_failures = payload.get("critical_failures")
         if (
             payload.get("schema") != "szl.series-a-status/v1"
-            or payload.get("terminal") is not True
-            or payload.get("state") != "OBSERVED"
-            or not isinstance(critical_failures, list)
-            or critical_failures
             or str(payload.get("source_revision") or "").lower() != source_sha
             or payload.get("signing_key_source")
             != "persistent:env:SZL_COSIGN_PRIVATE_PEM"
-            or payload.get("database")
-            != series_a_database
+        ):
+            raise SeriesAStatusError("SERIES_A_IDENTITY_UNAVAILABLE")
+        if (
+            payload.get("terminal") is not True
+            or payload.get("state") != "OBSERVED"
+            or not isinstance(critical_failures, list)
+            or critical_failures
+        ):
+            raise SeriesAStatusError("SERIES_A_ESTATE_UNAVAILABLE")
+        if (
+            payload.get("database") != series_a_database
             or not isinstance(storage, Mapping)
             or storage.get("persistence_required") is not True
             or storage.get("required_mount") != "/data"
             or storage.get("mount_verified") is not True
             or storage.get("journal_mode") != "DELETE"
-            or re.fullmatch(
+        ):
+            raise SeriesAStatusError("SERIES_A_PERSISTENCE_UNAVAILABLE")
+        if (
+            re.fullmatch(
                 r"store_[0-9a-f]{32}",
                 str(storage.get("instance_id") or ""),
             )
@@ -965,16 +983,9 @@ def validate_route(
             or isinstance(storage.get("last_receipt_sequence"), bool)
             or storage.get("last_receipt_sequence") < storage.get("receipt_count")
         ):
-            raise RelockError(
-                "Series-A estate state, signer, or persistent storage contract is incomplete"
-            )
-        chain_head = storage.get("chain_head")
-        receipt_count = storage["receipt_count"]
-        if receipt_count == 0:
-            if chain_head is not None:
-                raise RelockError("empty Series-A receipt chain has a head")
-        elif re.fullmatch(r"[0-9a-f]{64}", str(chain_head or "")) is None:
-            raise RelockError("Series-A receipt chain head is invalid")
+            raise SeriesAStatusError("SERIES_A_STORE_IDENTITY_REQUIRED")
+        if re.fullmatch(r"[0-9a-f]{64}", str(storage.get("chain_head") or "")) is None:
+            raise SeriesAStatusError("SERIES_A_CHAIN_HEAD_INVALID", "Series-A receipt chain head is invalid")
         evidence["source_bound"] = True
         evidence["estate_state"] = payload["state"]
         evidence["critical_failures"] = list(critical_failures)
