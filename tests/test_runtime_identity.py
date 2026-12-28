@@ -187,7 +187,24 @@ def test_fetch_rejects_foreign_repository_and_duplicate_artifact(world):
         FETCH_BINDING(transport, world.marker)
 
 
-def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world):
+@pytest.mark.parametrize("change", [
+    {"workflow_id": None}, {"workflow_id": 1}, {"workflow_id": 288177871.0},
+    {"path": ".github/workflows/solo-green-merge.yml"}, {"head_sha": "b" * 40},
+    {"run_attempt": 1}, {"head_repository": {"id": 1}}, {"head_branch": "feature"},
+])
+def test_workflow_run_rejects_noncanonical_publisher_before_archive(world, change):
+    run = {"id": 123, "run_attempt": 2, "head_sha": "a" * 40, "head_branch": "main",
+           "path": identity.WORKFLOW, "event": "workflow_run", "workflow_id": 288177871,
+           "repository": {"id": identity.REPOSITORY_ID}, "head_repository": {"id": identity.REPOSITORY_ID}}
+    transport = Mock()
+    transport.json.return_value = {**run, **change}
+    with pytest.raises(identity.EvidenceBlocked, match="RUNTIME_PUBLISHER_RUN_MISMATCH"):
+        FETCH_BINDING(transport, world.marker)
+    transport.archive.assert_not_called()
+
+
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch", "workflow_run"])
+def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world, event):
     import io
     import zipfile
     buffer = io.BytesIO()
@@ -197,6 +214,7 @@ def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world):
     run = {"id": 123, "run_attempt": 2, "head_sha": "a" * 40, "head_branch": "main",
            "path": identity.WORKFLOW, "event": "push", "repository": {"id": identity.REPOSITORY_ID},
            "head_repository": {"id": identity.REPOSITORY_ID}}
+    run.update(event=event, workflow_id=288177871)
     meta = {"id": 7, "expired": False, "name": "hf-runtime-identity-123-2",
             "digest": "sha256:" + hashlib.sha256(archive).hexdigest(), "size_in_bytes": len(archive),
             "workflow_run": {"id": 123, "head_sha": "a" * 40, "head_branch": "main",
