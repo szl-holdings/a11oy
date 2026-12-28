@@ -86,14 +86,34 @@ DOCTRINE: Dict[str, Any] = {
 # their own transport timeouts and only one worker per probe can be outstanding
 # for an application on this event loop.
 HEALTH_PROBE_BUDGET_S = 2.5
-# A cold frontier sweep outlasts the budget, and the manifest cache is shorter
-# than most polling intervals, so a slow poller would otherwise never see the
-# capability evidence at all. Only a completed NOT_READY observation is carried,
-# so a carried one can never assert readiness, and it always states its age.
-HEALTH_CARRY_MAX_AGE_S = 90.0
-_HEALTH_CARRY_ATTR = "szl_health_last_frontier_observation"
+# A cold frontier sweep outlasts the budget. That observation is still reported
+# as missing. Beside it, for diagnosis only, go the tiles that were blocked when
+# the manifest was last composed: never a ready tile, never a readiness verdict,
+# and aged from composition time because a cached read is not newer evidence.
+HEALTH_LAST_KNOWN_MAX_AGE_S = 90.0
+_HEALTH_LAST_KNOWN_ATTR = "szl_health_frontier_last_known"
 _HEALTH_FLIGHTS: dict[tuple, asyncio.Task] = {}
 _HEALTH_FLIGHTS_LOCK = threading.Lock()
+
+
+def _blocked_at_composition(value):
+    """Blocked tile names and composition time of a NOT_READY frontier read, else None."""
+    if not isinstance(value, dict) or value.get("status") != "degraded":
+        return None
+    readiness = value.get("operational_readiness")
+    if not isinstance(readiness, dict) or readiness.get("ready") is not False:
+        return None
+    rows = readiness.get("blocked_tiles")
+    if not isinstance(rows, list) or not rows:
+        return None
+    names = [row.get("name") if isinstance(row, dict) else None for row in rows]
+    if not all(isinstance(name, str) and name for name in names):
+        return None
+    try:
+        composed = datetime.fromisoformat(str(value.get("composed_at")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (names, composed) if composed.tzinfo is not None else None
 
 
 async def health_probe_snapshot(app, dependency, frontier, sovereign, brain, *, storage=None):
@@ -109,25 +129,24 @@ async def health_probe_snapshot(app, dependency, frontier, sovereign, brain, *, 
             value = value if isinstance(value, dict) else None
         except Exception:
             # Never propagate internal transport details to a public health endpoint.
-            return None
-        if name == "frontier" and value is not None:
-            setattr(app.state, _HEALTH_CARRY_ATTR, (value, time.monotonic()))
+            value = None
+        if name == "frontier":
+            # A failed, ready or unusable read clears what was remembered.
+            setattr(app.state, _HEALTH_LAST_KNOWN_ATTR, _blocked_at_composition(value))
         return value
 
-    def carried_frontier():
-        entry = getattr(app.state, _HEALTH_CARRY_ATTR, None)
+    def last_known_frontier():
+        entry = getattr(app.state, _HEALTH_LAST_KNOWN_ATTR, None)
         if entry is None:
             return None
-        value, stored_at = entry
-        age = time.monotonic() - stored_at
-        readiness = value.get("operational_readiness")
-        if (age > HEALTH_CARRY_MAX_AGE_S or value.get("status") != "degraded"
-                or not isinstance(readiness, dict) or readiness.get("ready") is not False):
+        names, composed = entry
+        age = (datetime.now(timezone.utc) - composed).total_seconds()
+        if not 0 <= age <= HEALTH_LAST_KNOWN_MAX_AGE_S:
             return None
-        return {**value, "observation": {
-            "state": "CARRIED_FORWARD", "reason": "HEALTH_PROBE_DEADLINE",
-            "refresh": "IN_FLIGHT", "age_seconds": round(age, 1),
-            "max_age_seconds": HEALTH_CARRY_MAX_AGE_S}}
+        return {"scope": "DIAGNOSTIC_ONLY", "readiness_asserted": False,
+                "blocked_tiles": list(names), "composed_at": composed.isoformat(),
+                "age_seconds": round(age, 1),
+                "max_age_seconds": HEALTH_LAST_KNOWN_MAX_AGE_S}
 
     def flight(name, read):
         key = (loop, id(app), name)
@@ -162,15 +181,18 @@ async def health_probe_snapshot(app, dependency, frontier, sovereign, brain, *, 
 
     snapshot = (
         observation(tasks[0], {"status": "unreachable", "backend_alive": False}),
-        (carried_frontier() if tasks[1] not in done else None)
-        or observation(tasks[1], {"status": "unavailable", "endpoints_total": None,
-                                  "endpoints_live": None}),
+        observation(tasks[1], {"status": "unavailable", "endpoints_total": None,
+                               "endpoints_live": None}),
         observation(tasks[2], {"reachable": False, "model": "szl-sovereign-local",
                                "label": "UNAVAILABLE", "gpu_verified": False,
                                "ownership_proof": "UNAVAILABLE"}),
         observation(tasks[3], {"knowledge_nodes": None, "energy_label": "UNAVAILABLE",
                                "surfaces_lit": None, "pulse_ok": False}),
     )
+    if tasks[1] not in done:
+        last_known = last_known_frontier()
+        if last_known is not None:
+            snapshot = (snapshot[0], {**snapshot[1], "last_known": last_known}, *snapshot[2:])
     if storage is not None:
         snapshot += (observation(tasks[4], {"status": "unavailable", "bounded": None}),)
     return snapshot

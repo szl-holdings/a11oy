@@ -27,16 +27,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   szl-holdings/a11oy#4964; until that merges, and whenever no Ollama
   credential is set, the result is UNAVAILABLE. No route serves either module.
 
-### Fixed - `/healthz` keeps the last NOT_READY frontier evidence during a cold sweep
-- A cold frontier manifest sweep (7.5 s observed on 2026-12-28) outlasts the
-  2.5 s health budget, and the manifest cache lasts 20 s, so a poller slower
-  than that always received `frontier-probe-unavailable` with no capability
-  evidence. While the refresh is in flight, the health rollup now returns the
-  last completed frontier observation, marked `observation.state`
-  `CARRIED_FORWARD` with its `age_seconds`, for at most 90 s. Only a completed
-  NOT_READY observation is carried, so a carried one cannot report readiness;
-  a first cold read, a READY or failed observation, or one older than 90 s
-  still reports `HEALTH_PROBE_DEADLINE` as before.
+### Added - `/healthz` names the last known blocked frontier tiles beside a missed probe
+- When the frontier probe misses the 2.5 s health budget, the response is
+  unchanged: `rollup.frontier` is `unavailable` with `HEALTH_PROBE_DEADLINE`,
+  `frontier-probe-unavailable` is a service blocker, and
+  `operational_readiness` is `UNAVAILABLE` with no frontier evidence.
+- `rollup.frontier.last_known` is added beside it for diagnosis only
+  (`scope` `DIAGNOSTIC_ONLY`, `readiness_asserted` false). It lists the names
+  of the tiles that were blocked when the manifest was last composed, with
+  `composed_at` and `age_seconds` measured from that composition time. It
+  never lists a ready tile or a count. It is present only when the previous
+  completed frontier read was NOT_READY and was composed at most 90 s ago; a
+  failed, READY or unusable read clears it.
 
 ### Fixed - Finance Space preserves upstream 429 and readiness cooldown
 - The public Finance projection treated an upstream HTTP 429 as
