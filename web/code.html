@@ -8,6 +8,7 @@
        POST /api/a11oy/v1/code/runstep     (LIVE governed step via a11oy_code_engine)
        POST /api/a11oy/v1/code/approve     (HumanApprovalGate grant)
        POST /api/a11oy/v1/code/verify      (re-verify chain + signature)
+       POST /api/a11oy/v1/code/willay/check (declaration check only)
        GET  /api/a11oy/v1/code/capabilities /models /runloop/health
      HONEST: plan = MODELED; each step's P1-P6 chain, Lambda-gate and DSSE receipt are LIVE.
      Lambda (trust) = Conjecture 1 (advisory, NEVER a gate / never 'green'). Built by Perplexity Computer Agent. -->
@@ -17,6 +18,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>a11oy /code — governed run-loop · SZL Holdings</title>
 <meta name="description" content="a11oy /code — a fully operational GOVERNED RUN-LOOP surface. A task becomes a plan; each step runs through the proven P1-P6 governed loop (retrieve, quarantine, tool-call, policy gate, Lambda kernel check, emit) behind the deny-by-default safety gate and a durable HumanApprovalGate, emitting a signed, hash-chained DSSE receipt you can re-verify in the browser. Plan is MODELED; execution + Lambda-gate + receipt are LIVE. Lambda = Conjecture 1 (advisory)."/>
+<link rel="stylesheet" href="/assets/szl/szl-design-system.css"/>
+<link rel="stylesheet" href="/assets/szl/szl-console.css"/>
 <style>
 :root{
   --ground:#0a0a0a; --panel:#0e0e0e; --panel2:#080808; --rail:#0b0b0b;
@@ -90,6 +93,18 @@ footer{border-top:1px solid var(--gold-line);color:var(--dim);font-size:11.5px;p
 footer a{color:var(--muted);} footer .rel{margin-top:8px;}
 .small{font-size:11px;color:var(--dim);}
 hr{border:0;border-top:1px solid var(--gold-line);margin:14px 0;}
+#willay{margin-bottom:var(--space-4);overflow-wrap:anywhere;}
+#willay,#tenant,#operatorToken{scroll-margin-top:calc(5rem + var(--space-4));}
+#willay p{margin:0;max-width:none;}
+#willay .willay-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr));gap:var(--space-5);align-items:start;}
+#willay .willay-grid>*{min-width:0;}
+#willayDeclaration{font-family:var(--font-mono);line-height:1.6;}
+#willayStatus{display:block;color:var(--text);font-size:var(--text-sm);}
+#willayStatus[data-state="HOLD"],#willayStatus[data-state="UNAVAILABLE"]{color:var(--ink-warn);}
+#willayMessage,#willayPreview,#willayBinding{margin-top:var(--space-2);}
+#willayOutputs{white-space:pre-wrap;overflow-wrap:anywhere;max-height:15rem;overflow:auto;color:var(--text);}
+#willay summary{cursor:pointer;color:var(--link);}
+#willay :focus-visible{outline:2px solid var(--focus);outline-offset:2px;}
 </style>
   <link rel="stylesheet" href="/assets/szl-flow.css" data-szl-flow-asset="style" />
   <link rel="stylesheet" href="/assets/szl-holo-v2.css" data-szl-holo-asset="style-v2" />
@@ -101,6 +116,7 @@ hr{border:0;border-top:1px solid var(--gold-line);margin:14px 0;}
   <span class="spacer"></span>
   <span class="hlinks">
     <a href="/console">Command Center</a>
+    <a href="#willay">Willay checker</a>
     <a href="/verify">Verify a receipt</a>
     <a href="/api/a11oy/v1/code/capabilities">Capabilities JSON</a>
     <a href="/cosign.pub">cosign.pub</a>
@@ -194,6 +210,54 @@ hr{border:0;border-top:1px solid var(--gold-line);margin:14px 0;}
       A behavior profile attaches a <b>governed persona</b> to each step: its system layer is Λ-gated, sha256-provenanced and folded into the step's <b>signed receipt</b>;
       the swap is logged to <a href="/api/a11oy/v1/llm/forum">/api/a11oy/v1/llm/forum</a>. Behavior transfer is <b>MODELED</b> (disposition only &mdash; capability ceiling unchanged). &Lambda; = Conjecture&nbsp;1 (advisory).</p>
   </div>
+
+  <section id="willay" class="evidence-card text-sm" aria-labelledby="willayTitle">
+    <h2 class="evidence-card__title" id="willayTitle">Willay declaration checker</h2>
+    <p>Trace the labels that reach each output. Edit the sample below or paste your own declaration.
+      This check runs no models or tools and grants no execution authority.</p>
+    <div class="willay-grid">
+      <div class="field">
+        <label class="field__label" for="willayDeclaration">Declaration</label>
+        <textarea id="willayDeclaration" class="input input--mono" autocomplete="off" autocapitalize="off"
+          spellcheck="false" rows="6" aria-describedby="willayLimit willayAuth">source demo is Synthetic
+source missing is Unavailable
+join result from demo and missing
+show result
+</textarea>
+        <p id="willayLimit" class="muted">ASCII text up to 64 KiB. The editor sends LF line endings.</p>
+        <p id="willayAuth">This check requires the <a href="#tenant">tenant</a> and
+          <a href="#operatorToken">operator token</a> above. Only pressing Check declaration
+          sends them to the checker on this site.</p>
+        <div class="cluster">
+          <button id="willayCheck" class="btn btn-primary" type="button" aria-controls="willayResult">Check declaration</button>
+        </div>
+      </div>
+      <div id="willayResult">
+        <div role="status" aria-live="polite" aria-atomic="true">
+          <strong class="mono" id="willayStatus">DRAFT</strong>
+          <p id="willayMessage">No check submitted.</p>
+        </div>
+        <div id="willayPreview" hidden>
+          <strong>Declared outputs</strong>
+          <pre id="willayOutputs" tabindex="0" aria-label="Declared output labels"></pre>
+          <p>Unsigned receipt preview. Labels are declarations. Measurements, proof, identity and freshness remain unverified.</p>
+          <dl class="evidence-card__meta">
+            <div><dt>Signature</dt><dd>NOT_EMITTED</dd></div>
+            <div><dt>WaveLogs archive</dt><dd>NOT_EMITTED</dd></div>
+            <div><dt>Public projection</dt><dd>NOT_EMITTED</dd></div>
+          </dl>
+        </div>
+        <details id="willayBinding">
+          <summary>Checker revision and digests</summary>
+          <dl class="evidence-card__meta">
+            <div><dt>Required revision</dt><dd class="mono" id="willayRevision"></dd></div>
+            <div><dt>Input SHA-256</dt><dd class="mono" id="willayDigest">&mdash;</dd></div>
+            <div><dt>IR SHA-256</dt><dd class="mono" id="willayIR">&mdash;</dd></div>
+          </dl>
+        </details>
+      </div>
+    </div>
+  </section>
 
   <div class="panel" id="fixedQueryPanel">
     <h2>Fixed synthetic query</h2>
@@ -653,6 +717,156 @@ probe();
 probeRouter();
 loadProfiles();
 
+</script>
+<script id="willayClient">
+(() => {
+  "use strict";
+  const revision = "560dc7538e4b11e4f27b1ec071fb36db28cc6628";
+  const byId = id => document.getElementById(id);
+  const source = byId("willayDeclaration"), button = byId("willayCheck");
+  const tenant = byId("tenant"), token = byId("operatorToken");
+  const status = byId("willayStatus"), message = byId("willayMessage");
+  const preview = byId("willayPreview"), outputs = byId("willayOutputs");
+  const inputHash = byId("willayDigest"), irHash = byId("willayIR");
+  byId("willayRevision").textContent = revision;
+  let pending = null;
+
+  function show(state, detail) {
+    preview.hidden = true;
+    outputs.textContent = "";
+    inputHash.textContent = irHash.textContent = "\u2014";
+    status.dataset.state = status.textContent = state;
+    message.textContent = detail;
+  }
+
+  function cancel() {
+    const previous = pending;
+    pending = null;
+    if (previous) previous.abort();
+    button.disabled = false;
+  }
+
+  function invalidate() {
+    cancel();
+    if (status.textContent === "DRAFT") return;
+    show("HOLD", "The draft or access details changed. Check again.");
+  }
+  for (const field of [source, tenant, token]) field.addEventListener("input", invalidate);
+  window.addEventListener("pagehide", invalidate);
+
+  function validOutputs(rows) {
+    const names = new Set();
+    const allowed = ["Measured", "Reported", "Synthetic", "Unavailable"];
+    return rows.length > 0 && rows.length <= 128 && rows.every(row => {
+      if (!row || Object.keys(row).length !== 3 || typeof row.id !== "string" ||
+          !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(row.id) || names.has(row.id)) return false;
+      names.add(row.id);
+      const labels = row.source_labels;
+      return Array.isArray(labels) && labels.length > 0 && labels.length <= allowed.length &&
+        labels.every((label, i) => allowed.includes(label) && (!i || label > labels[i-1])) &&
+        row.contains_unavailable === labels.includes("Unavailable");
+    });
+  }
+
+  function bound(result, http, id, size, digest) {
+    if (!result || result.schema !== "a11oy.code.willay-static-check/v1" ||
+        result.request_id !== id || result.declaration_bytes !== size ||
+        result.declaration_sha256 !== digest || result.expected_checker_source_revision !== revision ||
+        result.execution_authority !== "NONE" || result.deployment !== "HOLD" ||
+        !["measurement_verified","proof_verified","production_authority","identity_verified","freshness_verified"]
+          .every(key => result[key] === false) ||
+        !["signature","archive","projection"].every(key => result[key] === "NOT_EMITTED") ||
+        !Array.isArray(result.outputs)) return false;
+    const pinned = http === 200 && result.checker_binding === "PINNED_LOCAL_BYTES";
+    if (result.status === "STATIC_CHECKED_UNQUALIFIED") {
+      return pinned && result.reason === null && result.line === null &&
+        typeof result.ir_sha256 === "string" && /^[a-f0-9]{64}$/.test(result.ir_sha256) &&
+        validOutputs(result.outputs);
+    }
+    if (result.ir_sha256 !== null || result.outputs.length ||
+        typeof result.reason !== "string" || !/^[A-Z][A-Z0-9_]{0,63}$/.test(result.reason)) return false;
+    if (result.status === "UNAVAILABLE") {
+      return http === 503 && result.checker_binding === "UNAVAILABLE" && result.line === null;
+    }
+    return pinned && result.status === "HOLD" && (result.line === null ||
+      (Number.isInteger(result.line) && result.line >= 1 && result.line <= 1024));
+  }
+
+  button.addEventListener("click", async () => {
+    if (pending) return;
+    const draft = source.value;
+    if (!draft || draft.length > 65536 || /[^\x20-\x7e\n]/.test(draft)) {
+      return show("HOLD", "Enter 1 to 65,536 ASCII bytes. Use spaces and LF line endings.");
+    }
+    const owner = tenant.value.trim(), bearer = token.value.trim();
+    if (!owner || !bearer) return show("HOLD", "Enter the tenant and operator token above.");
+    const request = pending = new AbortController();
+    button.disabled = true;
+    show("PREPARING", "Binding the declaration to this request.");
+    const current = () => {
+      if (pending !== request) return false;
+      if (source.value !== draft || tenant.value.trim() !== owner || token.value.trim() !== bearer) {
+        invalidate();
+        return false;
+      }
+      return true;
+    };
+    const timer = setTimeout(() => {
+      if (!current()) return;
+      cancel();
+      show("UNAVAILABLE", "The check timed out. Check again when the service is available.");
+    }, 15000);
+    try {
+      const id = crypto.randomUUID();
+      const bytes = new TextEncoder().encode(draft);
+      const hash = await crypto.subtle.digest("SHA-256", bytes);
+      if (!current()) return;
+      const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,"0")).join("");
+      show("PREPARED", "Declaration prepared. Waiting for the checker.");
+      const response = await fetch("/api/a11oy/v1/code/willay/check", {
+        method: "POST", body: bytes, signal: request.signal, cache: "no-store",
+        mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
+        headers: {
+          "Content-Type": "text/plain", "X-Willay-Source-Revision": revision, "X-Request-ID": id,
+          "X-A11oy-Tenant": owner, "Authorization": "Bearer " + bearer
+        }
+      });
+      if (!current()) return;
+      const http = response.status;
+      if (http === 401 || http === 403) return show("HOLD", "Access denied. Check the tenant and operator token.");
+      if (http !== 200 && http !== 503) {
+        return show(http === 400 || http === 413 || http === 422 ? "HOLD" : "UNAVAILABLE",
+          "The checker could not accept this request (HTTP " + http + ").");
+      }
+      if (!/^application\/json(?:;|$)/i.test(response.headers.get("content-type") || "")) {
+        return show("UNAVAILABLE", "No checker response received.");
+      }
+      const result = await response.json();
+      if (!current()) return;
+      if (!bound(result, http, id, bytes.length, digest)) {
+        return show(http === 503 ? "UNAVAILABLE" : "HOLD", "The response did not match this check. No result accepted.");
+      }
+      if (result.status === "STATIC_CHECKED_UNQUALIFIED") {
+        show(result.status, "Static check complete for " + bytes.length + " bytes. No execution authorized.");
+        outputs.textContent = result.outputs.map(row => row.id + " \u2192 " + row.source_labels.join(", ") +
+          (row.contains_unavailable ? " (includes unavailable evidence)" : "")).join("\n");
+        irHash.textContent = result.ir_sha256;
+        preview.hidden = false;
+      } else {
+        show(result.status, (result.line === null ? "" : "Line " + result.line + " \u00b7 ") + result.reason);
+      }
+      inputHash.textContent = digest;
+    } catch {
+      if (current()) show("UNAVAILABLE", "Could not complete the check. Use a secure connection and try again.");
+    } finally {
+      clearTimeout(timer);
+      if (pending === request) {
+        pending = null;
+        button.disabled = false;
+      }
+    }
+  });
+})();
 </script>
   <script src="/assets/szl-flow.js" defer data-szl-flow-asset="script"></script>
   <script src="/assets/szl-holo-v2.js" defer data-szl-holo-asset="script-v2"></script>
