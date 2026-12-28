@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Public ledger views must protect private models without rewriting evidence."""
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -122,7 +123,8 @@ def test_genuine_reset_and_legacy_extensions_on_public_routes(tmp_path, monkeypa
     ledger.register(app)
     with TestClient(app) as client:
         for change in ("ordinary", "unsigned", "signed-file", "signed-error", "signed-chain",
-                       "shape", "summary-shape", "missing-chain", "unsigned-shape"):
+                       "shape", "summary-shape", "missing-chain", "unsigned-shape",
+                       "wrong-boolean", "missing-files", "empty-verdict"):
             entry = deepcopy(original)
             receipt = entry["receipt"]
             decision = receipt["decision"]
@@ -144,6 +146,12 @@ def test_genuine_reset_and_legacy_extensions_on_public_routes(tmp_path, monkeypa
                 decision["reset_at"] = {"private": "private-fixture"}
             elif change == "missing-chain":
                 decision["prior_chain"] = ["private-fixture"]
+            elif change == "wrong-boolean":
+                decision["prior_chain"]["ok"] = "private-fixture"
+            elif change == "missing-files":
+                del decision["prior_files"]
+            elif change == "empty-verdict":
+                decision["prior_chain"] = {}
             elif change == "unsigned-shape":
                 entry["job"] = ["private-fixture"]
                 entry["charge"] = ["private-fixture"]
@@ -171,6 +179,8 @@ def test_genuine_reset_and_legacy_extensions_on_public_routes(tmp_path, monkeypa
                                                "payload_digest": receipt["payload_digest"]}
                 if "rehash" in data:
                     assert data["rehash"]["matches"]
+                    assert data["rehash"]["scope"] == "STORED_DECISION"
+                    assert data["rehash"]["public_decision_available"] == ("decision" in view["receipt"])
             assert reader.entries() == [entry] and path.read_bytes() == raw
 
 
@@ -184,3 +194,81 @@ def test_nonobject_legacy_metadata_does_not_escape_or_break_projection(field):
     result = ledger._public_entry(entry)
     assert "private-fixture" not in repr(result)
     assert result["receipt"]["decision_withheld"]
+
+def _write_historical(path, entry):
+    import json
+
+    receipt = entry["receipt"]
+    receipt["payload_digest"] = ledger.sha256_canon(receipt["decision"])
+    entry["idempotency_key"] = ledger.d_idem(receipt)
+    entry["entry_digest"] = ledger._entry_digest(entry["seq"], entry["prev_digest"], receipt["payload_digest"])
+    path.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+
+
+def test_missing_identity_does_not_make_historical_private_model_public(tmp_path, monkeypatch):
+    path = tmp_path / "legacy.jsonl"
+    writer = ledger.EnergyLedger(path=str(path))
+    job = ledger.JobRecord.from_dict({"node": "blackwell-primary", "model": "private-model-fixture"})
+    entry = deepcopy(writer.append_job(job)["entry"])
+    del entry["job"]["node"]
+    del entry["receipt"]["decision"]["node"]
+    _write_historical(path, entry)
+    original = path.read_bytes()
+    reader = ledger.EnergyLedger(path=str(path))
+    monkeypatch.setattr(ledger, "_LEDGER", reader)
+    assert reader.verify()["ok"]
+    app = FastAPI()
+    ledger.register(app)
+    with TestClient(app) as client:
+        for suffix in ("/ledger", "/receipt/" + entry["idempotency_key"]):
+            response = client.get("/api/a11oy/v1/energy" + suffix)
+            assert response.status_code == 200 and "private-model-fixture" not in response.text
+            data = response.json()
+            view = data["entry"] if "entry" in data else data["receipts"][0]
+            assert "model" not in view["job"] and view["receipt"]["decision_withheld"]
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("field", ["receipt", "decision"])
+def test_nonobject_receipt_uses_existing_quarantine_and_reset(tmp_path, field):
+    import json
+
+    path = tmp_path / "invalid.jsonl"
+    writer = ledger.EnergyLedger(path=str(path))
+    entry = writer.append_job(ledger.JobRecord.from_dict({"node": "worker"}))["entry"]
+    if field == "decision":
+        entry["receipt"]["decision"] = ["private-fixture"]
+        _write_historical(path, entry)
+    else:
+        entry["receipt"] = ["private-fixture"]
+        path.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    invalid_bytes = path.read_bytes()
+    reader = ledger.EnergyLedger(path=str(path))
+    assert reader.verify()["ok"] and reader.summary()["load_error"] is None
+    assert len(reader.entries()) == 1
+    reset = reader.summary()["receipts"][0]["receipt"]["decision"]
+    assert reset["schema"] == "SZL.Energy.LedgerReset.v1"
+    assert not reset["prior_chain"]["ok"]
+    assert next(Path(str(path) + ".quarantine").glob("*/invalid.jsonl")).read_bytes() == invalid_bytes
+
+
+def test_malformed_numbers_withhold_only_affected_historical_totals(tmp_path, monkeypatch):
+    path = tmp_path / "numeric.jsonl"
+    writer = ledger.EnergyLedger(path=str(path))
+    entry = writer.append_job(ledger.JobRecord.from_dict({"node": "public", "tokens": 4}))["entry"]
+    entry["job"].update(tokens={"internal": "private-fixture"}, joules_input=["private-fixture"])
+    entry["charge"] = {"status": "charged", "amount_cents": {"internal": "private-fixture"}}
+    _write_historical(path, entry)
+    reader = ledger.EnergyLedger(path=str(path))
+    monkeypatch.setattr(ledger, "_LEDGER", reader)
+    assert reader.verify()["ok"]
+    app = FastAPI()
+    ledger.register(app)
+    with TestClient(app) as client:
+        response = client.get("/api/a11oy/v1/energy/ledger")
+        assert response.status_code == 200 and "private-fixture" not in response.text
+        totals = response.json()["totals"]
+        assert totals["jobs"] == 1 and totals["historical_billable_receipts"] == 0
+        assert totals["historical_reported_billable_joules"] == 0.0
+        for key in ("tokens_total", "historical_reported_joules_input", "historical_reported_charged_cents"):
+            assert totals[key] is None

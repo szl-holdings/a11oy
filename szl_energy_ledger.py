@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import threading
 import time
@@ -269,41 +270,57 @@ def _entry_digest(seq: int, prev_digest: str, payload_digest: str) -> str:
 
 _PRIVATE_NODE = "blackwell-primary"
 _PUBLIC_PRIVATE_NODE = "Sovereign GPU 4"
-# A None leaf is a JSON scalar. Lists have a single item schema; a one-item
-# tuple permits a nullable object. A published decision must match in full.
+# These are the two committed decision formats. Older charge decisions predate
+# source_job_digest. The parse column and prior chain retention anchor are optional.
+_OPTIONAL_PUBLIC_KEYS = {"source_job_digest", "column", "retention_anchor"}
 _PUBLIC_CHARGE_DECISION = {
-    **dict.fromkeys(("receipt_type", "node", "joules_measured", "joules_label", "kwh",
-                     "grid_price_eur_mwh", "grid_paid_us_to_compute", "price_per_kwh_cents",
-                     "amount_cents", "currency", "ts", "source_job_digest")),
-    "honesty": dict.fromkeys(("sovereign", "lambda", "free_energy", "revenue")),
+    "receipt_type": str, "node": str, "joules_measured": float, "joules_label": str,
+    "kwh": float, "grid_price_eur_mwh": float, "grid_paid_us_to_compute": bool,
+    "price_per_kwh_cents": int, "amount_cents": int, "currency": str, "ts": str,
+    "source_job_digest": str,
+    "honesty": {"sovereign": bool, "lambda": str, "free_energy": bool, "revenue": str},
 }
 _PUBLIC_RESET_DECISION = {
-    **dict.fromkeys(("schema", "reason", "reset_at", "prior_generation_sha256",
-                     "quarantine_manifest_sha256", "authorization", "billable",
-                     "sovereign", "lambda_status")),
-    "prior_files": [dict.fromkeys(("name", "bytes", "sha256"))],
-    "strict_errors": [dict.fromkeys(("file", "line", "column", "reason"))],
+    "schema": str, "reason": str, "reset_at": str, "prior_generation_sha256": str,
+    "quarantine_manifest_sha256": str, "authorization": str, "billable": bool,
+    "sovereign": bool, "lambda_status": str,
+    "prior_files": [{"name": str, "bytes": int, "sha256": str}],
+    "strict_errors": [{"file": str, "line": (int, type(None)), "column": int, "reason": str}],
     "prior_chain": {
-        **dict.fromkeys(("ok", "length", "links_intact", "receipts_intact", "genesis_prev")),
-        "first_break": (dict.fromkeys(("index", "reason")),),
-        "retention_anchor": ({
-            **dict.fromkeys(("first_seq", "external_prev_digest", "evidence")),
-            "retained_segments": [None],
-        },),
+        "ok": bool, "length": int, "links_intact": bool, "receipts_intact": bool, "genesis_prev": str,
+        "first_break": ({"index": int, "reason": str}, type(None)),
+        "retention_anchor": ({"first_seq": int, "external_prev_digest": str, "evidence": str,
+                              "retained_segments": [str]}, type(None)),
     },
 }
 
 
 def _public_shape(value, shape) -> bool:
     if isinstance(shape, dict):
-        return isinstance(value, dict) and all(
-            key in shape and _public_shape(item, shape[key]) for key, item in value.items()
-        )
+        return (isinstance(value, dict) and shape.keys() - _OPTIONAL_PUBLIC_KEYS <= value.keys()
+                and all(key in shape and _public_shape(item, shape[key]) for key, item in value.items()))
     if isinstance(shape, list):
         return isinstance(value, list) and all(_public_shape(item, shape[0]) for item in value)
     if isinstance(shape, tuple):
-        return value is None or _public_shape(value, shape[0])
-    return value is None or type(value) in (str, int, float, bool)
+        return any(_public_shape(value, option) for option in shape)
+    if shape is float:
+        return type(value) is int or (type(value) is float and math.isfinite(value))
+    return type(value) is shape
+
+
+def _add_historical(total, value):
+    """Accumulate one historical field. An unreadable contribution makes that total unknown."""
+    if total is None:
+        return None
+    if value is None or value == "":
+        return total
+    if type(value) not in (int, float, str):
+        return None
+    try:
+        result = total + type(total)(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if type(result) is int or math.isfinite(result) else None
 
 
 def _as_object(value) -> dict:
@@ -311,7 +328,8 @@ def _as_object(value) -> dict:
 
 
 def _public_scalars(record: dict, keys) -> dict:
-    return {key: record[key] for key in keys if key in record and _public_shape(record[key], None)}
+    scalar = (str, bool, int, float, type(None))
+    return {key: record[key] for key in keys if key in record and _public_shape(record[key], scalar)}
 
 
 def _public_entry(entry: dict) -> dict:
@@ -331,10 +349,15 @@ def _public_entry(entry: dict) -> dict:
         public["job"]["node"] = _PUBLIC_PRIVATE_NODE
         if "model" in job:
             public["job"]["model"] = "private chat model"
+    elif not (isinstance(job.get("node"), str) and job["node"] and job["node"] == decision.get("node")):
+        # Missing or conflicting provenance cannot establish that a model is public.
+        if not (decision.get("schema") == "SZL.Energy.LedgerReset.v1" and
+                job.get("node") == "a11oy-energy-ledger" and job.get("model") == "forensic-generation-reset"):
+            public["job"].pop("model", None)
     public["charge"] = _public_scalars(_as_object(entry.get("charge")), ("status", "reason",
                                      "would_charge_cents", "amount_cents"))
     public_receipt = _public_scalars(receipt, ("schema", "payload_digest"))
-    charge_is_public = (decision.get("receipt_type") == "SZL.Energy.JouleCharge.v1" and
+    charge_is_public = (decision.get("receipt_type") == "SZL.Energy.JouleCharge.v1" and decision.get("node") and
                         (not private or decision.get("node") == _PUBLIC_PRIVATE_NODE) and
                         _public_shape(decision, _PUBLIC_CHARGE_DECISION))
     reset_is_public = (not private and decision.get("schema") == "SZL.Energy.LedgerReset.v1" and
@@ -402,7 +425,7 @@ class EnergyLedger:
         self._source_seen = {}
         self._recovery_info = None
         for entry in self._entries:
-            decision = entry.get("receipt", {}).get("decision", {})
+            decision = _as_object(_as_object(entry.get("receipt")).get("decision"))
             source_digest = decision.get("source_job_digest")
             if isinstance(source_digest, str) and source_digest:
                 self._source_seen.setdefault(source_digest, entry)
@@ -767,8 +790,12 @@ class EnergyLedger:
                         "index": i,
                         "reason": "seq is not contiguous within the retained generation",
                     }
-            receipt = e.get("receipt", {})
-            decision = receipt.get("decision", {})
+            receipt = _as_object(e.get("receipt"))
+            decision = receipt.get("decision")
+            if not isinstance(decision, dict):
+                receipts_intact = False
+                if first_break is None:
+                    first_break = {"index": i, "reason": "receipt or decision is not an object"}
             # (a) receipt re-hashes to its digest
             recomputed = sha256_canon(decision)
             if recomputed != receipt.get("payload_digest"):
@@ -843,22 +870,22 @@ class EnergyLedger:
             # New blocked receipts carry zero decision joules but preserve the
             # caller's unverified input in job metadata. Legacy entries have no
             # such field, so their original decision remains the history source.
-            historical_joules_input += float(
-                job_meta.get("joules_input", d.get("joules_measured", 0.0)) or 0.0
+            historical_joules_input = _add_historical(
+                historical_joules_input, job_meta.get("joules_input", d.get("joules_measured"))
             )
-            tokens_total += int(job_meta.get("tokens", 0) or 0)
+            tokens_total = _add_historical(tokens_total, job_meta.get("tokens"))
             charge = _as_object(e.get("charge"))
             status = charge.get("status")
             if e.get("billable"):
                 historical_billable_receipts += 1
-                historical_reported_billable_joules += float(
-                    d.get("joules_measured", 0.0) or 0.0
+                historical_reported_billable_joules = _add_historical(
+                    historical_reported_billable_joules, d.get("joules_measured")
                 )
             if status == "dry-run":
-                would_charge_cents += int(charge.get("would_charge_cents", 0) or 0)
+                would_charge_cents = _add_historical(would_charge_cents, charge.get("would_charge_cents"))
                 dry_run += 1
             elif status == "charged":
-                charged_cents += int(charge.get("amount_cents", 0) or 0)
+                charged_cents = _add_historical(charged_cents, charge.get("amount_cents"))
             elif status == "blocked":
                 blocked += 1
         return {
@@ -869,10 +896,11 @@ class EnergyLedger:
             "joules_measured_billable": None,
             "joules_measured_label": "UNAVAILABLE",
             "joules_measured_reason": "NO_VERIFIED_EXCLUSIVE_JOB_ATTRIBUTION",
-            "historical_reported_joules_input": round(historical_joules_input, 6),
+            "historical_reported_joules_input": (
+                round(historical_joules_input, 6) if historical_joules_input is not None else None),
             "historical_reported_billable_joules": round(
                 historical_reported_billable_joules, 6
-            ),
+            ) if historical_reported_billable_joules is not None else None,
             "historical_billable_receipts": historical_billable_receipts,
             "historical_receipt_label": "REPORTED",
             "tokens_total": tokens_total,
@@ -886,7 +914,7 @@ class EnergyLedger:
             "kwh_total": None,
             "historical_reported_billable_kwh": round(
                 historical_reported_billable_joules / JOULES_PER_KWH, 9
-            ),
+            ) if historical_reported_billable_joules is not None else None,
         }
 
     def persistence_info(self) -> dict:
@@ -1182,11 +1210,14 @@ def handle_receipt(idem: str) -> dict:
         return {"ok": False, "error": "no receipt for idempotency_key", "idempotency_key": idem}
     receipt = e.get("receipt", {})
     recomputed = sha256_canon(receipt.get("decision", {}))
+    public = _public_entry(e)
     return {
         "ok": True,
         "idempotency_key": idem,
-        "entry": _public_entry(e),
+        "entry": public,
         "rehash": {
+            "scope": "STORED_DECISION",
+            "public_decision_available": "decision" in public["receipt"],
             "recomputed_payload_digest": recomputed,
             "stored_payload_digest": receipt.get("payload_digest"),
             "matches": recomputed == receipt.get("payload_digest"),
