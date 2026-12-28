@@ -30,3 +30,7 @@ numpy==2.5.5
 # Native VSP exporter capability; endpoint policy still controls activation.
 opentelemetry-sdk==1.46.2
 opentelemetry-exporter-otlp==1.46.2
+# P4 release lifecycle PostgreSQL driver (routers/release_lifecycle.py).
+# psycopg[binary] ships cp314 manylinux wheels for x86_64 and aarch64, so the
+# python:3.14-slim image installs it without a compiler or libpq-dev.
+psycopg[binary]==3.3.11
