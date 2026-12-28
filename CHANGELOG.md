@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `A11OY_OLLAMA_URL` is set. The credential-free test now clears whatever
   credential names the registered voters declare.
 
+### Fixed - restraint canary records why its one POST was refused
+- A wrong operator key, a missing operator key and an unavailable signer all ended
+  as `HTTP_RESPONSE_REJECTED`, because the status check ran before the refusal body
+  was read. The result now adds `post_refusal` with the HTTP status and one fixed
+  reason, or `UNCLASSIFIED`. The error code, `post_effect`, the single-POST rule and
+  every readiness predicate are unchanged.
+
 ### Added - Khipu audit-trail export and an advisory second reader (ROADMAP, library only)
 - `szl_khipu_aat.py` exports a Khipu receipt chain as Agent Audit Trail
   records (draft-sharif-agent-audit-trail-11, an individual Internet-Draft,
