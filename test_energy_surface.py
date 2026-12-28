@@ -180,3 +180,19 @@ def test_energy_keeps_nine_slot_contract_intact():
     assert "/static/3d/surfaces/energy.js" in html
     i = m.info()
     assert any(sf["id"] == "energy" for sf in i["surfaces"])
+
+
+def test_blackwell_holo_evidence_contract():
+    """Exercise the browser's actual evidence parser in the Node-enabled energy job."""
+    node = shutil.which("node")
+    if not node:
+        import pytest
+
+        pytest.skip("Node.js is required for the Blackwell dashboard contract")
+    root = Path(__file__).resolve().parent
+    subprocess.run(
+        [node, "--test", "tests/blackwell_holo.test.mjs"],
+        cwd=root,
+        check=True,
+        timeout=45,
+    )
