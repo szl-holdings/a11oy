@@ -769,6 +769,28 @@ class SnapshotBoundaryTests(unittest.TestCase):
         result = self.build(ancestor=lambda a, b: a != "3" * 40)
         self.assertFalse(evaluate_merge_group(result)["admitted"])
 
+    def test_checkout_mismatch_is_never_admitted(self):
+        self.git = lambda *args: "9" * 40 if args[0] == "rev-parse" else ""
+        result = self.build()
+        self.assertFalse(evaluate_merge_group(result)["admitted"])
+        self.assertIn("CHECKED_OUT_SHA_IS_NOT_MERGE_GROUP_HEAD", evaluate_merge_group(result)["reasons"])
+
+    def test_transport_failure_returns_structured_unknown(self):
+        for failure in (TimeoutError("read timeout"), OSError("network unavailable")):
+            with self.subTest(failure=type(failure).__name__):
+                result = self.build(membership=[failure])
+                self.assertIs(result["snapshot_confirmed"], False)
+                self.assertTrue(result["errors"])
+                self.assertIsNone(result["batch"])
+                self.assertFalse(evaluate_merge_group(result)["admitted"])
+
+    def test_ancestry_provider_error_is_not_evidence(self):
+        def ancestor(*args):
+            raise OSError("git object unavailable")
+        result = self.build(ancestor=ancestor)
+        self.assertIs(result["snapshot_confirmed"], False)
+        self.assertFalse(evaluate_merge_group(result)["admitted"])
+
     def test_snapshot_confirmation_must_be_literal_true(self):
         for confirmed in (None, False, 1, "true"):
             with self.subTest(confirmed=confirmed):
