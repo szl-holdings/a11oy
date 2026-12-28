@@ -32,6 +32,20 @@ After an ambiguous POST failure the result says `UNKNOWN_NO_RETRY`; this does
 not prove that the server canceled or did not finish the receipt. Inspect the
 retained result and current readback before considering a new manual run.
 
+When the server answers the POST with a non-200 status, `error` stays
+`HTTP_RESPONSE_REJECTED` and `post_refusal` records the HTTP status plus one fixed
+reason. The reason is what the endpoint reported, not independent proof of cause:
+
+- `OPERATOR_CREDENTIAL_NOT_ACCEPTED`: the Space has an operator key and accepted none
+  from this request. The keys may differ, or the header may not have arrived.
+- `OPERATOR_CREDENTIAL_NOT_CONFIGURED`: the Space has no operator key.
+- `OPERATOR_GATE_UNAVAILABLE`, `SIGNER_OR_VERIFIER_UNAVAILABLE`,
+  `SIGNED_RECEIPT_VERIFICATION_FAILED`: the restraint handler's own 503 reasons.
+- `UNCLASSIFIED`: any other, unreadable or unexpected refusal. Only its status is kept.
+
+Refusal bodies obey the same size, deadline, encoding and credential-reflection
+limits as a success body. No server text is retained, and nothing is retried.
+
 Before and after the POST, the client checks the independently expected GitHub
 source, HF repository/runtime revision, and process boot. It verifies the native
 DSSE signature with the configured public runtime key, checks the fixed task
