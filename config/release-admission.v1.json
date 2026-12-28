@@ -2,7 +2,9 @@
   "schema": "szl.release-admission.config.v1",
   "description": "Release Admission & Evidence Factory vNext. Required per-workflow checks for the release train, and workflows treated as delayed-authorization jobs. Owner gates: merging, enabling the native merge queue (ruleset/branch protection on main) and any live promotion need the owner's named yes.",
   "required_workflows": [
-    "release-admission-contract.yml"
+    "ci.yml",
+    "release-admission-contract.yml",
+    "tests.yml"
   ],
   "required_checks": [
     "Release admission engine (normal and -O)",
