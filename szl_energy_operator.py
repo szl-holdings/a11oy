@@ -996,6 +996,26 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None) -> bool:
     return False
 
 
+def _matches_ollama_model(result: dict, requested: str) -> bool:
+    """Older embedding replies omit the model. Ollama's default tag is latest."""
+    actual = result.get("model", requested)
+    if not isinstance(actual, str):
+        return False
+
+    def tagged(name: str) -> str:
+        return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+
+    return tagged(actual) == tagged(requested)
+
+
+def _reported_token_count(data: dict, key: str) -> int:
+    """Count only reported tokens. Older nodes can omit token usage."""
+    count = data.get(key, 0)
+    if type(count) is not int or count < 0:
+        raise ValueError(f"invalid Ollama {key}")
+    return count
+
+
 def _ollama_generate(base_url: str, model: str, prompt: str,
                      timeout: float = 60.0) -> tuple[int, str]:
     """REAL token generation via the OpenAI-compatible chat endpoint (same path the
@@ -1015,15 +1035,25 @@ def _ollama_generate(base_url: str, model: str, prompt: str,
                            headers=headers, json=body)
         resp.raise_for_status()
         data = resp.json()
-    text = ""
-    try:
-        text = data["choices"][0]["message"]["content"] or ""
-    except Exception:  # noqa: BLE001
-        text = ""
-    usage = data.get("usage") or {}
-    tokens = int(usage.get("completion_tokens") or usage.get("total_tokens")
-                 or max(1, len(text.split())))
-    return tokens, text
+    if not isinstance(data, dict) or "error" in data or not _matches_ollama_model(data, model):
+        raise ValueError("invalid Ollama chat result")
+    choices = data.get("choices")
+    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+        raise ValueError("expected a single Ollama chat choice")
+    if choices[0].get("finish_reason", "stop") not in ("stop", "length"):
+        raise ValueError("Ollama chat choice has no finished text completion")
+    message = choices[0].get("message")
+    if not isinstance(message, dict) or message.get("role", "assistant") != "assistant":
+        raise ValueError("invalid Ollama assistant message")
+    text = message.get("content")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("empty Ollama completion")
+    usage = data.get("usage")
+    if usage is None:
+        usage = {}
+    if not isinstance(usage, dict):
+        raise ValueError("invalid Ollama chat usage")
+    return _reported_token_count(usage, "completion_tokens"), text
 
 
 def _ollama_embed(base_url: str, model: str, text: str,
@@ -1043,8 +1073,14 @@ def _ollama_embed(base_url: str, model: str, text: str,
                            headers=headers, json={"model": model, "prompt": text})
         resp.raise_for_status()
         data = resp.json()
-    vec = data.get("embedding") or []
-    return len(vec), vec
+    if not isinstance(data, dict) or "error" in data or not _matches_ollama_model(data, model):
+        raise ValueError("invalid Ollama embedding result")
+    vec = data.get("embedding")
+    if not isinstance(vec, list) or not vec or not all(
+        type(value) in (int, float) and math.isfinite(value) for value in vec
+    ):
+        raise ValueError("invalid Ollama embedding vector")
+    return _reported_token_count(data, "prompt_eval_count"), vec
 
 
 # ---------------------------------------------------------------------------

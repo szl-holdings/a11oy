@@ -134,6 +134,9 @@ HOLO_V2_COPY_ADDITIONS = {"index.html", "szl-holo-v2.css", "szl-holo-v2.js",
 # source counts and digests stay frozen by excluding this addition.
 ENTROPY_ABSTENTION_COPY_ADDITIONS = {"szl_entropy_abstention_trigger.py"}
 
+# Keep all three pre-Willay source sets frozen and admit only this package and adapter.
+WILLAY_CODE_COPY_ADDITIONS = {"a11oy_willay_static_adapter.py", "a11oy_willay_checker/"}
+
 COPY_SOURCE_ALLOWLIST_COUNT = 592
 COPY_SOURCE_ALLOWLIST_SHA256 = (
     "d440369cde3c157e823a5fbe8e680189beb23f8f91f6ac99a0b8d6a7ea5d823b"
@@ -310,6 +313,7 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
     assert POOL_RECEIPT_INGEST_COPY_ADDITIONS <= copy_sources
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= copy_sources
     assert API_CONTRACT_COPY_ADDITIONS <= copy_sources
+    assert WILLAY_CODE_COPY_ADDITIONS <= copy_sources
     assert HOLO_V2_COPY_ADDITIONS <= copy_sources
     copy_sources -= (
         MODEL_SUPPORT_COPY_ADDITIONS
@@ -346,6 +350,7 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
         | VERIFYING_KEY_COPY_ADDITIONS
         | RELEASE_ADMISSION_COPY_ADDITIONS
         | API_CONTRACT_COPY_ADDITIONS
+        | WILLAY_CODE_COPY_ADDITIONS
         | HOLO_V2_COPY_ADDITIONS
     )
     encoded_allowlist = ("\n".join(sorted(copy_sources)) + "\n").encode("utf-8")
@@ -393,6 +398,7 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= sources
     assert API_CONTRACT_COPY_ADDITIONS <= sources
     assert HOLO_V2_COPY_ADDITIONS <= sources
+    assert WILLAY_CODE_COPY_ADDITIONS <= sources
     assert ENTROPY_ABSTENTION_COPY_ADDITIONS <= sources
     previous = (
         sources - CIVILIAN_COPY_ADDITIONS - MODEL_SUPPORT_COPY_ADDITIONS
@@ -430,6 +436,7 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
         - RELEASE_ADMISSION_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
         - HOLO_V2_COPY_ADDITIONS
+        - WILLAY_CODE_COPY_ADDITIONS
         - ENTROPY_ABSTENTION_COPY_ADDITIONS
     )
     encoded = ("\n".join(sorted(previous)) + "\n").encode("utf-8")
@@ -475,6 +482,7 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= sources
     assert API_CONTRACT_COPY_ADDITIONS <= sources
     assert HOLO_V2_COPY_ADDITIONS <= sources
+    assert WILLAY_CODE_COPY_ADDITIONS <= sources
     assert ENTROPY_ABSTENTION_COPY_ADDITIONS <= sources
     previous = (
         sources - HF_DOCS_COPY_ADDITIONS - MODEL_SUPPORT_COPY_ADDITIONS
@@ -509,6 +517,7 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
         - RELEASE_ADMISSION_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
         - HOLO_V2_COPY_ADDITIONS
+        - WILLAY_CODE_COPY_ADDITIONS
         - ENTROPY_ABSTENTION_COPY_ADDITIONS
     )
     encoded = ("\n".join(sorted(previous)) + "\n").encode("utf-8")
@@ -544,6 +553,15 @@ def test_signing_state_is_batched_once_with_runtime_identity() -> None:
     assert len(rows) == 1
     assert "szl_runtime_identity.py" in _copy_sources(rows[0])
     assert shlex.split(rows[0])[-1] == "./"
+
+
+def test_willay_checker_sources_ship_once_at_their_runtime_paths() -> None:
+    copies = [line for _, line in _logical_instructions() if line.startswith("COPY ")]
+    for source in WILLAY_CODE_COPY_ADDITIONS:
+        hits = [line for line in copies if source in _copy_sources(line)]
+        assert len(hits) == 1
+        destination = "./a11oy_willay_checker/" if source.endswith("/") else "./"
+        assert hits[0].split()[-1] == destination
 
 
 def test_master_workcell_is_batched_into_existing_layers() -> None:
