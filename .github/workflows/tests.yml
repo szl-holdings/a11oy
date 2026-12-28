@@ -176,6 +176,8 @@ jobs:
           A11OY_AGENT_REFLECT_DB: ${{ runner.temp }}/a11oy-runloop-admission/reflect.db
         run: |
           python -m unittest tests.test_szl_action_identity_reference tests.test_code_runloop_admission -v
+          python -B -m unittest tests.test_a11oy_willay_static_adapter -v
+          node --test tests/test_willay_code_ui.mjs
 
   python-policy-receipt-conservation:
     name: Policy receipt conservation is derived from events
@@ -720,6 +722,11 @@ jobs:
           tests/test_ledger_receipt_records.py
           tests/test_org_lambda_sample_inputs.py
           tests/test_runtime_verifying_key_surfaces.py
+          tests/test_fabric_refresh.py
+          tests/test_compute_pool_event_loop_responsiveness.py
+          tests/test_mint_pool_receipt.py
+          tests/test_compute_pool_contract.py
+          tests/test_pool_receipt_ingest.py
           tests/test_signing_state.py
           tests/test_signing_status_honesty.py
           tests/test_signing_workflow_isolation.py

@@ -398,6 +398,12 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             ("scripts/hf_exact_main_ownership.py", "scripts/unreviewed_ownership.py"),
             ("      publish: ${{ steps.window.outputs.open == 'true' && steps.owner.outputs.publish == 'true' }}",
              "      publish: ${{ steps.owner.outputs.publish == 'true' }}"),
+            # Only the public build identity read can retry, once on curl timeout.
+            ("for attempt in 1 2; do", "for attempt in 1 2 3; do"),
+            ('[ "$rc" -ne 28 ]', '[ "$rc" -ne 22 ]'),
+            ('[ "$status" = \'200\' ]', '[ "$status" != \'500\' ]'),
+            ('--max-filesize 262144', '--max-filesize 0'),
+            ('window-build-info-$attempt.json', 'window-build-info.json'),
             # The deploy window cannot be forced open.
             ("if [ \"${STAGE:-}\" = 'PAUSED' ] ||", "if true ||"),
             # Convergence cannot run before main is admitted or with the window shut.

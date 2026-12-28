@@ -848,18 +848,98 @@ _PROBE_UA = os.environ.get(
 
 
 def _with_model_access_headers(headers: dict, url: str) -> dict:
-    """Merge the opt-in CF Access pair when the request targets the declared
-    model origin (szl_model_access). A public origin behind Cloudflare Access
-    answers anonymous calls with a login redirect, so without this merge a
-    tunnel-fronted sovereign node is falsely DEGRADED no matter how reachable
-    it is. Scope is exact: the pair is sent ONLY for the declared origin; a
-    tailnet node is not behind that gate and never receives these
-    credentials. A partially configured pair raises instead of silently
-    sending an anonymous request (fail closed at the caller, honestly)."""
-    from szl_model_access import model_access_headers_for_origin
+    """Keep the shared gateway and the optional energy anchor separate."""
+    from szl_model_access import ModelAccessConfigurationError, model_access_headers_for_origin
     merged = dict(headers)
-    merged.update(model_access_headers_for_origin(url))
+    gateway = model_access_headers_for_origin(url)
+    anchor = _anchor_access_headers(url)
+    if gateway and anchor:
+        raise ModelAccessConfigurationError("ENERGY_ACCESS_ORIGIN_COLLISION")
+    merged.update(anchor or gateway)
     return merged
+
+
+def _anchor_access_headers(url: str) -> dict:
+    """An opt-in second Access application, scoped to the configured anchor.
+
+    Bind the dedicated pair to an independently declared HTTPS origin AND
+    the explicit OMEN base. Never infer an origin from a request or reuse the
+    model gateway pair. No change to the single-origin code client.
+    """
+    from urllib.parse import urlsplit
+
+    from szl_model_access import (
+        ACCESS_ID_ENV, ACCESS_ORIGIN_ENV, ACCESS_SECRET_ENV,
+        ModelAccessConfigurationError, model_access_headers,
+    )
+    config = {
+        ACCESS_ORIGIN_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_ORIGIN"),
+        ACCESS_ID_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_CLIENT_ID"),
+        ACCESS_SECRET_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_CLIENT_SECRET"),
+    }
+    if all(v is None for v in config.values()):
+        return {}
+    base = (os.environ.get("A11OY_OMEN_BASE_URL")
+            or os.environ.get("A11OY_ENERGY_OMEN_URL") or "").strip().rstrip("/")
+    # Match _default_nodes' fallback for classification only. Never authorize
+    # credentials from the fallback or from the declared origin alone.
+    root = (base or _OMEN_HARDENED_ENDPOINT.strip().rstrip("/")).removesuffix("/v1")
+    matches_route = url in (root + "/v1", root + "/v1/chat/completions", root + "/api/embeddings")
+    if not base:
+        try:
+            declared = urlsplit(config[ACCESS_ORIGIN_ENV] or "")
+            target = urlsplit(url)
+            same_origin = (declared.hostname and declared.hostname == target.hostname
+                           and declared.scheme == target.scheme == "https"
+                           and declared.port in (None, 443) and target.port in (None, 443))
+        except ValueError:
+            same_origin = False
+        if matches_route or same_origin:
+            raise ModelAccessConfigurationError("ENERGY_ACCESS_BASE_REQUIRED")
+        return {}
+    if not matches_route:
+        return {}
+    pair = model_access_headers(root, env=config)
+    if urlsplit(root).path:
+        raise ModelAccessConfigurationError("ENERGY_ACCESS_BASE_INVALID")
+    for header, key in (("CF-Access-Client-Id", ACCESS_ID_ENV),
+                        ("CF-Access-Client-Secret", ACCESS_SECRET_ENV)):
+        if pair[header] == os.environ.get(key):
+            raise ModelAccessConfigurationError("ENERGY_ACCESS_PAIR_REUSED")
+    return pair
+
+
+def _dispatch_failure_reason(exc: Exception) -> str:
+    """Fixed codes only. A provider body or exception may contain credentials."""
+    try:
+        import httpx
+        from szl_model_access import ModelAccessConfigurationError
+    except ImportError:
+        return "dispatch_error"
+    if isinstance(exc, ModelAccessConfigurationError):
+        return "access_configuration_error"
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = getattr(exc.response, "status_code", None)
+        if type(status) is not int:
+            return "http_error"
+        if status in (401, 403):
+            return "auth_refused"
+        if 300 <= status < 400:
+            return "redirect_refused"
+        if status == 404:
+            return "route_or_model_not_found"
+        if status == 429:
+            return "rate_limited"
+        if 500 <= status < 600:
+            return "upstream_error"
+        return "http_error"
+    if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        return "timeout"
+    if isinstance(exc, httpx.TransportError):
+        return "network_error"
+    if isinstance(exc, ValueError):
+        return "invalid_response"
+    return "dispatch_error"
 
 
 # A verified window older than this no longer counts as current measurement, so a
@@ -996,6 +1076,26 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None) -> bool:
     return False
 
 
+def _matches_ollama_model(result: dict, requested: str) -> bool:
+    """Older embedding replies omit the model. Ollama's default tag is latest."""
+    actual = result.get("model", requested)
+    if not isinstance(actual, str):
+        return False
+
+    def tagged(name: str) -> str:
+        return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+
+    return tagged(actual) == tagged(requested)
+
+
+def _reported_token_count(data: dict, key: str) -> int:
+    """Count only reported tokens. Older nodes can omit token usage."""
+    count = data.get(key, 0)
+    if type(count) is not int or count < 0:
+        raise ValueError(f"invalid Ollama {key}")
+    return count
+
+
 def _ollama_generate(base_url: str, model: str, prompt: str,
                      timeout: float = 60.0) -> tuple[int, str]:
     """REAL token generation via the OpenAI-compatible chat endpoint (same path the
@@ -1015,15 +1115,25 @@ def _ollama_generate(base_url: str, model: str, prompt: str,
                            headers=headers, json=body)
         resp.raise_for_status()
         data = resp.json()
-    text = ""
-    try:
-        text = data["choices"][0]["message"]["content"] or ""
-    except Exception:  # noqa: BLE001
-        text = ""
-    usage = data.get("usage") or {}
-    tokens = int(usage.get("completion_tokens") or usage.get("total_tokens")
-                 or max(1, len(text.split())))
-    return tokens, text
+    if not isinstance(data, dict) or "error" in data or not _matches_ollama_model(data, model):
+        raise ValueError("invalid Ollama chat result")
+    choices = data.get("choices")
+    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+        raise ValueError("expected a single Ollama chat choice")
+    if choices[0].get("finish_reason", "stop") not in ("stop", "length"):
+        raise ValueError("Ollama chat choice has no finished text completion")
+    message = choices[0].get("message")
+    if not isinstance(message, dict) or message.get("role", "assistant") != "assistant":
+        raise ValueError("invalid Ollama assistant message")
+    text = message.get("content")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("empty Ollama completion")
+    usage = data.get("usage")
+    if usage is None:
+        usage = {}
+    if not isinstance(usage, dict):
+        raise ValueError("invalid Ollama chat usage")
+    return _reported_token_count(usage, "completion_tokens"), text
 
 
 def _ollama_embed(base_url: str, model: str, text: str,
@@ -1043,8 +1153,14 @@ def _ollama_embed(base_url: str, model: str, text: str,
                            headers=headers, json={"model": model, "prompt": text})
         resp.raise_for_status()
         data = resp.json()
-    vec = data.get("embedding") or []
-    return len(vec), vec
+    if not isinstance(data, dict) or "error" in data or not _matches_ollama_model(data, model):
+        raise ValueError("invalid Ollama embedding result")
+    vec = data.get("embedding")
+    if not isinstance(vec, list) or not vec or not all(
+        type(value) in (int, float) and math.isfinite(value) for value in vec
+    ):
+        raise ValueError("invalid Ollama embedding vector")
+    return _reported_token_count(data, "prompt_eval_count"), vec
 
 
 # ---------------------------------------------------------------------------
@@ -1161,6 +1277,7 @@ class OperatorDaemon:
         self._legacy_backup_required = False
         self._state = self._load_state()
         self._node_status: dict[str, str] = {n.name: "idle" for n in self.nodes}
+        self._dispatch_failures: dict[tuple[str, str], dict] = {}
         self._stub_mode = False
         self._last_records: list[dict] = []     # rolling tail for status/dashboards
         self._subscribers: list[Callable[[dict], None]] = []
@@ -1735,6 +1852,7 @@ class OperatorDaemon:
             _fetch_joule_meter(), node.exporter_node)
         rag_chunk_id: Optional[str] = None
         embed_vec: list[float] = []
+        dispatch_key = (node.name, "generate" if kind == "generate" else "embed")
         governed_text = ""  # the turn text handed to the governed turn (post-meter)
         t0 = time.time()
         try:
@@ -1753,11 +1871,17 @@ class OperatorDaemon:
                 tokens, embed_vec = _ollama_embed(node.base_url, node.embed_model, text)
                 model = node.embed_model
                 governed_text = (text or "").strip()
-        except Exception:  # noqa: BLE001 — node failed mid-job: DEGRADED, never faked
+        except Exception as exc:  # noqa: BLE001 — never record a failed job
+            reason = _dispatch_failure_reason(exc)
             with self._lock:
                 self._node_status[node.name] = "DEGRADED"
+                self._dispatch_failures[dispatch_key] = {
+                    "reason": reason, "observed_at": _now_iso(),
+                }
             return None
         job_end_ts = time.time()
+        with self._lock:
+            self._dispatch_failures.pop(dispatch_key, None)
         wall_s = job_end_ts - t0
         sample_after = (_post_job_sample(node.exporter_node, job_end_ts)
                         if sample_before is not None else None)
@@ -1894,6 +2018,12 @@ class OperatorDaemon:
                 "last_window_measured_at": self._last_window_measured_at,
                 "operator_hold": self._operator_hold,
                 "lung_probe": self._lung_probe_view(),
+                # Only failed attempts since the last successful response of
+                # the same kind. A probe or a different job cannot clear one.
+                "dispatch_failures": [
+                    {"node": _NODE_PUBLIC_NAMES.get(name, "other"), "kind": kind, **failure}
+                    for (name, kind), failure in sorted(self._dispatch_failures.items())
+                ],
                 "legacy_unverified_state_present": legacy is not None,
                 "legacy_unverified_joules_claimed": (
                     legacy.get("joules_measured_total") if isinstance(legacy, dict)

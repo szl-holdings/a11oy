@@ -141,6 +141,42 @@ def parse_ts(value):
     return dt.astimezone(timezone.utc)
 
 
+# Public codes from serve.healthz and tile names from szl_frontier_manifest.
+# Unknown values still block readiness. They never become CI/issue/webhook text.
+_SERVICE_CODES = frozenset({
+    "node-backend-unavailable", "storage-unavailable", "signer-probe-unavailable",
+    "frontier-probe-unavailable", "sovereign-probe-unavailable", "brain-probe-unavailable",
+    "preflight-unavailable", "gdw-storage-blocked",
+})
+_FRONTIER_NAMES = frozenset({
+    "Energy operator", "Tamper-evident energy ledger", "Energy provenance chain",
+    "Signed UDS bundle", "Orbital compute tier", "Sovereign compute fabric",
+    "Governance / restraint", "Composite inference-provenance receipt",
+})
+
+
+def _blocker_detail(readiness: dict) -> str:
+    """Describe each available source independently, including partial health snapshots."""
+    services = readiness.get("service_blockers")
+    frontier = readiness.get("frontier")
+    blocked = frontier.get("blocked_tiles") if isinstance(frontier, dict) else None
+    parts = []
+    if not isinstance(services, list):
+        parts.append("service evidence unavailable")
+    elif services:
+        names = [s if isinstance(s, str) and s in _SERVICE_CODES else "unknown service blocker"
+                 for s in services[:8]]
+        parts.append("service blocked by " + ", ".join(names) + (" ..." if len(services) > 8 else ""))
+    if not isinstance(blocked, list):
+        parts.append("frontier evidence unavailable")
+    elif blocked:
+        labels = (t.get("name") if isinstance(t, dict) else None for t in blocked[:8])
+        names = [s if isinstance(s, str) and s in _FRONTIER_NAMES else "unknown frontier blocker"
+                 for s in labels]
+        parts.append("frontier blocked by " + ", ".join(names) + (" ..." if len(blocked) > 8 else ""))
+    return ". ".join(parts)
+
+
 def evaluate_healthz(body: dict) -> tuple[str, str]:
     if not isinstance(body, dict):
         return "FAIL", "healthz body is not a JSON object"
@@ -150,23 +186,14 @@ def evaluate_healthz(body: dict) -> tuple[str, str]:
     # Mirror the readiness portion of szl_runtime_observation._healthz.
     # A stale top-level flag must never clear an incident on its own.
     if body.get("status") != "ok":
-        return "FAIL", "service status is not ok"
-    services = readiness.get("service_blockers")
+        detail = _blocker_detail(readiness)
+        return "FAIL", "service status is not ok" + (". " + detail if detail else "")
+    # Readiness requires both lists explicitly empty, independently of how
+    # the diagnostics are formatted or which public names are recognized.
     frontier = readiness.get("frontier")
-    if not isinstance(services, list) or not isinstance(frontier, dict):
-        return "FAIL", "missing or invalid service_blockers or frontier"
-    blocked = frontier.get("blocked_tiles")
-    if not isinstance(blocked, list):
-        return "FAIL", "missing or invalid frontier.blocked_tiles"
-
-    # Reject nonempty lists even if their entries have no displayable name.
-    # Limit diagnostics from remote JSON before they reach CI and issue text.
-    if services or blocked:
-        labels = services[:8] + [t.get("name") if isinstance(t, dict) else None for t in blocked[:8]]
-        names = [" ".join(s[:96].split()) if isinstance(s, str) and s[:96].strip()
-                 else "(unnamed)" for s in labels[:8]]
-        more = " ..." if len(services) + len(blocked) > 8 else ""
-        return "FAIL", "operational_readiness NOT_READY, blocked by " + ", ".join(names) + more
+    if (readiness.get("service_blockers") != [] or not isinstance(frontier, dict)
+            or frontier.get("blocked_tiles") != []):
+        return "FAIL", "operational_readiness NOT_READY. " + _blocker_detail(readiness)
 
     if readiness.get("ready") is not True or readiness.get("status") != "READY":
         return "FAIL", "operational_readiness NOT_READY"
@@ -215,7 +242,18 @@ def evaluate(spec, resp: dict, cfg: dict, now: datetime) -> dict:
     name, url, kind, group = spec
     problem = _http_problem(resp, cfg)
     if problem:
-        return _result(name, url, group, problem[0], problem[1], http=resp.get("status"))
+        message = problem[1]
+        # A boot-time storage block intentionally returns 503 with health JSON.
+        # Preserve the transport verdict even if that body claims readiness.
+        if kind == "healthz" and resp.get("status") == 503 and not is_challenge(resp):
+            try:
+                body = json.loads(resp.get("body", b""))
+            except (ValueError, TypeError, RecursionError):
+                body = None
+            readiness = body.get("operational_readiness") if isinstance(body, dict) else None
+            if isinstance(readiness, dict) and (detail := _blocker_detail(readiness)):
+                message += ". " + detail
+        return _result(name, url, group, problem[0], message, http=resp.get("status"))
     if kind == "page":
         return _result(name, url, group, "PASS", "HTTP 200 in %ss" % resp.get("elapsed"), http=200)
     try:
