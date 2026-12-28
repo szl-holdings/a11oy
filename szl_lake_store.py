@@ -480,16 +480,9 @@ class ReceiptLedger:
             os.close(fd)
 
     # ---- state recovery (validating replay) -----------------------------
-    def _admit(self, st: _OrganState, organ: str, body: bytes,
-               checkpoint: _OrganState | None = None) -> tuple[str, str] | None:
-        """Validate one persisted record against st; admit it or say why not."""
-        try:
-            env = strict_json_loads(body.decode("utf-8"))
-        except (ValueError, RecursionError) as exc:
-            return "unparseable_line", _short(str(exc), 120)
-        if not isinstance(env, dict):
-            return "unparseable_line", "record is not a JSON object"
-
+    @staticmethod
+    def _envelope_problem(env: dict, organ: str) -> tuple[str, str] | None:
+        """Validate the persisted envelope for both reporting and recovery."""
         schema = env.get("schema")
         if not isinstance(schema, str) or schema not in SUPPORTED_SCHEMAS:
             return "malformed_envelope", (
@@ -526,6 +519,28 @@ class ReceiptLedger:
         ):
             return "malformed_envelope", (
                 "receipt_body_hash must be a 64-character lowercase hex string")
+        return None
+
+    def _admit(self, st: _OrganState, organ: str, body: bytes,
+               checkpoint: _OrganState | None = None) -> tuple[str, str] | None:
+        """Validate one persisted record against st; admit it or say why not."""
+        try:
+            env = strict_json_loads(body.decode("utf-8"))
+        except (ValueError, RecursionError) as exc:
+            return "unparseable_line", _short(str(exc), 120)
+        if not isinstance(env, dict):
+            return "unparseable_line", "record is not a JSON object"
+
+        problem = self._envelope_problem(env, organ)
+        if problem is not None:
+            return problem
+        schema = env["schema"]
+        rid = env["receipt_id"]
+        ts = env["ts"]
+        ci = env["chain_index"]
+        prev = env.get("prev_hash")
+        stored_hash = env["chain_hash"]
+        stored_body_hash = env.get("receipt_body_hash")
 
         expected = st.chain_index + 1
         if ci != expected:
@@ -924,6 +939,8 @@ class ReceiptLedger:
              ``receipt_id`` still EQUALS ``receipt_identity`` of that body,
              and v2 ``receipt_body_hash`` still equals SHA3-256 over the whole
              canonical body. This binds non-identity fields as well as IDs.
+          5. the envelope passes recovery checks for this organ, and no
+             receipt identity appears twice in its history.
 
         HONEST SCOPE. This verifies hash-chain integrity + ordering and, for v2,
         the exact submitted receipt body. It does NOT verify DSSE signatures,
@@ -946,6 +963,7 @@ class ReceiptLedger:
         pos = 0
         last_hash: str | None = None
         last_index = 0
+        seen: set[str] = set()
 
         with self._lock, self._organ_lock(org, write=False):
             for path in self._iter_partition_files(org):
@@ -981,27 +999,23 @@ class ReceiptLedger:
                             })
                             continue
 
-                        schema = env.get("schema")
-                        if not isinstance(schema, str) or schema not in SUPPORTED_SCHEMAS:
+                        problem = self._envelope_problem(env, org)
+                        if problem is not None:
+                            kind, detail = problem
                             broken.append({
-                                "position": pos,
-                                "kind": "malformed_envelope",
-                                "detail": "unsupported schema",
+                                "position": pos, "kind": kind, "detail": detail,
                             })
+                            continue
+                        schema = env["schema"]
                         stored_body_hash = env.get("receipt_body_hash")
-                        if schema == SCHEMA and (
-                            not isinstance(stored_body_hash, str)
-                            or re.fullmatch(
-                                r"[0-9a-f]{64}", stored_body_hash
-                            ) is None
-                        ):
+                        identity = env["receipt_id"]
+                        if identity in seen:
                             broken.append({
                                 "position": pos,
-                                "kind": "malformed_envelope",
-                                "detail": (
-                                    "receipt_body_hash must be lowercase sha3_256"
-                                ),
+                                "kind": "duplicate_receipt_id",
+                                "detail": "receipt_id already appears earlier in the chain",
                             })
+                        seen.add(identity)
 
                         ci = env.get("chain_index")
                         if ci != pos:
