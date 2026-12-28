@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - advisory Kimi + Nemotron council (operator tool, no route)
+- `szl_ollama_council.py` sends one prompt to `kimi-k3.1-pro:cloud` and
+  `nemotron-3.5-super:cloud` through the Ollama endpoint named by
+  `SZL_OLLAMA_COUNCIL_URL` and reports `AGREE`, `DISAGREE` or `INCOMPLETE`.
+  The result is advisory: `admit` is always `NOT_ASSERTED` and no receipt is
+  minted. Both members are cloud tags, so a RESTRICTED or SECRET prompt (per
+  `szl_governance_gateway.classify`) is refused before any request; an unset
+  endpoint is `UNAVAILABLE`. It registers no route and is not wired into the
+  public service. Tested against a local stand-in server only; live agreement
+  quality is not measured.
+
+### Fixed - `/healthz` keeps the last NOT_READY frontier evidence during a cold sweep
+- A cold frontier manifest sweep (7.5 s observed on 2026-12-28) outlasts the
+  2.5 s health budget, and the manifest cache lasts 20 s, so a poller slower
+  than that always received `frontier-probe-unavailable` with no capability
+  evidence. While the refresh is in flight, the health rollup now returns the
+  last completed frontier observation, marked `observation.state`
+  `CARRIED_FORWARD` with its `age_seconds`, for at most 90 s. Only a completed
+  NOT_READY observation is carried, so a carried one cannot report readiness;
+  a first cold read, a READY or failed observation, or one older than 90 s
+  still reports `HEALTH_PROBE_DEADLINE` as before.
+
 ### Fixed - Finance Space preserves upstream 429 and readiness cooldown
 - The public Finance projection treated an upstream HTTP 429 as
   `CANONICAL_SOURCE_UNAVAILABLE` because `_finance_get` only admitted
