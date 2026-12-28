@@ -13,7 +13,7 @@ Receipts use `szl_dsse` when present, else an honest UNSIGNED DSSE envelope (nev
 fabricated signature). The DSSE payload chains the backend model + energy-receipt hash.
 
 Routes:
-  GET  /api/{ns}/v1/ayllu/roster   — roster + honest live/stub backend status
+  GET  /api/{ns}/v1/ayllu/roster   — roster + router configuration and catalog evidence
   POST /api/{ns}/v1/ayllu/ask      — one persona, bounded + honest + receipted
   POST /api/{ns}/v1/ayllu/council  — bounded multi-persona deliberation (capped fan-out)
   GET  /api/{ns}/v1/ayllu/lounge   — recent collaboration feed
@@ -768,6 +768,63 @@ def _mint_council_chain(contract: Dict[str, Any], ns: str = "a11oy",
         }
 
 
+def _roster_evidence(backend: dict[str, Any]) -> dict[str, Any]:
+    """Summarize this request's snapshot. A tag cannot identify a served turn."""
+    mode = backend.get("mode")
+    router = {"live": "CONFIGURED", "stub": "STUB", "unavailable": "UNAVAILABLE"}
+    result: dict[str, Any] = {
+        "router": router.get(mode, "UNKNOWN") if isinstance(mode, str) else "UNKNOWN",
+        "catalog": "UNKNOWN",
+        "turn": "NOT_OBSERVED",
+    }
+    runtime = backend.get("forge_profiles")
+    if not isinstance(runtime, dict):
+        return result
+
+    state = runtime.get("catalog_state")
+    denial = runtime.get("catalog_denial_http_status")
+    denied = type(denial) is int and denial in (401, 403)
+    if state == "MODEL_CATALOG_UNAUTHORIZED" or denied:
+        result["catalog"] = "DENIED"
+        if denied:
+            result["denial_http_status"] = denial
+        return result
+    if state == "MODEL_CATALOG_UNAVAILABLE":
+        result["catalog"] = "UNAVAILABLE"
+        return result
+    if state == "MODEL_CATALOG_MALFORMED":
+        result["catalog"] = "MALFORMED"
+        return result
+    if state != "MODEL_CATALOG_OBSERVED" or denial is not None:
+        return result
+
+    count = runtime.get("served_model_count")
+    profiles = runtime.get("profiles")
+    if type(count) is not int or count < 0 or not isinstance(profiles, dict) or not profiles:
+        return result
+    matches = []
+    for profile in profiles.values():
+        if not isinstance(profile, dict) or profile.get("catalog_state") != state:
+            return result
+        tag = profile.get("expected_model")
+        if not isinstance(tag, str) or not tag or tag != tag.strip():
+            return result
+        if profile.get("available") is True:
+            if (profile.get("state") != "EXACT_TAG_OBSERVED_ARTIFACT_UNBOUND"
+                    or profile.get("served_model") != tag):
+                return result
+            matches.append(tag)
+        elif (profile.get("available") is not False
+              or profile.get("state") != "MODEL_TAG_MISSING"
+              or profile.get("served_model") is not None):
+            return result
+    if len(set(matches)) > count:
+        return result
+    result.update(catalog="OBSERVED" if count else "EMPTY",
+                  matched_profiles=len(matches), reported_profiles=len(profiles))
+    return result
+
+
 # --- The /ayllu page: a working chat + council UI. 0-CDN (pure inline markup, no
 #     external assets). `__NS__`/`__VERSION__` are substituted at render time so the
 #     JS+CSS braces stay literal (no f-string brace-doubling). --------------------
@@ -788,7 +845,7 @@ h2{font-size:16px;margin:0 0 10px;color:var(--fg)}
 .sub,#family{color:var(--dim);margin:0 0 22px;min-width:0;overflow-wrap:anywhere}
 .badge{font-size:11px;font-weight:700;letter-spacing:.04em;padding:3px 8px;border-radius:20px;
 border:1px solid var(--line);color:var(--dim)}
-.badge.live{color:#0a1;background:#0a2a17;border-color:#1c5}
+.badge.configured{color:#b9d8ff;background:#14283e;border-color:#51739e}
 .badge.stub{color:#da3;background:#2a2109;border-color:#a83}
 .badge.warn{color:#e66;background:#2a1010;border-color:#a44}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 16px;margin:0 0 16px}
@@ -876,6 +933,7 @@ section[id]{scroll-margin-top:72px}
 <span id="count">?</span> personas, one guarded loop. v__VERSION__ ·
 <span title="Curated, cited text appended to every persona's system prompt — no weights changed anywhere.">knowledge instilled, never "trained"</span> ·
 <span id="family">model binding loading</span></p>
+<p id="catalog-status" class="sub" role="status">Checking model catalog…</p>
 
 <section class="card" id="sec-ask">
   <h2>Ask a persona</h2>
@@ -995,20 +1053,41 @@ function renderTurn(t){
        + `<span class="meta">${model}${tier}${stub}</span></div>`
        + `<div class="ans">${ans}</div></div>`;
 }
+function showRosterEvidence(evidence){
+  const e=evidence||{};
+  const badge=document.getElementById('badge');
+  const router=['CONFIGURED','STUB','UNAVAILABLE'].includes(e.router)?e.router:'UNKNOWN';
+  badge.textContent=router==='CONFIGURED'?'ROUTER CONFIGURED':router;
+  badge.className='badge '+(router==='STUB'?'stub':router==='CONFIGURED'?'configured':'warn');
+  badge.title='Router configuration only. Check each turn for the reported model.';
+  let catalog='Catalog status unknown';
+  if(e.catalog==='DENIED'){
+    const code=[401,403].includes(e.denial_http_status)?' (HTTP '+e.denial_http_status+')':'';
+    catalog='Catalog access denied'+code;
+  }else if(e.catalog==='UNAVAILABLE') catalog='Catalog unavailable';
+  else if(e.catalog==='MALFORMED') catalog='Invalid catalog response';
+  else if(e.catalog==='EMPTY') catalog='Empty catalog';
+  else if(e.catalog==='OBSERVED'){
+    const m=e.matched_profiles, n=e.reported_profiles;
+    if(Number.isSafeInteger(m)&&Number.isSafeInteger(n)&&m>=0&&n>0&&m<=n){
+      catalog='Exact model tags matched for '+m+' of '+n+' reported profiles';
+    }
+  }
+  const status=document.getElementById('catalog-status');
+  status.textContent=catalog+'. Model identity requires a turn receipt.';
+}
 async function loadRoster(){
   const {ok,status,data}=await j(api('roster'));
-  if(!ok){
+  if(!ok||!data||!Array.isArray(data.personas)){
     document.getElementById('count').textContent='—';
-    const badge=document.getElementById('badge');
-    badge.textContent='UNAVAILABLE';badge.className='badge warn';
-    badge.title='roster endpoint unavailable ('+String(status)+') — no live state fabricated';
+    showRosterEvidence({router:'UNAVAILABLE'});
+    document.getElementById('catalog-status').textContent=
+      ok?'Invalid roster response.':'Roster unavailable ('+String(status)+').';
+    document.getElementById('family').textContent='model binding unavailable';
     return;
   }
   document.getElementById('count').textContent=data.count;
-  const b=data.backend||{}, badge=document.getElementById('badge'), mode=b.mode||'?';
-  badge.textContent=mode.toUpperCase();
-  badge.className='badge '+(mode==='live'?'live':mode==='stub'?'stub':'warn');
-  badge.title=b.note||'';
+  showRosterEvidence(data.roster_evidence);
   const mf=data.model_family||{}, family=document.getElementById('family');
   family.textContent=(mf.family_id||'model family unknown')+' · '+(mf.binding_state||'UNAVAILABLE');
   family.title='Profile intent only. The actual model is named by each turn receipt.';
@@ -1449,7 +1528,14 @@ def register(app, ns: str = "a11oy") -> str:
 
     async def _roster(request: "Request") -> "JSONResponse":
         backend = _backend.backend_status()
+        evidence = _roster_evidence(backend)
+        if backend.get("mode") == "live":
+            backend = {
+                **backend,
+                "note": "Router configured. Check the receipt for each turn's reported model.",
+            }
         return JSONResponse({
+            "roster_evidence": evidence,
             "count": len(ROSTER),
             "namespace": ns,
             "personas": [
@@ -1700,7 +1786,7 @@ def register(app, ns: str = "a11oy") -> str:
 
     app.add_api_route(f"/api/{ns}/v1/ayllu/roster", _roster, methods=["GET"],
                       tags=["ayllu"],
-                      summary="a11oy-native agent roster + live/stub backend status")
+                      summary="a11oy-native agent roster + router configuration and catalog evidence")
     app.add_api_route(f"/api/{ns}/v1/ayllu/model-binding", _model_binding,
                       methods=["GET"], tags=["ayllu"],
                       summary="Honest SZL-Forge family and Yupaq proposal binding")
