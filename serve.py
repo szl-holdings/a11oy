@@ -5650,20 +5650,39 @@ def _frontier_liveness_signal() -> dict:
         # By-design-never-satisfiable capabilities are reported separately by the
         # manifest (#3654). They are neither live nor blocked, so the partition check
         # below must count them too; a malformed report fails closed.
-        nrv = readiness.get("not_runtime_verifiable") or []
-        nrv_valid = isinstance(nrv, list) and all(
-            isinstance(row, dict) and isinstance(row.get("name"), str)
-            and bool(row["name"].strip()) for row in nrv)
-        degraded = [row["name"] for row in blocked]
-        # The manifest distinguishes readable sources from operating capabilities.
-        # A stopped operator or MODELED tile can be reachable without being live.
-        # Missing/inconsistent readiness evidence must never become an ok rollup.
+        nrv = readiness["not_runtime_verifiable"]
+        cards = manifest["capabilities"]
         if (type(total) is not int or total < 0
-                or not isinstance(live, list) or not isinstance(blocked, list)
-                or not nrv_valid
+                or not all(isinstance(rows, list) for rows in (live, blocked, nrv, cards))
+                or len(cards) != total or total != len(live) + len(blocked) + len(nrv)):
+            raise ValueError("frontier partition counts are inconsistent")
+
+        # Counts alone allow a duplicate to hide a missing capability. Compare
+        # the three groups with the decisions from this same composition, without
+        # probing sources again or depending on the order in which cards appear.
+        expected = {}
+        for card in cards:
+            name = card["name"]
+            decision = card["operational_readiness"]
+            ready = decision["ready"]
+            evidence = card.get("operational_evidence")
+            exempt = isinstance(evidence, dict) and evidence.get("runtime_satisfiable") is False
+            if (not isinstance(name, str) or not name.strip() or name in expected
+                    or type(ready) is not bool or (exempt and ready)
+                    or decision["state"] != ("READY" if ready else "NOT_READY")):
+                raise ValueError("frontier capability evidence is inconsistent")
+            expected[name] = "reported" if exempt else ("ready" if ready else "blocked")
+
+        degraded = [row["name"] for row in blocked]
+        reported = [row["name"] for row in nrv]
+        if (any(expected.get(name) != "ready" for name in live)
+                or any(expected.get(name) != "blocked" for name in degraded)
+                or any(expected.get(name) != "reported" for name in reported)
+                or len(set(live + degraded + reported)) != total
+                or any(row.get("ready") is not False for row in blocked)
                 or type(readiness["ready"]) is not bool
-                or total != len(live) + len(blocked) + len(nrv)
-                or readiness["ready"] != (bool(total) and not blocked)):
+                or readiness["state"] != ("READY" if readiness["ready"] else "NOT_READY")
+                or readiness["ready"] != (bool(live) and not blocked)):
             raise ValueError("frontier operational readiness evidence is inconsistent")
         degraded_n = len(blocked)
         live_n = len(live)

@@ -177,6 +177,8 @@ jobs:
         run: |
           python -m unittest tests.test_szl_action_identity_reference tests.test_code_runloop_admission -v
           python -B -m unittest tests.test_a11oy_willay_static_adapter -v
+          python -B -m pytest -q -p no:cacheprovider tests/test_code_passive_health.py
+          node --test tests/test_code_passive_health_ui.mjs
           node --test tests/test_willay_code_ui.mjs
 
   python-policy-receipt-conservation:
@@ -506,6 +508,13 @@ jobs:
         with:
           path: ~/.cache/szl-chromium-debs
           key: ${{ steps.chromium-debs.outputs.cache-primary-key }}
+      - name: Verify pricing inquiries offline in the system browser
+        # Use the runner-installed browser with its OS sandbox profile.
+        env:
+          PRICING_BROWSER: chrome
+        run: |
+          python -B tests/browser_pricing_inquiry.py -v
+          python -B -m unittest discover -s tests -p test_commercial_funnel.py -v
       - name: Verify evidence inspector and runtime API browser contract
         env:
           SZL_REQUIRE_EVIDENCE_BROWSER: "1"

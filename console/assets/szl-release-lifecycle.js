@@ -26,24 +26,29 @@
   }
 
   function normalize(asset) {
-    var byName = {};
+    var byName = Object.create(null);
     var states = asset && Array.isArray(asset.states) ? asset.states : [];
     states.forEach(function (s) {
-      if (s && ORDER.indexOf(s.name) !== -1) byName[s.name] = s;
+      if (!s || ORDER.indexOf(s.name) === -1) return;
+      byName[s.name] = s.name in byName ? null : s;
     });
     return ORDER.map(function (name) {
       var s = byName[name];
       if (!s || typeof s.value !== 'string' || !s.value) {
         return { name: name, value: 'UNKNOWN', tone: 'attention', reason: 'missing state' };
       }
-      var tone = s.tone;
-      if (name === 'VERIFIED' && s.value !== 'VERIFIED') tone = tone === 'positive' ? 'neutral' : tone;
-      if (s.value === 'STALE' || s.value === 'ROLLED_BACK' || s.value === 'GPU_UNAVAILABLE') {
-        if (name === 'VERIFIED' || s.value !== 'VERIFIED') {
-          if (tone === 'positive') tone = 'attention';
+      var tone = s.tone === 'positive' ? 'neutral' : s.tone;
+      if (s.value === 'VERIFIED') {
+        var complete = name === 'VERIFIED' && asset.stale === false && asset.rolled_back === false &&
+          ['PUBLISHED', 'RUNNING', 'EVALUATED', 'AUTHORIZED'].every(function (expected, i) {
+            var fact = byName[ORDER[i]];
+            return fact && fact.value === expected;
+          });
+        if (!complete) {
+          return { name: name, value: 'UNKNOWN', tone: 'attention', reason: 'inconsistent verification state' };
         }
+        tone = 'positive';
       }
-      if (s.value !== 'VERIFIED' && tone === 'positive' && name === 'VERIFIED') tone = 'neutral';
       return { name: name, value: s.value, tone: tone || 'neutral', reason: s.reason || '' };
     });
   }
@@ -122,24 +127,50 @@
     var host = doc.getElementById('host');
     var banner = doc.getElementById('banner');
     var token = doc.getElementById('token');
-    if (!button || !host) return;
+    if (!button || !host || !banner || !token) return;
+    var generation = 0;
+    var pending;
+    function invalidate() {
+      generation += 1;
+      if (pending) pending.abort();
+      pending = null;
+      host.textContent = '';
+      banner.textContent = 'Load this tenant to see current states.';
+    }
+    token.addEventListener('input', invalidate);
     button.addEventListener('click', function () {
+      invalidate();
+      if (!token.value.trim()) {
+        banner.textContent = 'Enter a tenant token.';
+        return;
+      }
+      var current = generation;
+      var controller = new AbortController();
+      pending = controller;
+      var timer = root.setTimeout(function () { controller.abort(); }, 8000);
       banner.textContent = 'Loading…';
       root.fetch('/api/a11oy/v1/release-lifecycle/assets', {
+        signal: controller.signal, cache: 'no-store', redirect: 'error',
         headers: { Accept: 'application/json', Authorization: 'Bearer ' + (token.value || '') }
       }).then(function (res) {
         return res.json().then(function (payload) { return { ok: res.ok, status: res.status, payload: payload }; });
       }).then(function (result) {
+        if (current !== generation) return;
         if (!result.ok) {
           banner.textContent = 'Unavailable (' + result.status + '): ' + ((result.payload && result.payload.error) || 'UNKNOWN');
           renderInto(host, null);
           return;
         }
-        banner.textContent = 'Loaded ' + (result.payload.assets ? result.payload.assets.length : 0) + ' asset(s). States are shown separately.';
+        if (!result.payload || !Array.isArray(result.payload.assets)) throw new Error('Incomplete response');
+        banner.textContent = 'Loaded ' + result.payload.assets.length + ' asset(s). States are shown separately.';
         renderInto(host, result.payload);
       }).catch(function () {
-        banner.textContent = 'API unreachable. States UNKNOWN.';
+        if (current !== generation) return;
+        banner.textContent = 'Request failed. States UNKNOWN.';
         renderInto(host, null);
+      }).finally(function () {
+        root.clearTimeout(timer);
+        if (current === generation) pending = null;
       });
     });
   }
