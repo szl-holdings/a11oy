@@ -506,7 +506,10 @@ jobs:
         with:
           path: ~/.cache/szl-chromium-debs
           key: ${{ steps.chromium-debs.outputs.cache-primary-key }}
-      - name: Verify pricing inquiries offline with the site assets
+      - name: Verify pricing inquiries offline in Microsoft Edge
+        # Use the runner-installed browser with its OS sandbox profile.
+        env:
+          PRICING_BROWSER: msedge
         run: |
           python -B tests/browser_pricing_inquiry.py -v
           python -B -m unittest discover -s tests -p test_commercial_funnel.py -v
