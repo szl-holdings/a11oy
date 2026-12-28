@@ -347,10 +347,15 @@ def verify_schema(dsn: str) -> SchemaStatus:
     return _schema_verdict(expected, rows)
 
 
-def apply_and_verify(dsn: str) -> SchemaStatus:
+def apply_and_verify(dsn: str, *, lock_timeout_ms: int = 30_000,
+                     statement_timeout_ms: int = 120_000) -> SchemaStatus:
     """Explicit migrator: serialize the complete transaction, then verify."""
+    if lock_timeout_ms <= 0 or statement_timeout_ms <= 0:
+        raise ValueError("migration timeouts must be positive")
     expected = migration_files()
     with connect(dsn) as conn:
+        conn.execute("SELECT set_config('lock_timeout', %s, true)", (str(lock_timeout_ms) + "ms",))
+        conn.execute("SELECT set_config('statement_timeout', %s, true)", (str(statement_timeout_ms) + "ms",))
         # One transaction-scoped P4 migration lease per database, before any DDL.
         conn.execute("SELECT pg_advisory_xact_lock(%s::bigint)", (0x50345F4D494752,))
         if conn.execute("SELECT to_regclass('p4_release.schema_migrations')").fetchone()[0] is not None:
@@ -360,6 +365,14 @@ def apply_and_verify(dsn: str) -> SchemaStatus:
             status = _schema_verdict(expected, rows)
             if status.state in ("SCHEMA_UNKNOWN_VERSION", "SCHEMA_CHECKSUM_DRIFT"):
                 return status
+            applied_versions = {row[0] for row in rows}
+            if applied_versions != set(EXPECTED_VERSIONS[:len(applied_versions)]):
+                return SchemaStatus(
+                    ok=False, state="SCHEMA_NONCONTIGUOUS",
+                    expected_versions=list(EXPECTED_VERSIONS),
+                    applied_versions=sorted(applied_versions),
+                    detail="migration history has gaps; reconcile it before upgrading",
+                )
         conn.execute("CREATE SCHEMA IF NOT EXISTS p4_release")
         conn.execute(
             """CREATE TABLE IF NOT EXISTS p4_release.schema_migrations (
@@ -1518,13 +1531,18 @@ def migration_main(argv=None) -> int:
 
     parser = argparse.ArgumentParser(description="Apply P4 migrations with the dedicated migration credential")
     parser.add_argument("--migrate", action="store_true", required=True)
-    parser.parse_args(argv)
+    parser.add_argument("--lock-timeout-ms", type=int, default=30_000)
+    parser.add_argument("--statement-timeout-ms", type=int, default=120_000)
+    args = parser.parse_args(argv)
     dsn = os.environ.get("A11OY_P4_MIGRATION_DATABASE_URL")
     if not dsn:
         print(json.dumps({"ok": False, "state": "MIGRATION_DB_UNCONFIGURED"}))
         return 2
     try:
-        status = apply_and_verify(dsn)
+        status = apply_and_verify(
+            dsn, lock_timeout_ms=args.lock_timeout_ms,
+            statement_timeout_ms=args.statement_timeout_ms,
+        )
     except Exception as exc:
         print(json.dumps({"ok": False, "state": "MIGRATION_FAILED", "error": type(exc).__name__}))
         return 1

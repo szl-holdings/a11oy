@@ -153,3 +153,47 @@ def test_explicit_migration_command_prepares_readiness(fresh_database, monkeypat
     assert lifecycle.migration_main(["--migrate"]) == 0
     assert json.loads(capsys.readouterr().out)["state"] == "SCHEMA_CURRENT"
     assert lifecycle.verify_schema(fresh_database).ok
+
+
+def test_explicit_migration_upgrades_only_known_checksum_prefix(fresh_database, monkeypatch):
+    versions = lifecycle.EXPECTED_VERSIONS
+    monkeypatch.setattr(lifecycle, "EXPECTED_VERSIONS", versions[:2])
+    assert lifecycle.apply_and_verify(fresh_database).ok
+    monkeypatch.setattr(lifecycle, "EXPECTED_VERSIONS", versions)
+    assert lifecycle.verify_schema(fresh_database).state == "SCHEMA_MISMATCH"
+    assert lifecycle.apply_and_verify(fresh_database).ok
+    assert [row[0] for row in rows(fresh_database)] == list(versions)
+
+
+def test_explicit_migration_refuses_noncontiguous_history(fresh_database):
+    assert lifecycle.apply_and_verify(fresh_database).ok
+    with psycopg.connect(fresh_database) as conn:
+        conn.execute("DELETE FROM p4_release.schema_migrations WHERE version='0002_queued_run_state'")
+    before = rows(fresh_database)
+    status = lifecycle.apply_and_verify(fresh_database)
+    assert not status.ok
+    assert status.state == "SCHEMA_NONCONTIGUOUS"
+    assert rows(fresh_database) == before
+
+
+def test_migration_lock_wait_is_bounded_without_ddl(fresh_database):
+    with psycopg.connect(fresh_database) as held:
+        held.execute("SELECT pg_advisory_xact_lock(%s::bigint)", (0x50345F4D494752,))
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            lifecycle.apply_and_verify(fresh_database, lock_timeout_ms=50, statement_timeout_ms=1000)
+    with psycopg.connect(fresh_database) as conn:
+        assert conn.execute("SELECT to_regnamespace('p4_release')").fetchone()[0] is None
+
+
+def test_migration_statement_timeout_rolls_back_ddl_and_ledger(fresh_database, monkeypatch, tmp_path):
+    import hashlib
+
+    path = tmp_path / "0001_slow.sql"
+    path.write_text("CREATE TABLE p4_release.timeout_probe(id integer); SELECT pg_sleep(0.3);")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    monkeypatch.setattr(lifecycle, "EXPECTED_VERSIONS", ("0001_slow",))
+    monkeypatch.setattr(lifecycle, "migration_files", lambda: [("0001_slow", path, digest)])
+    with pytest.raises(psycopg.errors.QueryCanceled):
+        lifecycle.apply_and_verify(fresh_database, lock_timeout_ms=1000, statement_timeout_ms=50)
+    with psycopg.connect(fresh_database) as conn:
+        assert conn.execute("SELECT to_regnamespace('p4_release')").fetchone()[0] is None

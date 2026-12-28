@@ -11,7 +11,9 @@ Apply known migrations as a separate operation, against a direct TLS connection,
 python -m routers.release_lifecycle --migrate
 ```
 
-The command does not fall back to `A11OY_P4_DATABASE_URL`. It serializes all migration DDL and ledger changes with a transaction-scoped advisory lock. The application runtime does not need the migration credential.
+The explicit migrator applies pending versions only after an intact, checksum-matching prefix. It refuses unknown versions, changed checksums, and gaps followed by later versions. A missing tail is indistinguishable from a normal pending upgrade: reconcile ledger damage against the retained database branch before authorizing an upgrade. Runtime reads never apply even a valid pending upgrade.
+
+The command does not fall back to `A11OY_P4_DATABASE_URL`. It serializes all migration DDL and ledger changes with a transaction-scoped advisory lock. Lock waits default to 30 seconds and each migration statement to 120 seconds; deliberate overrides use `--lock-timeout-ms` and `--statement-timeout-ms`, both strictly positive. Timeout/cancellation rolls back the transaction, including its DDL and ledger records. The application runtime does not need the migration credential.
 
 Use a separate runtime login with CONNECT to the P4 database, USAGE on `p4_release`, SELECT on its tables including `schema_migrations`, DML on application tables, and required sequence privileges. It must have no database CREATE, role administration, schema ownership, or INSERT/UPDATE/DELETE authority on the migration ledger. Store its DSN as `A11OY_P4_DATABASE_URL`. Configure `A11OY_P4_TENANT_TOKENS` privately; never place tokens or connection strings in source, reports, or frontend configuration.
 
