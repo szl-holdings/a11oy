@@ -11,6 +11,7 @@ does not gain execution authority.
 """
 from __future__ import annotations
 
+import ast
 import datetime as dt
 import hashlib
 import importlib.util
@@ -42,7 +43,7 @@ SOURCE_REQUIRED_CHECKS = (
     "responsive-overflow", "bundle-budget", "container-build", "container-smoke",
     "source-binding",
 )
-EXPECTED_VERSION = "4.0.1"
+EXPECTED_VERSION = "4.0.2"
 HF_REPOSITORY = "SZLHOLDINGS/lyte"
 ORIGIN = "https://szlholdings-lyte.hf.space"
 SOURCE_VARIABLE = "LYTE_SOURCE_REVISION"
@@ -79,7 +80,7 @@ class OutcomeUncertain(RuntimeError):
 class PublicationReplayHeld(RuntimeError):
     """A prior publication was reconciled; no phase may replay automatically."""
 
-# API version and package version are distinct. The current 4.0.1 application
+# API version and package version are distinct. The current Lyte 4 application
 # owns /api/lyte/v2; the removed v3 application must never be its smoke target.
 # Public metrics use the source-owned API alias, not a hosting ingress path.
 SMOKE_PATHS = (
@@ -312,6 +313,23 @@ def run_checked(
     run_bounded(command, cwd=cwd, timeout=timeout)
 
 
+def require_runtime_version(source: Path) -> None:
+    """Check the version used by build-info and metrics without importing producer code."""
+    module = source / "lyte" / "__init__.py"
+    if (module.parent.is_symlink() or module.is_symlink() or not module.is_file()
+            or module.stat().st_size > 4096):
+        raise RuntimeError("Lyte runtime version source is missing or unbounded")
+    tree = ast.parse(module.read_text(encoding="utf-8"))
+    body = tree.body[1:] if ast.get_docstring(tree) is not None else tree.body
+    # Admit only the producer's single literal declaration, never a computed
+    # version, a second binding, or a new release without publisher review.
+    if not (len(body) == 1 and isinstance(body[0], ast.Assign)
+            and len(body[0].targets) == 1 and isinstance(body[0].targets[0], ast.Name)
+            and body[0].targets[0].id == "__version__"
+            and isinstance(body[0].value, ast.Constant) and body[0].value.value == EXPECTED_VERSION):
+        raise RuntimeError("Lyte runtime version does not match the publisher contract")
+
+
 def checkout_exact_source(destination: Path, *, revision: str) -> None:
     run_checked(["git", "init", "--quiet", str(destination)])
     run_checked([
@@ -334,6 +352,7 @@ def checkout_exact_source(destination: Path, *, revision: str) -> None:
         raise RuntimeError(
             f"source checkout mismatch: expected {revision}, observed {observed}"
         )
+    require_runtime_version(destination)
 
 
 def git_blob_sha1(payload: bytes) -> str:
