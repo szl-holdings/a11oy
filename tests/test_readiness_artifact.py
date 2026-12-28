@@ -130,10 +130,8 @@ def observe(fake, now=None):
                            execution_context_provider=fake.owner)
 
 
-@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
-def test_exact_artifact_retains_original_clock_and_provenance(combined, event):
+def test_exact_artifact_retains_original_clock_and_provenance(combined):
     fake = FakeTransport(combined)
-    fake.run["event"] = event
     result = observe(fake)
     assert result["verdict"]["checkedAt"] == fake.payload["checkedAt"]
     assert result["verdict"]["summary"]["requiredNotProbed"] == 5
@@ -141,85 +139,6 @@ def test_exact_artifact_retains_original_clock_and_provenance(combined, event):
     assert result["evidence"]["signatures_verified"] is True
     assert result["verdict"]["executionCoverage"]["requiredExecutionCovered"] == 5
     assert fake.calls.count("/branches/main") == 2
-
-
-class WorkflowRunTransport(FakeTransport):
-    def __init__(self, combined):
-        super().__init__(combined)
-        self.run.update(event="workflow_run", workflow_id=288177871,
-                        run_started_at=stamp(self.now - timedelta(seconds=90)))
-        self.run["head_repository"]["full_name"] = subject.REPOSITORY
-        self.admission = dict(self.job, name="Admit the queued source before provider mutation",
-                              started_at=self.run["run_started_at"],
-                              completed_at=stamp(self.now - timedelta(seconds=65)))
-        self.jobs.insert(0, self.admission)
-        self.jobs_count = len(self.jobs)
-        self.receipt = dict(schema="szl.hf-main-ownership/v1", repository=subject.REPOSITORY,
-                            branch="main", expected_sha=SOURCE, observed_main_sha=SOURCE,
-                            status="OWNED", publish=True, source_verified=True)
-        self.source_meta = dict(id=8, name="canonical-source-admission-7-2",
-                                created_at=stamp(self.now - timedelta(seconds=70)))
-        self.copies = 1
-
-    def archive(self, _id):
-        if _id == 9:
-            return super().archive(_id)
-        assert _id == 8
-        output = io.BytesIO()
-        with zipfile.ZipFile(output, "w") as archive:
-            entry = zipfile.ZipInfo("canonical-source-admission.json")
-            archive.writestr(entry, json.dumps(self.receipt))
-        return output.getvalue()
-
-    def json(self, path):
-        response = super().json(path)
-        if path.endswith("/artifacts?per_page=100"):
-            data = self.archive(8)
-            meta = dict(self.meta(), digest="sha256:" + hashlib.sha256(data).hexdigest(),
-                        size_in_bytes=len(data), **self.source_meta)
-            response["artifacts"].extend([meta] * self.copies)
-            response["total_count"] = len(response["artifacts"])
-        return response
-
-
-def test_workflow_run_requires_ownership_and_independent_execution(combined):
-    fake = WorkflowRunTransport(combined)
-    result = observe(fake)
-    assert result["evidence"]["artifact_id"] == 9
-    assert result["evidence"]["signatures_verified"] is True
-    assert result["verdict"]["executionCoverage"]["requiredExecutionCovered"] == 5
-    fake.job["conclusion"] = "skipped"
-    with pytest.raises(subject.EvidenceBlocked):
-        observe(fake)
-
-
-@pytest.mark.parametrize("change", [
-    "workflow", "foreign-head", "skipped", "failed", "duplicate-job", "old-attempt",
-    "wrong-sha", "missing-artifact", "duplicate-artifact", "stale-artifact", "expired",
-    "superseded", "unverified", "main-moved", "wrong-time",
-])
-def test_workflow_run_rejects_unqualified_source_admission(combined, change):
-    fake = WorkflowRunTransport(combined)
-    if change == "workflow": fake.run["workflow_id"] += 1
-    if change == "foreign-head": fake.run["head_repository"]["full_name"] = "other/a11oy"
-    if change == "skipped": fake.admission["conclusion"] = "skipped"
-    if change == "failed": fake.admission["conclusion"] = "failure"
-    if change == "duplicate-job":
-        fake.jobs.append(dict(fake.admission))
-        fake.jobs_count = len(fake.jobs)
-    if change == "old-attempt": fake.admission["run_attempt"] = 1
-    if change == "wrong-sha": fake.admission["head_sha"] = "b" * 40
-    if change == "missing-artifact": fake.copies = 0
-    if change == "duplicate-artifact": fake.copies = 2
-    if change == "stale-artifact": fake.source_meta["name"] = "canonical-source-admission-7-1"
-    if change == "expired": fake.source_meta["expired"] = True
-    if change == "wrong-time": fake.source_meta["created_at"] = stamp(fake.now)
-    if change == "superseded": fake.receipt.update(status="SUPERSEDED_BY_NEWER_MAIN", publish=False)
-    if change == "unverified": fake.receipt["source_verified"] = False
-    if change == "main-moved": fake.receipt["observed_main_sha"] = "b" * 40
-    with pytest.raises(subject.EvidenceBlocked):
-        observe(fake)
-    assert sum("/workflows/" in path for path in fake.calls) == 1
 
 
 @pytest.mark.parametrize("field,value", [

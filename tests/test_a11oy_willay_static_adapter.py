@@ -151,12 +151,44 @@ class WillayCheckTests(unittest.TestCase):
             self.assertEqual(result["reason"], "INVALID_REQUEST_ID")
             anonymous = [(k, v) for k, v in HEADERS.items() if k != "Authorization"]
             self.post(headers=[*anonymous, *trace], status=401)
+            joined = {**HEADERS, "X-Willay-Request-ID": f"{REQUEST_ID}, {REQUEST_ID}"}
+            self.assertEqual(self.post(headers=joined, status=400)["reason"], "INVALID_REQUEST_ID")
             for key in HEADERS:
                 with self.subTest(key=key):
                     duplicate = [*HEADERS.items(), (key.lower(), HEADERS[key]), *trace]
                     result = self.post(headers=duplicate, status=400)
                     self.assertEqual(result, {"status": "HOLD",
                                              "reason": "AMBIGUOUS_" + key.upper().replace("-", "_")})
+
+    def test_interleaved_requests_keep_their_own_declaration_and_identity(self):
+        from httpx import ASGITransport, AsyncClient
+
+        async def check(client, index):
+            name = f"item{index}"
+            request_id = f"f8541b4c-117d-4aa2-904d-{index:012x}"
+            data = f"source {name} is Synthetic\nshow {name}\n".encode()
+
+            async def chunks():
+                yield data[:12]
+                await asyncio.sleep(0)
+                yield data[12:]
+
+            response = await client.post(service.ROUTE, content=chunks(), headers={
+                **HEADERS, "X-Willay-Request-ID": request_id, "X-Request-ID": "shared-proxy",
+            })
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertEqual(body["request_id"], request_id)
+            self.assertEqual(body["declaration_sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(body["status"], "STATIC_CHECKED_UNQUALIFIED")
+            self.assertEqual([row["id"] for row in body["outputs"]], [name])
+
+        async def exercise():
+            transport = ASGITransport(app=self.client.app)
+            async with AsyncClient(transport=transport, base_url="https://test.invalid") as client:
+                await asyncio.gather(*(check(client, n) for n in range(12)))
+
+        asyncio.run(exercise())
 
     def test_stream_limits_and_exact_boundary(self):
         self.post(b"", status=400)
