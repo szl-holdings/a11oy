@@ -1,2 +1,2 @@
 # Only the pure-Python NVML bindings. The host provides the NVIDIA driver.
-nvidia-ml-py==13.580.82 --hash=sha256:4361db337b0c551e2d101936dae2e9a60f957af26818e8c0c3a1f32b8db8d0a7
+nvidia-ml-py==13.620.70 --hash=sha256:47bec673ded939be02a019da44d0fbe241af2f257679e7dbe15b569fb1547ffb --hash=sha256:fc0f62c93a180e6b19ab3f95942aca08d6139ed4208968c95863af499605d201

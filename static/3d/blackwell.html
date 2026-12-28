@@ -849,7 +849,7 @@
         }
       };
       // Keep pool membership separate from the five Space-wide checks.
-      const origin = location.protocol === 'file:' ? 'https://szlholdings-a11oy.hf.space' : location.origin;
+      const origin = location.origin;
       by('back').href = origin + '/energy-3d';
       by('manifest').href = origin + '/api/a11oy/v1/frontier/manifest';
       by('pool').href = origin + '/api/a11oy/v1/compute-pool/v1';
@@ -935,13 +935,15 @@
               level >= 0,
           );
           names.add(id.toLowerCase());
-          requireValue(n.configuration.value === level >= 1 && n.ready === level >= 4);
+          requireValue(n.configuration.value === (level >= 1) && n.ready === (level >= 4));
           // A public endpoint may respond even when no model credentials are configured.
           requireValue([true, false, null].includes(n.reachability.value));
-          requireValue((n.configuration.value && n.reachability.value === true) === level >= 2);
+          requireValue((n.configuration.value && n.reachability.value === true) === (level >= 2));
           if (level >= 2) {
             requireValue(n.reachability.evidence_class === 'MEASURED');
-            end = Math.min(end, instant(n.reachability.observed_at) + freshness);
+            const probe = instant(n.reachability.observed_at);
+            requireValue(probe <= pt + 30000);
+            end = Math.min(end, probe + freshness);
           }
           if (level >= 4) {
             const r = n.inference_receipt;
@@ -958,7 +960,9 @@
                   (s) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s),
                 ),
             );
-            end = Math.min(end, instant(r.observed_at) + age * 1000);
+            const observed = instant(r.observed_at);
+            requireValue(observed <= pt + 30000 && pt - observed <= age * 1000);
+            end = Math.min(end, observed + age * 1000);
           }
           if (id.toLowerCase() === 'blackwell-primary') {
             requireValue(id === 'blackwell-primary' && n.kind === 'sovereign-gpu' && n.sovereign === true);
@@ -1025,13 +1029,18 @@
         }
       }
       async function read(id, signal) {
-        const res = await fetch(by(id).href, {
+        requireValue(origin !== 'null' && (id === 'manifest' || id === 'pool'));
+        const url = by(id).href;
+        requireValue(new URL(url).origin === origin);
+        const res = await fetch(url, {
+          mode: 'same-origin',
           cache: 'no-store',
           credentials: 'omit',
           redirect: 'error',
           referrerPolicy: 'no-referrer',
           signal,
         });
+        requireValue(!res.redirected && res.url === url);
         requireValue(res.ok && res.headers.get('content-type')?.split(';')[0] === 'application/json');
         return res.json();
       }

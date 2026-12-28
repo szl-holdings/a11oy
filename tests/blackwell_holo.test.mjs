@@ -13,9 +13,19 @@ const getElementById = (id) => {
   if (!dom.has(id)) dom.set(id, { getContext: () => null });
   return dom.get(id);
 };
-const { inspect, specs } = runInNewContext(
-  script.slice(0, script.indexOf('new ResizeObserver')) + '\n({ inspect, specs });',
-  { document: { getElementById }, location: { origin: 'https://example.test' } },
+let request;
+const requests = [];
+const { inspect, specs, read: fetchEvidence } = runInNewContext(
+  script.slice(0, script.indexOf('new ResizeObserver')) + '\n({ inspect, specs, read });',
+  {
+    document: { getElementById },
+    location: { origin: 'https://example.test' },
+    URL,
+    fetch(url, options) {
+      requests.push({ url, options });
+      return request(url);
+    },
+  },
   { timeout: 1500 },
 );
 const stamp = (ago = 0) => new Date(Date.now() - ago).toISOString();
@@ -56,6 +66,45 @@ test('Energy 3D links to the packaged viewer and reads stay on origin', () => {
   assert.equal(dom.get('pool').href, 'https://example.test/api/a11oy/v1/compute-pool/v1');
 });
 
+test('fetch only accepts direct responses from the serving origin', async () => {
+  const valid = (url) => ({
+    ok: true, url, redirected: false, headers: { get: () => 'application/json' }, json: () => 'read',
+  });
+  request = valid;
+  assert.equal(await fetchEvidence('manifest'), 'read');
+  assert.equal(requests[0].options.mode, 'same-origin');
+  assert.equal(requests[0].options.credentials, 'omit');
+  assert.equal(requests[0].options.cache, 'no-store');
+  assert.equal(requests[0].options.redirect, 'error');
+  request = (url) => ({ ...valid(url), redirected: true });
+  await assert.rejects(fetchEvidence('pool'), /Unverified response/);
+  request = () => valid('https://other.test/api');
+  await assert.rejects(fetchEvidence('manifest'), /Unverified response/);
+  const pool = dom.get('pool');
+  const original = pool.href;
+  try {
+    pool.href = 'https://other.test/api';
+    await assert.rejects(fetchEvidence('pool'), /Unverified response/);
+    assert.equal(requests.length, 3);
+  } finally {
+    pool.href = original;
+  }
+});
+
+test('expiry follows the oldest measured transport even on a new response', () => {
+  const { m, p, n } = fixture();
+  n.reachability.observed_at = stamp(90000);
+  assert.equal(Date.parse(inspect(m, p).expires_at), Date.parse(n.reachability.observed_at) + 120000);
+});
+
+test('a 29-second gap preserves the earlier expiry, while a 31-second gap fails', () => {
+  const { m, p } = fixture();
+  m.timestamp_utc = new Date(Date.parse(p.generated_at) - 29000).toISOString();
+  assert.equal(Date.parse(inspect(m, p).expires_at), Date.parse(m.timestamp_utc) + 120000);
+  m.timestamp_utc = new Date(Date.parse(p.generated_at) - 31000).toISOString();
+  assert.throws(() => inspect(m, p), /Unverified response/);
+});
+
 test('even five passes and a qualifying receipt do not authorize a release', () => {
   const { m, p } = fixture();
   const result = inspect(m, p);
@@ -90,6 +139,16 @@ test('inventory alone cannot qualify the GPU and untrusted detail never enters e
 });
 
 for (const [name, mutate] of Object.entries({
+  'receipt from after the pool snapshot': ({ m, p, r }) => {
+    p.generated_at = m.timestamp_utc = stamp(65000);
+    p.nodes[0].reachability.observed_at = p.generated_at;
+    r.observed_at = stamp();
+  },
+  'probe from after the pool snapshot': ({ m, p, n, r }) => {
+    p.generated_at = m.timestamp_utc = r.observed_at = stamp(65000);
+    n.reachability.observed_at = stamp();
+  },
+  'unconfigured serving node': ({ n }) => n.configuration.value = false,
   'duplicate node': ({ p, n }) => p.nodes.push(n),
   'wrong node class': ({ n }) => n.sovereign = false,
   'malformed counters': ({ p }) => p.counts.ready = '1',
