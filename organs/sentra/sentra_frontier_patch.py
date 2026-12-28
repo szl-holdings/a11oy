@@ -51,7 +51,7 @@ async def _sentra_frontier_verdict_provenance(request: Request):
     
     # Default to SZL doctrine kernel if no input
     if not artifact_hash and not subject:
-        subject = "https://huggingface.co/SZLHOLDINGS/lean-kernel"
+        subject = "https://huggingface.co/datasets/SZLHOLDINGS/lean-proof-corpus-v1"
         artifact_hash = ""  # Will use Rekor search by subject
     
     # Try Rekor search
