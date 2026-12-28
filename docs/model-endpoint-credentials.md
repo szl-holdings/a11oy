@@ -148,3 +148,23 @@ compare timestamps and check the measurement window separately. A 404 can
 mean a missing route or model. Verify the provider's catalog and API support
 before changing routing. No model, URL, prompt, exception body or credential
 is included in these rows.
+
+## Catalog checks for energy sweeps
+
+When the primary node uses the shared `A11OY_MODEL_BASE_URL`, each sweep
+reads its existing `/models` response once. Only exact configured IDs can
+proceed to chat or native embedding. The same check covers additional
+corpus embedding batches. A missing model never selects a replacement.
+The standalone native node defaults and the private Blackwell worker
+keep their existing transport contracts.
+
+Inspect `catalog_blocks` on the energy operator status for skipped work.
+`model_not_advertised` means an exact ID was absent from a valid listing.
+`catalog_unavailable` means the transport answered without a usable inventory.
+A failed transport appears in `lung_probe`. A sweep with a missing capability
+keeps that node degraded. A later valid listing can clear a catalog block,
+but only a successful job can clear a matching `dispatch_failures` row.
+
+The list is scoped to one sweep and limited to 64 KiB. Check the serving
+contract separately. An advertised model does not guarantee a native
+embedding route, an authorized inference result, or a measured GPU window.

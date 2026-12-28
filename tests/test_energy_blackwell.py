@@ -346,3 +346,53 @@ def test_no_private_dispatch_or_receipt_without_clearance(peers, monkeypatch, fa
     assert all(method == "GET" for method, _, _ in peers.calls)
     assert not hasattr(peers, "request") and len(peers.chain) == 0
     assert peers.daemon.status()["jobs_done"] == 0
+
+
+@pytest.mark.parametrize("mode,expected", [([], "ROUTE_MATCH_ONLY"), (["--probe"], "PROBE_ONLY")])
+def test_operator_check_is_passive_and_redacted(peers, capsys, mode, expected):
+    from tools import check_blackwell_operator as check
+    assert check.main(mode) == 0
+    raw = capsys.readouterr().out
+    result = json.loads(raw)
+    assert result["result"] == expected and result["route"] == "MATCH"
+    assert result["meter_and_inventory"] == ("OBSERVED" if mode else "NOT_CHECKED")
+    assert [(method, path) for method, path, _ in peers.calls] == ([("GET", "/v1/models")] if mode else [])
+    assert all(result[key] is False for key in (
+        "artifact_verified", "production_ready", "execution_authority", "billable",
+        "inference_requested", "receipt_emitted"))
+    assert all(value not in raw for value in (MODEL, GPU, "127.0.0.1", "never-send", "a" * 64))
+    assert not hasattr(peers, "request") and not peers.chain
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("alias", "ROUTE_MODEL_MISMATCH"), ("path", "MODEL_ID_INVALID"),
+    ("misconfigured", "CONFIGURATION_INVALID"), ("disabled", "GOVERNANCE_DENIED"),
+    ("meter_key", "METER_AUTH_CONFIGURATION_INVALID"), ("gpu", "INVENTORY_OR_METER_UNAVAILABLE"),
+    ("inventory", "INVENTORY_OR_METER_UNAVAILABLE"), ("route", "PRIVATE_ROUTE_UNAVAILABLE"),
+])
+def test_operator_check_refuses_unusable_inputs(peers, monkeypatch, capsys, case, expected):
+    import szl_governance_gateway as gateway
+    from tools import check_blackwell_operator as check
+    if case in ("alias", "path"):
+        monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", "unlisted-model" if case == "alias" else "a/b")
+    elif case == "misconfigured":
+        monkeypatch.delenv("A11OY_BLACKWELL_MODEL_SHA256")
+    elif case == "disabled":
+        monkeypatch.setenv(op.GOVERN_COMPUTE_ENV, "0")
+    elif case == "meter_key":
+        monkeypatch.delenv("SZL_METER_HMAC_TARGETS")
+    elif case == "gpu":
+        peers.before = {"gpu_uuid": "other"}
+    elif case == "inventory":
+        peers.inventory = {"data": [{"id": "unlisted-model"}]}
+    elif case == "route":
+        monkeypatch.setattr(gateway, "route", lambda *a, **k: {"chosen": None})
+    assert check.main(["--probe"]) == 2
+    raw = capsys.readouterr().out
+    result = json.loads(raw)
+    assert result["result"] == expected
+    assert result["execution_authority"] is False and result["production_ready"] is False
+    assert "unlisted-model" not in raw and "127.0.0.1" not in raw
+    assert len(peers.calls) == int(case in {"meter_key", "gpu", "inventory"})
+    assert all(method == "GET" for method, _, _ in peers.calls)
+    assert not hasattr(peers, "request") and not peers.chain

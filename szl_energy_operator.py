@@ -426,6 +426,7 @@ class NodeCfg:
     embed_model: str       # embeddings model tag
     exporter_node: str     # label this node reports in the joule-meter engines list
     standby: bool = False   # configured but intentionally not started: unreachable => "standby", not DEGRADED
+    require_catalog: bool = False  # primary shared gateway, separate from native nodes
 
 
 _BLACKWELL_PROMPT = "Reply with the single word READY."
@@ -600,7 +601,8 @@ def _default_nodes() -> list[NodeCfg]:
     A11OY_CHASKI_BASE_URL. Both default to honest placeholders that simply won't be
     reachable from the sandbox → DEGRADED (never faked)."""
     btw_base = (os.environ.get("A11OY_MODEL_BASE_URL") or "").strip().rstrip("/")
-    if not btw_base or "router.huggingface.co" in btw_base:
+    shared_gateway = bool(btw_base and "router.huggingface.co" not in btw_base)
+    if not shared_gateway:
         btw_base = os.environ.get("A11OY_BETTERWITHAGE_BASE_URL",
                                   "http://rtx-betterwithage:11434/v1").rstrip("/")
     # chaski base: A11OY_CHASKI_BASE_URL is canonical; A11OY_ENERGY_CHASKI_URL is an
@@ -654,6 +656,7 @@ def _default_nodes() -> list[NodeCfg]:
         NodeCfg(
             name="rtx-betterwithage",
             base_url=btw_base,
+            require_catalog=shared_gateway,
             gen_model=os.environ.get("A11OY_BTW_GEN_MODEL", "llama3.1:8b"),
             embed_model=os.environ.get("A11OY_BTW_EMBED_MODEL", "bge-large"),
             exporter_node=os.environ.get("A11OY_GPU_LABEL", "betterwithage"),
@@ -1020,9 +1023,25 @@ _PROBE_UA = os.environ.get(
     "Mozilla/5.0 (compatible; szl-energy-operator/1.0; +https://a-11-oy.com)")
 
 
+def _metered_inference_origin(url: str) -> bool:
+    """The public inference gateway is a billing surface, not an autonomous worker.
+
+    Its catalog is readable without authorization to generate. Do not send
+    operator credentials, initiate purchases or select a fallback on its behalf.
+    """
+    from urllib.parse import urlsplit
+    try:
+        host = urlsplit(url).hostname or ""
+        return host.encode("idna").decode("ascii").lower().rstrip(".") == "inference.a-11-oy.com"
+    except (ValueError, UnicodeError):
+        return False  # Leave validation of malformed URLs to the transport.
+
+
 def _with_model_access_headers(headers: dict, url: str) -> dict:
     """Keep the shared gateway and the optional energy anchor separate."""
     from szl_model_access import ModelAccessConfigurationError, model_access_headers_for_origin
+    if _metered_inference_origin(url):
+        raise ModelAccessConfigurationError("ENERGY_METERED_ENDPOINT")
     merged = dict(headers)
     gateway = model_access_headers_for_origin(url)
     anchor = _anchor_access_headers(url)
@@ -1080,6 +1099,19 @@ def _anchor_access_headers(url: str) -> dict:
         if pair[header] == os.environ.get(key):
             raise ModelAccessConfigurationError("ENERGY_ACCESS_PAIR_REUSED")
     return pair
+
+
+def _dispatch_http_status(exc: Exception) -> dict[str, int]:
+    """Expose only a bounded integer. Never include a response, URL or body."""
+    try:
+        import httpx
+    except ImportError:
+        return {}
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = getattr(exc.response, "status_code", None)
+        if type(code) is int and 300 <= code <= 599:
+            return {"http_status": code}
+    return {}
 
 
 def _dispatch_failure_reason(exc: Exception) -> str:
@@ -1192,7 +1224,29 @@ def _lung_probe_rows(nodes: Any) -> dict:
     return rows
 
 
-def _http_reachable(base_url: str, timeout: Optional[float] = None) -> bool:
+def _read_dispatch_catalog(response) -> frozenset[str]:
+    """Parse a bounded OpenAI model list for this sweep only."""
+    if response.status != 200 or response.headers.get_content_type() != "application/json":
+        raise ValueError("unexpected catalog response")
+    raw = response.read(65537)
+    if len(raw) > 65536 or response.length:
+        raise ValueError("oversize or incomplete catalog")
+    doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_strict_fields,
+                     parse_constant=_invalid_number)
+    if (not isinstance(doc, dict) or doc.get("object", "list") != "list"
+            or "error" in doc or not isinstance(doc.get("data"), list)):
+        raise ValueError("invalid model list")
+    ids = set()
+    for item in doc["data"]:
+        name = item.get("id") if isinstance(item, dict) else None
+        if not isinstance(name, str) or not name or name.strip() != name or name in ids:
+            raise ValueError("invalid or duplicate model id")
+        ids.add(name)
+    return frozenset(ids)
+
+
+def _http_reachable(base_url: str, timeout: Optional[float] = None, *,
+                    catalog: Optional[list[frozenset[str]]] = None) -> bool:
     """Read-only liveness on the configured inference base, using its GPU bearer.
 
     Only a successful response qualifies. Auth refusals and redirects fail closed;
@@ -1205,10 +1259,16 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None) -> bool:
     import urllib.request as _u
     from szl_model_access import ModelAccessConfigurationError
 
+    if _metered_inference_origin(base_url):
+        _record_probe(base_url, False, "metered_endpoint_excluded")
+        return False
+
     class _NoRedirect(_u.HTTPRedirectHandler):
         def redirect_request(self, request, fp, code, msg, headers, newurl):
             return None
 
+    if catalog is not None:
+        catalog.clear()
     if timeout is None:
         timeout = _PROBE_TIMEOUT_S
     headers = {"User-Agent": _PROBE_UA}
@@ -1222,7 +1282,9 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None) -> bool:
         _record_probe(base_url, False, "access_configuration_error")
         return False
     reason = "probe_error"
-    for path in ("/models", ""):
+    # A base-page response can establish legacy liveness but cannot supply a
+    # model inventory. Never reuse a catalog from a prior sweep.
+    for path in (("/models",) if catalog is not None else ("/models", "")):
         try:
             # Only the configured base receives the existing inference credential;
             # no redirect may carry it to a different endpoint.
@@ -1230,6 +1292,13 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None) -> bool:
                              headers=headers)
             with _u.build_opener(_NoRedirect()).open(req, timeout=timeout) as r:  # noqa: S310
                 if 200 <= getattr(r, "status", r.getcode()) < 300:
+                    if catalog is not None:
+                        try:
+                            catalog.append(_read_dispatch_catalog(r))
+                        except (ValueError, OSError, http.client.HTTPException, RecursionError):
+                            # Preserve the transport observation separately from
+                            # the unavailable inventory. No model is eligible.
+                            catalog.clear()
                     _record_probe(base_url, True, "ok")
                     return True
                 reason = "http_error"
@@ -1461,6 +1530,7 @@ class OperatorDaemon:
         self._state = self._load_state()
         self._node_status: dict[str, str] = {n.name: "idle" for n in self.nodes}
         self._dispatch_failures: dict[tuple[str, str], dict] = {}
+        self._catalog_blocks: dict[str, list[dict]] = {}
         self._stub_mode = False
         self._last_records: list[dict] = []     # rolling tail for status/dashboards
         self._subscribers: list[Callable[[dict], None]] = []
@@ -1778,18 +1848,39 @@ class OperatorDaemon:
         for node in self.nodes:
             if self._stop.is_set():
                 break
-            reachable = _http_reachable(node.base_url)
+            catalog: list[frozenset[str]] = []
+            if node.require_catalog:
+                reachable = _http_reachable(node.base_url, catalog=catalog)
+            else:
+                reachable = _http_reachable(node.base_url)
             if not reachable:
                 # Honest distinction: a standby node (configured but intentionally not
                 # started) reads "standby"; a node expected up but failed is DEGRADED.
                 # Neither produces a job/joule — unreachable is never faked as computing.
                 with self._lock:
+                    self._catalog_blocks.pop(node.name, None)
                     self._node_status[node.name] = "standby" if node.standby else "DEGRADED"
                 continue
             any_reachable = True
+            blocked = []
+            if node.require_catalog:
+                blocked = [kind for kind, model in (("generate", node.gen_model),
+                                                    ("embed", node.embed_model))
+                           if not catalog or model not in catalog[0]]
             with self._lock:
-                self._node_status[node.name] = "computing"
+                if blocked:
+                    self._node_status[node.name] = "DEGRADED"
+                    self._catalog_blocks[node.name] = [
+                        {"node": _NODE_PUBLIC_NAMES.get(node.name, "other"), "kind": kind,
+                         "reason": "model_not_advertised" if catalog else "catalog_unavailable",
+                         "observed_at": _now_iso()} for kind in blocked
+                    ]
+                else:
+                    self._catalog_blocks.pop(node.name, None)
+                    self._node_status[node.name] = "computing"
             for kind in ("generate", "embed"):
+                if kind in blocked:
+                    continue
                 if self._stop.is_set():
                     break
                 rec = self._run_real_job(node, kind)
@@ -1797,7 +1888,7 @@ class OperatorDaemon:
                     produced.append(rec)
             # SOAK modulation: drain extra corpus backlog on this node (gentle, capped,
             # honest no-op when the backlog is empty). THROTTLE/BASELINE add no batch.
-            if soak_batch and not self._stop.is_set():
+            if soak_batch and "embed" not in blocked and not self._stop.is_set():
                 produced.extend(self._run_corpus_embed_batch(node, soak_batch))
         # No reachable node at all → faithful stub (clearly marked), if allowed.
         if not any_reachable and self.allow_stub and not self._stop.is_set():
@@ -1821,23 +1912,31 @@ class OperatorDaemon:
                     rag.warm_demo_queries()
                 except Exception:  # noqa: BLE001 — warming is best-effort, never fatal
                     pass
-        # Persist after every sweep so counts are durable regardless of entry point
-        # (the loop also persists; direct run_once() callers/tests get the same).
+        # Commit once per sweep, including calls made outside the worker.
         self._persist()
         return produced
 
     def _run(self) -> None:
-        """The non-stop loop body. Graceful: re-checks the stop flag each sweep."""
+        """Run sweeps with interruptible backoff during an outage."""
+        empty_sweeps = 0
         try:
             while not self._stop.is_set():
-                self.run_once()
-                self._persist()
+                produced = self.run_once()
+                # The private worker saves a completed job itself. Failed
+                # preflights return early, before the ordinary sweep's save.
+                if self._blackwell_only and not produced:
+                    self._persist()
+                empty_sweeps = 0 if produced else min(6, empty_sweeps + 1)
                 # Backpressure: gentle inter-sweep sleep, interruptible by stop().
                 # THROTTLE genuinely backs the loop off (longer sleep) so an expensive
                 # grid window is honored, not just labeled.
                 sleep_s = self.job_interval_s
                 if self._work_mode == WORK_MODE_THROTTLE:
                     sleep_s = self.job_interval_s * _throttle_sleep_mult()
+                # Never shorten the existing grid throttle or configured interval.
+                # No model response means no jobs. Retry in 1, 2, 4, 8, 16, 30 s.
+                if empty_sweeps:
+                    sleep_s = max(sleep_s, min(30.0, 2.0 ** (empty_sweeps - 1)))
                 self._stop.wait(sleep_s)
         finally:
             with self._lock:
@@ -2123,6 +2222,7 @@ class OperatorDaemon:
                 self._node_status[node.name] = "DEGRADED"
                 self._dispatch_failures[dispatch_key] = {
                     "reason": reason, "observed_at": _now_iso(),
+                    **_dispatch_http_status(exc),
                 }
             return None
         job_end_ts = time.time()
@@ -2264,6 +2364,9 @@ class OperatorDaemon:
                 "last_window_measured_at": self._last_window_measured_at,
                 "operator_hold": self._operator_hold,
                 "lung_probe": self._lung_probe_view(),
+                # Pre-dispatch skips do not create or clear a failed POST.
+                "catalog_blocks": [dict(row) for name in sorted(self._catalog_blocks)
+                                   for row in self._catalog_blocks[name]],
                 # Only failed attempts since the last successful response of
                 # the same kind. A probe or a different job cannot clear one.
                 "dispatch_failures": [
