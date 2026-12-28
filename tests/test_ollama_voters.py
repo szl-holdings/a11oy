@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# (c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173
+"""Offline tests for the Ollama-served ensemble voters (Kimi K3.1 Pro, Nemotron 3.5 Super).
+
+A fake Ollama server (httpx.MockTransport) stands in for the network. The voters
+must vote only with real answer text from the model they asked for, and report
+every other outcome as unavailable or error.
+"""
+import asyncio
+import json
+
+import httpx
+import pytest
+
+from packages.inference.src.voters import (
+    SOVEREIGN_VOTER_ID,
+    get_voter,
+    resolve_voters,
+)
+from packages.inference.src.voters.ollama_voter import (
+    OLLAMA_URL_ENV,
+    KimiK31ProVoter,
+    Nemotron35SuperVoter,
+    ollama_chat_url,
+)
+
+
+def _reply(model, content, done_reason="stop", status=200):
+    body = {
+        "model": model,
+        "message": {"role": "assistant", "content": content, "thinking": "private reasoning"},
+        "done": True,
+        "done_reason": done_reason,
+    }
+    return httpx.Response(status, json=body)
+
+
+def _vote(voter, handler, **kwargs):
+    seen = []
+
+    def record(request):
+        seen.append(request)
+        return handler(request)
+
+    voter._transport = httpx.MockTransport(record)
+    try:
+        result = asyncio.run(voter.vote("Reply with one word", max_tokens=256, **kwargs))
+    finally:
+        voter._transport = None
+    return result, seen
+
+
+@pytest.fixture
+def endpoint(monkeypatch):
+    monkeypatch.setenv(OLLAMA_URL_ENV, "http://ollama.test:11434")
+
+
+def test_unavailable_without_endpoint(monkeypatch):
+    monkeypatch.delenv(OLLAMA_URL_ENV, raising=False)
+    result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "ready"))
+    assert result["status"] == "unavailable"
+    assert result["text"] is None
+    assert "token_not_present" in result["reason"]
+    assert seen == []
+
+
+def test_kimi_vote_requests_cloud_model_and_returns_answer(endpoint):
+    result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "  ready \n"))
+    assert result["status"] == "ok"
+    assert result["text"] == "ready"
+    assert len(seen) == 1
+    request = seen[0]
+    assert request.method == "POST"
+    assert str(request.url) == "http://ollama.test:11434/api/chat"
+    payload = json.loads(request.content)
+    assert payload["model"] == "kimi-k3.1-pro:cloud"
+    assert payload["stream"] is False
+    assert payload["messages"][-1] == {"role": "user", "content": "Reply with one word"}
+    assert payload["options"]["num_predict"] == 256
+    assert result["provenance"]["env_var_used"] == OLLAMA_URL_ENV
+
+
+def test_nemotron_vote_accepts_exact_cloud_name(endpoint):
+    result, seen = _vote(Nemotron35SuperVoter(), lambda r: _reply("nemotron-3.5-super:cloud", "ready"))
+    assert result["status"] == "ok"
+    assert result["text"] == "ready"
+    assert json.loads(seen[0].content)["model"] == "nemotron-3.5-super:cloud"
+
+
+def test_system_prompt_is_sent_first(endpoint):
+    result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "ok"), system="Be terse.")
+    assert result["status"] == "ok"
+    messages = json.loads(seen[0].content)["messages"]
+    assert messages[0] == {"role": "system", "content": "Be terse."}
+
+
+def test_empty_answer_is_an_error_not_a_vote(endpoint):
+    result, _ = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "", done_reason="length"))
+    assert result["status"] == "error"
+    assert result["text"] is None
+    assert "no answer text" in result["reason"]
+    assert "'length'" in result["reason"]
+
+
+def test_reply_from_another_model_is_rejected(endpoint):
+    result, _ = _vote(KimiK31ProVoter(), lambda r: _reply("qwen2.5-coder:32b", "ready"))
+    assert result["status"] == "error"
+    assert "qwen2.5-coder:32b" in result["reason"]
+
+
+def test_non_200_is_an_error(endpoint):
+    result, _ = _vote(KimiK31ProVoter(), lambda r: httpx.Response(502, text="bad gateway"))
+    assert result["status"] == "error"
+    assert "HTTP 502" in result["reason"]
+
+
+def test_redirect_is_not_followed(endpoint):
+    def redirect(request):
+        return httpx.Response(307, headers={"Location": "http://elsewhere.test/api/chat"})
+
+    result, seen = _vote(KimiK31ProVoter(), redirect)
+    assert result["status"] == "error"
+    assert "HTTP 307" in result["reason"]
+    assert len(seen) == 1
+
+
+def test_duplicate_json_keys_are_rejected(endpoint):
+    raw = (
+        b'{"model":"qwen2.5-coder:32b","model":"kimi-k3.1-pro",'
+        b'"message":{"role":"assistant","content":"ready"},"done":true}'
+    )
+    result, _ = _vote(KimiK31ProVoter(), lambda r: httpx.Response(200, content=raw))
+    assert result["status"] == "error"
+    assert "duplicate key" in result["reason"]
+
+
+def test_oversized_reply_is_rejected(endpoint):
+    huge = b'{"model":"kimi-k3.1-pro","message":{"content":"' + b"x" * 1_000_001 + b'"}}'
+    result, _ = _vote(KimiK31ProVoter(), lambda r: httpx.Response(200, content=huge))
+    assert result["status"] == "error"
+    assert "size bound" in result["reason"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "ftp://ollama.test:11434",
+        "http://user:secret@ollama.test:11434",
+        "http://ollama.test:11434/?q=1",
+        "http://ollama.test:11434/#frag",
+        "not a url",
+    ],
+)
+def test_bad_endpoint_is_an_error_and_sends_nothing(monkeypatch, bad):
+    monkeypatch.setenv(OLLAMA_URL_ENV, bad)
+    result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "ready"))
+    assert result["status"] == "error"
+    assert seen == []
+    assert "secret" not in result["reason"]
+
+
+def test_chat_url_keeps_a_path_prefix():
+    assert ollama_chat_url("https://home.example.ts.net/ollama/") == "https://home.example.ts.net/ollama/api/chat"
+    assert ollama_chat_url("http://ollama.test:11434") == "http://ollama.test:11434/api/chat"
+
+
+def test_registry_resolves_both_after_the_sovereign_floor():
+    assert isinstance(get_voter("kimi-k3.1-pro"), KimiK31ProVoter)
+    assert isinstance(get_voter("nemotron-3.5-super"), Nemotron35SuperVoter)
+    ids = [v.VOTER_ID for v in resolve_voters(["kimi-k3.1-pro", "nemotron-3.5-super"])]
+    assert ids == [SOVEREIGN_VOTER_ID, "kimi-k3.1-pro", "nemotron-3.5-super"]
+
+
+def test_metadata_is_honest_about_unknowns(monkeypatch):
+    monkeypatch.delenv(OLLAMA_URL_ENV, raising=False)
+    meta = KimiK31ProVoter().metadata()
+    assert meta["status"] == "token_required"
+    assert meta["context_window"] is None
+    assert meta["bfcl_score"] is None
+    assert meta["license"].startswith("UNVERIFIED")
+    assert meta["env_vars"] == [OLLAMA_URL_ENV]
