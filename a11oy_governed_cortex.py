@@ -351,12 +351,29 @@ def _begin_startup_load() -> None:
     # A background thread keeps the digest pass and llama.cpp load from
     # delaying every other route while the server starts.
     global _STARTUP_LOAD_THREAD
-    _STARTUP_LOAD_THREAD = threading.Thread(
-        target=_startup_load,
-        name="a11oy-owned-khipu-startup-load",
-        daemon=True,
-    )
-    _STARTUP_LOAD_THREAD.start()
+    try:
+        thread = threading.Thread(
+            target=_startup_load,
+            name="a11oy-owned-khipu-startup-load",
+            daemon=True,
+        )
+        thread.start()
+    except Exception as exc:
+        # This runs during application startup, outside serve.py's guard
+        # around register(), so raising here would stop every route. The
+        # cortex reports UNAVAILABLE instead and governed-infer can still
+        # load. A loaded model or a load in progress reports for itself.
+        _STARTUP_LOAD_THREAD = None
+        with _MODEL_STATE_LOCK:
+            if _MODEL is None and not _MODEL_STATE["in_progress"]:
+                _MODEL_STATE.update(
+                    load_trigger="STARTUP",
+                    last_attempt_started_at=None,
+                    artifact_verified_at=None,
+                    last_error=f"owned_model_startup_unavailable:{type(exc).__name__}",
+                )
+        return
+    _STARTUP_LOAD_THREAD = thread
 
 
 def _safe_fragment(value: Any, limit: int = 400) -> str:
@@ -1281,10 +1298,6 @@ def register(app: FastAPI, ns: str = "a11oy") -> str:
     if "/api/v2/governed-health" in existing:
         return "owned-khipu-cortex-already-registered"
 
-    add_handler = getattr(getattr(app, "router", None), "add_event_handler", None)
-    if callable(add_handler):
-        add_handler("startup", _begin_startup_load)
-
     @app.get("/api/v2/governed-health")
     def governed_health() -> JSONResponse:
         payload, status = health_payload()
@@ -1323,6 +1336,11 @@ def register(app: FastAPI, ns: str = "a11oy") -> str:
             }
         return JSONResponse(payload, headers=_headers())
 
+    # Added last, so a registration that fails part way leaves no startup
+    # load behind for routes that were never added.
+    add_handler = getattr(getattr(app, "router", None), "add_event_handler", None)
+    if callable(add_handler):
+        add_handler("startup", _begin_startup_load)
     return "owned-khipu-cortex-registered"
 
 

@@ -68,6 +68,20 @@ def fake_runtime(constructor=None, digest=cortex.MODEL_SHA256):
 
 
 @contextmanager
+def refused_loader_thread(error=RuntimeError):
+    """Refuse only the cortex startup thread, as a pid or thread limit would."""
+    real_start = threading.Thread.start
+
+    def start(thread, *args, **kwargs):
+        if thread.name == "a11oy-owned-khipu-startup-load":
+            raise error("can't start new thread")
+        return real_start(thread, *args, **kwargs)
+
+    with mock.patch.object(threading.Thread, "start", start):
+        yield
+
+
+@contextmanager
 def ready_organs():
     with (
         mock.patch.object(cortex, "_load_formula_authority", side_effect=fake_authority),
@@ -761,6 +775,88 @@ class CortexContractTests(unittest.TestCase):
             cortex._STARTUP_LOAD_THREAD.join(10)
         self.assertEqual(names, ["a11oy-owned-khipu-startup-load"])
         self.assertTrue(cortex._STARTUP_LOAD_THREAD.daemon)
+
+    def test_startup_completes_when_the_loader_thread_cannot_start(self):
+        model = mock.Mock()
+        model.create_chat_completion.return_value = {
+            "choices": [
+                {"message": {"content": "[node-a] Lambda remains Conjecture 1, advisory only."}}
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 9},
+        }
+        for error in (RuntimeError, OSError):
+            with self.subTest(error=error.__name__):
+                reset_model_state()
+                code = f"owned_model_startup_unavailable:{error.__name__}"
+                app = FastAPI()
+                cortex.register(app)
+                with (
+                    refused_loader_thread(error),
+                    ready_organs(),
+                    reads_must_not_load() as (load, verify, hash_file),
+                ):
+                    with TestClient(app) as client:
+                        during = client.get(HEALTH)
+                load.assert_not_called()
+                verify.assert_not_called()
+                hash_file.assert_not_called()
+                self.assertIsNone(cortex._STARTUP_LOAD_THREAD)
+                self.assertEqual(during.status_code, 503)
+                self.assertEqual(during.json()["status"], "UNAVAILABLE")
+                owned = during.json()["checks"]["owned_model"]
+                self.assertEqual(owned["state"], "UNAVAILABLE")
+                self.assertEqual(owned["error"], code)
+                self.assertEqual(owned["last_error"], code)
+                self.assertEqual(owned["load_trigger"], "STARTUP")
+                for key in ("last_attempt_started_at", "artifact_verified_at", "loaded_at"):
+                    self.assertIsNone(owned[key], key)
+
+                with (
+                    sparse_artifact(),
+                    fake_runtime(lambda **kwargs: model) as (hash_file, constructor),
+                    ready_organs(),
+                    mock.patch.object(cortex, "_citation_grammar", return_value=object()),
+                ):
+                    client = TestClient(app)
+                    response = client.post(
+                        "/api/v2/governed-infer",
+                        json={"prompt": "Bounded request", "max_new_tokens": 32, "k": 1},
+                    )
+                    after = client.get(HEALTH)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["state"], "PROPOSAL")
+                self.assertEqual((hash_file.call_count, constructor.call_count), (1, 1))
+                self.assertEqual(after.status_code, 200)
+                owned = after.json()["checks"]["owned_model"]
+                self.assertEqual(owned["state"], "READY")
+                self.assertEqual(owned["load_trigger"], "GOVERNED_INFER")
+                self.assertIsNone(owned["last_error"])
+
+    def test_refused_loader_thread_leaves_a_loaded_or_loading_model_alone(self):
+        for expected in ("READY", "LOADING"):
+            with self.subTest(state=expected):
+                reset_model_state()
+                if expected == "READY":
+                    cortex._MODEL = object()
+                    cortex._MODEL_IDENTITY = fake_identity()
+                    cortex._record_model_state(
+                        load_trigger="GOVERNED_INFER",
+                        loaded_at="2026-12-28T00:00:00Z",
+                    )
+                else:
+                    cortex._record_model_state(in_progress=True, load_trigger="GOVERNED_INFER")
+                before = cortex._model_state_snapshot()
+                with refused_loader_thread():
+                    cortex._begin_startup_load()
+                self.assertEqual(cortex._model_state_snapshot(), before)
+                self.assertEqual(cortex._owned_model_check()["state"], expected)
+
+    def test_failed_registration_leaves_no_startup_load(self):
+        app = FastAPI()
+        with mock.patch.object(app, "post", side_effect=RuntimeError("route table refused")):
+            with self.assertRaises(RuntimeError):
+                cortex.register(app)
+        self.assertNotIn(cortex._begin_startup_load, app.router.on_startup)
 
     def test_routes_register_before_catchall_and_anatomy_is_digest_only(self):
         app = FastAPI()
