@@ -6,7 +6,7 @@ That GitHub rejects a PATCH force:false that is not a fast-forward is MODELED fr
 its documented REST contract here; these fakes do not measure it.
 """
 from contextlib import ExitStack
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import base64
 import hashlib
 import importlib.util
@@ -44,7 +44,8 @@ class SequenceTests(unittest.TestCase):
     def run_case(self, **controls):
         self.calls=[]; self.methods=[]; self.report={}; mains=0
         estate_preflight=M.validate_public_estate_candidate
-        now=datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00','Z')
+        instant=datetime.now(timezone.utc).replace(microsecond=0)
+        now=(instant-timedelta(seconds=controls.get('candidate_age',0))).isoformat().replace('+00:00','Z')
         value={'schemaVersion':2,'org':'SZLHOLDINGS','generatedBy':'scripts/audit_huggingface_ecosystem.py',
             'observedAt':now,'inventoryScope':{'visibility':'public-only','authenticated':False,'privateAssetsIncluded':False},
             'inventory':{},'counts':{}}
@@ -63,11 +64,21 @@ class SequenceTests(unittest.TestCase):
         archive=memory.getvalue(); h=M.digest(archive)
         metadata={'expired':False,'name':'huggingface-ecosystem-manifest-candidate-123','digest':'sha256:'+h,
             'workflow_run':{'id':123,'head_sha':SHA,'head_branch':'main'},'size_in_bytes':len(archive)}
-        collector=SimpleNamespace(validate_observed_at=lambda x:x, validate_generated_revision_evidence=lambda *a,**k:None,
+        collector=SimpleNamespace(validate_observed_at=datetime.fromisoformat, validate_generated_revision_evidence=lambda *a,**k:None,
                                   semantic_manifest=lambda x: {} if controls.get('same') else x)
         rolling=controls.get('rolling') or []
         state={'ref':rolling[-1]['sha'] if rolling else None}
         rolling_raw=candidate if controls.get('rolling_equal') else json.dumps(old).encode()
+        if 'rolling_age' in controls:
+            previous=json.loads(candidate)
+            age=controls['rolling_age']
+            previous['observedAt'] = (
+                (instant - timedelta(seconds=age)).isoformat().replace('+00:00', 'Z')
+                if age is not None else None
+            )
+            if controls.get('card_change'):
+                previous['inventory']['spaces'][0]['cardSemanticSha256']='1'*64
+            rolling_raw=json.dumps(previous).encode()
         rolling_blob=hashlib.sha1(f'blob {len(rolling_raw)}\0'.encode()+rolling_raw).hexdigest()
         by_sha={item['sha']:item for item in rolling}
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
@@ -336,6 +347,42 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(self.report['state'],'NO_ROLLING_REFRESH_REQUIRED')
         self.assertEqual(self.writes(),[])
         self.assertEqual(self.manifest_after,self.manifest_before)
+
+    def test_rolling_clock_change_keeps_review_head_and_snapshot(self):
+        self.run_case(rolling=[bot_commit(H1,[OLD_SOURCE])],rolling_age=60)
+        self.assertEqual(self.report['state'],'NO_ROLLING_REFRESH_REQUIRED')
+        self.assertEqual(self.writes(),[])
+        self.assertEqual(self.manifest_after,self.manifest_before)
+
+    def test_observations_are_not_modified_by_comparison(self):
+        previous={'observedAt':'old','card':'a'}
+        current={'observedAt':'new','card':'a'}
+        now=datetime.now(timezone.utc)
+        times={'old':now-timedelta(minutes=5),'new':now}
+        collector=SimpleNamespace(validate_observed_at=times.__getitem__,semantic_manifest=dict)
+        self.assertTrue(M.rolling_snapshot_matches(previous,current,collector))
+        self.assertEqual(previous,{'observedAt':'old','card':'a'})
+        self.assertEqual(current,{'observedAt':'new','card':'a'})
+
+    def test_expired_rolling_snapshot_is_refreshed(self):
+        self.run_case(rolling=[bot_commit(H1,[OLD_SOURCE])],rolling_age=86401)
+        self.assertEqual(self.report['state'],'REVIEW_BRANCH_ADVANCED')
+        self.assertEqual(len(self.ref_writes()),1)
+
+    def test_older_candidate_cannot_overwrite_more_recent_observation(self):
+        with self.assertRaises(M.PreparationError):
+            self.run_case(rolling=[bot_commit(H1,[OLD_SOURCE])],rolling_age=10,candidate_age=60)
+        self.assertEqual(self.writes(),[])
+
+    def test_malformed_rolling_observation_stops_before_write(self):
+        with self.assertRaises(M.PreparationError):
+            self.run_case(rolling=[bot_commit(H1,[OLD_SOURCE])],rolling_age=None)
+        self.assertEqual(self.writes(),[])
+
+    def test_real_card_change_advances_review_even_with_new_time(self):
+        self.run_case(rolling=[bot_commit(H1,[OLD_SOURCE])],rolling_age=60,card_change=True)
+        self.assertEqual(self.report['state'],'REVIEW_BRANCH_ADVANCED')
+        self.assertEqual(len(self.ref_writes()),1)
 
     def test_rolling_head_under_review_is_never_moved(self):
         pull={'number':7,'auto_merge':None,'head':{'ref':'szl/hf-inventory-refresh','repo':{'full_name':M.REPOSITORY}}}
