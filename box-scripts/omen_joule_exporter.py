@@ -284,12 +284,12 @@ def _sampler(gpu_uuid=None):
     prev_ts = time.time()
     while True:
         time.sleep(SAMPLE_EVERY_S)
-        rows = _read_gpu_power()
-        counters_mj = _read_gpu_energy_counters()
+        rows, counters_mj = _read_gpu_sample(gpu_uuid)
         now = time.time()  # observation completion, not the next HTTP request time
         dt = now - prev_ts
         prev_ts = now
-        _record_sample(rows, now=now, dt=dt, counters_mj=counters_mj)
+        _record_sample(rows, now=now, dt=dt, counters_mj=counters_mj,
+                       retain_missing=gpu_uuid is None)
 
 
 def _local_engine(*, now=None):

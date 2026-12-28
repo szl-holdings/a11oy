@@ -9,6 +9,7 @@ import secrets
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -59,35 +60,45 @@ class BlackwellMeterService(unittest.TestCase):
                         patch.object(exporter, "_read_gpu_energy_counters", return_value=counters):
                     self.assertEqual(launcher.main(check=True), status)
 
-    def test_every_poll_filters_gpu_and_replacement_breaks_counter_continuity(self):
+    def test_real_sampler_selects_one_gpu_and_restarts_continuity_after_replacement(self):
         import omen_joule_exporter as exporter
         other = "GPU-99999999-abcd-abcd-abcd-123456789abc"
-        with patch.object(exporter, "_last_sample", {}), patch.object(exporter, "_cum_joules", {}), \
-                patch.object(exporter, "_cum_counter_joules", {}):
-            def poll(devices, now):
-                rows = [(index, uuid, uuid, 10.0) for index, uuid in devices]
-                counters = {index: {"uuid": uuid, "mj": now * 1000, "ts": now} for index, uuid in devices}
-                with patch.object(exporter, "_read_gpu_power", return_value=rows), \
-                        patch.object(exporter, "_read_gpu_energy_counters", return_value=counters):
-                    self.assertEqual(exporter._read_gpu_sample(), (rows, counters))
-                    selected, measurements = exporter._read_gpu_sample(self.gpu)
-                exporter._record_sample(selected, now=now, dt=1, counters_mj=measurements, retain_missing=False)
-                return exporter._local_engine(now=now)
+        timeline = [
+            [(0, self.gpu), (1, other)], [(0, self.gpu), (1, other)],
+            [(0, other)], [(0, self.gpu), (1, self.gpu)],
+            [(1, self.gpu), (0, other)], [(1, self.gpu), (0, other)],
+        ]
+        i = -1
+        observed = []
 
-            poll([(0, self.gpu), (1, other)], 10)
-            engine, total = poll([(0, self.gpu), (1, other)], 11)
-            self.assertEqual([g["gpu_uuid"] for g in engine["gpus"]], [self.gpu])
-            self.assertEqual(total, 1.0)
-            epoch = engine["gpus"][0]["counter_epoch"]
-            for devices in [[(0, other)], [(0, self.gpu), (1, self.gpu)]]:
-                engine, total = poll(devices, 12)
-                self.assertEqual(engine["gpus"], [])
-                self.assertIsNone(total)
-            self.assertIsNone(poll([(1, self.gpu), (0, other)], 13)[1])
-            engine, total = poll([(1, self.gpu), (0, other)], 14)
-            self.assertEqual(total, 1.0)
-            self.assertEqual([g["gpu_uuid"] for g in engine["gpus"]], [self.gpu])
-            self.assertNotEqual(epoch, engine["gpus"][0]["counter_epoch"])
+        def next_poll(interval):
+            nonlocal i
+            if i >= 0:
+                observed.append(exporter._local_engine(now=10 + i))
+            i += 1
+            if i == len(timeline):
+                raise StopIteration
+
+        def power():
+            return [(index, uuid, uuid, 10.0) for index, uuid in timeline[i]]
+
+        def counters():
+            return {index: {"uuid": uuid, "mj": (10+i)*1000, "ts": 10+i}
+                    for index, uuid in timeline[i]}
+
+        clock = SimpleNamespace(time=lambda: 10+i, sleep=next_poll)
+        with patch.object(exporter, "time", clock), patch.object(exporter, "_last_sample", {}), \
+                patch.object(exporter, "_cum_joules", {}), patch.object(exporter, "_cum_counter_joules", {}), \
+                patch.object(exporter, "_read_gpu_power", side_effect=power), \
+                patch.object(exporter, "_read_gpu_energy_counters", side_effect=counters), self.assertRaises(StopIteration):
+            exporter._sampler(self.gpu)
+
+        self.assertEqual([total for _, total in observed], [None, 1.0, None, None, None, 1.0])
+        self.assertEqual([[row["name"] for row in engine["gpus"]] for engine, _ in observed],
+                         [[self.gpu], [self.gpu], [], [], [self.gpu], [self.gpu]])
+        first, last = (observed[index][0]["gpus"][0] for index in (1, 5))
+        self.assertEqual((first["gpu_uuid"], last["gpu_uuid"]), (self.gpu, self.gpu))
+        self.assertNotEqual(first["counter_epoch"], last["counter_epoch"])
 
     def test_launch_uses_ipv4_only_and_real_request_verifier(self):
         # Import a fresh exporter through the real launcher, with hostile inherited settings.
