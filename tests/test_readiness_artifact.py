@@ -511,6 +511,59 @@ def test_worker_wait_preserves_cadence_and_handles_large_provider_delay(monkeypa
         assert waits == [max(reader.interval, delay)]
 
 
+def test_concurrent_refreshes_share_the_first_provider_hold():
+    callers = threading.Barrier(3, timeout=5)
+    fetches = []
+
+    def fail(*args, **kwargs):
+        fetches.append(True)
+        raise subject.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=901)
+
+    reader = subject.Reader(environ=dict(ENV), transport_factory=lambda *_: None, fetch=fail)
+
+    def refresh():
+        callers.wait()
+        reader.refresh()
+
+    workers = [threading.Thread(target=refresh) for _ in range(2)]
+    for worker in workers:
+        worker.start()
+    callers.wait()
+    for worker in workers:
+        worker.join(timeout=5)
+        assert not worker.is_alive()
+    assert fetches == [True]
+    assert reader.snapshot()["reason"] == "GITHUB_READ_RATE_LIMITED"
+
+
+def test_stopping_and_restarting_worker_preserves_provider_hold(monkeypatch):
+    checked = threading.Event()
+    fetches = []
+
+    def fail(*args, **kwargs):
+        fetches.append(True)
+        raise subject.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=901)
+
+    reader = subject.Reader(environ=dict(ENV), transport_factory=lambda *_: None, fetch=fail)
+    original_refresh = reader.refresh
+
+    def observe_refresh():
+        original_refresh()
+        checked.set()
+
+    monkeypatch.setattr(reader, "refresh", observe_refresh)
+    for _ in range(2):
+        checked.clear()
+        assert reader.start()
+        try:
+            assert checked.wait(timeout=5)
+        finally:
+            reader.stop()
+        assert reader.thread is None
+    assert fetches == [True]
+    assert reader.snapshot()["reason"] == "READER_STOPPED"
+
+
 def test_source_change_during_fetch_and_serve_expiry(combined):
     env = dict(ENV); fake = FakeTransport(combined); good = observe(fake)
     def change(*a, **k): env["SZL_GIT_SHA"] = "b" * 40; return good

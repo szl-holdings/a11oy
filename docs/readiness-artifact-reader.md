@@ -41,12 +41,15 @@ transport errors. An unavailable resource can also mean hidden or inaccessible
 content; the code does not infer that a credential expired. Artifact-object
 download failures have a separate `ARTIFACT_DOWNLOAD` prefix. No response body,
 credential, signed URL or provider exception text is exposed. Every failure still
-clears accepted evidence; these diagnostics do not change admission or retry.
+clears accepted evidence. Admission requires a new successful read.
 
 ## Timing and operational limits
 
 One worker starts during application startup and stops during shutdown. It
-polls every 240 seconds. A fetch has a 30-second budget checked between bounded
+normally polls every 240 seconds. When GitHub or the artifact host requests a
+longer wait, the reader defers its next request until that deadline. Stopping
+and starting the worker in the same process preserves the deadline.
+A fetch has a 30-second budget checked between bounded
 stream chunks and a maximum five-second network read timeout; shutdown joins
 for at most six seconds and never replaces a still-stopping worker.
 
