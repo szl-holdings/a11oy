@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedBy": "scripts/audit_huggingface_ecosystem.py",
-  "observedAt": "2026-12-26T18:35:22Z",
+  "observedAt": "2026-12-27T00:19:27Z",
   "org": "SZLHOLDINGS",
   "inventoryScope": {
     "visibility": "public-only",
@@ -15,17 +15,17 @@
   "canonicalRule": "GitHub releases, CI, manifests, checksums, and DOI records are canonical; Hugging Face is a generated discovery and diligence mirror.",
   "publicApiEndpoints": [
     "https://huggingface.co/api/models?author=SZLHOLDINGS&limit=100&full=true",
-    "https://huggingface.co/api/models?author=SZLHOLDINGS&limit=100&full=true&cursor=eyIkb3IiOlt7InRyZW5kaW5nU2NvcmUiOjAsIl9pZCI6eyIkZ3QiOiI2YjA3ZDA2MDgzNWIzMzkzOTQ2Nzk3N2MifX0seyJ0cmVuZGluZ1Njb3JlIjp7IiRsdCI6MH19LHsidHJlbmRpbmdTY29yZSI6bnVsbH1dLCJzZWFyY2hTZXF1ZW5jZVRva2VuIjoiQ05pMnVRSWFDU0VBQUFBQUFBQUFBQm9PV2d4ckI5QmdnMXN6azVSbmwzd2lEbG9NYXdmUVlJTmJNNU9VWjVkOCJ9",
+    "https://huggingface.co/api/models?author=SZLHOLDINGS&limit=100&full=true&cursor=eyIkb3IiOlt7InRyZW5kaW5nU2NvcmUiOjAsIl9pZCI6eyIkZ3QiOiI2YjA5OTljNDUyNzM4MmFkMWI4ZjVhZDIifX0seyJ0cmVuZGluZ1Njb3JlIjp7IiRsdCI6MH19LHsidHJlbmRpbmdTY29yZSI6bnVsbH1dLCJzZWFyY2hTZXF1ZW5jZVRva2VuIjoiQ09IV3RRRWFDU0VBQUFBQUFBQUFBQm9PV2d4ckNabkVVbk9DclJ1UFd0SWlEbG9NYXdtWnhGSnpncTBiajFyUyJ9",
     "https://huggingface.co/api/datasets?author=SZLHOLDINGS&limit=100&full=true",
-    "https://huggingface.co/api/datasets?author=SZLHOLDINGS&limit=100&full=true&cursor=eyIkb3IiOlt7InRyZW5kaW5nU2NvcmUiOjAsIl9pZCI6eyIkZ3QiOiI2YWZhMmNmMmViMDI1YmFhMGMyMDJkOGQifX0seyJ0cmVuZGluZ1Njb3JlIjp7IiRsdCI6MH19LHsidHJlbmRpbmdTY29yZSI6bnVsbH1dfQ%3D%3D",
+    "https://huggingface.co/api/datasets?author=SZLHOLDINGS&limit=100&full=true&cursor=eyIkb3IiOlt7InRyZW5kaW5nU2NvcmUiOjAsIl9pZCI6eyIkZ3QiOiI2YWZhMzk2YTdjNzFkODBjYjhhYjk2NzUifX0seyJ0cmVuZGluZ1Njb3JlIjp7IiRsdCI6MH19LHsidHJlbmRpbmdTY29yZSI6bnVsbH1dfQ%3D%3D",
     "https://huggingface.co/api/spaces?author=SZLHOLDINGS&limit=100&full=true",
     "https://huggingface.co/api/spaces/SZLHOLDINGS/README",
     "https://huggingface.co/api/kernels?author=SZLHOLDINGS&limit=100&full=true"
   ],
   "counts": {
-    "models": 162,
-    "datasets": 165,
-    "spaces": 93,
+    "models": 123,
+    "datasets": 160,
+    "spaces": 92,
     "kernels": 14
   },
   "guardrails": [
@@ -1825,37 +1825,6 @@
         "unsafeFlags": []
       },
       {
-        "id": "SZLHOLDINGS/chakana-r1-candidate",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "7b50eafe5baf06d322b9e9bdf4757243b8b82792",
-        "lastModified": "2026-12-21T19:16:35.000Z",
-        "cardSemanticSha256": "5bfa9b506246638c7ad37e92ec96d673ff55d5e7cb66211bec2ea92682780c01",
-        "createdAt": "2026-11-26T23:13:49.000Z",
-        "tags": [
-          "peft",
-          "safetensors",
-          "lora",
-          "adapter",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "feature-extraction",
-          "base_model:Qwen/Qwen3-Embedding-0.6B",
-          "base_model:adapter:Qwen/Qwen3-Embedding-0.6B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/chakana-r1-candidate"
-        ],
-        "unsafeFlags": []
-      },
-      {
         "id": "SZLHOLDINGS/chaski",
         "repoType": "model",
         "private": false,
@@ -2284,181 +2253,6 @@
         "claimStatus": "inventory",
         "evidenceUrls": [
           "https://huggingface.co/SZLHOLDINGS/governed-inference-meter"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/hamutaq-0p8b-y2-sft-localonly",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "7841ec3b0c6288fa8e2147743fa9e36f8391f39e",
-        "lastModified": "2026-12-21T19:16:39.000Z",
-        "cardSemanticSha256": "8694d5ce8f41c29c8136015bfdccb92cd0e6eac74b5c94618e314926a3e7af30",
-        "createdAt": "2026-11-27T08:33:49.000Z",
-        "tags": [
-          "peft",
-          "safetensors",
-          "lora",
-          "sft",
-          "paskay",
-          "rotation-probe",
-          "szl-holdings",
-          "base_model:adapter:Qwen/Qwen3.5-0.8B",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "conversational",
-          "base_model:Qwen/Qwen3.5-0.8B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/hamutaq-0p8b-y2-sft-localonly"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/hamutaq-0p8b-y3-sft-localonly",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "b074bc2a112ba2de9ebe9ef9751058d48c2bdbc2",
-        "lastModified": "2026-12-21T19:16:40.000Z",
-        "cardSemanticSha256": "7b6307a5ad81b0f23a5945b91432e9d45a9d33ea70a102ebab879bb81f536fbb",
-        "createdAt": "2026-11-27T19:54:40.000Z",
-        "tags": [
-          "peft",
-          "safetensors",
-          "lora",
-          "sft",
-          "paskay",
-          "rotation-probe",
-          "szl-holdings",
-          "base_model:adapter:Qwen/Qwen3.5-0.8B",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "conversational",
-          "base_model:Qwen/Qwen3.5-0.8B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/hamutaq-0p8b-y3-sft-localonly"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/hamutaq-0p8b-y4-sft-localonly",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "047ce00ca7ebc045641f42397068557283c77704",
-        "lastModified": "2026-12-21T19:16:40.000Z",
-        "cardSemanticSha256": "6af58668e399a19eb05489b739087910b9a4d07661763f79644e090541e95c72",
-        "createdAt": "2026-11-27T19:50:29.000Z",
-        "tags": [
-          "peft",
-          "safetensors",
-          "lora",
-          "sft",
-          "paskay",
-          "rotation-probe",
-          "szl-holdings",
-          "base_model:adapter:Qwen/Qwen3.5-0.8B",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "conversational",
-          "base_model:Qwen/Qwen3.5-0.8B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/hamutaq-0p8b-y4-sft-localonly"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/hamutaq-0p8b-y5-sft-localonly",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "ab3458b165561effe3b06891f27e8fda46ad7944",
-        "lastModified": "2026-12-21T19:16:40.000Z",
-        "cardSemanticSha256": "c04804c77c0e16c00877f1fbc6c8d072f1060e9e2522015d6c833fa221ef99e6",
-        "createdAt": "2026-11-27T19:50:44.000Z",
-        "tags": [
-          "peft",
-          "safetensors",
-          "lora",
-          "sft",
-          "paskay",
-          "rotation-probe",
-          "szl-holdings",
-          "base_model:adapter:Qwen/Qwen3.5-0.8B",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "conversational",
-          "base_model:Qwen/Qwen3.5-0.8B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/hamutaq-0p8b-y5-sft-localonly"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/hamutaq-0p8b-y6-sft-localonly",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "936b21870139323df136b035fec006b17110448d",
-        "lastModified": "2026-12-21T19:16:40.000Z",
-        "cardSemanticSha256": "49d2e3454c7e3660a5382d3afa28a7dfb431ae54c8a30cbda85d680b194c7d4d",
-        "createdAt": "2026-11-27T19:50:58.000Z",
-        "tags": [
-          "peft",
-          "safetensors",
-          "lora",
-          "sft",
-          "paskay",
-          "rotation-probe",
-          "szl-holdings",
-          "base_model:adapter:Qwen/Qwen3.5-0.8B",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "conversational",
-          "base_model:Qwen/Qwen3.5-0.8B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/hamutaq-0p8b-y6-sft-localonly"
         ],
         "unsafeFlags": []
       },
@@ -2941,391 +2735,6 @@
         "unsafeFlags": []
       },
       {
-        "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "b97fd636ac10ac71fd6457ad8907a20bd63a85e9",
-        "lastModified": "2026-12-25T14:34:39.000Z",
-        "cardSemanticSha256": "b82a759b13df9089108a34358579ce4e86d453e00d5b7c1b3857db680cb1ba55",
-        "createdAt": "2026-11-19T15:27:02.000Z",
-        "tags": [
-          "szl-estate",
-          "frontier-rung",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "base_model:Qwen/Qwen3.5-9B",
-          "base_model:finetune:Qwen/Qwen3.5-9B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-posthoc1",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "c2881001cf645eabfb03f67ad8d5cc6cef0c49a1",
-        "lastModified": "2026-12-26T15:11:41.000Z",
-        "cardSemanticSha256": "56c5202b13ecc78366e06cdeff89d325885438b32c462c5dd4b9ecb88dd48adf",
-        "createdAt": "2026-12-04T02:57:49.000Z",
-        "tags": [
-          "szl-estate",
-          "frontier-rung",
-          "staged",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "base_model:Qwen/Qwen3.5-9B",
-          "base_model:finetune:Qwen/Qwen3.5-9B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-posthoc1"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-posthoc2",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "4c4f21fe02ad93e93f01a5e4a1adba8784d04013",
-        "lastModified": "2026-12-26T15:11:41.000Z",
-        "cardSemanticSha256": "56c5202b13ecc78366e06cdeff89d325885438b32c462c5dd4b9ecb88dd48adf",
-        "createdAt": "2026-12-04T04:23:22.000Z",
-        "tags": [
-          "szl-estate",
-          "frontier-rung",
-          "staged",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "base_model:Qwen/Qwen3.5-9B",
-          "base_model:finetune:Qwen/Qwen3.5-9B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-posthoc2"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r11",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "fe31e0c0f5aea358a4158aaaa00ecff7cefbddae",
-        "lastModified": "2026-12-24T13:55:11.000Z",
-        "cardSemanticSha256": "ed1bd22920ae72f2adb88c3918007c8917d96892575632bdd69a976bcc169856",
-        "createdAt": "2026-11-23T04:06:24.000Z",
-        "tags": [
-          "safetensors",
-          "szl-estate",
-          "frontier-rung",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "base_model:Qwen/Qwen3.5-9B",
-          "base_model:finetune:Qwen/Qwen3.5-9B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r11"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r12",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "141ebe0fbf453daea4a5c7730f4ff45a73a1e62d",
-        "lastModified": "2026-12-25T14:34:41.000Z",
-        "cardSemanticSha256": "4f66ef54c085e9237755ec0c0d704b8e8ef9c26ff2e80659f36b219a2b7d28d8",
-        "createdAt": "2026-11-24T04:17:27.000Z",
-        "tags": [
-          "szl-estate",
-          "frontier-rung",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "base_model:Qwen/Qwen3.5-9B",
-          "base_model:finetune:Qwen/Qwen3.5-9B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r12"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r13",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "05b9c562217c28cd5acf6c73905d3dba7bf1631c",
-        "lastModified": "2026-12-25T14:34:42.000Z",
-        "cardSemanticSha256": "e496beb64969a5f40df3910bfad60730da53c08599e0cd142664581c67a140f0",
-        "createdAt": "2026-11-24T21:06:20.000Z",
-        "tags": [
-          "szl-estate",
-          "frontier-rung",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "base_model:Qwen/Qwen3.5-9B",
-          "base_model:finetune:Qwen/Qwen3.5-9B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r13"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r14",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "a84781aa371cb27d28962e1cc9fde918fad70715",
-        "lastModified": "2026-12-24T13:55:19.000Z",
-        "cardSemanticSha256": "9b07567832f6fa601f3ae190a124111e6e19d46facd810f269ea9a67480f6aaf",
-        "createdAt": "2026-11-26T04:24:16.000Z",
-        "tags": [
-          "safetensors",
-          "szl-estate",
-          "frontier-rung",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "base_model:Qwen/Qwen3.5-9B",
-          "base_model:finetune:Qwen/Qwen3.5-9B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r14"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r15",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "bdd5277682e400a9eeaa27532bbafbd9de2ac8d4",
-        "lastModified": "2026-12-21T19:21:06.000Z",
-        "cardSemanticSha256": "82a3bf31a62bdf3bc2dfb28080f618e611018126ba4463d910468ca186268a05",
-        "createdAt": "2026-11-26T22:53:20.000Z",
-        "tags": [
-          "safetensors",
-          "szl-estate",
-          "frontier-rung",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "base_model:Qwen/Qwen3.5-9B",
-          "base_model:finetune:Qwen/Qwen3.5-9B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r15"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r16",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "613470686c7ebcec62586aafa62e5c417666edba",
-        "lastModified": "2026-12-21T19:21:06.000Z",
-        "cardSemanticSha256": "f6b46617a2e3f3eee40bccb62aa5b84d6997b2baa2533f628fec9c1f393c8ea6",
-        "createdAt": "2026-11-27T03:57:37.000Z",
-        "tags": [
-          "safetensors",
-          "szl-estate",
-          "frontier-rung",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "base_model:Qwen/Qwen3.5-9B",
-          "base_model:finetune:Qwen/Qwen3.5-9B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r16"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r19smoke",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "f22adf781ee41d7913c47db9c8cf68bf9539a346",
-        "lastModified": "2026-12-26T15:11:41.000Z",
-        "cardSemanticSha256": "abd47bbfe5fa7dcf587f8d315c3000d8e56d9bc9e6cad80793b4a43d77ac01d0",
-        "createdAt": "2026-12-03T21:54:59.000Z",
-        "tags": [
-          "szl-estate",
-          "frontier-rung",
-          "staged",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "base_model:Qwen/Qwen3.5-9B",
-          "base_model:finetune:Qwen/Qwen3.5-9B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r19smoke"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r19smoke2",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "6343c2d89f3b2345ee8218fa16ee4995ea0bb193",
-        "lastModified": "2026-12-21T19:16:46.000Z",
-        "cardSemanticSha256": "b22041de87c0d42c243a3b8a027523eaa1ac12961f0b401f1a7029c6387b41b4",
-        "createdAt": "2026-12-04T00:39:39.000Z",
-        "tags": [
-          "safetensors",
-          "szl-estate",
-          "frontier-rung",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "base_model:Qwen/Qwen3.5-9B",
-          "base_model:finetune:Qwen/Qwen3.5-9B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r19smoke2"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r2",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "47a96211e3413c41b2a96425ff030af891ada67a",
-        "lastModified": "2026-12-25T14:34:40.000Z",
-        "cardSemanticSha256": "76b5197b9716e264a1f4b786915b8c2e49f15371fd7edccd71b848dcbf6b1a64",
-        "createdAt": "2026-11-23T02:14:51.000Z",
-        "tags": [
-          "szl-estate",
-          "frontier-rung",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "base_model:Qwen/Qwen3.5-9B",
-          "base_model:finetune:Qwen/Qwen3.5-9B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r2"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r3",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "309a9e6078fb6bbcb84ecea15897bdedbdb44092",
-        "lastModified": "2026-12-25T14:34:41.000Z",
-        "cardSemanticSha256": "5a96b10295d46487d39ed072da0685c7b82a369942b477890368f675c1a1d83c",
-        "createdAt": "2026-11-23T02:47:46.000Z",
-        "tags": [
-          "szl-estate",
-          "frontier-rung",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "base_model:Qwen/Qwen3.5-9B",
-          "base_model:finetune:Qwen/Qwen3.5-9B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-chaski-frontier-9b-op1-r3"
-        ],
-        "unsafeFlags": []
-      },
-      {
         "id": "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r9",
         "repoType": "model",
         "private": false,
@@ -3509,218 +2918,6 @@
         "claimStatus": "inventory",
         "evidenceUrls": [
           "https://huggingface.co/SZLHOLDINGS/salad-khipu-scholar-4b-v2"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-patternagent-qwen35-0.8b-m1",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "be5f492314b47958fbda3cf7d22be2acfa88b0c9",
-        "lastModified": "2026-12-21T19:16:49.000Z",
-        "cardSemanticSha256": "a01e930e4f3c49e1102f31242bd07b4624a6cf1103e541c07dae49914c72a66c",
-        "createdAt": "2026-12-04T04:23:29.000Z",
-        "tags": [
-          "safetensors",
-          "szl-estate",
-          "patternagent",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "base_model:Qwen/Qwen3.5-0.8B",
-          "base_model:finetune:Qwen/Qwen3.5-0.8B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-patternagent-qwen35-0.8b-m1"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-ring-ouro-l12",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "3987752c0f82ffb4328addde4d218ef0ffa8a3ce",
-        "lastModified": "2026-12-25T14:34:35.000Z",
-        "cardSemanticSha256": "da5aed891d344a9f15435a00f5f32d2bf0083b460de654cbe27329d2d69145ef",
-        "createdAt": "2026-11-18T05:17:01.000Z",
-        "tags": [
-          "szl-estate",
-          "salad-ring",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-ring-ouro-l12"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-ring-ouro-l13b",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "64de3aa5048d97d07e10d13219a7c89d0a7ba0e4",
-        "lastModified": "2026-12-25T14:34:39.000Z",
-        "cardSemanticSha256": "e60d604ee0acaec13658a37e476d77b8b48f57b0d5ce88a7d70eede665ec2f9b",
-        "createdAt": "2026-11-20T04:25:20.000Z",
-        "tags": [
-          "szl-estate",
-          "salad-ring",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-ring-ouro-l13b"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-ring-ouro-l15",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "58e52edea01699d1f3e4430f0372de35156f27dc",
-        "lastModified": "2026-12-25T14:34:36.000Z",
-        "cardSemanticSha256": "ca1a879f136b8c63afe768542963db5dcac9feef4f2d93ebbb1c8830d732ab33",
-        "createdAt": "2026-11-18T20:02:22.000Z",
-        "tags": [
-          "szl-estate",
-          "salad-ring",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-ring-ouro-l15"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-ring-ouro-l16",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "eb39b8da19dd2fb6e5e28f51c9fa785f30064813",
-        "lastModified": "2026-12-25T14:34:36.000Z",
-        "cardSemanticSha256": "18940b99cb4a72eabea83d8c6e40f1d2e0f92707c8c0f32411fdf82a5a9ce8a6",
-        "createdAt": "2026-11-18T20:07:26.000Z",
-        "tags": [
-          "szl-estate",
-          "salad-ring",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-ring-ouro-l16"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-ring-ouro-l17",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "613b45fad2de1df1b644e37c077fbf84bc7e4338",
-        "lastModified": "2026-12-25T14:34:37.000Z",
-        "cardSemanticSha256": "60f621916e86c08b921dccd64768724252eb91da122102227ffc28c31ba53b24",
-        "createdAt": "2026-11-18T20:12:29.000Z",
-        "tags": [
-          "szl-estate",
-          "salad-ring",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-ring-ouro-l17"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-ring-ouro-l18",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "fc8c8a02615505dd58f78052b2fce5cd5dbdeec2",
-        "lastModified": "2026-12-25T14:34:38.000Z",
-        "cardSemanticSha256": "662d29f65fae54ab082b773a7eff7bf14ac1a8dfa1aac265c7a481f422c2adf6",
-        "createdAt": "2026-11-18T20:17:33.000Z",
-        "tags": [
-          "szl-estate",
-          "salad-ring",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-ring-ouro-l18"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/salad-ring-serve-gemma1",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "3f26bef98a952f7dfa81c81e7a5faae40ea9b6c8",
-        "lastModified": "2026-12-25T14:34:34.000Z",
-        "cardSemanticSha256": "733529ed91fa850a44c136571617e1e03ace6d0637edac44b599a77ae4f202bb",
-        "createdAt": "2026-11-17T07:51:25.000Z",
-        "tags": [
-          "szl-estate",
-          "salad-ring",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/salad-ring-serve-gemma1"
         ],
         "unsafeFlags": []
       },
@@ -4203,8 +3400,8 @@
         "disabled": false,
         "sdk": null,
         "license": "apache-2.0",
-        "sha": "07655ec4d060467b20036adf9bf18c17f5ba45d5",
-        "lastModified": "2026-12-26T16:48:02.000Z",
+        "sha": "4c95f49c929439b037bf5b9e26aea91133e755a0",
+        "lastModified": "2026-12-26T20:01:59.000Z",
         "cardSemanticSha256": "bd1cc3eaf510495b19f38ea67bdeffe2bb47301cd30d46455149be7b929b485b",
         "createdAt": "2026-11-26T03:42:04.000Z",
         "tags": [
@@ -4333,117 +3530,6 @@
         "unsafeFlags": []
       },
       {
-        "id": "SZLHOLDINGS/szl-ou30-seed-qw35b-r1",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "939ab3b90b712081275a8382a4ec172f9512d306",
-        "lastModified": "2026-12-21T19:16:57.000Z",
-        "cardSemanticSha256": "98ab9976251588823797e5a0de0462c30c20eb2237ef24ffd4a22b76f94c57f3",
-        "createdAt": "2026-12-01T00:25:44.000Z",
-        "tags": [
-          "safetensors",
-          "szl-estate",
-          "ou30",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "base_model:Qwen/Qwen3.5-0.8B",
-          "base_model:finetune:Qwen/Qwen3.5-0.8B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/szl-ou30-seed-qw35b-r1"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/szl-ou30-seed-ra-v2-r1",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "b0aed90518fe973c38f350d13d0af50ee942101b",
-        "lastModified": "2026-12-21T19:16:57.000Z",
-        "cardSemanticSha256": "ba4c979b323e4ea3d8b1fe2c062924a5960daeffb30f042791f1d2962410d037",
-        "createdAt": "2026-11-30T00:53:27.000Z",
-        "tags": [
-          "safetensors",
-          "szl-estate",
-          "ou30",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/szl-ou30-seed-ra-v2-r1"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/szl-ou30-seed-ra-v2m-r1",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "4489743db1ccf5af481254168c615b8bf93c0c9e",
-        "lastModified": "2026-12-21T19:16:57.000Z",
-        "cardSemanticSha256": "88eb37972649df960a508e619dc0af6a38beeb72b3f2f196aaf7d91f414712df",
-        "createdAt": "2026-11-30T20:30:21.000Z",
-        "tags": [
-          "safetensors",
-          "szl-estate",
-          "ou30",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/szl-ou30-seed-ra-v2m-r1"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/szl-ou30-seed-ra-v3-r1",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "00403b51819037eff8e95a1d90689bf7348b9e1a",
-        "lastModified": "2026-12-21T19:16:57.000Z",
-        "cardSemanticSha256": "2b135c39715812047c5d79c5446366220dddbd32efe5b35c0b019c91b375a244",
-        "createdAt": "2026-11-30T00:20:51.000Z",
-        "tags": [
-          "safetensors",
-          "szl-estate",
-          "ou30",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/szl-ou30-seed-ra-v3-r1"
-        ],
-        "unsafeFlags": []
-      },
-      {
         "id": "SZLHOLDINGS/szl-ouroboros",
         "repoType": "model",
         "private": false,
@@ -4497,33 +3583,6 @@
         "claimStatus": "inventory",
         "evidenceUrls": [
           "https://huggingface.co/SZLHOLDINGS/szl-provctl"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/szl-qlora-smoke-7b-v1",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "5f82e4dacf32884d24a59453a540921e734842c5",
-        "lastModified": "2026-12-21T19:16:58.000Z",
-        "cardSemanticSha256": "bd6dd00b585f42a5a7d90286aadb675f09d1ca5061420847de91606e1be6b016",
-        "createdAt": "2026-12-04T00:45:12.000Z",
-        "tags": [
-          "safetensors",
-          "szl-estate",
-          "qlora",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/szl-qlora-smoke-7b-v1"
         ],
         "unsafeFlags": []
       },
@@ -4710,66 +3769,6 @@
         "unsafeFlags": []
       },
       {
-        "id": "SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3-salad-r1",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "f899204d5524e113fe7aec466da2a62a1134f158",
-        "lastModified": "2026-12-21T19:16:59.000Z",
-        "cardSemanticSha256": "bb3aa44925880e6995551d41a4e396e4ee1b8ff9ee7d4514395f78a0d91736d4",
-        "createdAt": "2026-12-02T02:15:08.000Z",
-        "tags": [
-          "peft",
-          "safetensors",
-          "szl-estate",
-          "lora",
-          "receiptagent",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3-salad-r1"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/szl-scratch-frontier-canary-r4",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "c241234ad314dfb3a6ac77733fd4a5799d7316cd",
-        "lastModified": "2026-12-24T13:55:09.000Z",
-        "cardSemanticSha256": "e8a23f77a820a49810bd2ec757cb52ccb24269f77f3a1fc02317a8140a567eed",
-        "createdAt": "2026-11-20T11:45:15.000Z",
-        "tags": [
-          "safetensors",
-          "szl-estate",
-          "frontier-rung",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "base_model:Qwen/Qwen3.5-9B",
-          "base_model:finetune:Qwen/Qwen3.5-9B",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/szl-scratch-frontier-canary-r4"
-        ],
-        "unsafeFlags": []
-      },
-      {
         "id": "SZLHOLDINGS/szl-triage-qwen3.5-0.8b-lora",
         "repoType": "model",
         "private": false,
@@ -4820,68 +3819,6 @@
         "claimStatus": "inventory",
         "evidenceUrls": [
           "https://huggingface.co/SZLHOLDINGS/szl-triage-qwen3.5-0.8b-lora-study5"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/szl1-experimental-estate-sft-v1",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "other",
-        "sha": "ef55fa0e20c7a528e23c1bc458e1bae758296e05",
-        "lastModified": "2026-12-21T19:17:02.000Z",
-        "cardSemanticSha256": "9effbf95b4fdb93d9439e4f3fec7d29738561eb2e27905b8375b8cb9498b905a",
-        "createdAt": "2026-11-26T23:14:20.000Z",
-        "tags": [
-          "peft",
-          "safetensors",
-          "lora",
-          "adapter",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "conversational",
-          "license:other",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/szl1-experimental-estate-sft-v1"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/szl1-experimental-massed-20261104",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "other",
-        "sha": "d0afc1feb4a54426fdc97f45c33707e10ef0af23",
-        "lastModified": "2026-12-21T19:17:02.000Z",
-        "cardSemanticSha256": "73ff7e7d02012f22e1fb4b7e9812891714c65a423a50b20ef51c5fc666536d28",
-        "createdAt": "2026-11-26T23:14:27.000Z",
-        "tags": [
-          "peft",
-          "safetensors",
-          "lora",
-          "adapter",
-          "szl-kind:adapter",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "conversational",
-          "base_model:unsloth/Qwen2.5-3B-Instruct-bnb-4bit",
-          "base_model:adapter:unsloth/Qwen2.5-3B-Instruct-bnb-4bit",
-          "license:other",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/szl1-experimental-massed-20261104"
         ],
         "unsafeFlags": []
       },
@@ -4960,84 +3897,6 @@
         "claimStatus": "inventory",
         "evidenceUrls": [
           "https://huggingface.co/SZLHOLDINGS/terra-r2"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/w27z-egress-probe-m1",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "200922f12cec73f0c2887fd009724a845e53b47f",
-        "lastModified": "2026-12-26T15:11:40.000Z",
-        "cardSemanticSha256": "7de2fb3dbf53a18487950398e0e37214ee89df3e0854dff3b10643121ed75a24",
-        "createdAt": "2026-12-01T05:48:02.000Z",
-        "tags": [
-          "szl-estate",
-          "w27z",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/w27z-egress-probe-m1"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/w27z-heavy-boot-canary-m1",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "734371ab6ebb1db5fc7b8b1a8e8ff0bd482e05e1",
-        "lastModified": "2026-12-26T15:11:40.000Z",
-        "cardSemanticSha256": "9aa1a2c01241a023d596a096ce5552901a5055c5cd0c983cb1e9aef3fdaeabc9",
-        "createdAt": "2026-12-01T13:03:32.000Z",
-        "tags": [
-          "szl-estate",
-          "w27z",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/w27z-heavy-boot-canary-m1"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/w27z-heavy-boot-canary-m2",
-        "repoType": "model",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "apache-2.0",
-        "sha": "b807b83141aba14a3ce4e0f1a91f8c117c6bdf1b",
-        "lastModified": "2026-12-26T15:11:40.000Z",
-        "cardSemanticSha256": "a4f05ac42a624fa05b0076a37a0aa396900ed2098fbef067ac6f42de0b0b4bac",
-        "createdAt": "2026-12-01T13:06:23.000Z",
-        "tags": [
-          "gguf",
-          "szl-kind:card-only",
-          "szl-audit:2026-12-21",
-          "text-generation",
-          "license:apache-2.0",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/SZLHOLDINGS/w27z-heavy-boot-canary-m2"
         ],
         "unsafeFlags": []
       },
@@ -5895,33 +4754,6 @@
         "claimStatus": "inventory",
         "evidenceUrls": [
           "https://huggingface.co/datasets/SZLHOLDINGS/creativity-sft-v1"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/david-leads-data",
-        "repoType": "dataset",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "other",
-        "sha": "071cc0784d52f20c564f3846e98c0702db00cfd9",
-        "lastModified": "2026-12-21T19:34:32.000Z",
-        "cardSemanticSha256": "75504233a30fd34045cbf92af71e8899fe9ff30dbc34790981c03d45efb72e42",
-        "createdAt": "2026-09-04T20:48:56.000Z",
-        "tags": [
-          "license:other",
-          "region:us",
-          "szl-kind:corpus",
-          "public-data",
-          "insurance",
-          "provenance",
-          "data-governance"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/datasets/SZLHOLDINGS/david-leads-data"
         ],
         "unsafeFlags": []
       },
@@ -7007,8 +5839,8 @@
         "disabled": false,
         "sdk": null,
         "license": "other",
-        "sha": "2869a9cf6c27f7488ab7f1ce5cd18fa35b5fc8dd",
-        "lastModified": "2026-12-26T18:32:04.000Z",
+        "sha": "d81351f7cb3d81d493bdc6092b5a353c808dffc1",
+        "lastModified": "2026-12-27T00:16:36.000Z",
         "cardSemanticSha256": "91064f6f7257309b749f3ce0f7590405efb74eb0d28aed9313f9fb42549e7c04",
         "createdAt": "2026-06-12T11:38:04.000Z",
         "tags": [
@@ -7761,8 +6593,8 @@
         "disabled": false,
         "sdk": null,
         "license": "apache-2.0",
-        "sha": "f2c625ffd6bd03591f2cc180b9f90844c86d84db",
-        "lastModified": "2026-12-26T18:13:39.000Z",
+        "sha": "5d43c2c3b1f649d43966effd335b86c885e3bbfe",
+        "lastModified": "2026-12-27T00:08:04.000Z",
         "cardSemanticSha256": "39117f46cf8e29dd7a81c8c5b2f3c331ffa3c1b804889f3a02f9f518d2d494a3",
         "createdAt": "2026-06-01T13:06:04.000Z",
         "tags": [
@@ -8569,29 +7401,6 @@
         "unsafeFlags": []
       },
       {
-        "id": "SZLHOLDINGS/szl-private-fleet-curricula",
-        "repoType": "dataset",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": "other",
-        "sha": "e898e4435b851a28c37f0af3b0906bc8d6750b86",
-        "lastModified": "2026-12-21T19:32:21.000Z",
-        "cardSemanticSha256": "2c012c65f6fe6e7c5dd73a940f40a6d955002dc0cf45ff33d127dd3669f36229",
-        "createdAt": "2026-11-26T03:49:44.000Z",
-        "tags": [
-          "license:other",
-          "region:us",
-          "szl-kind:evidence"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/datasets/SZLHOLDINGS/szl-private-fleet-curricula"
-        ],
-        "unsafeFlags": []
-      },
-      {
         "id": "SZLHOLDINGS/szl-quant-abstention-sft-v1",
         "repoType": "dataset",
         "private": false,
@@ -8639,28 +7448,6 @@
         "claimStatus": "inventory",
         "evidenceUrls": [
           "https://huggingface.co/datasets/SZLHOLDINGS/szl-quant-sft-v1"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/szl-runs",
-        "repoType": "dataset",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": null,
-        "sha": "8b80c6d680235d98c3664d95afde1859eab53ac2",
-        "lastModified": "2026-12-21T19:32:53.000Z",
-        "cardSemanticSha256": "adbe99e1dfb2a01f2289da56ddc93edb32a11533d25d5af43bf1ac6470b32b9c",
-        "createdAt": "2026-11-24T01:23:31.000Z",
-        "tags": [
-          "region:us",
-          "szl-kind:training-runs"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/datasets/SZLHOLDINGS/szl-runs"
         ],
         "unsafeFlags": []
       },
@@ -9060,28 +7847,6 @@
         "unsafeFlags": []
       },
       {
-        "id": "SZLHOLDINGS/vault-artifacts",
-        "repoType": "dataset",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": null,
-        "sha": "4f7e8c2f8c09f8f59f7924081932eccef3b91188",
-        "lastModified": "2026-12-24T14:00:19.000Z",
-        "cardSemanticSha256": "2ec816554a68772f8c5b630cd0c647bd7b77ea718fc72193ffb2d82151892d3c",
-        "createdAt": "2026-08-14T00:47:24.000Z",
-        "tags": [
-          "region:us",
-          "szl-kind:evidence"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/datasets/SZLHOLDINGS/vault-artifacts"
-        ],
-        "unsafeFlags": []
-      },
-      {
         "id": "SZLHOLDINGS/verticals-sft-v1",
         "repoType": "dataset",
         "private": false,
@@ -9228,28 +7993,6 @@
         "unsafeFlags": []
       },
       {
-        "id": "SZLHOLDINGS/wave-logs",
-        "repoType": "dataset",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": null,
-        "license": null,
-        "sha": "26ecf01ed4fb971a8b60bf841ff2cf285d8d84f1",
-        "lastModified": "2026-12-26T18:30:52.000Z",
-        "cardSemanticSha256": "bd49e86f52cead1ffd9c1ae4844f7bf2941042f1e7ad4e515fd701e44120ce66",
-        "createdAt": "2026-11-05T02:40:59.000Z",
-        "tags": [
-          "region:us",
-          "szl-kind:evidence"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/datasets/SZLHOLDINGS/wave-logs"
-        ],
-        "unsafeFlags": []
-      },
-      {
         "id": "SZLHOLDINGS/why-we-lead",
         "repoType": "dataset",
         "private": false,
@@ -9284,8 +8027,8 @@
         "disabled": false,
         "sdk": null,
         "license": "cc-by-4.0",
-        "sha": "b1a481ae713b13d6c01b8026242b3fa3cfa52d26",
-        "lastModified": "2026-12-26T18:29:27.000Z",
+        "sha": "3bc0c88d5da4d5a35179ee7c4c6f9b701008551e",
+        "lastModified": "2026-12-27T00:18:50.000Z",
         "cardSemanticSha256": "9e3faa36c90f30ebf292d6f830a74973d36f39cd629426f50e58a66b20d1f0ea",
         "createdAt": "2026-11-17T03:10:01.000Z",
         "tags": [
@@ -9457,8 +8200,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "9d45b1fcd174ed81ede5b176618f903da3ce8f35",
-        "lastModified": "2026-12-26T18:30:47.000Z",
+        "sha": "50cc16a33ee5c7adf8444d8a781ee7919774b6de",
+        "lastModified": "2026-12-27T00:18:46.000Z",
         "cardSemanticSha256": "f8585e0b6cc71827636727dce26985f01a566d189fc54522ad9a99fac657a49b",
         "createdAt": "2026-06-03T21:58:01.000Z",
         "tags": [
@@ -9652,8 +8395,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "d20a108c37ea82ff01b0bfd0aefaaa7c2feef6df",
-        "lastModified": "2026-12-26T15:53:28.000Z",
+        "sha": "3a87db22797043d4263e6b512a61ab1624486836",
+        "lastModified": "2026-12-26T18:39:27.000Z",
         "cardSemanticSha256": "82cedc3defe725d720b4345a7ff062bad2a73614b2bfe43d5d9c74792516a8d3",
         "createdAt": "2026-08-29T05:01:15.000Z",
         "tags": [
@@ -9771,8 +8514,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "61d8c2d99b116f94774335b623f878ec592bb41e",
-        "lastModified": "2026-12-26T00:17:25.000Z",
+        "sha": "0e3ca041c22d5db42861f41df23c0e0d68d69ea4",
+        "lastModified": "2026-12-27T00:10:18.000Z",
         "cardSemanticSha256": "23cbdeefa4e4c33f04e4278937e281007ea9dd4c3f75292ac73f633092f903fd",
         "createdAt": "2026-11-15T06:02:08.000Z",
         "tags": [
@@ -9859,8 +8602,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "79e3d154a27a0e650ec1b31731ba7ea82cdbec6a",
-        "lastModified": "2026-12-26T15:54:02.000Z",
+        "sha": "5a3481addb54584e5eee9521ba35ee0250d3c797",
+        "lastModified": "2026-12-26T18:42:51.000Z",
         "cardSemanticSha256": "57fb4ef74e615db8f58ae752fd0ea432ee7ee3862660d8c899176d8aedbc9f4c",
         "createdAt": "2026-09-02T21:47:52.000Z",
         "tags": [
@@ -10229,8 +8972,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "e4bb615b2ab544c9b679631b5bcd00037ea62405",
-        "lastModified": "2026-12-15T02:38:29.000Z",
+        "sha": "a7ca4614dc50227272014b7ec1a26b0018e87c67",
+        "lastModified": "2026-12-27T00:08:26.000Z",
         "cardSemanticSha256": "aede487201eb047479d9d5a00478d2322c6761d6d52681e0b7a41e521d665012",
         "createdAt": "2026-11-09T02:56:41.000Z",
         "tags": [
@@ -10401,8 +9144,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "181dbdf82350079adf11badc71240861d7ea05f2",
-        "lastModified": "2026-12-26T15:39:47.000Z",
+        "sha": "a386267e73bbb240ad1b9698ed3d8305b01238ee",
+        "lastModified": "2026-12-27T00:15:06.000Z",
         "cardSemanticSha256": "d86d9db56ab2c05356662f6ccd0b8e4ae995dc4389ef306b00ac26b0af62ea2b",
         "createdAt": "2026-09-30T20:05:37.000Z",
         "tags": [
@@ -10489,8 +9232,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "ee572ecb1d97d0ca69f7957e7827b5365ec4cd27",
-        "lastModified": "2026-12-26T15:54:37.000Z",
+        "sha": "0dcb87969808a632971ff7e2b087eb5ee5855226",
+        "lastModified": "2026-12-26T18:40:12.000Z",
         "cardSemanticSha256": "044bef9542e2fbee05345e4dc195bf3b0f02c97d137bb29661fde79b494453ee",
         "createdAt": "2026-09-02T21:47:51.000Z",
         "tags": [
@@ -10605,9 +9348,9 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "028f2a4f5ebf27ab778506df4d787f0a48499609",
-        "lastModified": "2026-12-12T16:20:30.000Z",
-        "cardSemanticSha256": "258ed855447f8ce31b32211f9b949166255abb5e0ed0c89f60fa3b13ee17e359",
+        "sha": "b209721fab6043473f978dca907b2bf637b7e877",
+        "lastModified": "2026-12-26T23:46:42.000Z",
+        "cardSemanticSha256": "4281286f2fff401a8100a10f77b3971fbd8b5f14827f188b30535cd6a1e31e6f",
         "createdAt": "2026-11-17T06:47:52.000Z",
         "tags": [
           "docker",
@@ -10673,33 +9416,6 @@
         "claimStatus": "inventory",
         "evidenceUrls": [
           "https://huggingface.co/spaces/SZLHOLDINGS/szl-constellation"
-        ],
-        "unsafeFlags": []
-      },
-      {
-        "id": "SZLHOLDINGS/szl-constellation-staging",
-        "repoType": "space",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": "gradio",
-        "license": "apache-2.0",
-        "sha": "2d116a007efd075e512736d6a187528a6e11108f",
-        "lastModified": "2026-12-12T16:19:57.000Z",
-        "cardSemanticSha256": "4d54af99e1aa867c3b0fa96c4986d01193a9e4f2870331580fb8ab6d3c222441",
-        "createdAt": "2026-09-25T00:08:11.000Z",
-        "tags": [
-          "gradio",
-          "szl",
-          "governed-ai",
-          "receipts",
-          "holographic",
-          "constellation",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/spaces/SZLHOLDINGS/szl-constellation-staging"
         ],
         "unsafeFlags": []
       },
@@ -10913,8 +9629,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "ce372f996bc73e2931c04691a3454ea192fdcd18",
-        "lastModified": "2026-12-25T23:29:14.000Z",
+        "sha": "efd28930ac0c84e3eefe827c14badda641625812",
+        "lastModified": "2026-12-27T00:13:33.000Z",
         "cardSemanticSha256": "98c5a15d1f77dc9393c45cb602a25675556155bf979574d6305dcc85f283ddad",
         "createdAt": "2026-09-04T13:48:34.000Z",
         "tags": [
@@ -10985,8 +9701,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "ec03f2c9096ee4b08bdf52e9bdf09fd85672bb52",
-        "lastModified": "2026-12-26T16:48:10.000Z",
+        "sha": "3158290047449ad216c068bdd7a161f600df1983",
+        "lastModified": "2026-12-26T20:02:04.000Z",
         "cardSemanticSha256": "ac40caf6e2f0fbd03692d75627b616cec2a23af62b7099826d5ad49ec98a6c73",
         "createdAt": "2026-09-08T04:49:19.000Z",
         "tags": [
@@ -11107,28 +9823,6 @@
         "unsafeFlags": []
       },
       {
-        "id": "SZLHOLDINGS/szl-pref-arena-private",
-        "repoType": "space",
-        "private": false,
-        "gated": false,
-        "disabled": false,
-        "sdk": "gradio",
-        "license": "apache-2.0",
-        "sha": "447419596b4e1e00d5c634ad3d9a084fbc07ac76",
-        "lastModified": "2026-12-12T16:20:34.000Z",
-        "cardSemanticSha256": "2d9b047f5cf87a04f1408e0d81bd97265ead5246b2182d8c728a54e093fad399",
-        "createdAt": "2026-12-03T02:13:53.000Z",
-        "tags": [
-          "gradio",
-          "region:us"
-        ],
-        "claimStatus": "inventory",
-        "evidenceUrls": [
-          "https://huggingface.co/spaces/SZLHOLDINGS/szl-pref-arena-private"
-        ],
-        "unsafeFlags": []
-      },
-      {
         "id": "SZLHOLDINGS/szl-provenance-pitch",
         "repoType": "space",
         "private": false,
@@ -11151,6 +9845,28 @@
         "unsafeFlags": []
       },
       {
+        "id": "SZLHOLDINGS/szl-quartet-product-plane",
+        "repoType": "space",
+        "private": false,
+        "gated": false,
+        "disabled": false,
+        "sdk": "docker",
+        "license": "apache-2.0",
+        "sha": "c15a02b7c26e5e2203efa3bd38fc9a63e7195726",
+        "lastModified": "2026-12-26T21:56:49.000Z",
+        "cardSemanticSha256": "b89922c8340f6b732e062741ca6a60f0b191714230f4a56e5723eb34a9b7ca80",
+        "createdAt": "2026-12-26T21:47:10.000Z",
+        "tags": [
+          "docker",
+          "region:us"
+        ],
+        "claimStatus": "inventory",
+        "evidenceUrls": [
+          "https://huggingface.co/spaces/SZLHOLDINGS/szl-quartet-product-plane"
+        ],
+        "unsafeFlags": []
+      },
+      {
         "id": "SZLHOLDINGS/szl-receipt-constellation",
         "repoType": "space",
         "private": false,
@@ -11158,9 +9874,9 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "a0a7966027a541e4aeb7007216e18eb0caeacf6b",
-        "lastModified": "2026-12-25T15:42:09.000Z",
-        "cardSemanticSha256": "38a04ab64da4f90315ae11c5c305cab145a86257c7195bbebd5c0d3e8d6281f4",
+        "sha": "917ffe20f5820384163e6d1ffab7bbd571c806d9",
+        "lastModified": "2026-12-27T00:17:32.000Z",
+        "cardSemanticSha256": "d582dc0072a2bf72b75d84fafff8629dd9fb8ae7e5b55deb9acd27e30358b4e1",
         "createdAt": "2026-11-26T02:46:10.000Z",
         "tags": [
           "docker",
@@ -11386,8 +10102,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "c3f4d54d9b1afe91c8db0644a45a3fde021ef57e",
-        "lastModified": "2026-12-26T15:53:05.000Z",
+        "sha": "c94d7fe92803af96c7180e8104e8f0950cda87ab",
+        "lastModified": "2026-12-26T18:39:03.000Z",
         "cardSemanticSha256": "ea62c5aef8c588d0cb9986bf3519a8da44f8cc1ba59b322ee85f74b5143c227c",
         "createdAt": "2026-09-02T21:47:50.000Z",
         "tags": [
@@ -11521,8 +10237,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "ff517e656addf9e7a31cf6927747fe6ea6ce9a50",
-        "lastModified": "2026-12-26T00:00:50.000Z",
+        "sha": "b952df608fe9896c17de7e29e2fc47a79999ee3c",
+        "lastModified": "2026-12-27T00:02:17.000Z",
         "cardSemanticSha256": "b8f3cc1e60a2aced8b42e4c1542c48b63fa8734cf3695a7d7b796e2c7a3d59a4",
         "createdAt": "2026-09-03T22:26:50.000Z",
         "tags": [
@@ -11598,8 +10314,8 @@
         "disabled": false,
         "sdk": "docker",
         "license": "apache-2.0",
-        "sha": "683839b489b8bfd0c569800739f50a12365c185f",
-        "lastModified": "2026-12-16T17:13:12.000Z",
+        "sha": "93859efda33aa304f52b088abc3c208ebd366390",
+        "lastModified": "2026-12-26T23:42:40.000Z",
         "cardSemanticSha256": "fd6e066f9adc02c314e2f7daf4589e2781961824d71b32b310319cf6b1e77b66",
         "createdAt": "2026-12-15T07:18:50.000Z",
         "tags": [

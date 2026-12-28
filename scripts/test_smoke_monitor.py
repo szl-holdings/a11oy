@@ -83,11 +83,69 @@ class Evaluate(unittest.TestCase):
         spec = ("h", "https://x/h", "healthz", "journey")
         result = mon.evaluate(spec, resp(200, jbody(dict(HEALTHY, operational_readiness=ready))), CFG, NOW)
         self.assertNotIn("\n", result["message"])
-        self.assertIn("broken store", result["message"])
+        self.assertNotIn("broken", result["message"])
+        self.assertIn("unknown service blocker", result["message"])
         self.assertTrue(result["message"].endswith("..."))
         report = mon.build_report([result], NOW)
         self.assertEqual(report["overall"], "FAIL")
         self.assertEqual(alert.plan(report, None, NOW)["action"], "open")
+
+    def test_degraded_health_reports_service_and_capability_failures_together(self):
+        readiness = dict(NOT_READY["operational_readiness"], service_blockers=["storage-unavailable"])
+        payload = {"status": "degraded", "operational_readiness": readiness}
+        status, detail = mon.evaluate_healthz(payload)
+        self.assertEqual(status, "FAIL")
+        self.assertIn("storage-unavailable", detail)
+        self.assertIn("Energy operator", detail)
+        self.assertIn("Governance / restraint", detail)
+
+    def test_unavailable_frontier_keeps_service_diagnosis(self):
+        for frontier in (None, {}, {"blocked_tiles": "invalid"}):
+            with self.subTest(frontier=frontier):
+                readiness = dict(ready=False, status="UNAVAILABLE", frontier=frontier,
+                                 service_blockers=["frontier-probe-unavailable"])
+                status, detail = mon.evaluate_healthz({"status": "degraded", "operational_readiness": readiness})
+                self.assertEqual(status, "FAIL")
+                self.assertIn("frontier-probe-unavailable", detail)
+                self.assertIn("frontier evidence unavailable", detail)
+
+    def test_unknown_fields_never_escape_into_the_report(self):
+        untrusted = "@operator|private\n::warning::unreviewed"
+        readiness = dict(ready=False, status="NOT_READY", service_blockers=[untrusted, []],
+                         frontier={"blocked_tiles": [{"name": untrusted}, {"name": {}},
+                                                       {"name": "Energy operator", "reasons": [untrusted]}]})
+        for state in ("ok", "degraded"):
+            payload = {"status": state, "operational_readiness": readiness}
+            result = mon.evaluate(("h", "https://x/h", "healthz", "journey"), resp(200, jbody(payload)), CFG, NOW)
+            report = mon.build_report([result], NOW)
+            self.assertEqual(report["overall"], "FAIL")
+            self.assertIn("Energy operator", result["message"])
+            self.assertIn("unknown frontier blocker", result["message"])
+            for rendered in (json.dumps(report), mon.render_markdown(report), alert.render_failures(report)):
+                self.assertNotIn("private", rendered)
+                self.assertNotIn("unreviewed", rendered)
+
+    def test_service_degradation_cannot_be_overruled_by_green_or_incomplete_evidence(self):
+        for state in ("degraded", None, "unknown", 1):
+            status, detail = mon.evaluate_healthz(dict(HEALTHY, status=state))
+            self.assertEqual(status, "FAIL")
+            self.assertIn("service status is not ok", detail)
+
+    def test_http_503_retains_storage_diagnosis_without_accepting_body_as_success(self):
+        spec = ("h", "https://x/h", "healthz", "journey")
+        blocked = dict(HEALTHY["operational_readiness"], service_blockers=["gdw-storage-blocked"])
+        result = mon.evaluate(spec, resp(503, jbody(dict(HEALTHY, operational_readiness=blocked))), CFG, NOW)
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("HTTP 503", result["message"])
+        self.assertIn("gdw-storage-blocked", result["message"])
+        for raw in (jbody(HEALTHY), b"<html>no service</html>", b"null"):
+            out = mon.evaluate(spec, resp(503, raw), CFG, NOW)
+            self.assertEqual(out["status"], "FAIL")
+            self.assertNotIn("READY", out["message"])
+        challenge = resp(503, jbody(dict(HEALTHY, operational_readiness=blocked)), {"cf-mitigated": "challenge"})
+        out = mon.evaluate(spec, challenge, dict(CFG, challenge_policy="warn"), NOW)
+        self.assertEqual(out["status"], "WARN")
+        self.assertNotIn("gdw-storage-blocked", out["message"])
 
     def test_ledger_fresh_and_stale(self):
         fresh = {"receipts": [{"ts_utc": (NOW - timedelta(hours=2)).isoformat()}]}

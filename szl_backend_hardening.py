@@ -57,6 +57,7 @@ Signed-off-by: Stephen P. Lutar Jr. <stephenlutar2@gmail.com>
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import os
 import socket
@@ -89,7 +90,7 @@ _HEALTH_FLIGHTS: dict[tuple, asyncio.Task] = {}
 _HEALTH_FLIGHTS_LOCK = threading.Lock()
 
 
-async def health_probe_snapshot(app, dependency, frontier, sovereign, brain):
+async def health_probe_snapshot(app, dependency, frontier, sovereign, brain, *, storage=None):
     """Read independent rollups concurrently without queuing workers per caller."""
     loop = asyncio.get_running_loop()
 
@@ -122,6 +123,9 @@ async def health_probe_snapshot(app, dependency, frontier, sovereign, brain):
 
     tasks = (flight("node", dependency), flight("frontier", frontier),
              flight("sovereign", sovereign), flight("brain", brain))
+    if storage is not None:
+        # File and filesystem-usage reads may block on the durable volume.
+        tasks += (flight("storage", storage),)
     # asyncio.wait leaves unfinished tasks running. A timeout or disconnected
     # monitor must not cancel a shared refresh or permit duplicate cold sweeps.
     done, _ = await asyncio.wait(tasks, timeout=HEALTH_PROBE_BUDGET_S)
@@ -132,7 +136,7 @@ async def health_probe_snapshot(app, dependency, frontier, sovereign, brain):
         value = None if task.cancelled() else task.result()
         return value if value is not None else {**fallback, "error": "HEALTH_PROBE_FAILED"}
 
-    return (
+    snapshot = (
         observation(tasks[0], {"status": "unreachable", "backend_alive": False}),
         observation(tasks[1], {"status": "unavailable", "endpoints_total": None,
                                "endpoints_live": None}),
@@ -142,6 +146,9 @@ async def health_probe_snapshot(app, dependency, frontier, sovereign, brain):
         observation(tasks[3], {"knowledge_nodes": None, "energy_label": "UNAVAILABLE",
                                "surfaces_lit": None, "pulse_ok": False}),
     )
+    if storage is not None:
+        snapshot += (observation(tasks[4], {"status": "unavailable", "bounded": None}),)
+    return snapshot
 
 
 def _env_float(name: str, default: float, lo: float, hi: float) -> float:
@@ -336,10 +343,10 @@ class TTLCache:
         self._store: Dict[Any, Tuple[Any, float]] = {}
         self._inflight: Dict[Any, Future] = {}
         self._generations: Dict[Any, int] = {}
-        self._refresh_started = False
+        self._refresh_started: set[Any] = set()
 
-    def _fresh(self, stored_at: float) -> bool:
-        return (time.monotonic() - stored_at) < self.ttl
+    def _fresh(self, stored_at: float, ttl: Optional[float] = None) -> bool:
+        return (time.monotonic() - stored_at) < (self.ttl if ttl is None else ttl)
 
     def peek(self, key: Any = "_") -> Optional[Any]:
         with self._lock:
@@ -358,8 +365,7 @@ class TTLCache:
                 valid = generation == self._generations.get(key, 0)
                 if valid:
                     self._store[key] = (value, time.monotonic())
-                    if key == "_":
-                        self._refresh_started = False
+                    self._refresh_started.discard(key)
                 del self._inflight[key]
         except BaseException as exc:
             with self._lock:
@@ -370,16 +376,15 @@ class TTLCache:
         flight.set_result((valid, value))
         return valid, value
 
-    def refresh_default_if_due(self, producer: Callable[[], Any], lead: float) -> None:
-        """Start at most one early refresh per real default-key sample.
+    def refresh_default_if_due(self, producer: Callable[[], Any], lead: float, *, key: Any = "_") -> None:
+        """Start at most one early refresh per real public inventory sample.
 
         No timer, no work when idle, and no extension of the current sample's TTL.
         Expired readers must join the flight or make a new synchronous observation.
         """
-        key = "_"
         with self._lock:
             ent = self._store.get(key)
-            if ent is None or key in self._inflight or self._refresh_started:
+            if ent is None or key in self._inflight or key in self._refresh_started:
                 return
             remaining = self.ttl - (time.monotonic() - ent[1])
             if not 0 < remaining <= min(lead, self.ttl / 3):
@@ -387,7 +392,7 @@ class TTLCache:
             generation = self._generations.get(key, 0)
             flight = Future()
             self._inflight[key] = flight
-            self._refresh_started = True
+            self._refresh_started.add(key)
 
         def refresh():
             try:
@@ -405,13 +410,14 @@ class TTLCache:
             flight.set_exception(exc)
             _stderr("[a11oy:hardening] early fabric worker unavailable")
 
-    def get_or_compute(self, producer: Callable[[], Any], key: Any = "_") -> Any:
+    def get_or_compute(self, producer: Callable[[], Any], key: Any = "_", *,
+                       ttl: Optional[float] = None) -> Any:
         # One producer per key. Waiters share its outcome without holding the
         # cache lock, so unrelated keys and passive readers remain independent.
         while True:
             with self._lock:
                 ent = self._store.get(key)
-                if ent and self._fresh(ent[1]):
+                if ent and self._fresh(ent[1], ttl):
                     return ent[0]
                 flight = self._inflight.get(key)
                 owner = flight is None
@@ -433,6 +439,7 @@ class TTLCache:
     def invalidate(self, key: Any = "_") -> None:
         with self._lock:
             self._store.pop(key, None)
+            self._refresh_started.discard(key)
             self._generations[key] = self._generations.get(key, 0) + 1
 
 
@@ -680,13 +687,75 @@ _RENTED_HOST_RE = _re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?
 _RENTED_PROVIDER_RE = _re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
 
 
+BLACKWELL_ID = "blackwell-primary"
+BLACKWELL_MODEL_ENV = "A11OY_BLACKWELL_MODEL_ID"
+BLACKWELL_DIGEST_ENV = "A11OY_BLACKWELL_MODEL_SHA256"
+BLACKWELL_PORT_ENV = "A11OY_BLACKWELL_FORWARD_PORT"
+
+
+def blackwell_pin() -> Optional[Tuple[str, str, int]]:
+    """Require explicit model pins before using the dedicated local SSH forward."""
+    model = os.environ.get(BLACKWELL_MODEL_ENV, "")
+    digest = os.environ.get(BLACKWELL_DIGEST_ENV, "")
+    if not _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", model):
+        return None
+    if not _re.fullmatch(r"[0-9a-f]{64}", digest):
+        return None
+    port = os.environ.get(BLACKWELL_PORT_ENV, "")
+    if not _re.fullmatch(r"[1-9][0-9]{3,4}", port) or not 1024 <= int(port) <= 65535:
+        return None
+    return model, digest, int(port)
+
+
+def _unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("ambiguous JSON object")
+    return result
+
+
+def _reject_constant(_value):
+    raise ValueError("non-standard JSON constant")
+
+
+def parse_pool_json(raw: bytes | str) -> Any:
+    """Decode inventory and receipt evidence without last-key-wins ambiguity."""
+    text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+    return json.loads(text, object_pairs_hook=_unique_fields, parse_constant=_reject_constant)
+
+
+def _blackwell_probe(model: str, port: int, timeout: float) -> Dict[str, Any]:
+    # A local SSH listener can accept TCP even when its upstream has gone away.
+    # Operator-configured loopback port, no redirects, credentials or proxy traversal.
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    unavailable = {"reachable": False, "detail": "model inventory unavailable or mismatched"}
+    try:
+        conn.request("GET", "/v1/models", headers={"Accept": "application/json"})
+        with conn.getresponse() as response:
+            if response.status != 200 or response.headers.get_content_type() != "application/json":
+                return unavailable
+            raw = response.read(65537)
+            if len(raw) > 65536:
+                return unavailable
+            doc = parse_pool_json(raw)
+        rows = doc.get("data") if isinstance(doc, dict) else None
+        if (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
+                and rows[0].get("id") == model):
+            return {"reachable": True, "detail": "configured model advertised over private forward"}
+    except (OSError, http.client.HTTPException, ValueError, RecursionError):
+        pass
+    finally:
+        conn.close()
+    return unavailable
+
+
 def _rented_entry_error(entry: Any, taken: set) -> Optional[str]:
     if not isinstance(entry, dict):
         return "not an object"
     name, host, port, provider = (entry.get(k) for k in ("name", "host", "port", "provider"))
     if not isinstance(name, str) or not _RENTED_NAME_RE.match(name):
         return "name missing or invalid"
-    if name in taken:
+    if name in taken or name.strip().casefold() == BLACKWELL_ID:
         return "name duplicates another fabric node"
     if not isinstance(host, str) or not _RENTED_HOST_RE.match(host):
         return "host must be a bare hostname or IPv4 address"
@@ -762,6 +831,8 @@ def _safe_endpoint_label(node: Dict[str, Any]) -> str:
     if node.get("rented") is True:
         # rented capacity — name the provider, never the configured host
         return f"rented GPU · {node.get('provider') or 'unspecified provider'}"
+    if node.get("name") == BLACKWELL_ID:
+        return "sovereign node · private forward"
     if kind == "cpu":
         # the box itself — drop the public IP, keep the honest self label
         return "host running this service"
@@ -786,6 +857,11 @@ def _scrub_detail(detail: Any) -> Any:
 _FABRIC_CACHE = TTLCache(ttl=DEFAULT_CACHE_TTL)
 
 
+def fabric_cache_key(pin: Optional[Tuple[str, str, int]]) -> Any:
+    """Scope inventory and breaker fallback to the same model, digest and forward."""
+    return (BLACKWELL_ID, pin) if pin else "_"
+
+
 def _build_node_probe(
     node: Dict[str, Any],
     timeout: float,
@@ -796,6 +872,11 @@ def _build_node_probe(
     `retries` is the number of EXTRA real connect attempts on timeout/refusal (a
     cold Windows Ollama often answers the second connect). Honest: reachable=True
     only if a real connect actually succeeded on some attempt."""
+    if node.get("name") == BLACKWELL_ID:
+        pin = blackwell_pin()
+        if pin is None or node.get("_inventory_pin", pin) != pin:
+            return lambda: {"reachable": False, "detail": "model pins unavailable"}
+        return lambda: _blackwell_probe(pin[0], pin[2], timeout)
     target = node.get("probe")
     if not target:
         # No network target (e.g. the self host). Honest static reachability.
@@ -874,7 +955,8 @@ def _probe_fabric_uncached(
             "status_label": status_label,            # render-ready, space-clean
             "detail": _scrub_detail(detail),         # honest reason, private address stripped
             "probe_elapsed_s": env.get("elapsed_s"),
-            "probe_kind": ("TCP_CONNECT" if n.get("probe") else
+            "probe_kind": ("MODEL_INVENTORY" if n["name"] == BLACKWELL_ID else
+                           "TCP_CONNECT" if n.get("probe") else
                            "PROCESS_SELF" if n["name"] == "service-host" else
                            "STATIC_CONFIGURATION"),
             "inference_verified": False,
@@ -915,7 +997,8 @@ def _probe_fabric_uncached(
         "probe_timeout_s": timeout,
         "probe_retries": int(retries),
         "honesty": (
-            "Network reachable=True only on a real TCP probe THIS sweep; PROCESS_SELF "
+            "Network reachable=True requires a real connection this sweep. MODEL_INVENTORY "
+            "also checks the advertised model, without proving inference. PROCESS_SELF "
             "reports only that the current service process is running. A timeout/refusal "
             "(after any retries) is reachable=False with the reason. retries are extra "
             "REAL connect attempts (a cold node may answer the 2nd) — never fabricated "
@@ -956,9 +1039,12 @@ def probe_fabric_pool(
         use_cache = _FABRIC_CACHE if canonical else TTLCache()
     else:
         use_cache = cache
-    key = "_" if use_nodes is None else ("nodes", json.dumps(use_nodes, sort_keys=True))
-    if ttl is not None:
-        use_cache.ttl = float(ttl)
+    # An explicit cache may be shared by several probe profiles. Only the
+    # canonical profile may answer an open-breaker read for the current pin.
+    pin = blackwell_pin()
+    key = fabric_cache_key(pin)
+    if not canonical:
+        key = ("custom", key, json.dumps(use_nodes, sort_keys=True), timeout, ttl)
     if force:
         use_cache.invalidate(key)
 
@@ -966,14 +1052,23 @@ def probe_fabric_pool(
         if use_nodes is not None:
             return _probe_fabric_uncached(use_nodes, timeout, retries)
         rented, rejected = rented_gpu_nodes()
-        payload = _probe_fabric_uncached(DEFAULT_FABRIC_NODES + rented, timeout, retries)
+        inventory = DEFAULT_FABRIC_NODES + rented
+        if pin:
+            inventory.append({
+                "name": BLACKWELL_ID, "kind": "sovereign-gpu", "sovereign": True,
+                "endpoint": "private forward", "_inventory_pin": pin,
+            })
+        payload = _probe_fabric_uncached(inventory, timeout, retries)
         payload["rented_gpu_config"] = {
             "env": RENTED_GPU_NODES_ENV, "accepted": len(rented), "rejected": rejected}
         return payload
     if use_cache is _FABRIC_CACHE and not force:
-        # A full retry can take seven seconds. Start one sweep near expiry on
-        # active pools only. The normal read below still enforces hard expiry.
-        use_cache.refresh_default_if_due(_produce, lead=timeout * (retries + 1) + 3.0)
+        # A full retry can take seven seconds. Keep single-flight refresh
+        # and hard expiry separate for each model, digest and forward.
+        use_cache.refresh_default_if_due(_produce, lead=timeout * (retries + 1) + 3.0, key=key)
+    if ttl is not None:
+        # A private caller must not extend the lifetime of the default inventory.
+        return use_cache.get_or_compute(_produce, key=key, ttl=float(ttl))
     return use_cache.get_or_compute(_produce, key=key)
 
 
@@ -1024,7 +1119,9 @@ def select_anchor_worker(
     nodes = pool.get("nodes", []) if isinstance(pool, dict) else []
     reachable_gpus = [
         n for n in nodes
-        if n.get("reachable") and "gpu" in str(n.get("kind", ""))
+        # The dedicated chat forward does not implement the Ollama anchor contract.
+        if n.get("name") != BLACKWELL_ID
+        and n.get("reachable") and "gpu" in str(n.get("kind", ""))
     ]
     reachable_sovereign = [n for n in reachable_gpus if n.get("sovereign")]
     by_name = {n.get("name"): n for n in reachable_gpus}
