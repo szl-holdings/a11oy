@@ -905,13 +905,19 @@ pre {
           "evidence": "HUB"
         },
         {
-          "name": "CARRY/DROP holdout",
+          "name": "LLM eval",
+          "value": "0/5 JSON drafts \u00b7 2/6 adversarial refusals \u00b7 not publication-eligible",
+          "evidence": "MEASURED",
+          "vs": "SZLHOLDINGS/chaski eval_measured.json (not_a_pass: true)"
+        },
+        {
+          "name": "CARRY/DROP holdout (CPU stand-in, not this adapter)",
           "value": "0.9808",
           "evidence": "MEASURED",
           "vs": "70/30 mix \u00b7 CPU 5-8-2 seed 20260721"
         },
         {
-          "name": "DROP recall",
+          "name": "DROP recall (CPU stand-in, not this adapter)",
           "value": "0.9231",
           "evidence": "MEASURED"
         },
@@ -972,7 +978,13 @@ pre {
           "evidence": "HUB"
         },
         {
-          "name": "CARRY/DROP holdout",
+          "name": "LLM eval",
+          "value": "none on the Hub",
+          "evidence": "UNKNOWN",
+          "vs": "no eval file in SZLHOLDINGS/chaski-5050"
+        },
+        {
+          "name": "CARRY/DROP holdout (CPU stand-in, not this adapter)",
           "value": "0.9808",
           "evidence": "MEASURED",
           "vs": "50/50 mix \u00b7 CPU 5-8-2 seed 20260721"
