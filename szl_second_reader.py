@@ -61,6 +61,12 @@ PUBLIC_ROUTE = "BLOCKED"
 MAX_PROMPT_CHARS = 4096
 MAX_ANSWER_CHARS = 16000
 DEFAULT_TIMEOUT_S = 120.0
+DEFAULT_PROPOSER_MAX_TOKENS = 1024
+# Measured 2026-12-28 on forever-home Ollama: at 1024 tokens Nemotron 3.5 Super spent the
+# whole budget thinking and returned no text (done_reason="length"), so every read was
+# UNAVAILABLE. At 4096 it returned scores in about 2-4 s.
+DEFAULT_READER_MAX_TOKENS = 4096
+MAX_READER_MAX_TOKENS = 32768
 # Mirrors szl_governance_gateway.SENSITIVITY; a test keeps the two equal.
 SENSITIVITY = ("PUBLIC", "INTERNAL", "RESTRICTED", "SECRET")
 EGRESS_CLASSES = ("PUBLIC", "INTERNAL")
@@ -284,7 +290,8 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
                       lookup: Optional[Callable[[str], Any]] = None,
                       dag: Any = None,
                       timeout_s: float = DEFAULT_TIMEOUT_S,
-                      max_tokens: int = 1024) -> dict:
+                      max_tokens: int = DEFAULT_PROPOSER_MAX_TOKENS,
+                      reader_max_tokens: int = DEFAULT_READER_MAX_TOKENS) -> dict:
     """Run one governed propose-then-read pass. Never raises on model failure."""
     frozen = _freeze_checks(checks)
     check_ids = [c["id"] for c in frozen]
@@ -296,6 +303,9 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
             raise ValueError("weights must be positive, one per check")
     if tau < szl_verify_nine.POLICY_TAU:
         raise ValueError("tau may not be set below the policy threshold")
+    if (isinstance(reader_max_tokens, bool) or not isinstance(reader_max_tokens, int)
+            or not 0 < reader_max_tokens <= MAX_READER_MAX_TOKENS):
+        raise ValueError("reader_max_tokens must be an integer in 1..%d" % MAX_READER_MAX_TOKENS)
     if declared is not None:
         if not isinstance(declared, str) or declared.upper() not in SENSITIVITY:
             raise ValueError("declared must be one of %s" % ", ".join(SENSITIVITY))
@@ -386,7 +396,7 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     result["answer"] = answer
 
     read = await _vote(reader_obj, reader_prompt,
-                       "Reply with JSON only.", max_tokens, timeout_s)
+                       "Reply with JSON only.", reader_max_tokens, timeout_s)
     result["reader"] = _voter_summary(reader_id, reader_obj, read)
     if read.get("status") != "ok":
         return finish(szl_verify_nine.UNAVAILABLE, "reader",

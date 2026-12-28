@@ -38,7 +38,7 @@ class StubVoter:
     async def vote(self, prompt, system=None, max_tokens=512, temperature=0.7,
                    **kwargs):
         self.calls.append({"prompt": prompt, "system": system,
-                           "temperature": temperature})
+                           "temperature": temperature, "max_tokens": max_tokens})
         if self.delay:
             await asyncio.sleep(self.delay)
         if self.raises:
@@ -304,6 +304,22 @@ def test_unavailable_reader_is_unavailable_not_zero():
     out, _, _, _ = _run(reader=StubVoter("nemotron-stub", status="unavailable"))
     assert out["status"] == "UNAVAILABLE" and out["reason"] == "READER_UNAVAILABLE"
     assert out["scores"] is None and out["admit"] is None
+
+
+def test_reader_gets_its_own_larger_token_budget():
+    # A thinking reader that runs out of budget returns no text; 1024 was measured too small.
+    out, proposer, reader, _ = _run()
+    assert proposer.calls[0]["max_tokens"] == sr.DEFAULT_PROPOSER_MAX_TOKENS == 1024
+    assert reader.calls[0]["max_tokens"] == sr.DEFAULT_READER_MAX_TOKENS == 4096
+    out, proposer, reader, _ = _run(reader_max_tokens=8192)
+    assert reader.calls[0]["max_tokens"] == 8192
+    assert proposer.calls[0]["max_tokens"] == 1024
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, 1.5, sr.MAX_READER_MAX_TOKENS + 1])
+def test_reader_token_budget_is_bounded(bad):
+    with pytest.raises(ValueError):
+        _run(reader_max_tokens=bad)
 
 
 def test_timeout_and_raising_voters_are_contained():
