@@ -32,7 +32,14 @@ code{font-family:var(--mono);color:var(--gold-bright);font-size:.9em;}
 .topbar{position:sticky;top:0;z-index:60;display:flex;align-items:center;gap:1rem;flex-wrap:wrap;padding:.5rem 1.1rem;background:rgba(10,10,10,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--gold-line);font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--gold);}
 .topbar .sep{color:var(--dim);}
 .topbar .live{display:inline-flex;align-items:center;gap:.4rem;color:var(--cream);}
-.live-dot{width:6px;height:6px;border-radius:50%;background:var(--live);box-shadow:0 0 6px var(--live);animation:pulse 2.2s ease-in-out infinite;}
+.live-dot{width:7px;height:7px;border-radius:50%;background:var(--yellow);}
+.live[data-ready="yes"] .live-dot{background:var(--green);}
+.identity{display:flex;align-items:center;flex-wrap:wrap;gap:.7rem 1.5rem;border:1px solid var(--teal-line);border-radius:10px;background:var(--panel);padding:1rem;margin:1.1rem 0;}
+.identity .copy{flex:1 1 18rem;}
+.identity .stamp{font-size:11px;color:var(--muted);margin-top:.3rem;}
+.identity .manifest{display:grid;gap:.3rem;font:11px var(--mono);color:var(--muted);}
+.identity .manifest strong{color:var(--cream);font-weight:500;}
+.identity button:disabled{opacity:.55;cursor:wait;}
 @keyframes pulse{0%,100%{opacity:1;}50%{opacity:.35;}}
 .switcher{margin-left:auto;display:flex;align-items:center;gap:.3rem;flex-wrap:wrap;}
 .flag{padding:.22rem .55rem;border-radius:6px;border:1px solid transparent;color:var(--muted);transition:.15s;}
@@ -96,7 +103,7 @@ table.tau th{color:var(--dim);text-transform:uppercase;font-size:9.5px;letter-sp
 <body>
 <div class="topbar">
   <span>SZL HOLDINGS</span><span class="sep">/</span><span>SZL-Nemo</span>
-  <span class="live"><span class="live-dot"></span><span id="livelbl">LIVE</span></span>
+  <span class="live" id="runtimeStatus" role="status"><span class="live-dot"></span><span id="livelbl">CHECKING</span></span>
   <span class="sep">·</span><span id="signerlbl">signer —</span>
   <span class="switcher">
     <a class="flag active" href="/nemo">SZL-Nemo</a>
@@ -110,6 +117,15 @@ table.tau th{color:var(--dim);text-transform:uppercase;font-size:9.5px;letter-sp
 
 <div class="wrap">
   <h1>SZL-Nemo <span class="badge" id="b_model">RUNTIME-BOUND · NOT FINE-TUNED</span></h1>
+  <section class="identity" aria-label="Local model identity">
+    <div class="copy">
+      <strong id="runtimeSummary">Checking local model identity…</strong>
+      <div class="stamp mono" id="runtimeStamp">Generation and quality are separate checks.</div>
+    </div>
+    <div class="manifest">Nano 4B <strong id="upstreamMatch">Unchecked</strong></div>
+    <div class="manifest">SZL recipe <strong id="recipeMatch">Unchecked</strong></div>
+    <button type="button" class="btn ghost" id="checkRuntime">Check again</button>
+  </section>
   <div class="lede">
     <b>SZL-Nemo</b> is an <b>identity-bound local recipe and governed orchestration runtime</b>.
     <b id="framing">Built on NVIDIA Nemotron 3 Nano 4B; the weights are NVIDIA's and are not SZL-fine-tuned.</b>
@@ -142,7 +158,7 @@ table.tau th{color:var(--dim);text-transform:uppercase;font-size:9.5px;letter-sp
     <div class="card"><div class="lbl">Base (open, cited)</div><div class="big" id="c_base" style="font-size:1.2rem;">—</div><div class="sub" id="c_baselic">—</div></div>
     <div class="card"><div class="lbl">τ-bench (MEASURED-by-SZL)</div><div class="big" id="c_tau">—</div><div class="sub" id="c_tausub">—</div></div>
     <div class="card"><div class="lbl">MTP speedup (S)</div><div class="big" id="c_mtp">—</div><div class="sub" id="c_mtpsub">—</div></div>
-    <div class="card"><div class="lbl">Sovereign-local</div><div class="big" id="c_sov" style="font-size:1.2rem;">—</div><div class="sub" id="c_sovsub">live gpu_reachable probe</div></div>
+    <div class="card"><div class="lbl">Sovereign-local</div><div class="big" id="c_sov" style="font-size:1.2rem;">—</div><div class="sub" id="c_sovsub">GPU placement unverified</div></div>
   </div>
 
   <!-- GOVERNED-MoE ROUTER -->
@@ -163,7 +179,7 @@ table.tau th{color:var(--dim);text-transform:uppercase;font-size:9.5px;letter-sp
       <button class="btn ghost" data-q="track the vessel via AIS and flag the maritime anomaly">Maritime query</button>
       <span id="r_lambda" class="pill dim">Λ —</span>
     </div>
-    <div id="experts"></div>
+    <div id="experts" class="muted">Choose a query to see the routing decision.</div>
     <div style="margin-top:.6rem;">
       <div class="meta mono" style="color:var(--dim);font-size:10px;">SIGNED DSSE RECEIPT (route decision)</div>
       <pre class="rcpt" id="r_receipt">—</pre>
@@ -184,11 +200,11 @@ table.tau th{color:var(--dim);text-transform:uppercase;font-size:9.5px;letter-sp
     </div>
     <div class="row">
       <input type="text" id="cq" value="write me a Python function that validates email addresses"/>
-      <button class="btn" id="cgo">Ask SZL-Nemo for code →</button>
+      <button class="btn" id="cgo">Plan a code change →</button>
       <span id="c_rung" class="pill dim">rung —</span>
       <span id="c_status" class="pill dim">—</span>
     </div>
-    <div class="kv" id="c_restraint" style="margin-top:.5rem;">— (ask SZL-Nemo for code to see the restraint verdict)</div>
+    <div class="kv" id="c_restraint" style="margin-top:.5rem;">Choose “Plan a code change” to see the restraint verdict.</div>
     <div style="margin-top:.6rem;">
       <div class="meta mono" style="color:var(--dim);font-size:10px;">SIGNED RESTRAINT RECEIPT (nested in the Nemo code receipt)</div>
       <pre class="rcpt" id="c_receipt">—</pre>
@@ -539,8 +555,10 @@ async function loadMTP(){
   $('c_mtpsub').textContent='k='+d.num_speculative_tokens_k+' · α='+d.acceptance_rate_alpha+' · '+d.label;
 }
 
-async function loadTiers(){
-  const d=await getJSON(A+"/tiers"); if(!d){$('tiers').textContent='unreachable';return;}
+function renderTiers(d){
+  $('c_sov').textContent='Unverified';
+  $('c_sovsub').textContent='GPU placement requires separate evidence.';
+  if(!Array.isArray(d?.tiers)){$('tiers').textContent='Tier information unavailable';return;}
   $('tiers').innerHTML='';
   (d.tiers||[]).forEach(t=>{
     const sov=t.sovereign===true;
@@ -556,9 +574,9 @@ async function loadTiers(){
       `</div>`;
     $('tiers').appendChild(div);
     if(t.tier_id==='sovereign-local'){
-      $('c_sov').textContent=sov?'true':'false';
+      $('c_sov').textContent=sov?'Verified':'Unverified';
       $('c_sov').style.color=sov?'var(--green)':'var(--yellow)';
-      $('c_sovsub').textContent=esc(t.probe_note||'live gpu_reachable probe');
+      if(typeof t.probe_note==='string') $('c_sovsub').textContent=t.probe_note;
     }
   });
 }
@@ -592,16 +610,63 @@ async function loadCard(){
   $('c_base').textContent=d.base.default_base;
   $('c_baselic').textContent=d.base.default_base_license;
   $('framing').textContent=d.base.honest_framing;
-  $('b_model').textContent='EXPERIMENTAL · SKELETON · '+esc(d.version);
+  $('b_model').textContent='NOT FINE-TUNED · '+d.version;
+}
+
+// Both cards share one observation. A responding API alone proves no model identity.
+const identityTTL=60000;
+let expiry;
+function showRuntime(d){
+  clearTimeout(expiry);
+  const age=Date.now()-Date.parse(d?.checked_at);
+  const fresh=d?.status==='ok' && age>=0 && age<identityTTL;
+  const runtime=fresh ? d.runtime : null;
+  const known=runtime?.schema==='szl.nemo.runtime-status/v1' &&
+    runtime.transport==='OLLAMA_LOOPBACK';
+  function matches(flag,observed,expected){
+    return known && flag===true && typeof observed==='string' &&
+      /^[a-f0-9]{64}$/.test(observed) && observed===expected;
+  }
+  const upstream=matches(runtime?.upstream_manifest_match,
+    runtime?.upstream_registry_manifest_sha256,runtime?.expected_registry_manifest_sha256);
+  const recipe=matches(runtime?.recipe_manifest_match,
+    runtime?.served_model_digest,runtime?.expected_recipe_sha256);
+  const ready=upstream && recipe && runtime.state==='READY';
+  $('runtimeStatus').dataset.ready=ready?'yes':'no';
+  $('livelbl').textContent=ready?'MANIFESTS MATCH':'UNAVAILABLE';
+  $('runtimeSummary').textContent=ready?'Local model identity verified':
+    known?'Local model identity unavailable':'No current runtime check';
+  $('runtimeStamp').textContent=fresh?
+    'Checked '+new Date(d.checked_at).toISOString().slice(11,19)+' UTC · Generation and quality unverified':
+    'Check again for current evidence.';
+  $('upstreamMatch').textContent=upstream?'Matched':'Unverified';
+  $('recipeMatch').textContent=recipe?'Matched':'Unverified';
+  $('signerlbl').textContent=fresh && d.signer_present===true?'signer present':'signer unverified';
+  $('f_diag').textContent=fresh?'modules available · '+Object.keys(d.reuse||{}).filter(k=>d.reuse[k]===true).join(', '):'diagnostics unavailable';
+  if(fresh) expiry=setTimeout(()=>showRuntime(null),identityTTL-age);
+  renderTiers(known && (ready || runtime.state==='UNAVAILABLE') ? d.tiers : null);
 }
 
 async function loadDiag(){
-  const d=await getJSON(A+"/_diag"); if(!d){$('f_diag').textContent='diag unreachable';return;}
-  const reuse=d.reuse||{};
-  const on=Object.keys(reuse).filter(k=>reuse[k]);
-  $('f_diag').textContent='reuse live: '+on.join(', ')+' · signer '+(d.signer_present?'PRESENT':'absent');
-  $('signerlbl').textContent=d.signer_present?('signer '+(d.signer_label||'in-image')):'signer absent';
+  const button=$('checkRuntime');
+  if(button.disabled) return;
+  button.disabled=true;
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),10000);
+  try{
+    const d=await getJSON(A+'/_diag',{cache:'no-store',signal:controller.signal});
+    showRuntime(d);
+  }catch(e){
+    showRuntime(null);
+  }finally{
+    clearTimeout(timer);
+    button.disabled=false;
+  }
 }
+$('checkRuntime').addEventListener('click',loadDiag);
+window.addEventListener('pageshow',event=>{
+  if(event.persisted){showRuntime(null);loadDiag();}
+});
 
 async function doSelfImprove(){
   $('si_kv').innerHTML='<span class="muted mono">running real τ-bench baseline + improved…</span>';
@@ -624,11 +689,8 @@ $('go').addEventListener('click',()=>doRoute($('q').value));
 $('cgo').addEventListener('click',()=>doCode($('cq').value));
 $('si_go').addEventListener('click',doSelfImprove);
 
-(async function(){
-  await Promise.all([loadDiag(),loadMTP(),loadTiers(),loadTau(),loadCard()]);
-  await doRoute($('q').value);
-  await doCode($('cq').value);
-})();
+// Routing and code plans are explicit actions. Opening the dashboard only reads.
+Promise.allSettled([loadDiag(),loadMTP(),loadTau(),loadCard()]);
 </script>
   <script src="/assets/szl-flow.js" defer data-szl-flow-asset="script"></script>
   <script src="/assets/szl-holo-v2.js" defer data-szl-holo-asset="script-v2"></script>

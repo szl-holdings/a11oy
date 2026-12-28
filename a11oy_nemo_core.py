@@ -81,6 +81,11 @@ NEMO_OLLAMA_URL = os.environ.get(
 NEMO_EXPECTED_REGISTRY_MANIFEST_SHA256 = (
     "6cc467f054393a55e98a74098abde0c762ffb6d1d8cd64becf30458f38886197"
 )
+# Qualified Modelfile build in docs/SZL_NEMO_QUALIFICATION.md. A tag alone
+# can be reassigned, and a cloud alias cannot establish local provenance.
+NEMO_EXPECTED_RECIPE_SHA256 = (
+    "0d7777be553e3a9000b0a6d266936184f64cef1d5e567a85b74c418cf79d8c27"
+)
 NEMO_ARTIFACT = {
     "repo_id": "SZLHOLDINGS/szl-nemo",
     "url": "https://huggingface.co/SZLHOLDINGS/szl-nemo",
@@ -629,6 +634,18 @@ def _ollama_base_url() -> str:
     return NEMO_OLLAMA_URL
 
 
+class _NoOllamaRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def _unique_json(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Ambiguous Ollama response")
+    return result
+
+
 def _ollama_json(path: str, payload=None, timeout_s: float = 8.0):
     base = _ollama_base_url()
     body = None
@@ -639,13 +656,14 @@ def _ollama_json(path: str, payload=None, timeout_s: float = 8.0):
         headers["Content-Type"] = "application/json"
         method = "POST"
     req = urllib.request.Request(base + path, data=body, method=method, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout_s) as response:
-        if response.status != 200:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoOllamaRedirect())
+    with opener.open(req, timeout=timeout_s) as response:
+        if response.status != 200 or response.headers.get_content_type() != "application/json":
             raise RuntimeError("Ollama returned HTTP %s" % response.status)
         raw = response.read(8 * 1024 * 1024 + 1)
         if len(raw) > 8 * 1024 * 1024:
             raise RuntimeError("Ollama response exceeded the bounded receipt limit")
-        value = json.loads(raw.decode("utf-8"))
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_json)
         if not isinstance(value, dict):
             raise RuntimeError("Ollama returned a non-object response")
         return value
@@ -660,19 +678,26 @@ def nemo_runtime_status() -> dict:
     expected = NEMO_EXPECTED_REGISTRY_MANIFEST_SHA256.lower()
     try:
         data = _ollama_json("/api/tags")
-        observed = {}
-        for item in data.get("models") or []:
-            if not isinstance(item, dict):
-                continue
-            name = _normal_model_tag(str(item.get("name") or item.get("model") or ""))
-            if name:
-                observed[name] = str(item.get("digest") or "").lower()
         upstream = _normal_model_tag(NEMO_UPSTREAM_OLLAMA_MODEL)
         served = _normal_model_tag(NEMO_SERVED_MODEL)
+        observed = {}
+        for item in data["models"]:
+            tags = {_normal_model_tag(item[field]) for field in ("name", "model")
+                    if item.get(field)}
+            if not tags.intersection({upstream, served}):
+                continue
+            if len(tags) != 1 or item.get("remote_host") or item.get("remote_model"):
+                raise ValueError("Ambiguous or remote Ollama tag")
+            tag = tags.pop()
+            if tag in observed:
+                raise ValueError("Duplicate Ollama tag")
+            digest = item.get("digest")
+            observed[tag] = digest.lower() if isinstance(digest, str) else None
         upstream_digest = observed.get(upstream)
         served_digest = observed.get(served)
         manifest_match = upstream_digest == expected
-        ready = bool(manifest_match and served_digest)
+        recipe_match = served_digest == NEMO_EXPECTED_RECIPE_SHA256
+        ready = manifest_match and recipe_match
         return {
             "schema": "szl.nemo.runtime-status/v1",
             "state": "READY" if ready else "UNAVAILABLE",
@@ -684,12 +709,14 @@ def nemo_runtime_status() -> dict:
             "upstream_registry_manifest_sha256": upstream_digest,
             "expected_registry_manifest_sha256": expected,
             "upstream_manifest_match": manifest_match,
+            "recipe_manifest_match": recipe_match,
+            "expected_recipe_sha256": NEMO_EXPECTED_RECIPE_SHA256,
             "weights_origin": "NVIDIA",
             "szl_fine_tuned": False,
             "training_state": "NOT_FINE_TUNED",
             "honesty": (
-                "Runtime and immutable upstream identity are verified; model quality "
-                "remains unestablished." if ready else
+                "Both local manifests match. Generation, GPU placement and quality "
+                "require separate evidence." if ready else
                 "Required exact upstream and derived recipe tags are not both verified."
             ),
         }
@@ -698,13 +725,15 @@ def nemo_runtime_status() -> dict:
             "schema": "szl.nemo.runtime-status/v1",
             "state": "UNAVAILABLE",
             "transport": "OLLAMA_LOOPBACK",
-            "endpoint": NEMO_OLLAMA_URL,
+            "endpoint": None,
             "served_model": _normal_model_tag(NEMO_SERVED_MODEL),
             "served_model_digest": None,
             "upstream_model": _normal_model_tag(NEMO_UPSTREAM_OLLAMA_MODEL),
             "upstream_registry_manifest_sha256": None,
             "expected_registry_manifest_sha256": expected,
             "upstream_manifest_match": False,
+            "recipe_manifest_match": False,
+            "expected_recipe_sha256": NEMO_EXPECTED_RECIPE_SHA256,
             "weights_origin": "NVIDIA",
             "szl_fine_tuned": False,
             "training_state": "NOT_FINE_TUNED",
@@ -730,12 +759,20 @@ def _live_nemo_generate(query: str, runtime: dict) -> dict:
         "keep_alive": "5m",
         "options": {"temperature": 0.2, "num_predict": 384},
     }, timeout_s=180.0)
+    if (result.get("done") is not True or result.get("done_reason") != "stop"
+            or result.get("error") or result.get("tool_calls")
+            or result.get("remote_host") or result.get("remote_model")):
+        raise RuntimeError("Expected a complete local text generation")
     answer = result.get("response")
     if not isinstance(answer, str) or not answer.strip():
         raise RuntimeError("Ollama returned no answer text")
     observed_model = _normal_model_tag(str(result.get("model") or ""))
     if observed_model != runtime["served_model"]:
         raise RuntimeError("served model identity mismatch")
+    after = nemo_runtime_status()
+    if (after.get("state") != "READY" or any(after.get(k) != runtime.get(k) for k in (
+            "served_model", "served_model_digest", "upstream_registry_manifest_sha256"))):
+        raise RuntimeError("Ollama inventory changed during generation")
     return {
         "state": "ANSWERED_UNVERIFIED",
         "answer": answer.strip(),
@@ -761,6 +798,7 @@ def infer(query: str, top_k: int = 2, sign_fn=None, execute: bool = False):
     primary = route["experts"][0] if route["experts"] else None
     serving = (primary or {}).get("serving_crossover", {})
     tier_choice = serving.get("route", "small/local")
+    runtime = nemo_runtime_status()
     plan = {
         "schema": "szl.nemo.infer_plan/v1",
         "model": NEMO_NAME, "base": NEMO_BASE["default_base"],
@@ -774,11 +812,11 @@ def infer(query: str, top_k: int = 2, sign_fn=None, execute: bool = False):
         "mtp": mtp_view(),
         "overall_lambda_advisory": route["overall_lambda_advisory"],
         "execution_requested": bool(execute),
-        "runtime": nemo_runtime_status(),
+        "runtime": runtime,
         "skeleton_note": (
             "Plan-only library call; set execute=true through the HTTP endpoint for "
             "a fail-closed local generation. No model output is fabricated."),
-        "tiers": tiers_view(),
+        "tiers": tiers_view(runtime),
         "ts_utc": datetime.now(timezone.utc).isoformat(),
     }
     if execute:
@@ -860,22 +898,26 @@ def nemo_code(query: str, intent: str | None = None, intensity: str = "full",
 # TIERS — {sovereign-local 2-GPU, cloud-NIM-frontier}. HONEST where/sovereign.
 # sovereign:true ONLY from the live gpu_reachable probe (Dev C). cloud = false.
 # ---------------------------------------------------------------------------
-def tiers_view():
-    runtime = nemo_runtime_status()
+def tiers_view(runtime=None):
+    if runtime is None:
+        runtime = nemo_runtime_status()
     ready = runtime.get("state") == "READY"
     local_tier = {
         "tier_id": "sovereign-local",
         "title": "Sovereign-Local Nemotron Recipe",
-        "where": "gpu",
-        "sovereign": ready,
-        "gpu_reachable": ready,
-        "node_serving_now": runtime.get("served_model") if ready else None,
+        # /api/tags supplies inventory, never device placement or execution.
+        "where": "loopback",
+        "sovereign": False,
+        "gpu_reachable": False,
+        "gpu_probe": "NOT_PROBED",
+        "recipe_available": ready,
+        "node_serving_now": None,
         "base_model": NEMO_BASE["default_base"] + " (open base, " +
                       NEMO_BASE["default_base_license"] + ")",
         "plan": "Exact Ollama recipe on SZL-controlled local hardware.",
         "base_url": runtime.get("endpoint"),
         "probe_note": runtime,
-        "label": "MEASURED" if ready else "UNAVAILABLE",
+        "label": "MANIFESTS_MATCH" if ready else "UNAVAILABLE",
         "honesty": runtime.get("honesty"),
     }
     cloud_tier = {
@@ -1067,6 +1109,7 @@ def tau_score_view():
 # MODEL CARD — honest, base cited, never implies from-scratch / 550B / cert.
 # ---------------------------------------------------------------------------
 def model_card():
+    runtime = nemo_runtime_status()
     return {
         "schema": "szl.nemo.model_card/v1",
         "name": NEMO_NAME, "version": NEMO_VERSION,
@@ -1090,10 +1133,10 @@ def model_card():
         "experts": [{"id": e["id"], "title": e["title"], "desc": e["desc"]} for e in NEMO_EXPERTS],
         "tau_bench": tau_score_view(),
         "mtp_default": mtp_view(),
-        "tiers": tiers_view(),
+        "tiers": tiers_view(runtime),
         "doctrine": DOCTRINE,
         "never_claim": NEMO_BASE["never_claim"],
-        "runtime": nemo_runtime_status(),
+        "runtime": runtime,
         "sources": {
             "base_nemotron": NEMO_BASE["default_base_url"],
             "base_license": NEMO_BASE["license_url"],
@@ -1118,6 +1161,7 @@ def model_card():
 # ---------------------------------------------------------------------------
 def register(app, ns: str = "a11oy", sign_fn=None, verify_fn=None,
              pub_pem_fn=None, brain=None, signer_label: str = "in-image key"):
+    from starlette.concurrency import run_in_threadpool
     from starlette.routing import Route
     from starlette.responses import JSONResponse
 
@@ -1148,19 +1192,40 @@ def register(app, ns: str = "a11oy", sign_fn=None, verify_fn=None,
             "signer": signer_label,
         })
 
+    # Do not turn concurrent requests into parallel weight loads. The worker
+    # owns the lock until the blocking call ends, even if a client disconnects.
+    generation_slot = threading.Lock()
+
+    def _infer_response(q, top_k, execute):
+        if execute and not generation_slot.acquire(blocking=False):
+            return JSONResponse({"error": "generation busy"}, status_code=429,
+                                headers={"Retry-After": "5"})
+        try:
+            result = infer(q, top_k=top_k, sign_fn=sign_fn, execute=execute)
+            return JSONResponse(result, headers={"Cache-Control": "no-store"})
+        finally:
+            if execute:
+                generation_slot.release()
+
     async def _infer_ep(request):
-        if request.method == "POST":
-            d = await _read_json(request)
-        else:
-            d = dict(request.query_params)
-        q = (d.get("query") or d.get("goal") or d.get("q") or "").strip()
-        if not q:
+        # Explicit refusal also prevents fallthrough to a GET SPA catch-all.
+        if request.method != "POST":
+            return JSONResponse({"error": "POST required"}, status_code=405,
+                                headers={"Allow": "POST"})
+        d = await _read_json(request)
+        if not isinstance(d, dict):
+            return JSONResponse({"error": "object required"}, status_code=400)
+        q = d.get("query") or d.get("goal") or d.get("q")
+        if not isinstance(q, str) or not q.strip():
             return JSONResponse({"error": "missing 'query'"}, status_code=400)
-        top_k = int(d.get("top_k", 2))
-        execute_value = str(d.get("execute", "true")).strip().lower()
-        execute = execute_value not in {"0", "false", "no", "off"}
-        return JSONResponse(infer(q, top_k=top_k, sign_fn=sign_fn,
-                                  execute=execute))
+        top_k = str(d.get("top_k", 2)).strip()
+        if top_k not in {str(n) for n in range(1, len(NEMO_EXPERTS) + 1)}:
+            return JSONResponse({"error": "invalid top_k"}, status_code=400)
+        flag = str(d.get("execute", True)).strip().lower()
+        if flag not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            return JSONResponse({"error": "invalid execute"}, status_code=400)
+        return await run_in_threadpool(_infer_response, q.strip(), int(top_k),
+                                       flag in {"1", "true", "yes", "on"})
 
     async def _code_ep(request):
         if request.method == "POST":
@@ -1185,10 +1250,10 @@ def register(app, ns: str = "a11oy", sign_fn=None, verify_fn=None,
         return JSONResponse(selfimprove_history())
 
     async def _card_ep(request):
-        return JSONResponse(model_card())
+        return JSONResponse(await run_in_threadpool(model_card), headers={"Cache-Control": "no-store"})
 
     async def _tiers_ep(request):
-        return JSONResponse(tiers_view())
+        return JSONResponse(await run_in_threadpool(tiers_view), headers={"Cache-Control": "no-store"})
 
     async def _mtp_ep(request):
         return JSONResponse(mtp_view())
@@ -1197,9 +1262,12 @@ def register(app, ns: str = "a11oy", sign_fn=None, verify_fn=None,
         return JSONResponse(tau_score_view())
 
     async def _diag_ep(request):
+        runtime = await run_in_threadpool(nemo_runtime_status)
         return JSONResponse({
             "status": "ok", "model": NEMO_NAME, "version": NEMO_VERSION,
-            "runtime": nemo_runtime_status(),
+            "runtime": runtime,
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+            "tiers": tiers_view(runtime),
             "signer_present": sign_fn is not None,
             "signer_label": signer_label,
             "reuse": {
@@ -1219,7 +1287,7 @@ def register(app, ns: str = "a11oy", sign_fn=None, verify_fn=None,
             },
             "experts": [e["id"] for e in NEMO_EXPERTS],
             "doctrine": DOCTRINE,
-        })
+        }, headers={"Cache-Control": "no-store"})
 
     base = "/api/%s/v1/nemo" % ns
     # Dual-register without the /api/{ns} prefix too — the HF proxy strips it

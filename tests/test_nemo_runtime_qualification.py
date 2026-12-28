@@ -8,11 +8,16 @@ failure must never be converted into synthetic model output.
 
 from __future__ import annotations
 
+import asyncio
+import threading
+
+import pytest
+
 import a11oy_nemo_core as nemo
 
 
 EXPECTED_UPSTREAM = nemo.NEMO_EXPECTED_REGISTRY_MANIFEST_SHA256
-SERVED_DIGEST = "d" * 64
+SERVED_DIGEST = "0d7777be553e3a9000b0a6d266936184f64cef1d5e567a85b74c418cf79d8c27"
 
 
 def _tags(*, upstream_digest=EXPECTED_UPSTREAM, include_served=True):
@@ -135,8 +140,12 @@ def test_live_generate_disables_hidden_thinking_channel(monkeypatch):
 
     def fake_ollama(path, payload=None, timeout_s=8.0):
         calls.append((path, payload, timeout_s))
+        if path == "/api/tags":
+            return _tags()
         return {
             "model": runtime["served_model"],
+            "done": True,
+            "done_reason": "stop",
             "response": "measured answer",
             "eval_count": 3,
             "eval_duration": 1,
@@ -182,3 +191,215 @@ def test_infer_execute_true_fails_closed_when_runtime_unavailable(monkeypatch):
     assert result["generation"] is None
     assert result["runtime_error_type"] == "RuntimeError"
     assert "no fallback or demo answer was fabricated" in result["skeleton_note"].lower()
+
+
+@pytest.mark.parametrize("variant", [
+    "wrong-recipe", "duplicate", "remote-host", "remote-model", "conflicting-name",
+])
+def test_bad_inventory_never_admits_generation(monkeypatch, variant):
+    data = _tags()
+    recipe = data["models"][1]
+    if variant == "wrong-recipe":
+        recipe["digest"] = "a" * 64
+    elif variant == "duplicate":
+        data["models"].append(recipe.copy())
+    elif variant == "remote-host":
+        recipe["remote_host"] = "https://example.invalid"
+    elif variant == "remote-model":
+        data["models"][0]["remote_model"] = "hosted"
+    else:
+        recipe["model"] = "different:latest"
+    calls = []
+
+    def read(path, *args, **kwargs):
+        calls.append(path)
+        return data
+
+    monkeypatch.setattr(nemo, "_ollama_json", read)
+    plan = nemo.infer("audit policy", execute=True)
+    assert calls == ["/api/tags"]
+    assert plan["runtime"]["recipe_manifest_match"] is False
+    assert plan["execution_state"] == "UNAVAILABLE"
+    assert plan["generation"] is None
+
+
+def test_manifest_match_is_not_gpu_evidence(monkeypatch):
+    monkeypatch.setattr(nemo, "_ollama_json", lambda *args: _tags())
+    runtime = nemo.nemo_runtime_status()
+    assert runtime["recipe_manifest_match"] is True
+    assert runtime["expected_recipe_sha256"] == SERVED_DIGEST
+    local = nemo.tiers_view(runtime)["tiers"][0]
+    assert local["recipe_available"] is True
+    assert local["sovereign"] is local["gpu_reachable"] is False
+    assert local["node_serving_now"] is None
+    assert local["gpu_probe"] == "NOT_PROBED"
+
+
+@pytest.mark.parametrize("overrides", [
+    {"done": False}, {"done": "true"}, {"done_reason": "length"},
+    {"done_reason": None}, {"response": "   "}, {"model": "wrong:latest"},
+    {"tool_calls": [{"name": "unexpected"}]}, {"error": "failed"},
+    {"remote_host": "https://example.invalid"},
+])
+def test_reject_partial_or_misdirected_output(monkeypatch, overrides):
+    def read(path, *args, **kwargs):
+        if path == "/api/tags":
+            return _tags()
+        return {"model": nemo.NEMO_SERVED_MODEL, "response": "sentinel partial",
+                "done": True, "done_reason": "stop", **overrides}
+
+    monkeypatch.setattr(nemo, "_ollama_json", read)
+    plan = nemo.infer("audit policy", execute=True)
+    assert plan["execution_state"] == "UNAVAILABLE"
+    assert plan["generation"] is None
+    assert "sentinel partial" not in str(plan)
+
+
+def test_recheck_inventory_after_answer(monkeypatch):
+    calls = []
+
+    def read(path, *args, **kwargs):
+        calls.append(path)
+        if path == "/api/tags":
+            return _tags(include_served=len(calls) == 1)
+        return {"model": nemo.NEMO_SERVED_MODEL, "response": "uncertain",
+                "done": True, "done_reason": "stop"}
+
+    monkeypatch.setattr(nemo, "_ollama_json", read)
+    plan = nemo.infer("audit policy", execute=True)
+    assert calls == ["/api/tags", "/api/generate", "/api/tags"]
+    assert plan["execution_state"] == "UNAVAILABLE"
+    assert plan["generation"] is None
+
+
+def test_ambiguous_json_rejected():
+    with pytest.raises(ValueError):
+        nemo._unique_json([("done", False), ("done", True)])
+
+
+def test_invalid_endpoint_is_not_returned(monkeypatch):
+    monkeypatch.setattr(nemo, "NEMO_OLLAMA_URL", "http://invalid.example/path")
+    runtime = nemo.nemo_runtime_status()
+    assert runtime["state"] == "UNAVAILABLE"
+    assert runtime["endpoint"] is None
+
+
+def _app():
+    from starlette.applications import Starlette
+
+    app = Starlette()
+    nemo.register(app)
+    return app
+
+
+@pytest.mark.parametrize("prefix", ["/v1/nemo", "/api/a11oy/v1/nemo"])
+def test_http_read_and_execute_contract(monkeypatch, prefix):
+    from starlette.testclient import TestClient
+
+    called = []
+
+    def fake(query, **kwargs):
+        called.append((query, kwargs["top_k"], kwargs["execute"]))
+        return {"execution_requested": kwargs["execute"]}
+
+    monkeypatch.setattr(nemo, "infer", fake)
+    monkeypatch.setattr(nemo, "_ollama_json", lambda *args: _tags())
+    with TestClient(_app()) as client:
+        path = prefix + "/infer"
+        for method in ("GET", "HEAD"):
+            r = client.request(method, path + "?q=demo&execute=true")
+            assert r.status_code == 405 and r.headers["allow"] == "POST"
+        for bad in ([], {}, {"q": 1}, {"q": "demo", "top_k": "bad"},
+                    {"q": "demo", "execute": "maybe"}):
+            assert client.post(path, json=bad).status_code == 400
+        assert not called
+        diag = client.get(prefix + "/_diag")
+        assert diag.headers["cache-control"] == "no-store"
+        body = diag.json()
+        assert body["checked_at"]
+        assert body["runtime"] == body["tiers"]["tiers"][0]["probe_note"]
+        assert client.post(path, json={"goal": "plan", "execute": False}).status_code == 200
+        assert client.post(path, json={"query": "go", "top_k": 1}).status_code == 200
+        assert called == [("plan", 2, False), ("go", 1, True)]
+
+
+def test_busy_generation_does_not_block_diagnostics_or_queue_work(monkeypatch):
+    import httpx
+
+    entered, release = threading.Event(), threading.Event()
+
+    def blocking(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return {"state": "complete"}
+
+    monkeypatch.setattr(nemo, "infer", blocking)
+    monkeypatch.setattr(nemo, "_ollama_json", lambda *args: _tags())
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app()),
+                                     base_url="http://testserver") as client:
+            first = asyncio.create_task(client.post("/v1/nemo/infer", json={"q": "first"}))
+            try:
+                assert await asyncio.to_thread(entered.wait, 2)
+                second = await client.post("/api/a11oy/v1/nemo/infer", json={"q": "second"})
+                assert second.status_code == 429
+                assert (await client.get("/v1/nemo/_diag")).status_code == 200
+            finally:
+                release.set()
+                assert (await first).status_code == 200
+            assert (await client.post("/v1/nemo/infer", json={"q": "third"})).status_code == 200
+
+    asyncio.run(exercise())
+
+
+def test_loopback_http_contract_and_redirect_refusal(monkeypatch):
+    """Run the real transport on ephemeral loopback, without a model or external calls."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import json
+    from starlette.testclient import TestClient
+
+    calls = []
+
+    class Fixture(BaseHTTPRequestHandler):
+        redirect = False
+
+        def respond(self, value):
+            raw = json.dumps(value).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self):
+            calls.append(self.path)
+            if self.redirect and self.path == "/api/tags":
+                self.send_response(302)
+                self.send_header("Location", "/unexpected")
+                self.end_headers()
+                return
+            self.respond(_tags())
+
+        def do_POST(self):
+            calls.append(self.path)
+            req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            self.respond({"model": req["model"], "response": "fixture answer",
+                          "done": True, "done_reason": "stop"})
+
+    with HTTPServer(("127.0.0.1", 0), Fixture) as server:
+        monkeypatch.setattr(nemo, "NEMO_OLLAMA_URL", f"http://127.0.0.1:{server.server_port}")
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            with TestClient(_app()) as client:
+                r = client.post("/v1/nemo/infer", json={"q": "audit policy"})
+                assert r.json()["execution_state"] == "ANSWERED_UNVERIFIED"
+                assert calls == ["/api/tags", "/api/generate", "/api/tags"]
+                Fixture.redirect = True
+                diag = client.get("/v1/nemo/_diag").json()
+                assert diag["runtime"]["state"] == "UNAVAILABLE"
+                assert "/unexpected" not in calls
+        finally:
+            server.shutdown()
+            worker.join(timeout=2)
