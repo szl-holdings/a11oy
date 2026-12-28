@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # (c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173
 """Offline adversarial checks: ephemeral test keys and no live transport."""
+import asyncio
 import base64
 import copy
 import hashlib
@@ -332,4 +333,195 @@ def test_failed_readback_retains_a_verified_receipt_without_claiming_success(fix
     assert result["state"] == "BLOCKED" and result["error"] == "RECEIPT_READBACK_MISMATCH"
     assert result["post_attempts"] == 1 and result["release_qualified"] is False
     assert result["verified_but_unqualified_receipt"]["qualified"] is False
+    assert TOKEN not in output.read_text()
+
+
+GATE_401 = {"ok": False, "status": "BLOCKED", "error": "operator credential required",
+            "credential_configured": True}
+
+
+def refuse(status, body, extra=None):
+    """Answer only the POST with a refusal; every GET keeps its normal response."""
+    def change(server, request, original, result, headers):
+        if request.method == "POST":
+            return status, body, {**headers, **(extra or {})}
+        return original, result, headers
+    return change
+
+
+@pytest.mark.parametrize("status,body,expected", [
+    (401, GATE_401, {"reason": "OPERATOR_CREDENTIAL_NOT_ACCEPTED", "credential_configured": True}),
+    (401, {**GATE_401, "credential_configured": False},
+     {"reason": "OPERATOR_CREDENTIAL_NOT_CONFIGURED", "credential_configured": False}),
+    (503, {"ok": False, "status": "BLOCKED", "reason": "SIGNER_OR_VERIFIER_UNAVAILABLE"},
+     {"reason": "SIGNER_OR_VERIFIER_UNAVAILABLE"}),
+    (503, {"ok": False, "status": "BLOCKED", "reason": "SIGNED_RECEIPT_VERIFICATION_FAILED"},
+     {"reason": "SIGNED_RECEIPT_VERIFICATION_FAILED"}),
+    (503, {"ok": False, "status": "BLOCKED", "reason": "OPERATOR_GATE_UNAVAILABLE"},
+     {"reason": "OPERATOR_GATE_UNAVAILABLE"}),
+])
+def test_typed_refusal_is_recorded_without_becoming_success(fixture, status, body, expected):
+    server, bounded, context = execute(fixture, refuse(status, body))
+    with pytest.raises(canary.CanaryBlocked, match="^HTTP_RESPONSE_REJECTED$"):
+        canary.run_canary(bounded, context)
+    assert bounded.post_refusal == {"http_status": status, **expected}
+    assert bounded.verified_receipt is None
+    assert bounded.post_attempts == 1 and len(server.calls) == 5
+
+
+@pytest.mark.parametrize("status,body,extra", [
+    (401, {**GATE_401, "credential_configured": "true"}, None),       # not a boolean
+    (401, {**GATE_401, "status": "OK"}, None),                        # not the gate's shape
+    (401, {**GATE_401, "ok": 0}, None),                               # 0 is not False
+    (403, GATE_401, None),                                            # gate only answers 401
+    (503, {"ok": False, "status": "BLOCKED", "reason": "arbitrary server text"}, None),
+    (500, {"ok": False, "status": "BLOCKED", "reason": "SIGNER_OR_VERIFIER_UNAVAILABLE"}, None),
+    (503, {"ok": False, "status": "BLOCKED", "reason": ["SIGNER_OR_VERIFIER_UNAVAILABLE"]}, None),
+    (503, {**GATE_401, "error": TOKEN}, None),                        # reflected credential
+    (401, {**GATE_401, "error": TOKEN}, None),
+    (401, GATE_401, {"content-type": "text/html"}),
+    (401, GATE_401, {"content-encoding": "gzip"}),
+    (401, GATE_401, {"content-length": str(canary.MAX_BYTES + 1)}),
+    (307, GATE_401, {"location": "https://example.invalid/steal"}),
+])
+def test_unrecognised_refusal_keeps_only_the_http_status(fixture, status, body, extra):
+    server, bounded, context = execute(fixture, refuse(status, body, extra))
+    with pytest.raises(canary.CanaryBlocked, match="^HTTP_RESPONSE_REJECTED$"):
+        canary.run_canary(bounded, context)
+    assert bounded.post_refusal == {"http_status": status, "reason": "UNCLASSIFIED"}
+    assert bounded.post_attempts == 1 and len(server.calls) == 5
+
+
+def test_classifier_matches_the_real_operator_gate(fixture, monkeypatch):
+    """Pin the body this client reads to the one szl_operator_auth really sends."""
+    spec = importlib.util.spec_from_file_location("operator_auth_under_test", ROOT / "szl_operator_auth.py")
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    async def handler(*_):
+        pytest.fail("the gate let an unauthorized request through")
+
+    monkeypatch.delenv(gate.OPERATOR_KEY_ENV, raising=False)
+    path = canary.EVALUATE.removeprefix(canary.ORIGIN)
+    asyncio.run(gate.OperatorGateMiddleware(handler)(
+        {"type": "http", "method": "POST", "path": path, "headers": []}, None, send))
+    assert sent[0]["status"] == 401
+    assert canary.classify_refusal(401, json.loads(sent[1]["body"]))["reason"] == "OPERATOR_CREDENTIAL_NOT_CONFIGURED"
+    handler_source = (ROOT / "szl_restraint.py").read_text(encoding="utf-8")
+    assert all(f'"reason": "{reason}"' in handler_source for reason in canary.HANDLER_REFUSALS)
+    for configured, reason in [("another-key", "OPERATOR_CREDENTIAL_NOT_ACCEPTED"),
+                               ("", "OPERATOR_CREDENTIAL_NOT_CONFIGURED")]:
+        monkeypatch.setenv(gate.OPERATOR_KEY_ENV, configured)
+        _, bounded, context = execute(fixture, refuse(401, gate.blocked_body("Restraint receipt signing")))
+        with pytest.raises(canary.CanaryBlocked):
+            canary.run_canary(bounded, context)
+        assert bounded.post_refusal["reason"] == reason
+
+
+class Chunks(httpx.SyncByteStream):
+    def __init__(self, chunks, tick=lambda: None):
+        self.chunks, self.tick, self.sent = chunks, tick, 0
+
+    def __iter__(self):
+        for chunk in self.chunks:
+            self.tick()
+            self.sent += 1
+            yield chunk
+
+
+def post_with_body(status, chunks, tick=None, headers=None, url=None):
+    clock = [0.0]
+    stream = Chunks(chunks, (lambda: clock.__setitem__(0, clock[0] + tick)) if tick else (lambda: None))
+
+    def handle(request):
+        response = httpx.Response(status, stream=stream,
+                                  headers={"content-type": "application/json", **(headers or {})})
+        return response
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    if url:
+        client.event_hooks["response"] = [lambda r: setattr(r, "request", httpx.Request("POST", url))]
+    bounded = canary.BoundedClient(client, TOKEN, clock=lambda: clock[0])
+    with pytest.raises((canary.CanaryBlocked, canary.evidence.EvidenceError)) as caught:
+        bounded.fetch("POST", canary.EVALUATE)
+    return bounded, stream, str(caught.value)
+
+
+GOOD_REFUSAL = json.dumps(GATE_401).encode()
+
+
+@pytest.mark.parametrize("chunks,tick,headers,max_sent", [
+    ([GOOD_REFUSAL], canary.TOTAL_SECONDS + 1, None, 1),                       # one late chunk
+    ([b" "] * 50 + [GOOD_REFUSAL], canary.TOTAL_SECONDS / 2, None, 3),         # trickle
+    ([b" " * canary.MAX_BYTES, GOOD_REFUSAL, b" "], None, None, 2),            # undeclared oversize
+    ([GOOD_REFUSAL], None, {"content-length": str(len(GOOD_REFUSAL) + 1)}, 1),  # short body
+    ([b'{"ok":false,"ok":false,"status":"BLOCKED","credential_configured":true}'], None, None, 1),
+    ([b"{not json"], None, None, 1),
+    ([b"[]"], None, None, 1),
+    ([b""], None, None, 1),
+])
+def test_refusal_body_limits_leave_only_the_status(chunks, tick, headers, max_sent):
+    bounded, stream, code = post_with_body(401, chunks, tick, headers)
+    assert code == "HTTP_RESPONSE_REJECTED"
+    assert bounded.post_refusal == {"http_status": 401, "reason": "UNCLASSIFIED"}
+    assert bounded.post_attempts == 1 and stream.sent <= max_sent
+
+
+def test_refusal_deadline_is_checked_after_the_last_chunk():
+    class LateEnd(Chunks):
+        def __iter__(self):
+            yield from self.chunks
+            self.tick()
+    clock = [0.0]
+    stream = LateEnd([GOOD_REFUSAL], lambda: clock.__setitem__(0, canary.TOTAL_SECONDS + 1))
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(
+        401, headers={"content-type": "application/json"}, stream=stream)))
+    bounded = canary.BoundedClient(client, TOKEN, clock=lambda: clock[0])
+    with pytest.raises(canary.CanaryBlocked, match="^HTTP_RESPONSE_REJECTED$"):
+        bounded.fetch("POST", canary.EVALUATE)
+    assert bounded.post_refusal["reason"] == "UNCLASSIFIED"
+
+
+@pytest.mark.parametrize("chunks,headers,code", [
+    ([b" " * canary.MAX_BYTES, b"{}"], None, "RESPONSE_TOO_LARGE"),
+    ([b"{}"], {"content-length": "3"}, "RESPONSE_SIZE_MISMATCH"),
+])
+def test_success_body_streamed_size_limits(chunks, headers, code):
+    bounded, _, raised = post_with_body(200, chunks, headers=headers)
+    assert raised == code and bounded.post_refusal is None
+
+
+def test_refusal_from_another_url_is_not_attributed_to_the_endpoint():
+    bounded, _, code = post_with_body(401, [GOOD_REFUSAL], url="https://example.invalid/evaluate")
+    assert code == "HTTP_RESPONSE_REJECTED" and bounded.post_refusal is None
+
+
+def test_rejected_get_records_no_post_refusal(fixture):
+    def change(server, request, status, result, headers):
+        return 401, dict(GATE_401), headers
+    _, bounded, context = execute(fixture, change)
+    with pytest.raises(canary.CanaryBlocked, match="^HTTP_RESPONSE_REJECTED$"):
+        canary.run_canary(bounded, context)
+    assert bounded.post_refusal is None and bounded.post_attempts == 0
+
+
+def test_cli_reports_the_refusal_and_keeps_the_effect_label(fixture, tmp_path, monkeypatch, capsys):
+    context, env, signed, _ = fixture
+    server = Server(context, signed())
+    server.change = refuse(401, GATE_401)
+    client = httpx.Client(transport=httpx.MockTransport(server.handle))
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: client)
+    for name, value in {**env, "A11OY_CODE_ADMIN_KEY": TOKEN}.items():
+        monkeypatch.setenv(name, value)
+    output = tmp_path / "refused-canary.json"
+    assert canary.main(["--source-sha", SOURCE, "--output", str(output), "--execute"]) == 2
+    result = json.loads(output.read_text())
+    printed = json.loads(capsys.readouterr().out)
+    refusal = {"http_status": 401, "reason": "OPERATOR_CREDENTIAL_NOT_ACCEPTED", "credential_configured": True}
+    assert result["post_refusal"] == printed["post_refusal"] == refusal
+    assert result["state"] == "BLOCKED" and result["error"] == "HTTP_RESPONSE_REJECTED"
+    assert result["post_effect"] == "UNKNOWN_NO_RETRY"
     assert TOKEN not in output.read_text()
