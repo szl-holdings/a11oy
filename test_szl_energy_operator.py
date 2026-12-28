@@ -1313,6 +1313,56 @@ def test_missing_anchor_base_blocks_only_anchor_requests(monkeypatch):
                 transport.assert_not_called()
 
 
+def test_energy_dispatch_codes_are_bounded():
+    import httpx
+
+    request = httpx.Request("POST", "https://secret.invalid/private")
+    for status, reason in ((401, "auth_refused"), (403, "auth_refused"),
+                           (300, "redirect_refused"), (399, "redirect_refused"),
+                           (404, "route_or_model_not_found"), (429, "rate_limited"),
+                           (500, "upstream_error"), (599, "upstream_error"),
+                           (422, "http_error")):
+        response = httpx.Response(status, request=request, text="private provider body")
+        exc = httpx.HTTPStatusError("private detail", request=request, response=response)
+        assert OP._dispatch_failure_reason(exc) == reason
+    for exc, reason in ((httpx.TimeoutException("private"), "timeout"),
+                        (httpx.ConnectError("private"), "network_error"),
+                        (ValueError("private"), "invalid_response"),
+                        (RuntimeError("private"), "dispatch_error")):
+        assert OP._dispatch_failure_reason(exc) == reason
+
+
+def test_energy_dispatch_failure_is_per_kind_and_never_a_job(monkeypatch):
+    node = _node_cfg("https://private.invalid/v1")
+    monkeypatch.setattr(OP, "_fetch_joule_meter", lambda: None)
+    monkeypatch.setattr(OP, "_govern_turn", lambda *args: None)
+    with tempfile.TemporaryDirectory() as d:
+        op = OP.OperatorDaemon(nodes=[node], state_path=os.path.join(d, "state.json"),
+                               allow_stub=False)
+        monkeypatch.setattr(op, "_pick_corpus_embed_job", lambda: ("input", None))
+        with mock.patch.object(OP, "_ollama_generate", side_effect=TimeoutError("private")), \
+                mock.patch.object(OP, "_ollama_embed", side_effect=ValueError("private")):
+            for kind in ("generate", "embed", "generate"):
+                assert op._run_real_job(node, kind) is None
+        status = op.status()
+        assert status["jobs_done"] == status["window_measured_jobs"] == 0
+        assert not status["recent_jobs"]
+        rows = status["dispatch_failures"]
+        assert [(r["kind"], r["reason"]) for r in rows] == [
+            ("embed", "invalid_response"), ("generate", "timeout")]
+        assert all(r["node"] == "Sovereign GPU 1" and r["observed_at"] for r in rows)
+        assert "private" not in json.dumps(rows)
+        rows.clear()
+        assert len(op.status()["dispatch_failures"]) == 2
+        with mock.patch.object(OP, "_ollama_generate", return_value=(1, "ok")):
+            assert op._run_real_job(node, "generate") is not None
+        status = op.status()
+        assert [r["kind"] for r in status["dispatch_failures"]] == ["embed"]
+        assert status["jobs_done"] == 1
+        assert status["window_measured_jobs"] == 0
+        assert not status["window_fresh"]
+
+
 def test_shared_gateway_checks_exact_models_per_sweep_before_jobs_and_soak(monkeypatch, tmp_path):
     from email.message import Message
 
@@ -1382,7 +1432,6 @@ def test_shared_gateway_checks_exact_models_per_sweep_before_jobs_and_soak(monke
 
 def test_shared_gateway_rejects_invalid_catalog_and_never_uses_root(monkeypatch):
     from email.message import Message
-    import pytest
 
     for raw, status, media, remainder in [
         (b'{"data":[]}', 206, "application/json", 0),
@@ -1399,8 +1448,12 @@ def test_shared_gateway_rejects_invalid_catalog_and_never_uses_root(monkeypatch)
         response.status, response.length = status, remainder
         response.headers = Message()
         response.headers["Content-Type"] = media
-        with pytest.raises(ValueError):
+        try:
             OP._read_dispatch_catalog(response)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid model inventory accepted")
 
     monkeypatch.delenv("A11OY_GPU_TOKEN", raising=False)
     with _probe_server(lambda req: (404 if req.path.endswith("/models") else 200, {})) as (base, calls):
@@ -1408,56 +1461,6 @@ def test_shared_gateway_rejects_invalid_catalog_and_never_uses_root(monkeypatch)
         assert OP._http_reachable(base, timeout=0.5, catalog=old) is False
         assert old == []
         assert calls == [("GET", "/v1/models", None)]
-
-
-def test_energy_dispatch_codes_are_bounded():
-    import httpx
-
-    request = httpx.Request("POST", "https://secret.invalid/private")
-    for status, reason in ((401, "auth_refused"), (403, "auth_refused"),
-                           (300, "redirect_refused"), (399, "redirect_refused"),
-                           (404, "route_or_model_not_found"), (429, "rate_limited"),
-                           (500, "upstream_error"), (599, "upstream_error"),
-                           (422, "http_error")):
-        response = httpx.Response(status, request=request, text="private provider body")
-        exc = httpx.HTTPStatusError("private detail", request=request, response=response)
-        assert OP._dispatch_failure_reason(exc) == reason
-    for exc, reason in ((httpx.TimeoutException("private"), "timeout"),
-                        (httpx.ConnectError("private"), "network_error"),
-                        (ValueError("private"), "invalid_response"),
-                        (RuntimeError("private"), "dispatch_error")):
-        assert OP._dispatch_failure_reason(exc) == reason
-
-
-def test_energy_dispatch_failure_is_per_kind_and_never_a_job(monkeypatch):
-    node = _node_cfg("https://private.invalid/v1")
-    monkeypatch.setattr(OP, "_fetch_joule_meter", lambda: None)
-    monkeypatch.setattr(OP, "_govern_turn", lambda *args: None)
-    with tempfile.TemporaryDirectory() as d:
-        op = OP.OperatorDaemon(nodes=[node], state_path=os.path.join(d, "state.json"),
-                               allow_stub=False)
-        monkeypatch.setattr(op, "_pick_corpus_embed_job", lambda: ("input", None))
-        with mock.patch.object(OP, "_ollama_generate", side_effect=TimeoutError("private")), \
-                mock.patch.object(OP, "_ollama_embed", side_effect=ValueError("private")):
-            for kind in ("generate", "embed", "generate"):
-                assert op._run_real_job(node, kind) is None
-        status = op.status()
-        assert status["jobs_done"] == status["window_measured_jobs"] == 0
-        assert not status["recent_jobs"]
-        rows = status["dispatch_failures"]
-        assert [(r["kind"], r["reason"]) for r in rows] == [
-            ("embed", "invalid_response"), ("generate", "timeout")]
-        assert all(r["node"] == "Sovereign GPU 1" and r["observed_at"] for r in rows)
-        assert "private" not in json.dumps(rows)
-        rows.clear()
-        assert len(op.status()["dispatch_failures"]) == 2
-        with mock.patch.object(OP, "_ollama_generate", return_value=(1, "ok")):
-            assert op._run_real_job(node, "generate") is not None
-        status = op.status()
-        assert [r["kind"] for r in status["dispatch_failures"]] == ["embed"]
-        assert status["jobs_done"] == 1
-        assert status["window_measured_jobs"] == 0
-        assert not status["window_fresh"]
 
 
 def test_probe_failure_reasons_are_bounded_codes():
@@ -1899,6 +1902,7 @@ def test_watchdog_stop_stays_bounded_while_the_operator_lock_is_held():
 
 if __name__ == "__main__":
     import sys
+    from pathlib import Path
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
 
     class _MP:
@@ -1941,10 +1945,13 @@ if __name__ == "__main__":
     for fn in fns:
         mp = _MP()
         try:
-            if "monkeypatch" in fn.__code__.co_varnames[:fn.__code__.co_argcount]:
-                fn(mp)
+            params = fn.__code__.co_varnames[:fn.__code__.co_argcount]
+            kwargs = {"monkeypatch": mp} if "monkeypatch" in params else {}
+            if "tmp_path" in params:
+                with tempfile.TemporaryDirectory() as directory:
+                    fn(tmp_path=Path(directory), **kwargs)
             else:
-                fn()
+                fn(**kwargs)
             print(f"  PASS {fn.__name__}")
             passed += 1
         except Exception as e:  # noqa: BLE001
