@@ -131,6 +131,14 @@ change.
   same-second timing is a correlation only. The last run of this workflow
   before that time, 43671285575 (`pull_request`), ended at 03:14:49Z with its
   deploy job skipped.
+- The log of the last deploy by this workflow (run 43633907484, job
+  132566471242, 2026-11-14T19:47:24Z) has wrangler's warning "You are about to
+  upload a Worker that was last updated via the script API." In the pinned
+  `wrangler@4.128.0` source (`wrangler-dist/cli.js`, not run) that warning is
+  printed when the Worker's `last_deployed_from` is `api` (the value `dash`,
+  for a dashboard edit, takes a separate branch). So Cloudflare recorded the
+  last update before that deploy as a script API upload. This is context
+  only: the log does not say what changed, when, or who changed it.
 - `git log -S` and `git log --grep` over the full history of `main` at
   `09b3eee4` (4,257 commits, back to the root commit `2720d2d0` of
   2026-04-30), and `git grep` of the tree at `09b3eee4`, find none of
@@ -149,8 +157,8 @@ change.
   returns 0 results for each of the three identifiers. Not searched: forks,
   other repositories (for example the private `szl-holdings/szl-ops-runbook`),
   local copies and the Cloudflare dashboard editor.
-- `GET https://a-11-oy.com/api/a11oy/v1/version` at 21:34:09Z and again at
-  22:28:54Z returned 200 with `x-szl-tracker: written`. This source and the
+- `GET https://a-11-oy.com/api/a11oy/v1/version` at 21:34:09Z, 22:28:54Z and
+  23:44:18Z returned 200 with `x-szl-tracker: written`. This source and the
   reported copy both set that header, so it shows that a tracker serves the
   route and writes points; it does not tell the two copies apart.
 
@@ -178,9 +186,22 @@ change.
 ### Restoring this source
 
 - Merging any change under `ops/revenue-tracker-worker/**` into `main` starts
-  the push-triggered workflow. Its `deploy` job runs `wrangler deploy` of
-  main's source in the `production` environment, which Cloudflare makes a new
-  version serving 100% of traffic, replacing whatever copy is deployed.
+  the push-triggered production deploy, which restores main's source. It is
+  not the only trigger. The `on:` block of
+  `.github/workflows/revenue-tracker-worker.yml` also starts a `push` run on
+  `main` for a change to that workflow file itself, so merging an edit to it
+  alone, such as an Actions pin bump, deploys too. The same block has
+  `workflow_dispatch` (a manual run) and a `pull_request` trigger for those
+  two paths plus `scripts/resolve_cloudflare_relay_account.py`. The `deploy`
+  job has this condition:
+  `if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'`.
+  A push to `main` or a manual run on `main` deploys once the `test` job
+  passes (below); a pull request run, or a manual run on another branch, only
+  tests. A push that changes only
+  `scripts/resolve_cloudflare_relay_account.py`, which the `deploy` job runs,
+  starts no run. The `deploy` job runs `wrangler deploy` of main's source in
+  the `production` environment, which Cloudflare makes a new version serving
+  100% of traffic, replacing whatever copy is deployed.
 - **MODELED, not run: the next deploy may fail after that step.** In the
   pinned `wrangler@4.128.0` (`wrangler-dist/cli.js`, `deployWorker` and then
   `triggersDeploy`), `wrangler deploy` uploads the new version and deploys it
@@ -191,10 +212,13 @@ change.
   `false` here). **MEASURED:** the last deploy by this workflow (run
   43633907484, 2026-11-14) published all three routes, including
   `inference.a-11-oy.com/v1/*`, as version `56889f79`. **REPORTED** by
-  `x402/ENFORCEMENT_LIVE_20261210.md` (2026-12-10) and
-  `cloudflare/edge_route_policy.json` (entry `inference-guard-v1`, from the
-  route discovery of 2026-12-25): `szl-inference-guard` now holds that exact
-  pattern. If it still does, a merge replaces the tracker code, then
+  `x402/ENFORCEMENT_LIVE_20261210.md` (2026-12-10): `szl-inference-guard` now
+  holds that exact pattern. `cloudflare/edge_route_policy.json` (entry
+  `inference-guard-v1`, from the route discovery of 2026-12-25) also maps the
+  pattern to the guard, but its own `known_conflicts` entry says "which of
+  szl-revenue-tracker or szl-inference-guard wins the pattern is
+  NOT_DETERMINABLE_FROM_EVIDENCE (route precedence and creation order)". If
+  the guard holds it, a merge replaces the tracker code, then
   `wrangler deploy` exits non-zero, the `deploy` job fails and its "prove it
   serves" step is skipped. Every later deploy of this config fails the same
   way until the overlap is settled. Wrangler's printed remedy, unassigning the
