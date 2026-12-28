@@ -23,7 +23,8 @@ import threading
 import time
 
 from szl_readiness_artifact import (EvidenceBlocked, Transport, REPOSITORY_ID, digest,
-                                    require, strict, validate_archive)
+                                    publisher_event, require, strict, validate_archive,
+                                    verify_source_admission)
 
 ROOT = Path(__file__).resolve().parent
 MARKER = ".szl-runtime-marker.json"
@@ -235,7 +236,7 @@ def fetch_binding(transport, marker):
     run = transport.json(f"/actions/runs/{marker['run_id']}/attempts/{marker['run_attempt']}")
     require(run.get("id") == marker["run_id"] and run.get("run_attempt") == marker["run_attempt"]
             and run.get("head_sha") == marker["source_sha"] and run.get("head_branch") == "main"
-            and run.get("path") == WORKFLOW and run.get("event") in ("push", "workflow_dispatch")
+            and run.get("path") == WORKFLOW and publisher_event(run)
             and run.get("repository", {}).get("id") == REPOSITORY_ID
             and run.get("head_repository", {}).get("id") == REPOSITORY_ID,
             "RUNTIME_PUBLISHER_RUN_MISMATCH")
@@ -244,6 +245,7 @@ def fetch_binding(transport, marker):
     require(type(artifacts) is list and listing.get("total_count") == len(artifacts)
             and len(artifacts) <= 100 and all(type(a) is dict for a in artifacts),
             "RUNTIME_ARTIFACT_CENSUS_INCOMPLETE")
+    verify_source_admission(transport, run, artifacts)
     name = f"hf-runtime-identity-{marker['run_id']}-{marker['run_attempt']}"
     selected = [a for a in artifacts if a.get("name") == name]
     require(len(selected) <= 1, "RUNTIME_BINDING_ARTIFACT_AMBIGUOUS")

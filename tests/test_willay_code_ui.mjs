@@ -16,7 +16,7 @@ const sha = value => createHash("sha256").update(value).digest("hex");
 
 function response(request, changes = {}, http = 200) {
   return Response.json({
-    schema:"a11oy.code.willay-static-check/v1", request_id:request.headers["X-Request-ID"],
+    schema:"a11oy.code.willay-static-check/v1", request_id:request.headers["X-Willay-Request-ID"],
     expected_checker_source_revision:revision, checker_binding:"PINNED_LOCAL_BYTES",
     declaration_sha256:sha(request.body), declaration_bytes:request.body.length, ir_sha256:ir,
     status:"STATIC_CHECKED_UNQUALIFIED", reason:null, line:null,
@@ -82,9 +82,9 @@ test("authoring is inert and the exact sample checks once on the dedicated route
   assert.equal(request.cache, "no-store");
   assert.equal(request.referrerPolicy, "no-referrer");
   assert.equal(Buffer.from(request.body).toString(), sample);
-  assert.match(request.headers["X-Request-ID"], /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.match(request.headers["X-Willay-Request-ID"], /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.deepEqual({...request.headers}, {
-    "Content-Type":"text/plain", "X-Request-ID":request.headers["X-Request-ID"],
+    "Content-Type":"text/plain", "X-Willay-Request-ID":request.headers["X-Willay-Request-ID"],
     "X-Willay-Source-Revision":revision, "Authorization":"Bearer synthetic-fixture", "X-A11oy-Tenant":"tenant-fixture"
   });
   assert.equal(ui.state(), "STATIC_CHECKED_UNQUALIFIED");
@@ -115,6 +115,18 @@ test("bounds reject oversize without truncating and blank access fields cause no
   ui.edit("willayDeclaration", "A".repeat(65536));
   await ui.submit();
   assert.equal(ui.calls[0].request.body.length, 65536);
+});
+
+test("stale editors and unsupported requests hold without replaying the draft", async () => {
+  for (const status of [400, 409, 415]) {
+    const ui = harness(() => new Response("private", {status}));
+    await ui.submit();
+    assert.equal(ui.state(), "HOLD");
+    assert.equal(ui.calls.length, 1);
+    assert.doesNotMatch(ui.willayMessage.textContent, /private/);
+    if (status !== 415) assert.match(ui.willayMessage.textContent, /refresh/);
+    noPreview(ui);
+  }
 });
 
 test("bound syntax failures and missing checker remain distinct", async () => {

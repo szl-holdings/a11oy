@@ -187,7 +187,8 @@ def test_fetch_rejects_foreign_repository_and_duplicate_artifact(world):
         FETCH_BINDING(transport, world.marker)
 
 
-def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world):
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
+def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world, event):
     import io
     import zipfile
     buffer = io.BytesIO()
@@ -195,7 +196,7 @@ def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world):
         writer.writestr("hf-runtime-binding.json", canonical(world.body))
     archive = buffer.getvalue()
     run = {"id": 123, "run_attempt": 2, "head_sha": "a" * 40, "head_branch": "main",
-           "path": identity.WORKFLOW, "event": "push", "repository": {"id": identity.REPOSITORY_ID},
+           "path": identity.WORKFLOW, "event": event, "repository": {"id": identity.REPOSITORY_ID},
            "head_repository": {"id": identity.REPOSITORY_ID}}
     meta = {"id": 7, "expired": False, "name": "hf-runtime-identity-123-2",
             "digest": "sha256:" + hashlib.sha256(archive).hexdigest(), "size_in_bytes": len(archive),
@@ -213,6 +214,63 @@ def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world):
         transport.json.side_effect = [run, {"artifacts": [{**meta, "name": name}], "total_count": 1}]
         with pytest.raises(identity.EvidenceBlocked, match="ARTIFACT_UNAVAILABLE"):
             FETCH_BINDING(transport, world.marker)
+
+
+@pytest.mark.parametrize("mutation", [
+    None, "workflow_id", "foreign_head", "stale_job", "failed_job", "duplicate_job",
+    "wrong_attempt_artifact", "wrong_digest", "wrong_source", "superseded", "not_published",
+])
+def test_workflow_run_boot_requires_current_attempt_source_admission(world, mutation):
+    import io
+    import zipfile
+
+    sha = world.marker["source_sha"]
+    repo = {"id": identity.REPOSITORY_ID, "full_name": identity.REPOSITORY}
+    run = {"id": 123, "run_attempt": 2, "head_sha": sha, "head_branch": "main",
+           "path": identity.WORKFLOW, "event": "workflow_run", "workflow_id": 288177871,
+           "repository": repo, "head_repository": repo.copy(), "status": "in_progress", "conclusion": None}
+    job = {"id": 42, "name": "Admit the queued source before provider mutation",
+           "started_at": "2026-12-28T00:49:00Z", "completed_at": "2026-12-28T00:49:40Z",
+           "run_id": 123, "run_attempt": 2, "head_sha": sha, "status": "completed", "conclusion": "success"}
+    receipt = {"schema": "szl.hf-main-ownership/v1", "repository": identity.REPOSITORY, "branch": "main",
+               "expected_sha": sha, "observed_main_sha": sha, "status": "OWNED",
+               "source_verified": True, "publish": True}
+    if mutation == "workflow_id": run["workflow_id"] += 1
+    if mutation == "foreign_head": run["head_repository"]["full_name"] = "another/a11oy"
+    if mutation == "stale_job": job["run_attempt"] = 1
+    if mutation == "failed_job": job["conclusion"] = "failure"
+    if mutation == "wrong_source": receipt["observed_main_sha"] = "b" * 40
+    if mutation == "superseded": receipt["status"] = "SUPERSEDED_BY_NEWER_MAIN"
+    if mutation == "not_published": receipt["publish"] = False
+
+    archives = {}
+    def artifact(artifact_id, name, member, value):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as writer:
+            writer.writestr(member, canonical(value))
+        raw = archives[artifact_id] = data.getvalue()
+        return {"id": artifact_id, "name": name, "expired": False, "size_in_bytes": len(raw),
+                "digest": "sha256:" + hashlib.sha256(raw).hexdigest(),
+                "workflow_run": {"id": 123, "head_sha": sha, "head_branch": "main",
+                                 "repository_id": repo["id"], "head_repository_id": repo["id"]}}
+
+    admission = artifact(6, "canonical-source-admission-123-2", "canonical-source-admission.json", receipt)
+    admission["created_at"] = "2026-12-28T00:49:29Z"
+    binding = artifact(7, "hf-runtime-identity-123-2", "hf-runtime-binding.json", world.body)
+    if mutation == "wrong_attempt_artifact": admission["name"] = "canonical-source-admission-123-1"
+    if mutation == "wrong_digest": admission["digest"] = "sha256:" + "f" * 64
+    jobs = [job, job] if mutation == "duplicate_job" else [job]
+    transport = Mock()
+    transport.json.side_effect = [run, {"artifacts": [binding, admission], "total_count": 2},
+                                  {"jobs": jobs, "total_count": len(jobs)}, binding]
+    transport.archive.side_effect = archives.__getitem__
+    if mutation is None:
+        assert FETCH_BINDING(transport, world.marker) == canonical(world.body)
+        assert [c.args for c in transport.archive.call_args_list] == [(6,), (7,)]
+    else:
+        with pytest.raises(identity.EvidenceBlocked):
+            FETCH_BINDING(transport, world.marker)
+        assert (7,) not in [c.args for c in transport.archive.call_args_list]
 
 
 def test_duplicate_json_selector_and_oversized_file_are_refused(world):

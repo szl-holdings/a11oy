@@ -165,6 +165,8 @@ def validate_archive(meta, archive, *, artifact_id, expected_digest, expected_na
         raise EvidenceBlocked("ARTIFACT_ARCHIVE_INVALID") from None
 
 REPOSITORY_ID = 1225834126
+PUBLISHER_WORKFLOW_ID = 288177871
+SOURCE_ADMISSION = "Admit the queued source before provider mutation"
 ORIGIN = "https://szlholdings-a11oy.hf.space"
 PASSIVE_PRODUCER = "Probe and ingest exact post-deploy readiness verdict"
 PRODUCER = "Collect and verify admitted execution evidence"
@@ -310,6 +312,55 @@ def _main(transport, source):
             "PROTECTED_SOURCE_NO_LONGER_CURRENT")
 
 
+def publisher_event(run):
+    """A workflow completion is a wake-up, never evidence of a merge."""
+    if run.get("event") in ("push", "workflow_dispatch"):
+        return True
+    return (run.get("event") == "workflow_run"
+            and type(run.get("workflow_id")) is int and run["workflow_id"] == PUBLISHER_WORKFLOW_ID
+            and all(type(run.get(key)) is dict and run[key].get("full_name") == REPOSITORY
+                    for key in ("repository", "head_repository")))
+
+
+def verify_source_admission(transport, run, artifacts, jobs=None):
+    """Bind automatic publication to the child run's exact-main ownership decision.
+
+    The publisher may still be running at boot. Its source job must already
+    have finished. Final execution coverage and relock remain separate checks.
+    """
+    if run["event"] != "workflow_run":
+        return
+    run_id, attempt, source = run["id"], run["run_attempt"], run["head_sha"]
+    if jobs is None:
+        jobs = _complete(transport.json(f"/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"), "jobs")
+    matches = [j for j in jobs if j.get("name") == SOURCE_ADMISSION]
+    require(len(matches) == 1, "SOURCE_ADMISSION_JOB_UNAVAILABLE")
+    job = matches[0]
+    require(job.get("run_id") == run_id and job.get("run_attempt") == attempt
+            and job.get("head_sha") == source and job.get("status") == "completed"
+            and job.get("conclusion") == "success", "SOURCE_ADMISSION_JOB_UNQUALIFIED")
+    name = f"canonical-source-admission-{run_id}-{attempt}"
+    selected = [a for a in artifacts if a.get("name") == name]
+    require(len(selected) == 1, "SOURCE_ADMISSION_ARTIFACT_UNAVAILABLE")
+    meta = selected[0]
+    artifact_id, declared = meta.get("id"), meta.get("digest")
+    require(type(artifact_id) is int and artifact_id > 0 and meta.get("expired") is False
+            and type(declared) is str and declared.startswith("sha256:") and digest(declared[7:]),
+            "SOURCE_ADMISSION_ARTIFACT_INVALID")
+    require(timestamp(job.get("started_at")) <= timestamp(meta.get("created_at"))
+            <= timestamp(job.get("completed_at")), "SOURCE_ADMISSION_TIME_MISMATCH")
+    member = "canonical-source-admission.json"
+    data = validate_archive(meta, transport.archive(artifact_id), artifact_id=artifact_id,
+                            expected_digest=declared[7:], expected_name=name, source=source,
+                            run_id=run_id, repository_id=REPOSITORY_ID, members={member})
+    receipt = strict(data[member])
+    require(receipt.get("schema") == "szl.hf-main-ownership/v1"
+            and receipt.get("repository") == REPOSITORY and receipt.get("branch") == "main"
+            and receipt.get("expected_sha") == receipt.get("observed_main_sha") == source
+            and receipt.get("status") == "OWNED" and receipt.get("source_verified") is True
+            and receipt.get("publish") is True, "SOURCE_ADMISSION_NOT_OWNED")
+
+
 def validate_verdict(payload, matrix, *, source, now, job, execution_bundle=None, execution_context=None):
     summary, rows, specs = payload.get("summary"), payload.get("results"), matrix.get("endpoints")
     requires_execution = type(specs) is dict and any(spec.get("method", "GET") not in ("GET", "HEAD")
@@ -385,7 +436,7 @@ def acquire(transport, source, matrix, *, now, execution_context_provider=None):
             "READINESS_RUN_ID_INVALID")
     run = transport.json(f"/actions/runs/{run_id}/attempts/{attempt}")
     require(run.get("id") == run_id and run.get("run_attempt") == attempt
-            and run.get("path") == WORKFLOW and run.get("event") in ("push", "workflow_dispatch")
+            and run.get("path") == WORKFLOW and publisher_event(run)
             and run.get("head_sha") == source and run.get("head_branch") == "main"
             and run.get("status") == "completed" and run.get("conclusion") == "success"
             and run.get("repository", {}).get("id") == REPOSITORY_ID
@@ -409,6 +460,7 @@ def acquire(transport, source, matrix, *, now, execution_context_provider=None):
             and timestamp(producer["completed_at"]) <= timestamp(relock_job["started_at"]),
             "READINESS_JOB_DEPENDENCY_ORDER_INVALID")
     artifacts = _complete(transport.json(f"/actions/runs/{run_id}/artifacts?per_page=100"), "artifacts")
+    verify_source_admission(transport, run, artifacts, jobs)
     name = f"canonical-a11oy-readiness-{run_id}-{attempt}"
     matches = [artifact for artifact in artifacts if artifact.get("name") == name]
     require(len(matches) == 1, "READINESS_ARTIFACT_UNAVAILABLE")

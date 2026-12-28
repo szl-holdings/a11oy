@@ -827,15 +827,17 @@ loadProfiles();
         method: "POST", body: bytes, signal: request.signal, cache: "no-store",
         mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
         headers: {
-          "Content-Type": "text/plain", "X-Willay-Source-Revision": revision, "X-Request-ID": id,
+          "Content-Type": "text/plain", "X-Willay-Source-Revision": revision, "X-Willay-Request-ID": id,
           "X-A11oy-Tenant": owner, "Authorization": "Bearer " + bearer
         }
       });
       if (!current()) return;
       const http = response.status;
       if (http === 401 || http === 403) return show("HOLD", "Access denied. Check the tenant and operator token.");
+      if (http === 409) return show("HOLD", "The checker revision changed. Save your draft and refresh the editor.");
+      if (http === 400) return show("HOLD", "The request was rejected. Save your draft and refresh the editor if this continues.");
       if (http !== 200 && http !== 503) {
-        return show(http === 400 || http === 413 || http === 422 ? "HOLD" : "UNAVAILABLE",
+        return show(http === 413 || http === 415 || http === 422 ? "HOLD" : "UNAVAILABLE",
           "The checker could not accept this request (HTTP " + http + ").");
       }
       if (!/^application\/json(?:;|$)/i.test(response.headers.get("content-type") || "")) {
