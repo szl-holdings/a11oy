@@ -9,16 +9,21 @@ Flow, fail-closed at every step:
 
 1. The prompt clears the deterministic doctrine gate (file-backed Colang
    flows plus the codename scan) before any model is called.
-2. The checks the reader will score are fixed, and their digest recorded,
+2. The prompt clears the egress gate: ``szl_governance_gateway.classify``
+   must rate it PUBLIC or INTERNAL, the allow-list the local Atelier route
+   also applies. RESTRICTED, SECRET or a classifier failure is BLOCKED with
+   no model request. A declared class can only raise the rating.
+3. The checks the reader will score are fixed, and their digest recorded,
    before the proposer answers.
-3. The proposer (default ``kimi-k3.1-pro``) answers.
-4. The answer clears the same doctrine gate.
-5. The reader (default ``nemotron-3.5-super``) scores each check in
+4. The proposer (default ``kimi-k3.1-pro``) answers.
+5. The answer clears the same doctrine gate, and the exact text sent to the
+   reader (question, answer and checks) clears the egress gate.
+6. The reader (default ``nemotron-3.5-super``) scores each check in
    [0, 1]. Only those numbers are read from its output; any verdict word it
    writes is discarded. Scores are capped at the 0.97 trust ceiling.
-6. The scores feed the locked weighted geometric-mean admit
+7. The scores feed the locked weighted geometric-mean admit
    (``szl_verify_nine.admit``: G >= tau and min(x) > 0).
-7. Every outcome mints a Khipu receipt holding digests, never raw text.
+8. Every outcome mints a Khipu receipt holding digests, never raw text.
 
 The result is ADVISORY. ADMITTED means the reader's scores cleared the
 geometric mean; it is not an execution allow and never becomes VERIFIED. A
@@ -56,6 +61,9 @@ PUBLIC_ROUTE = "BLOCKED"
 MAX_PROMPT_CHARS = 4096
 MAX_ANSWER_CHARS = 16000
 DEFAULT_TIMEOUT_S = 120.0
+# Mirrors szl_governance_gateway.SENSITIVITY; a test keeps the two equal.
+SENSITIVITY = ("PUBLIC", "INTERNAL", "RESTRICTED", "SECRET")
+EGRESS_CLASSES = ("PUBLIC", "INTERNAL")
 
 DEFAULT_CHECKS = (
     {"id": "answers_question",
@@ -76,6 +84,11 @@ NOT_CLAIMED = (
     "Independence: proposer and reader may share training data or failure "
     "modes.",
     "Public exposure: no route serves this; public fan-out stays BLOCKED.",
+    "Air gap: text leaves only when szl_governance_gateway.classify rates it "
+    "PUBLIC or INTERNAL. That classifier is a keyword list and can miss "
+    "sensitive text, and the gate treats every voter as remote.",
+    "Rate limits: there is no budget, rate or concurrency limit; one call "
+    "makes at most two model requests.",
 )
 
 _CHECK_ID = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
@@ -128,6 +141,31 @@ def doctrine_gate(text: str, stage: str) -> dict:
             "fired": fired, "codenames": codenames,
             "error": error or codename_error,
             "writer_is_judge": False}
+
+
+def egress_gate(text: str, stage: str, declared: Optional[str] = None) -> dict:
+    """Sensitivity allow-list for text sent to a model. Any failure blocks."""
+    klass, signals, error = None, [], None
+    try:
+        import szl_governance_gateway
+        verdict = szl_governance_gateway.classify(text, declared)
+        if isinstance(verdict, dict):
+            klass = verdict.get("class")
+            signals = [str(x) for x in verdict.get("signals") or []]
+        if not isinstance(klass, str) or klass not in SENSITIVITY:
+            klass, error = None, "classifier returned no known class"
+    except Exception as exc:
+        klass, error = None, "classifier unavailable: %s" % type(exc).__name__
+    passed = error is None and klass in EGRESS_CLASSES
+    return {"stage": stage, "decision": "PASS" if passed else "BLOCK",
+            "class": klass, "signals": signals, "error": error,
+            "allowed": list(EGRESS_CLASSES)}
+
+
+def _egress_reason(gate: dict) -> str:
+    if gate["error"] is not None:
+        return "EGRESS_CLASSIFIER_UNAVAILABLE"
+    return "EGRESS_CLASS_BLOCKED:%s" % gate["class"]
 
 
 def _default_lookup(voter_id: str) -> Any:
@@ -241,6 +279,7 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
                       checks: Optional[Iterable[dict]] = None,
                       weights: Optional[Iterable[float]] = None,
                       tau: float = szl_verify_nine.POLICY_TAU,
+                      declared: Optional[str] = None,
                       ns: str = "a11oy",
                       lookup: Optional[Callable[[str], Any]] = None,
                       dag: Any = None,
@@ -257,6 +296,10 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
             raise ValueError("weights must be positive, one per check")
     if tau < szl_verify_nine.POLICY_TAU:
         raise ValueError("tau may not be set below the policy threshold")
+    if declared is not None:
+        if not isinstance(declared, str) or declared.upper() not in SENSITIVITY:
+            raise ValueError("declared must be one of %s" % ", ".join(SENSITIVITY))
+        declared = declared.upper()
     lookup = lookup or _default_lookup
     dag = dag if dag is not None else szl_khipu.get_dag(RECEIPT_ORGAN, ns)
     checks_sha256 = _sha256(json.dumps(frozen, sort_keys=True,
@@ -302,6 +345,10 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     result["gates"]["input"] = doctrine_gate(prompt, "input")
     if result["gates"]["input"]["decision"] != "PASS":
         return finish(szl_verify_nine.DENY, "input_gate", "DOCTRINE_GATE_DENY")
+    result["gates"]["input_egress"] = egress_gate(prompt, "input_egress", declared)
+    if result["gates"]["input_egress"]["decision"] != "PASS":
+        return finish(szl_verify_nine.BLOCKED, "input_egress",
+                      _egress_reason(result["gates"]["input_egress"]))
 
     proposer_obj, proposer_id, problem = _resolve(proposer, lookup)
     reader_obj, reader_id, reader_problem = _resolve(reader, lookup)
@@ -330,9 +377,15 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     result["gates"]["output"] = doctrine_gate(answer, "output")
     if result["gates"]["output"]["decision"] != "PASS":
         return finish(szl_verify_nine.DENY, "output_gate", "DOCTRINE_GATE_DENY")
+    reader_prompt = _reader_prompt(prompt, answer, frozen)
+    result["gates"]["reader_egress"] = egress_gate(reader_prompt, "reader_egress",
+                                                   declared)
+    if result["gates"]["reader_egress"]["decision"] != "PASS":
+        return finish(szl_verify_nine.BLOCKED, "reader_egress",
+                      _egress_reason(result["gates"]["reader_egress"]))
     result["answer"] = answer
 
-    read = await _vote(reader_obj, _reader_prompt(prompt, answer, frozen),
+    read = await _vote(reader_obj, reader_prompt,
                        "Reply with JSON only.", max_tokens, timeout_s)
     result["reader"] = _voter_summary(reader_id, reader_obj, read)
     if read.get("status") != "ok":

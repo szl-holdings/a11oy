@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - second reader sends only PUBLIC and INTERNAL text to a model
+- `szl_second_reader` gated text with the Colang flows and the codename scan
+  but never classified its sensitivity, so a SECRET or RESTRICTED prompt
+  reached both voters (2 requests each, with stub voters). The prompt, and
+  the exact text sent to the reader, must now be rated PUBLIC or INTERNAL by
+  `szl_governance_gateway.classify`, the allow-list the local Atelier route
+  applies. Anything else, or a classifier failure, is BLOCKED with no model
+  request and still mints a receipt. A caller's `declared` class can only
+  raise the rating. The classifier is a keyword list and can miss sensitive
+  text. The no-route test now scans every tracked Python file.
+
 ### Fixed - second reader defaults to the voter ids that are still proposed
 - `szl_second_reader` defaulted to `kimi-k3.1-pro-ollama` and
   `nemotron-3.5-super-ollama`, the ids of szl-holdings/a11oy#4964, which was

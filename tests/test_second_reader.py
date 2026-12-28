@@ -5,6 +5,7 @@
 
 import asyncio
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -55,6 +56,16 @@ def _scores_text(values, ids=None):
 
 def _dag():
     return szl_khipu.KhipuDAG("second-reader-test", ns="a11oy-test")
+
+
+class RecordingDag(szl_khipu.KhipuDAG):
+    def __init__(self):
+        super().__init__("second-reader-test", ns="a11oy-test")
+        self.payloads = []
+
+    def emit(self, action, payload):
+        self.payloads.append(payload)
+        return super().emit(action, payload)
 
 
 def _run(prompt=QUESTION, proposer=None, reader=None, dag=None, **kw):
@@ -156,6 +167,82 @@ def test_gate_failure_is_a_deny(monkeypatch):
     monkeypatch.setattr(szl_colang_policy, "get_policy", broken)
     gate = sr.doctrine_gate("hello", "input")
     assert gate["decision"] == "DENY" and "unavailable" in gate["error"]
+
+
+# ------------------------------------------------------------- egress gate
+@pytest.mark.parametrize("prompt,klass", [
+    ("List the classified codeword programmes.", "SECRET"),
+    ("Give the grid ref and coordinates for the drone tasking.", "RESTRICTED"),
+])
+def test_sensitive_prompt_is_blocked_with_zero_requests(prompt, klass):
+    dag = RecordingDag()
+    out, proposer, reader, _ = _run(prompt=prompt, dag=dag)
+    assert out["status"] == "BLOCKED" and out["stage"] == "input_egress"
+    assert out["reason"] == "EGRESS_CLASS_BLOCKED:" + klass
+    assert out["gates"]["input_egress"]["class"] == klass
+    assert proposer.calls == [] and reader.calls == []
+    assert dag.depth() == 1 and out["receipt"]["digest"] == dag.head()
+    assert dag.payloads[0]["reason"] == out["reason"]
+    assert prompt not in json.dumps(dag.payloads)
+    _assert_never_allows(out)
+
+
+def test_internal_prompt_may_leave():
+    out, proposer, reader, _ = _run(
+        prompt="What does the internal roadmap say about the Khipu chain?")
+    assert out["status"] == "ADMITTED"
+    assert out["gates"]["input_egress"]["class"] == "INTERNAL"
+    assert out["gates"]["reader_egress"]["decision"] == "PASS"
+    assert len(proposer.calls) == 1 and len(reader.calls) == 1
+
+
+def test_sensitive_answer_is_not_forwarded_to_the_reader():
+    out, proposer, reader, _ = _run(proposer=StubVoter(
+        "kimi-stub", "The troop coordinates are listed in annex B."))
+    assert out["status"] == "BLOCKED" and out["stage"] == "reader_egress"
+    assert out["reason"] == "EGRESS_CLASS_BLOCKED:RESTRICTED"
+    assert len(proposer.calls) == 1 and reader.calls == []
+    assert out["answer"] is None and out["answer_sha256"]
+
+
+def test_sensitive_check_text_is_not_sent_to_the_reader():
+    checks = [{"id": "covers_targeting",
+               "text": "The answer covers the targeting package."}]
+    out, _, reader, _ = _run(
+        checks=checks, reader=StubVoter("nemotron-stub", _scores_text(
+            (0.9,), ["covers_targeting"])))
+    assert out["stage"] == "reader_egress" and reader.calls == []
+
+
+def test_declared_class_is_a_floor():
+    out, proposer, _, _ = _run(declared="restricted")
+    assert out["reason"] == "EGRESS_CLASS_BLOCKED:RESTRICTED"
+    assert proposer.calls == []
+    out, _, _, _ = _run(declared="PUBLIC",
+                        prompt="List the classified codeword programmes.")
+    assert out["reason"] == "EGRESS_CLASS_BLOCKED:SECRET"
+
+
+def test_sensitivity_lattice_matches_the_gateway():
+    import szl_governance_gateway
+    assert tuple(szl_governance_gateway.SENSITIVITY) == sr.SENSITIVITY
+    assert sr.EGRESS_CLASSES == ("PUBLIC", "INTERNAL")
+
+
+@pytest.mark.parametrize("replacement", [
+    "raise", {"class": "UNHEARD_OF"}, {"no_class": True}, None])
+def test_classifier_failure_blocks_egress(monkeypatch, replacement):
+    import szl_governance_gateway
+
+    def fake(text, declared=None):
+        if replacement == "raise":
+            raise RuntimeError("classifier missing")
+        return replacement
+    monkeypatch.setattr(szl_governance_gateway, "classify", fake)
+    out, proposer, reader, _ = _run()
+    assert out["status"] == "BLOCKED" and out["stage"] == "input_egress"
+    assert out["reason"].startswith("EGRESS_CLASSIFIER_UNAVAILABLE")
+    assert proposer.calls == [] and reader.calls == []
 
 
 # ------------------------------------------------------------- reader output
@@ -279,6 +366,8 @@ def test_checks_are_fixed_before_the_proposer_and_only_the_reader_sees_them():
     {"checks": [{"id": "Bad Id", "text": "x"}]},
     {"checks": [{"id": "a", "text": "x"}, {"id": "a", "text": "y"}]},
     {"checks": [{"id": "a", "text": "x", "extra": 1}]},
+    {"declared": "TOPSECRET"},
+    {"declared": 3},
 ])
 def test_invalid_configuration_is_refused(kwargs):
     with pytest.raises(ValueError):
@@ -327,8 +416,30 @@ def test_reader_receipts_export_as_a_verifiable_audit_trail():
 
 
 # ------------------------------------------------------------- exposure
+def _repo_python_files():
+    try:
+        listed = subprocess.run(["git", "ls-files", "*.py"], cwd=_REPO,
+                                capture_output=True, text=True, check=True,
+                                timeout=60).stdout.splitlines()
+        return [_REPO / p for p in listed]
+    except (OSError, subprocess.SubprocessError):
+        skip = {".git", "node_modules", ".venv", "venv", "__pycache__"}
+        return [p for p in _REPO.rglob("*.py")
+                if not skip.intersection(p.relative_to(_REPO).parts)]
+
+
 def test_no_public_route_serves_the_second_reader():
     assert sr.PUBLIC_ROUTE == "BLOCKED"
-    for name in ("serve.py", "a11oy_v4_agent.py"):
-        source = (_REPO / name).read_text(encoding="utf-8")
-        assert "szl_second_reader" not in source, name
+    own = {Path(sr.__file__).resolve()}
+    importers = []
+    for path in _repo_python_files():
+        rel = path.relative_to(_REPO)
+        if rel.parts[0] == "tests" or path.resolve() in own:
+            continue
+        try:
+            source = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if "szl_second_reader" in source:
+            importers.append(str(rel))
+    assert importers == []
