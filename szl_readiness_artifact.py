@@ -165,6 +165,7 @@ def validate_archive(meta, archive, *, artifact_id, expected_digest, expected_na
         raise EvidenceBlocked("ARTIFACT_ARCHIVE_INVALID") from None
 
 REPOSITORY_ID = 1225834126
+PUBLISHER_WORKFLOW_ID = 288177871
 ORIGIN = "https://szlholdings-a11oy.hf.space"
 PASSIVE_PRODUCER = "Probe and ingest exact post-deploy readiness verdict"
 PRODUCER = "Collect and verify admitted execution evidence"
@@ -176,6 +177,22 @@ DEADLINE = 30
 # Serving cannot extend the publisher's one-hour observation admission horizon,
 # even if the lifecycle worker stalls before its next refresh.
 SERVE_AGE = 3600
+
+
+def canonical_publisher_event(run):
+    """Check the publishing workflow, never the upstream pull request.
+
+    The pinned publisher checks Solo Green Merge's path, repository, event
+    and successful conclusion before issuing the binding. GitHub's attempt
+    record identifies the downstream hf-sync run. Both readers still bind
+    its exact attempt, main commit, repository and evidence independently.
+    """
+    if run.get("path") != WORKFLOW:
+        return False
+    if run.get("event") == "workflow_run":
+        workflow_id = run.get("workflow_id")
+        return type(workflow_id) is int and workflow_id == PUBLISHER_WORKFLOW_ID
+    return run.get("event") in ("push", "workflow_dispatch")
 
 
 @lru_cache(maxsize=1)
@@ -385,7 +402,7 @@ def acquire(transport, source, matrix, *, now, execution_context_provider=None):
             "READINESS_RUN_ID_INVALID")
     run = transport.json(f"/actions/runs/{run_id}/attempts/{attempt}")
     require(run.get("id") == run_id and run.get("run_attempt") == attempt
-            and run.get("path") == WORKFLOW and run.get("event") in ("push", "workflow_dispatch")
+            and canonical_publisher_event(run)
             and run.get("head_sha") == source and run.get("head_branch") == "main"
             and run.get("status") == "completed" and run.get("conclusion") == "success"
             and run.get("repository", {}).get("id") == REPOSITORY_ID
