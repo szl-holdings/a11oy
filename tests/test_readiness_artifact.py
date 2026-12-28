@@ -130,8 +130,10 @@ def observe(fake, now=None):
                            execution_context_provider=fake.owner)
 
 
-def test_exact_artifact_retains_original_clock_and_provenance(combined):
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch", "workflow_run"])
+def test_exact_artifact_retains_original_clock_and_provenance(combined, event):
     fake = FakeTransport(combined)
+    fake.run.update(event=event, workflow_id=288177871)
     result = observe(fake)
     assert result["verdict"]["checkedAt"] == fake.payload["checkedAt"]
     assert result["verdict"]["summary"]["requiredNotProbed"] == 5
@@ -139,6 +141,21 @@ def test_exact_artifact_retains_original_clock_and_provenance(combined):
     assert result["evidence"]["signatures_verified"] is True
     assert result["verdict"]["executionCoverage"]["requiredExecutionCovered"] == 5
     assert fake.calls.count("/branches/main") == 2
+
+
+@pytest.mark.parametrize("change", [
+    {"workflow_id": None}, {"workflow_id": 1}, {"workflow_id": "288177871"},
+    {"path": ".github/workflows/solo-green-merge.yml"}, {"head_sha": "b" * 40},
+    {"conclusion": "skipped"}, {"conclusion": "failure"}, {"status": "in_progress"},
+    {"head_repository": {"id": 2}},
+])
+def test_workflow_run_needs_exact_successful_publisher(combined, change):
+    fake = FakeTransport(combined)
+    fake.run.update(event="workflow_run", workflow_id=288177871)
+    fake.run.update(change)
+    with pytest.raises(subject.EvidenceBlocked, match="READINESS_RUN_UNQUALIFIED"):
+        observe(fake)
+    assert not any("/artifacts" in path for path in fake.calls)
 
 
 @pytest.mark.parametrize("field,value", [
