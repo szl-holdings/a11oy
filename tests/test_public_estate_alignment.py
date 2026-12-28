@@ -113,7 +113,6 @@ class PublicEstateAlignmentTests(unittest.TestCase):
                 "SZLHOLDINGS/szl-chief-engineer",
                 "SZLHOLDINGS/szl-command-center",
                 "SZLHOLDINGS/szl-constellation",
-                "SZLHOLDINGS/szl-constellation-staging",
                 "SZLHOLDINGS/szl-cosmos",
                 "SZLHOLDINGS/szl-cosmos-holo",
                 "SZLHOLDINGS/szl-cram-demo",
@@ -128,8 +127,8 @@ class PublicEstateAlignmentTests(unittest.TestCase):
                 "SZLHOLDINGS/szl-marketing",
                 "SZLHOLDINGS/szl-marketing-1-1",
                 "SZLHOLDINGS/szl-muhu-frontier",
-                "SZLHOLDINGS/szl-pref-arena-private",
                 "SZLHOLDINGS/szl-provenance-pitch",
+                "SZLHOLDINGS/szl-quartet-product-plane",
                 "SZLHOLDINGS/szl-receipt-constellation",
                 "SZLHOLDINGS/szl-receipts-chain",
                 "SZLHOLDINGS/szl-research-council",
@@ -213,7 +212,7 @@ class PublicEstateAlignmentTests(unittest.TestCase):
             row["id"]: row for row in self.contract["inventoryOnlyHuggingFaceRepositories"]
         }
         for space in ("SZLHOLDINGS/immune", "SZLHOLDINGS/immune-lattice",
-                      "SZLHOLDINGS/szl-constellation-staging"):
+                      "SZLHOLDINGS/szl-quartet-product-plane"):
             with self.subTest(space=space):
                 self.assertIn(space, alignment.measured_spaces(self.manifest))
                 self.assertEqual(reviewed[space], {

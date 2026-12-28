@@ -5742,12 +5742,11 @@ async def healthz() -> JSONResponse:
     # QHAPAQ 2026-08-28: this rollup.signer is the only health JSON that may
     # stamp DSSE-LIVE (pure status of the actual a11oy runtime key). Other /healthz
     # bodies must stay ABSENT/UNAVAILABLE — never copy this stamp.
-    dep, _frontier, _sovereign, _brain = await health_probe_snapshot(
+    dep, _frontier, _sovereign, _brain, _storage = await health_probe_snapshot(
         app, _healthz_dep_ping, _frontier_liveness_signal,
-        _sovereign_health_signal, _brain_health_signal,
+        _sovereign_health_signal, _brain_health_signal, storage=_ledger_storage_signal,
     )
     _ca = dep.get("checked_at")
-    _storage = _ledger_storage_signal()
     _signer = _signer_availability_signal()
     _preflight = _preflight_signal()
     # Source/image identity is diagnostic evidence, never an attestation.  The
@@ -17069,6 +17068,14 @@ except Exception as _rl_e:
     import sys as _rl_sys, traceback as _rl_tb
     print(f"[a11oy] a11oy Code run-loop FAILED (non-fatal): {_rl_e!r}", file=_rl_sys.stderr)
     _rl_tb.print_exc(file=_rl_sys.stderr)
+
+# Stateless Willay declarations are separate from the governed action loop.
+try:
+    import a11oy_willay_static_adapter as _willay_static
+    _willay_static.register(app)
+except Exception:
+    import sys as _willay_stderr
+    print("[a11oy] Willay declaration route unavailable", file=_willay_stderr.stderr)
 # ============================================================================
 # END: a11oy CODE — a11oy
 # ============================================================================
