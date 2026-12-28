@@ -316,6 +316,43 @@ def collection_payloads(c):
             "execution_authorized": False, "passive_probe_modified": False}}
 
 
+@pytest.mark.parametrize(("state", "failures", "storage_problem", "expected"), [
+    ("BLOCKED", ["github_inventory_unavailable"], None, "SERIES_A_GITHUB_INVENTORY_UNAVAILABLE"),
+    ("BLOCKED", ["huggingface_inventory_unavailable"], None, "SERIES_A_ESTATE_OBSERVATION_UNAVAILABLE"),
+    ("BLOCKED", ["fixture-private-diagnostic"], None, "SERIES_A_ESTATE_OBSERVATION_UNAVAILABLE"),
+    ("BLOCKED", ["github_inventory_unavailable"], "mount", "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+    ("BLOCKED", ["github_inventory_unavailable"], "chain", "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+    ("OBSERVED", ["github_inventory_unavailable"], None, "SERIES_A_ESTATE_OBSERVATION_UNAVAILABLE"),
+    ("OBSERVED", [], None, None),
+])
+def test_collector_distinguishes_estate_observation_from_storage(combined, state, failures, storage_problem, expected):
+    import httpx
+
+    payloads = collection_payloads(combined)
+    series = payloads[a.ORIGIN + "/api/a11oy/v1/series-a/status"]
+    series.update(state=state, critical_failures=failures)
+    if storage_problem == "mount":
+        series["storage"]["mount_verified"] = False
+    if storage_problem == "chain":
+        series["storage"]["chain_head"] = ""
+    requests = []
+
+    def handler(request):
+        requests.append(str(request.url))
+        return httpx.Response(200, json=payloads[str(request.url)])
+
+    with FixtureHTTPClient(transport=httpx.MockTransport(handler)) as client:
+        if expected is None:
+            assert collector.bracket(client, combined["context"])["series_receipt_count"] == 6
+        else:
+            with pytest.raises(collector.CollectionBlocked) as raised:
+                collector.bracket(client, combined["context"])
+            assert str(raised.value) == expected
+            assert expected not in collector.SERVING_RETRY_CODES
+    assert len(requests) == 4
+    assert all(collector.EXPORT_PREFIX not in url for url in requests)
+
+
 def test_get_only_collector_validates_signatures_and_full_before_after_bracket(combined):
     import httpx
     c = combined

@@ -1142,7 +1142,9 @@ class Collector:
                     )
                     if not isinstance(values, list):
                         raise RuntimeError("repository listing was not an array")
-                    repos.extend(item for item in values if isinstance(item, dict))
+                    if any(not isinstance(item, dict) for item in values):
+                        raise RuntimeError("repository listing contained a malformed entry")
+                    repos.extend(values)
                     if len(values) < 100:
                         complete = True
                         break
@@ -1154,6 +1156,17 @@ class Collector:
                     params={"q": f"org:{ORG} is:pr is:open is:public", "per_page": 1},
                     allowed_host="api.github.com",
                 )
+                if not isinstance(pr_data, dict) or pr_data.get("incomplete_results") is not False:
+                    raise RuntimeError("open pull request search was incomplete or malformed")
+                pr_count = pr_data.get("total_count")
+                if type(pr_count) is not int or pr_count < 0:
+                    raise RuntimeError("open pull request search returned an invalid total")
+                # Page one requests one result. Its shape must agree with the reported total.
+                items = pr_data.get("items")
+                if not isinstance(items, list) or len(items) != min(pr_count, 1):
+                    raise RuntimeError("open pull request search page did not match the total")
+                if items and not isinstance(items[0], dict):
+                    raise RuntimeError("open pull request search returned a malformed item")
             rows = [
                 {
                     "name": str(item.get("name") or ""),
@@ -1169,7 +1182,7 @@ class Collector:
                 "OBSERVED",
                 {
                     "repository_count": len(rows),
-                    "open_pull_request_count": int((pr_data or {}).get("total_count", 0)),
+                    "open_pull_request_count": pr_count,
                     "pagination_complete": True,
                     "repositories": rows,
                 },

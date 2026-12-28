@@ -32,6 +32,7 @@ def public_github_collector(
     token: str = "synthetic-public-token",
     repository_status: int = 200,
     search_status: int = 200,
+    search_body: bytes = b'{"total_count":5,"incomplete_results":false,"items":[{"id":17}]}',
     validate_malformed_header: bool = False,
 ) -> tuple[control.Collector, list[control.httpx.Request]]:
     """Exercise the real collector against an offline fixed-origin transport."""
@@ -53,7 +54,7 @@ def public_github_collector(
         if request.url.path.endswith("/repos"):
             return control.httpx.Response(repository_status, json=repositories)
         assert request.url.path == "/search/issues"
-        return control.httpx.Response(search_status, json={"total_count": 5})
+        return control.httpx.Response(search_status, content=search_body)
 
     original_client = control.httpx.AsyncClient
     transport = control.httpx.MockTransport(respond)
@@ -168,6 +169,62 @@ def test_github_public_inclusion_requires_explicit_consistent_privacy(
     assert observed.value["repositories"] == []
     assert observed.value["repository_count"] == 0
     assert "excluded-name-sentinel" not in json.dumps(observed.as_dict())
+
+
+@pytest.mark.parametrize("total", [0, 1, 1742])
+def test_github_public_search_preserves_complete_count(monkeypatch, total: int) -> None:
+    payload = {"total_count": total, "incomplete_results": False, "items": [{"id": 17}] if total else []}
+    collector, _ = public_github_collector(
+        monkeypatch, [public_repository()], search_body=json.dumps(payload).encode()
+    )
+    manifest = asyncio.run(collector.collect())
+
+    assert manifest["github_inventory_scope"] == "public-only"
+    assert manifest["github"]["state"] == "OBSERVED"
+    assert manifest["counts"]["github_open_pull_requests"] == total
+    assert manifest["counts"]["github_repositories"] == 1
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None, [], {}, {"incomplete_results": False, "items": []},
+        *({"total_count": value, "incomplete_results": False, "items": []}
+          for value in [None, -1, True, False, 0.0, 1.5, "0", "7"]),
+        {"total_count": 0, "items": []},
+        *({"total_count": 0, "incomplete_results": value, "items": []}
+          for value in [True, None, 0, "false"]),
+        {"total_count": 7, "incomplete_results": True, "items": [{"id": 17}]},
+        {"total_count": 0, "incomplete_results": False},
+        {"total_count": 0, "incomplete_results": False, "items": {}},
+        {"total_count": 0, "incomplete_results": False, "items": [{"id": 17}]},
+        {"total_count": 7, "incomplete_results": False, "items": []},
+        {"total_count": 7, "incomplete_results": False, "items": ["private-sentinel"]},
+        {"total_count": 7, "incomplete_results": False, "items": [{"id": 17}, {"id": 18}]},
+    ],
+)
+def test_invalid_public_search_withholds_inventory_counts(monkeypatch, payload) -> None:
+    collector, _ = public_github_collector(
+        monkeypatch, [public_repository()], search_body=json.dumps(payload).encode()
+    )
+    manifest = asyncio.run(collector.collect())
+
+    assert manifest["github_inventory_scope"] == "public-only"
+    assert manifest["github"] == {"state": "UNAVAILABLE", "detail": control._github_failure_detail()}
+    assert manifest["status"] == "BLOCKED"
+    assert manifest["critical_failures"] == ["github_inventory_unavailable"]
+    assert manifest["counts"]["github_open_pull_requests"] is None
+    assert manifest["counts"]["github_repositories"] is None
+
+
+def test_malformed_repository_row_withholds_partial_count(monkeypatch) -> None:
+    collector, calls = public_github_collector(monkeypatch, [public_repository(), None])
+    manifest = asyncio.run(collector.collect())
+
+    assert len(calls) == 1
+    assert manifest["github"] == {"state": "UNAVAILABLE", "detail": control._github_failure_detail()}
+    assert manifest["counts"]["github_repositories"] is None
+    assert manifest["counts"]["github_open_pull_requests"] is None
 
 
 @pytest.mark.parametrize("failing_endpoint", ["repositories", "search"])

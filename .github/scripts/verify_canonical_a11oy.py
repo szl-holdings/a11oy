@@ -142,6 +142,16 @@ class RelockError(RuntimeError):
     """The live canonical deployment does not satisfy the reviewed contract."""
 
 
+class SeriesAEstateUnavailable(RelockError):
+    """The persistence checks passed, but the estate observation is unavailable."""
+
+    def __init__(self, state, failures):
+        self.reason_code = "SERIES_A_ESTATE_OBSERVATION_UNAVAILABLE"
+        if state == "BLOCKED" and failures == ["github_inventory_unavailable"]:
+            self.reason_code = "SERIES_A_GITHUB_INVENTORY_UNAVAILABLE"
+        super().__init__("Series-A estate state is unavailable")
+
+
 @lru_cache(maxsize=1)
 def execution_validator():
     spec = importlib.util.spec_from_file_location("_relock_execution_readiness", REPOSITORY_ROOT / "szl_execution_readiness.py")
@@ -938,9 +948,6 @@ def validate_route(
         if (
             payload.get("schema") != "szl.series-a-status/v1"
             or payload.get("terminal") is not True
-            or payload.get("state") != "OBSERVED"
-            or not isinstance(critical_failures, list)
-            or critical_failures
             or str(payload.get("source_revision") or "").lower() != source_sha
             or payload.get("signing_key_source")
             != "persistent:env:SZL_COSIGN_PRIVATE_PEM"
@@ -975,6 +982,8 @@ def validate_route(
                 raise RelockError("empty Series-A receipt chain has a head")
         elif re.fullmatch(r"[0-9a-f]{64}", str(chain_head or "")) is None:
             raise RelockError("Series-A receipt chain head is invalid")
+        if payload.get("state") != "OBSERVED" or not isinstance(critical_failures, list) or critical_failures:
+            raise SeriesAEstateUnavailable(payload.get("state"), critical_failures)
         evidence["source_bound"] = True
         evidence["estate_state"] = payload["state"]
         evidence["critical_failures"] = list(critical_failures)

@@ -207,6 +207,8 @@ def bracket(client, context, *, hf_token=None):
         response._content = gate.acceptance.canonical(series)
         _relock().validate_route("series_a_status", response, context.source_revision, "SZL_GIT_SHA", ORIGIN,
                                  series_a_database="/tmp/a11oy-state/series-a/control-plane-v2.sqlite3")
+    except _relock().SeriesAEstateUnavailable as exc:
+        raise CollectionBlocked(exc.reason_code) from None
     except Exception:
         raise CollectionBlocked("SERIES_A_PERSISTENCE_UNAVAILABLE") from None
     persisted = series.get("storage")
