@@ -253,7 +253,23 @@ def validate_current_export(export, context, *, now=None):
                            "INVALID_COMPLETED_EXPORT")
     require(export["schema"] == "szl.execution-observation-export/v1", "EXPORT_SCHEMA_MISMATCH")
     require(export["archive_only"] is False, "CURRENT_BOOT_EXPORT_REQUIRED")
-    # Wrapper claims are not used to grant evidence, storage or authority.
+    # Match the governed operator's native export contract before stripping
+    # the wrapper. Only the independent checks below can establish evidence.
+    require(export["publication_eligible"] is False and export["execution_authorized"] is False
+            and export["passive_probe_modified"] is False, "NATIVE_EXPORT_CLAIMS_INVALID")
+    require(type(export["storage_acknowledgment"]) is dict, "INVALID_COMPLETED_EXPORT")
+    # Inspect the entire decoded JSON tree, including nested observations and
+    # acknowledgment metadata. Never treat any such flag as authorization.
+    pending = [export]
+    while pending:
+        item = pending.pop()
+        if type(item) is dict:
+            for field in ("execution_authorized", "publication_eligible"):
+                if field in item:
+                    require(item[field] is False, "NATIVE_EXPORT_CLAIMS_INVALID")
+            pending.extend(item.values())
+        elif type(item) is list:
+            pending.extend(item)
     bundle = export["bundle"]
     require(len(gate.acceptance.canonical(bundle)) <= 1024 * 1024, "ARTIFACT_MEMBER_SIZE_INVALID")
     coverage = gate.validate_execution(bundle, context, source=context.source_revision, now=now)

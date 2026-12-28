@@ -34,7 +34,9 @@ Run offline:  python szl_energy_ledger.py        (self-test: chain verify + tamp
 """
 from __future__ import annotations
 
+import copy
 import json
+import math
 import os
 import threading
 import time
@@ -266,6 +268,109 @@ def _entry_digest(seq: int, prev_digest: str, payload_digest: str) -> str:
     )
 
 
+_PRIVATE_NODE = "blackwell-primary"
+_PUBLIC_PRIVATE_NODE = "Sovereign GPU 4"
+# These are the two committed decision formats. Older charge decisions predate
+# source_job_digest. The parse column and prior chain retention anchor are optional.
+_OPTIONAL_PUBLIC_KEYS = {"source_job_digest", "column", "retention_anchor"}
+_PUBLIC_CHARGE_DECISION = {
+    "receipt_type": str, "node": str, "joules_measured": float, "joules_label": str,
+    "kwh": float, "grid_price_eur_mwh": float, "grid_paid_us_to_compute": bool,
+    "price_per_kwh_cents": int, "amount_cents": int, "currency": str, "ts": str,
+    "source_job_digest": str,
+    "honesty": {"sovereign": bool, "lambda": str, "free_energy": bool, "revenue": str},
+}
+_PUBLIC_RESET_DECISION = {
+    "schema": str, "reason": str, "reset_at": str, "prior_generation_sha256": str,
+    "quarantine_manifest_sha256": str, "authorization": str, "billable": bool,
+    "sovereign": bool, "lambda_status": str,
+    "prior_files": [{"name": str, "bytes": int, "sha256": str}],
+    "strict_errors": [{"file": str, "line": (int, type(None)), "column": int, "reason": str}],
+    "prior_chain": {
+        "ok": bool, "length": int, "links_intact": bool, "receipts_intact": bool, "genesis_prev": str,
+        "first_break": ({"index": int, "reason": str}, type(None)),
+        "retention_anchor": ({"first_seq": int, "external_prev_digest": str, "evidence": str,
+                              "retained_segments": [str]}, type(None)),
+    },
+}
+
+
+def _public_shape(value, shape) -> bool:
+    if isinstance(shape, dict):
+        return (isinstance(value, dict) and shape.keys() - _OPTIONAL_PUBLIC_KEYS <= value.keys()
+                and all(key in shape and _public_shape(item, shape[key]) for key, item in value.items()))
+    if isinstance(shape, list):
+        return isinstance(value, list) and all(_public_shape(item, shape[0]) for item in value)
+    if isinstance(shape, tuple):
+        return any(_public_shape(value, option) for option in shape)
+    if shape is float:
+        return type(value) is int or (type(value) is float and math.isfinite(value))
+    return type(value) is shape
+
+
+def _add_historical(total, value):
+    """Accumulate one historical field. An unreadable contribution makes that total unknown."""
+    if total is None:
+        return None
+    if value is None or value == "":
+        return total
+    if type(value) not in (int, float, str):
+        return None
+    try:
+        result = total + type(total)(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if type(result) is int or math.isfinite(result) else None
+
+
+def _as_object(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _public_scalars(record: dict, keys) -> dict:
+    scalar = (str, bool, int, float, type(None))
+    return {key: record[key] for key in keys if key in record and _public_shape(record[key], scalar)}
+
+
+def _public_entry(entry: dict) -> dict:
+    """Project a ledger entry without changing its durable record or receipt hash."""
+    job = _as_object(entry.get("job"))
+    receipt = _as_object(entry.get("receipt"))
+    decision = _as_object(receipt.get("decision"))
+    private_names = (_PRIVATE_NODE, _PUBLIC_PRIVATE_NODE)
+    private = job.get("node") in private_names or decision.get("node") in private_names
+
+    public = _public_scalars(entry, ("seq", "prev_digest", "billable", "reason",
+                                     "idempotency_key", "entry_digest"))
+    public["job"] = _public_scalars(job, ("node", "model", "tokens", "wall_s", "ts", "nvml_age_s",
+                                        "source_seq", "joules_input", "joules_input_label",
+                                        "joules_input_label_class"))
+    if private:
+        public["job"]["node"] = _PUBLIC_PRIVATE_NODE
+        if "model" in job:
+            public["job"]["model"] = "private chat model"
+    elif not (isinstance(job.get("node"), str) and job["node"] and job["node"] == decision.get("node")):
+        # Missing or conflicting provenance cannot establish that a model is public.
+        if not (decision.get("schema") == "SZL.Energy.LedgerReset.v1" and
+                job.get("node") == "a11oy-energy-ledger" and job.get("model") == "forensic-generation-reset"):
+            public["job"].pop("model", None)
+    public["charge"] = _public_scalars(_as_object(entry.get("charge")), ("status", "reason",
+                                     "would_charge_cents", "amount_cents"))
+    public_receipt = _public_scalars(receipt, ("schema", "payload_digest"))
+    charge_is_public = (decision.get("receipt_type") == "SZL.Energy.JouleCharge.v1" and decision.get("node") and
+                        (not private or decision.get("node") == _PUBLIC_PRIVATE_NODE) and
+                        _public_shape(decision, _PUBLIC_CHARGE_DECISION))
+    reset_is_public = (not private and decision.get("schema") == "SZL.Energy.LedgerReset.v1" and
+                       _public_shape(decision, _PUBLIC_RESET_DECISION))
+    # A redacted decision would not hash to the original digest.
+    if charge_is_public or reset_is_public:
+        public_receipt["decision"] = copy.deepcopy(decision)
+    else:
+        public_receipt["decision_withheld"] = True
+    public["receipt"] = public_receipt
+    return public
+
+
 # ---------------------------------------------------------------------------
 # The hash-chained ledger.
 # ---------------------------------------------------------------------------
@@ -320,18 +425,19 @@ class EnergyLedger:
         self._source_seen = {}
         self._recovery_info = None
         for entry in self._entries:
-            decision = entry.get("receipt", {}).get("decision", {})
+            decision = _as_object(_as_object(entry.get("receipt")).get("decision"))
             source_digest = decision.get("source_job_digest")
             if isinstance(source_digest, str) and source_digest:
                 self._source_seen.setdefault(source_digest, entry)
             if decision.get("schema") == "SZL.Energy.LedgerReset.v1":
+                verdict = _as_object(decision.get("prior_chain")).get("ok")
                 self._recovery_info = {
                     "state": "RECOVERED_GENERATION",
-                    "prior_generation_sha256": decision.get("prior_generation_sha256"),
-                    "prior_chain_ok": decision.get("prior_chain", {}).get("ok"),
-                    "quarantine_manifest_sha256": decision.get("quarantine_manifest_sha256"),
-                    "reset_at": decision.get("reset_at"),
+                    "prior_chain_ok": verdict if isinstance(verdict, bool) else None,
                 }
+                for key in ("prior_generation_sha256", "quarantine_manifest_sha256", "reset_at"):
+                    value = decision.get(key)
+                    self._recovery_info[key] = value if isinstance(value, str) else None
 
     def _build_reset_entry(self, quarantine: dict, prior_verdict: dict) -> dict:
         decision = {
@@ -589,7 +695,7 @@ class EnergyLedger:
         nvml_age_s = _derive_nvml_age_s(job, now=now)
 
         reading = JouleReading(
-            node=job.node,
+            node=_PUBLIC_PRIVATE_NODE if job.node == _PRIVATE_NODE else job.node,
             joules=0.0,
             label="UNKNOWN",
             nvml_age_s=nvml_age_s,
@@ -684,8 +790,12 @@ class EnergyLedger:
                         "index": i,
                         "reason": "seq is not contiguous within the retained generation",
                     }
-            receipt = e.get("receipt", {})
-            decision = receipt.get("decision", {})
+            receipt = _as_object(e.get("receipt"))
+            decision = receipt.get("decision")
+            if not isinstance(decision, dict):
+                receipts_intact = False
+                if first_break is None:
+                    first_break = {"index": i, "reason": "receipt or decision is not an object"}
             # (a) receipt re-hashes to its digest
             recomputed = sha256_canon(decision)
             if recomputed != receipt.get("payload_digest"):
@@ -756,26 +866,26 @@ class EnergyLedger:
                 reset_records += 1
                 continue
             jobs += 1
-            job_meta = e.get("job", {})
+            job_meta = _as_object(e.get("job"))
             # New blocked receipts carry zero decision joules but preserve the
             # caller's unverified input in job metadata. Legacy entries have no
             # such field, so their original decision remains the history source.
-            historical_joules_input += float(
-                job_meta.get("joules_input", d.get("joules_measured", 0.0)) or 0.0
+            historical_joules_input = _add_historical(
+                historical_joules_input, job_meta.get("joules_input", d.get("joules_measured"))
             )
-            tokens_total += int(job_meta.get("tokens", 0) or 0)
-            charge = e.get("charge", {})
+            tokens_total = _add_historical(tokens_total, job_meta.get("tokens"))
+            charge = _as_object(e.get("charge"))
             status = charge.get("status")
             if e.get("billable"):
                 historical_billable_receipts += 1
-                historical_reported_billable_joules += float(
-                    d.get("joules_measured", 0.0) or 0.0
+                historical_reported_billable_joules = _add_historical(
+                    historical_reported_billable_joules, d.get("joules_measured")
                 )
             if status == "dry-run":
-                would_charge_cents += int(charge.get("would_charge_cents", 0) or 0)
+                would_charge_cents = _add_historical(would_charge_cents, charge.get("would_charge_cents"))
                 dry_run += 1
             elif status == "charged":
-                charged_cents += int(charge.get("amount_cents", 0) or 0)
+                charged_cents = _add_historical(charged_cents, charge.get("amount_cents"))
             elif status == "blocked":
                 blocked += 1
         return {
@@ -786,10 +896,11 @@ class EnergyLedger:
             "joules_measured_billable": None,
             "joules_measured_label": "UNAVAILABLE",
             "joules_measured_reason": "NO_VERIFIED_EXCLUSIVE_JOB_ATTRIBUTION",
-            "historical_reported_joules_input": round(historical_joules_input, 6),
+            "historical_reported_joules_input": (
+                round(historical_joules_input, 6) if historical_joules_input is not None else None),
             "historical_reported_billable_joules": round(
                 historical_reported_billable_joules, 6
-            ),
+            ) if historical_reported_billable_joules is not None else None,
             "historical_billable_receipts": historical_billable_receipts,
             "historical_receipt_label": "REPORTED",
             "tokens_total": tokens_total,
@@ -803,7 +914,7 @@ class EnergyLedger:
             "kwh_total": None,
             "historical_reported_billable_kwh": round(
                 historical_reported_billable_joules / JOULES_PER_KWH, 9
-            ),
+            ) if historical_reported_billable_joules is not None else None,
         }
 
     def persistence_info(self) -> dict:
@@ -900,7 +1011,7 @@ class EnergyLedger:
         chain = self.verify()
         return {
             "ok": bool(chain["ok"] and self._load_error is None),
-            "receipts": receipts,
+            "receipts": [_public_entry(entry) for entry in receipts],
             "page": page,
             "chain": chain,
             "totals": self.totals(),
@@ -1099,11 +1210,14 @@ def handle_receipt(idem: str) -> dict:
         return {"ok": False, "error": "no receipt for idempotency_key", "idempotency_key": idem}
     receipt = e.get("receipt", {})
     recomputed = sha256_canon(receipt.get("decision", {}))
+    public = _public_entry(e)
     return {
         "ok": True,
         "idempotency_key": idem,
-        "entry": e,
+        "entry": public,
         "rehash": {
+            "scope": "STORED_DECISION",
+            "public_decision_available": "decision" in public["receipt"],
             "recomputed_payload_digest": recomputed,
             "stored_payload_digest": receipt.get("payload_digest"),
             "matches": recomputed == receipt.get("payload_digest"),

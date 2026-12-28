@@ -44,6 +44,52 @@ class CollectorReasonCodes(unittest.TestCase):
         self.assertEqual(set(result), {"collected", "error", "execution_authorized"})
         return result
 
+    def current_export(self):
+        return {"schema": "szl.execution-observation-export/v1", "bundle": {"fixture": True},
+                "storage_acknowledgment": {"entry": {"label": "series_a"}},
+                "archive_only": False, "publication_eligible": False,
+                "execution_authorized": False, "passive_probe_modified": False}
+
+    def test_export_claims_require_literal_false_before_bundle_verification(self):
+        for name in ("publication_eligible", "execution_authorized", "passive_probe_modified"):
+            for value in (True, 0, None, "false"):
+                with self.subTest(name=name, value=value), mock.patch.object(
+                        self.c.gate, "validate_execution") as verify:
+                    export = self.current_export()
+                    export[name] = value
+                    with self.assertRaisesRegex(self.c.CollectionBlocked, "^NATIVE_EXPORT_CLAIMS_INVALID$"):
+                        self.c.validate_current_export(export, mock.Mock())
+                    verify.assert_not_called()
+
+    def test_export_acknowledgment_must_be_an_object(self):
+        for ack in (None, [], "confirmed", True):
+            with self.subTest(ack=ack), mock.patch.object(self.c.gate, "validate_execution") as verify:
+                export = self.current_export()
+                export["storage_acknowledgment"] = ack
+                with self.assertRaisesRegex(self.c.CollectionBlocked, "^INVALID_COMPLETED_EXPORT$"):
+                    self.c.validate_current_export(export, mock.Mock())
+                verify.assert_not_called()
+
+    def test_native_export_cannot_inject_nested_authority(self):
+        for section in ("storage_acknowledgment", "bundle"):
+            for field in ("execution_authorized", "publication_eligible"):
+                with self.subTest(section=section, field=field), mock.patch.object(
+                        self.c.gate, "validate_execution") as verify:
+                    export = self.current_export()
+                    export[section] = {"extra": [{"nested": {field: True}}]}
+                    with self.assertRaisesRegex(self.c.CollectionBlocked, "^NATIVE_EXPORT_CLAIMS_INVALID$"):
+                        self.c.validate_current_export(export, mock.Mock())
+                    verify.assert_not_called()
+
+    def test_valid_wrapper_still_requires_independent_bundle_verification(self):
+        export = self.current_export()
+        context = mock.Mock()
+        with mock.patch.object(self.c.gate, "validate_execution",
+                               side_effect=self.c.gate.CombinedEvidenceError("FIXTURE_REFUSED")) as verify:
+            with self.assertRaisesRegex(self.c.gate.CombinedEvidenceError, "^FIXTURE_REFUSED$"):
+                self.c.validate_current_export(export, context)
+            verify.assert_called_once_with(export["bundle"], context, source=context.source_revision, now=None)
+
     def test_series_a_bracket_distinguishes_failures_without_exposing_values(self):
         ctx = mock.Mock(source_revision="a" * 40, runtime_revision="b" * 40,
                         runtime_boot_id="boot")
