@@ -17,6 +17,9 @@ looking up the nonce. Read the collector's fixed error code before taking action
 
 | Code | Meaning | Next step |
 |---|---|---|
+| `SERIES_A_GITHUB_INVENTORY_UNAVAILABLE` or `SERIES_A_HF_INVENTORY_UNAVAILABLE` | The terminal snapshot names a single unavailable inventory. | Match the status digest to the manifest and check the named public observation. Wait for a fresh successful observation before verification. |
+| `SERIES_A_ESTATE_BLOCKED` | The terminal snapshot is blocked for another or multiple reasons. | Review the matching manifest. This code does not certify storage health. |
+| `SERIES_A_PERSISTENCE_UNAVAILABLE` | The remaining Series-A status and storage contract could not be validated. | Check the source, terminal state, mount, receipt sequence and chain head before attributing failure to disk. |
 | `OPERATOR_REQUIRED` | The runtime did not recognize the caller as an operator. | Check the approved operator credential binding. This result tells you nothing about whether an export exists. |
 | `TENANT_REQUIRED` | The tenant check failed. | Verify that the operator and the collector use the configured tenant. |
 | `OPERATOR_BINDING_CHANGED` | The current operator reference differs from the original one. | Stop and verify the original tenant and admission record. |

@@ -199,6 +199,16 @@ def bracket(client, context, *, hf_token=None):
         _relock().validate_state_store_status(storage)
     except Exception:
         raise CollectionBlocked("FENCED_STORAGE_UNAVAILABLE") from None
+    # The route validator also checks the estate snapshot. A terminal refusal
+    # from the collector is not evidence of disk failure. Keep the fenced-store
+    # check above first and never copy upstream messages into a public reason.
+    if series.get("terminal") is True and series.get("state") == "BLOCKED":
+        failures = series.get("critical_failures")
+        if failures == ["github_inventory_unavailable"]:
+            raise CollectionBlocked("SERIES_A_GITHUB_INVENTORY_UNAVAILABLE")
+        if failures == ["huggingface_inventory_unavailable"]:
+            raise CollectionBlocked("SERIES_A_HF_INVENTORY_UNAVAILABLE")
+        raise CollectionBlocked("SERIES_A_ESTATE_BLOCKED")
     try:
         response = _relock().requests.Response()
         response.status_code = 200
