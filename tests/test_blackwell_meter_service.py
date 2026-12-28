@@ -49,16 +49,59 @@ class BlackwellMeterService(unittest.TestCase):
                         self.assertEqual(launcher.main(), os.EX_CONFIG)
                     path.write_text(self.inputs[name])
 
-    def test_preflight_needs_matching_power_and_counter_before_listen(self):
+    def test_preflight_needs_two_fresh_advancing_polls_before_listen(self):
+        import omen_joule_exporter as exporter
+
+        def poll(*, index=0, gpu=None, mj=101, ts=102, power=15.0):
+            uuid = self.gpu if gpu is None else gpu
+            return [(index, uuid, "test", power)], {index: {"uuid": uuid, "mj": mj, "ts": ts}}
+
+        first = poll(ts=100, mj=100)
+        cases = [
+            ("progress", first, poll(), 0),
+            ("missing", ([], {}), poll(), os.EX_TEMPFAIL),
+            ("disappeared", first, ([], {}), os.EX_TEMPFAIL),
+            ("changed GPU", first, poll(gpu="other"), os.EX_TEMPFAIL),
+            ("renumbered", first, poll(index=1), os.EX_TEMPFAIL),
+            ("no power", first, poll(power=None), os.EX_TEMPFAIL),
+            ("stale", poll(ts=1, mj=100), poll(), os.EX_TEMPFAIL),
+            ("expired between polls", poll(ts=101 - exporter.MAX_SAMPLE_AGE_S, mj=100),
+             poll(), os.EX_TEMPFAIL),
+            ("future", first, poll(ts=103), os.EX_TEMPFAIL),
+            ("same timestamp", first, poll(ts=100), os.EX_TEMPFAIL),
+            ("frozen", first, poll(mj=100), os.EX_TEMPFAIL),
+            ("reset", first, poll(mj=0), os.EX_TEMPFAIL),
+            ("nonfinite", first, poll(mj=float("nan")), os.EX_TEMPFAIL),
+            ("missing counter", first, (poll()[0], {}), os.EX_TEMPFAIL),
+            ("counter UUID", first, (poll()[0], poll(gpu="other")[1]), os.EX_TEMPFAIL),
+        ]
+        for label, a, b, status in cases:
+            clock = SimpleNamespace(time=iter([100, 102]).__next__, sleep=lambda _: None)
+            with self.subTest(label=label), patch.object(launcher, "time", clock), \
+                    patch.object(exporter, "_read_gpu_sample", side_effect=[a, b]), \
+                    patch.object(exporter, "main", side_effect=AssertionError("listener started")):
+                self.assertEqual(launcher.main(check=True), status)
+
+    def test_missing_or_unmatched_hardware_rejects_before_sleep(self):
         import omen_joule_exporter as exporter
         rows = [(0, self.gpu, "test", 15.0)]
-        with patch.object(exporter, "main", side_effect=AssertionError("listener started")):
-            for power, counters, status in [(rows, {0: {"uuid": self.gpu}}, 0),
-                                            (rows, {0: {"uuid": "other"}}, os.EX_TEMPFAIL),
-                                            (rows, {}, os.EX_TEMPFAIL), ([], {}, os.EX_TEMPFAIL)]:
-                with self.subTest(status=status), patch.object(exporter, "_read_gpu_power", return_value=power), \
-                        patch.object(exporter, "_read_gpu_energy_counters", return_value=counters):
-                    self.assertEqual(launcher.main(check=True), status)
+        for power, counters in [(rows, {0: {"uuid": "other"}}), (rows, {}), ([], {})]:
+            with self.subTest(power=power, counters=counters), \
+                    patch.object(exporter, "_read_gpu_power", return_value=power), \
+                    patch.object(exporter, "_read_gpu_energy_counters", return_value=counters), \
+                    patch.object(launcher.time, "sleep", side_effect=AssertionError("slept")):
+                self.assertEqual(launcher.main(check=True), os.EX_TEMPFAIL)
+
+    def test_stalled_device_also_blocks_service_startup(self):
+        import omen_joule_exporter as exporter
+        clock = SimpleNamespace(time=iter([100, 102]).__next__, sleep=lambda _: None)
+        rows = [(0, self.gpu, "test", 15.0)]
+        counters = [{0: {"uuid": self.gpu, "mj": 1, "ts": ts}} for ts in (100, 102)]
+        with patch.object(launcher, "time", clock), \
+                patch.object(exporter, "_read_gpu_power", return_value=rows), \
+                patch.object(exporter, "_read_gpu_energy_counters", side_effect=counters), \
+                patch.object(exporter, "main", side_effect=AssertionError("listener started")):
+            self.assertEqual(launcher.main(), os.EX_TEMPFAIL)
 
     def test_real_sampler_selects_one_gpu_and_restarts_continuity_after_replacement(self):
         import omen_joule_exporter as exporter
@@ -119,13 +162,18 @@ class BlackwellMeterService(unittest.TestCase):
         def synthetic_hardware():
             module = load_exporter()
             module._read_gpu_power = lambda: [(0, self.gpu, "synthetic", 15.0)]
-            module._read_gpu_energy_counters = lambda: {0: {"uuid": self.gpu, "mj": 120, "ts": 1}}
+            polls = iter([100, 102])
+            def counters():
+                ts = next(polls)
+                return {0: {"uuid": self.gpu, "mj": ts * 1000, "ts": ts}}
+            module._read_gpu_energy_counters = counters
             module.ThreadingHTTPServer = server_factory
             module._sampler = lambda gpu_uuid: None
             state["exporter"] = module
             return module
 
-        with patch.dict(os.environ, config), patch.dict(sys.modules), \
+        clock = SimpleNamespace(time=iter([100, 102]).__next__, sleep=lambda _: None)
+        with patch.dict(os.environ, config), patch.dict(sys.modules), patch.object(launcher, "time", clock), \
                 patch.object(launcher, "configured_exporter", side_effect=synthetic_hardware):
             sys.modules.pop("omen_joule_exporter", None)
             worker = threading.Thread(target=launcher.main, daemon=True)
