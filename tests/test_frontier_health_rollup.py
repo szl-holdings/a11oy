@@ -525,3 +525,112 @@ def test_slow_storage_read_is_shared_and_cannot_block_unrelated_liveness(health_
             assert calls == [1]
         finally:
             release.set()
+
+
+def _carry_scenario(first, max_age=None, wait=0.0):
+    """One completed frontier read, then a second read that misses the deadline."""
+    import asyncio
+    import threading
+
+    import szl_backend_hardening as bh
+
+    async def scenario():
+        app = FastAPI()
+        release = threading.Event()
+        values = [first]
+
+        def probe():
+            if values:
+                return values.pop()
+            assert release.wait(5)
+            return {"status": "ok", "operational_readiness": {"ready": True}}
+
+        async def dep():
+            return {"status": "ok"}
+
+        async def read():
+            return (await bh.health_probe_snapshot(app, dep, probe, dict, dict))[1]
+
+        try:
+            completed = await read()
+            if max_age is not None:
+                bh.HEALTH_CARRY_MAX_AGE_S = max_age
+            await asyncio.sleep(wait)
+            return completed, await read()
+        finally:
+            release.set()
+
+    return asyncio.run(scenario())
+
+
+_NOT_READY = {"status": "degraded", "endpoints_total": 2, "endpoints_live": 1,
+              "operational_readiness": {"ready": False, "state": "NOT_READY"}}
+
+
+def test_cold_refresh_carries_the_last_not_ready_observation_with_its_age(monkeypatch):
+    import szl_backend_hardening as bh
+
+    monkeypatch.setattr(bh, "HEALTH_PROBE_BUDGET_S", 0.2)
+    completed, during_refresh = _carry_scenario(_NOT_READY)
+    assert completed == _NOT_READY
+    observation = during_refresh.pop("observation")
+    assert during_refresh == _NOT_READY
+    assert observation["state"] == "CARRIED_FORWARD"
+    assert observation["reason"] == "HEALTH_PROBE_DEADLINE"
+    assert observation["refresh"] == "IN_FLIGHT"
+    assert 0 <= observation["age_seconds"] <= observation["max_age_seconds"]
+
+
+@pytest.mark.parametrize("first", [
+    {"status": "ok", "operational_readiness": {"ready": True, "state": "READY"}},
+    {"status": "degraded", "operational_readiness": {"ready": True}},
+    {"status": "degraded"},
+    {"status": "unavailable", "endpoints_total": None, "error": "ValueError: x"},
+])
+def test_ready_or_unusable_observation_is_never_carried(first, monkeypatch):
+    import szl_backend_hardening as bh
+
+    monkeypatch.setattr(bh, "HEALTH_PROBE_BUDGET_S", 0.2)
+    _, during_refresh = _carry_scenario(first)
+    assert during_refresh == {"status": "unavailable", "endpoints_total": None,
+                              "endpoints_live": None, "error": "HEALTH_PROBE_DEADLINE"}
+
+
+def test_carried_observation_expires(monkeypatch):
+    import szl_backend_hardening as bh
+
+    monkeypatch.setattr(bh, "HEALTH_PROBE_BUDGET_S", 0.2)
+    monkeypatch.setattr(bh, "HEALTH_CARRY_MAX_AGE_S", 90.0)
+    _, during_refresh = _carry_scenario(_NOT_READY, max_age=0.05, wait=0.1)
+    assert during_refresh["error"] == "HEALTH_PROBE_DEADLINE"
+    assert "observation" not in during_refresh
+
+
+def test_carried_observation_keeps_health_not_ready_without_a_probe_blocker(
+        health_route, monkeypatch):
+    import threading
+
+    import szl_backend_hardening as bh
+
+    client, scope = health_route
+    release = threading.Event()
+    values = [_NOT_READY]
+
+    def frontier():
+        if values:
+            return values.pop()
+        assert release.wait(5)
+        return {"status": "ok", "operational_readiness": {"ready": True}}
+
+    monkeypatch.setattr(bh, "HEALTH_PROBE_BUDGET_S", 0.2)
+    scope["_frontier_liveness_signal"] = frontier
+    with client:
+        try:
+            assert client.get("/api/a11oy/healthz").json()["rollup"]["frontier"] == _NOT_READY
+            body = client.get("/api/a11oy/healthz").json()
+        finally:
+            release.set()
+    assert body["degraded_reasons"] == []
+    assert body["operational_readiness"]["ready"] is False
+    assert body["operational_readiness"]["status"] == "NOT_READY"
+    assert body["rollup"]["frontier"]["observation"]["state"] == "CARRIED_FORWARD"

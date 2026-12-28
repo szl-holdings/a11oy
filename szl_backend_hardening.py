@@ -86,6 +86,12 @@ DOCTRINE: Dict[str, Any] = {
 # their own transport timeouts and only one worker per probe can be outstanding
 # for an application on this event loop.
 HEALTH_PROBE_BUDGET_S = 2.5
+# A cold frontier sweep outlasts the budget, and the manifest cache is shorter
+# than most polling intervals, so a slow poller would otherwise never see the
+# capability evidence at all. Only a completed NOT_READY observation is carried,
+# so a carried one can never assert readiness, and it always states its age.
+HEALTH_CARRY_MAX_AGE_S = 90.0
+_HEALTH_CARRY_ATTR = "szl_health_last_frontier_observation"
 _HEALTH_FLIGHTS: dict[tuple, asyncio.Task] = {}
 _HEALTH_FLIGHTS_LOCK = threading.Lock()
 
@@ -100,10 +106,28 @@ async def health_probe_snapshot(app, dependency, frontier, sovereign, brain, *, 
                 value = await asyncio.wait_for(read(), timeout=HEALTH_PROBE_BUDGET_S)
             else:
                 value = await asyncio.to_thread(read)
-            return value if isinstance(value, dict) else None
+            value = value if isinstance(value, dict) else None
         except Exception:
             # Never propagate internal transport details to a public health endpoint.
             return None
+        if name == "frontier" and value is not None:
+            setattr(app.state, _HEALTH_CARRY_ATTR, (value, time.monotonic()))
+        return value
+
+    def carried_frontier():
+        entry = getattr(app.state, _HEALTH_CARRY_ATTR, None)
+        if entry is None:
+            return None
+        value, stored_at = entry
+        age = time.monotonic() - stored_at
+        readiness = value.get("operational_readiness")
+        if (age > HEALTH_CARRY_MAX_AGE_S or value.get("status") != "degraded"
+                or not isinstance(readiness, dict) or readiness.get("ready") is not False):
+            return None
+        return {**value, "observation": {
+            "state": "CARRIED_FORWARD", "reason": "HEALTH_PROBE_DEADLINE",
+            "refresh": "IN_FLIGHT", "age_seconds": round(age, 1),
+            "max_age_seconds": HEALTH_CARRY_MAX_AGE_S}}
 
     def flight(name, read):
         key = (loop, id(app), name)
@@ -138,8 +162,9 @@ async def health_probe_snapshot(app, dependency, frontier, sovereign, brain, *, 
 
     snapshot = (
         observation(tasks[0], {"status": "unreachable", "backend_alive": False}),
-        observation(tasks[1], {"status": "unavailable", "endpoints_total": None,
-                               "endpoints_live": None}),
+        (carried_frontier() if tasks[1] not in done else None)
+        or observation(tasks[1], {"status": "unavailable", "endpoints_total": None,
+                                  "endpoints_live": None}),
         observation(tasks[2], {"reachable": False, "model": "szl-sovereign-local",
                                "label": "UNAVAILABLE", "gpu_verified": False,
                                "ownership_proof": "UNAVAILABLE"}),
