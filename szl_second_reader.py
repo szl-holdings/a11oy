@@ -11,9 +11,9 @@ Flow, fail-closed at every step:
    flows plus the codename scan) before any model is called.
 2. The checks the reader will score are fixed, and their digest recorded,
    before the proposer answers.
-3. The proposer (default ``kimi-k3.1-pro-ollama``) answers.
+3. The proposer (default ``kimi-k3.1-pro``) answers.
 4. The answer clears the same doctrine gate.
-5. The reader (default ``nemotron-3.5-super-ollama``) scores each check in
+5. The reader (default ``nemotron-3.5-super``) scores each check in
    [0, 1]. Only those numbers are read from its output; any verdict word it
    writes is discarded. Scores are capped at the 0.97 trust ceiling.
 6. The scores feed the locked weighted geometric-mean admit
@@ -26,9 +26,10 @@ model never emits ALLOW here. Missing keys, unregistered voters, timeouts and
 unparseable reader output are UNAVAILABLE or BLOCKED, never a score of zero
 presented as a measurement.
 
-Default voter ids come from szl-holdings/a11oy PR 4964 (Ollama-served Kimi
-K3.1 Pro and Nemotron 3.5 Super, open at the time of writing). Until it
-merges, those ids are not in the registry and every call is UNAVAILABLE.
+Default voter ids are the ones szl-holdings/a11oy PR 4962 registers for the
+Ollama-served Kimi K3.1 Pro and Nemotron 3.5 Super (endpoint from
+``A11OY_OLLAMA_URL``). Until a PR registering them merges, the ids are not in
+the registry and every call is UNAVAILABLE. Either id can be overridden.
 
 Prior art, cited rather than claimed: L. Zheng et al., "Judging LLM-as-a-Judge
 with MT-Bench and Chatbot Arena" (NeurIPS 2023 Datasets and Benchmarks), for
@@ -48,8 +49,8 @@ import szl_khipu
 import szl_verify_nine
 
 KIND = "szl.second-reader/v1"
-DEFAULT_PROPOSER_ID = "kimi-k3.1-pro-ollama"
-DEFAULT_READER_ID = "nemotron-3.5-super-ollama"
+DEFAULT_PROPOSER_ID = "kimi-k3.1-pro"
+DEFAULT_READER_ID = "nemotron-3.5-super"
 RECEIPT_ORGAN = "second-reader"
 PUBLIC_ROUTE = "BLOCKED"
 MAX_PROMPT_CHARS = 4096

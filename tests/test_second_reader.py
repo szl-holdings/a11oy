@@ -243,11 +243,18 @@ def test_unregistered_voter_ids_are_unavailable():
 
 
 def test_default_ids_without_ollama_credentials_are_unavailable(monkeypatch):
-    for name in ("OLLAMA_API_KEY", "OLLAMA_HOST"):
+    names = {"A11OY_OLLAMA_URL", "OLLAMA_API_KEY", "OLLAMA_HOST"}
+    for voter_id in (sr.DEFAULT_PROPOSER_ID, sr.DEFAULT_READER_ID):
+        try:
+            voter = sr._default_lookup(voter_id)
+        except Exception:
+            voter = None
+        names.update(getattr(voter, "ENV_VARS", None) or [])
+    for name in names:
         monkeypatch.delenv(name, raising=False)
     out = asyncio.run(sr.second_read(QUESTION, dag=_dag()))
     assert (out["proposer"]["voter_id"], out["reader"]["voter_id"]) == (
-        "kimi-k3.1-pro-ollama", "nemotron-3.5-super-ollama")
+        "kimi-k3.1-pro", "nemotron-3.5-super")
     assert out["status"] == "UNAVAILABLE"
     assert out["scores"] is None and out["admit"] is None
 

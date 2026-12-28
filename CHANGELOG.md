@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - second reader defaults to the voter ids that are still proposed
+- `szl_second_reader` defaulted to `kimi-k3.1-pro-ollama` and
+  `nemotron-3.5-super-ollama`, the ids of szl-holdings/a11oy#4964, which was
+  closed without merging before #4965 merged. The defaults are now
+  `kimi-k3.1-pro` and `nemotron-3.5-super`, the ids szl-holdings/a11oy#4962
+  registers. Calls stay UNAVAILABLE until a PR registering them merges and
+  `A11OY_OLLAMA_URL` is set. The credential-free test now clears whatever
+  credential names the registered voters declare.
+
 ### Added - Khipu audit-trail export and an advisory second reader (ROADMAP, library only)
 - `szl_khipu_aat.py` exports a Khipu receipt chain as Agent Audit Trail
   records (draft-sharif-agent-audit-trail-11, an individual Internet-Draft,
@@ -23,9 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checks fixed before the answer exists; only its numbers feed the locked
   geometric-mean admit, capped at the 0.97 trust ceiling. The result is
   advisory, never ALLOW, and every outcome mints a Khipu receipt. Default
-  voters are the Ollama-served Kimi K3.1 Pro and Nemotron 3.5 Super ids from
-  szl-holdings/a11oy#4964; until that merges, and whenever no Ollama
-  credential is set, the result is UNAVAILABLE. No route serves either module.
+  voters are the Ollama-served Kimi K3.1 Pro and Nemotron 3.5 Super; until
+  their voters are registered, and whenever no Ollama credential is set, the
+  result is UNAVAILABLE. No route serves either module.
 
 ### Fixed - Finance Space preserves upstream 429 and readiness cooldown
 - The public Finance projection treated an upstream HTTP 429 as
