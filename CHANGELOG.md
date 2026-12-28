@@ -9,17 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added - advisory Kimi + Nemotron council (operator tool, no route)
-- `szl_ollama_council.py` sends one prompt to `kimi-k3.1-pro:cloud` and
-  `nemotron-3.5-super:cloud` through the Ollama endpoint named by
-  `SZL_OLLAMA_COUNCIL_URL` and reports `AGREE`, `DISAGREE` or `INCOMPLETE`.
-  The result is advisory: `admit` is always `NOT_ASSERTED` and no receipt is
-  minted. Both members are cloud tags, so a RESTRICTED or SECRET prompt (per
-  `szl_governance_gateway.classify`) is refused before any request; an unset
-  endpoint is `UNAVAILABLE`. It registers no route and is not wired into the
-  public service. Tested against a local stand-in server only; live agreement
-  quality is not measured.
-
 ### Fixed - `/healthz` keeps the last NOT_READY frontier evidence during a cold sweep
 - A cold frontier manifest sweep (7.5 s observed on 2026-12-28) outlasts the
   2.5 s health budget, and the manifest cache lasts 20 s, so a poller slower
