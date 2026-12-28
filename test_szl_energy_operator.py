@@ -1313,6 +1313,103 @@ def test_missing_anchor_base_blocks_only_anchor_requests(monkeypatch):
                 transport.assert_not_called()
 
 
+def test_shared_gateway_checks_exact_models_per_sweep_before_jobs_and_soak(monkeypatch, tmp_path):
+    from email.message import Message
+
+    origin = "https://gateway.invalid/v1"
+    monkeypatch.setenv("A11OY_MODEL_BASE_URL", origin)
+    monkeypatch.setenv("A11OY_BTW_GEN_MODEL", "chat-fixture")
+    monkeypatch.setenv("A11OY_BTW_EMBED_MODEL", "embed-fixture")
+    monkeypatch.setattr(OP, "_with_model_access_headers", lambda headers, url: headers)
+    monkeypatch.setattr(OP, "_fetch_joule_meter", lambda: None)
+    monkeypatch.setattr(OP, "_soak_batch_size", lambda: 3)
+    node, *others = OP._default_nodes()
+    assert node.require_catalog and not any(n.require_catalog for n in others)
+    op = OP.OperatorDaemon(nodes=[node], state_path=str(tmp_path / "state.json"), allow_stub=True)
+    monkeypatch.setattr(op, "_resolve_posture", lambda: (OP.WORK_MODE_SOAK, "fixture"))
+    monkeypatch.setattr(op, "_get_rag", lambda: None)
+    monkeypatch.setattr(op, "_update_grid_price", lambda meter: None)
+    jobs = []
+    batches = []
+    monkeypatch.setattr(op, "_run_real_job", lambda n, kind: jobs.append(kind))
+    monkeypatch.setattr(op, "_run_corpus_embed_batch",
+                        lambda n, count: batches.append(count) or [])
+    reads = []
+
+    def catalog(request, **kwargs):
+        reads.append((request.get_method(), request.full_url))
+        response = io.BytesIO(raw)
+        response.status = 200
+        response.getcode = lambda: 200
+        response.length = 0
+        response.headers = Message()
+        response.headers["Content-Type"] = "application/json"
+        return response
+
+    op._dispatch_failures[(node.name, "embed")] = {
+        "reason": "route_or_model_not_found", "observed_at": "earlier"}
+    with mock.patch("urllib.request.build_opener") as opener:
+        opener.return_value.open.side_effect = catalog
+        for ids, expected, extra in [
+            (["other", "chat-fixture:latest"], [], []),
+            (["chat-fixture"], ["generate"], []),
+            (["embed-fixture"], ["embed"], [3]),
+            (["chat-fixture", "embed-fixture"], ["generate", "embed"], [3]),
+            ([], [], []),
+        ]:
+            jobs.clear()
+            batches.clear()
+            reads.clear()
+            raw = json.dumps({"data": [{"id": name} for name in ids]}).encode()
+            assert op.run_once() == []
+            assert reads == [("GET", origin + "/models")]
+            assert jobs == expected and batches == extra
+            status = op.status()
+            blocks = status["catalog_blocks"]
+            assert {r["kind"] for r in blocks} == {"generate", "embed"} - set(expected)
+            assert all(r["reason"] == "model_not_advertised" for r in blocks)
+            assert "fixture" not in json.dumps(blocks) and "gateway" not in json.dumps(blocks)
+            assert status["dispatch_failures"][0]["observed_at"] == "earlier"
+            assert status["jobs_done"] == status["window_measured_jobs"] == 0
+            if blocks:
+                assert status["node_status"]["Sovereign GPU 1"] == "DEGRADED"
+        raw = b'{"data":[{"id":"chat-fixture"}],"data":[]}'
+        jobs.clear()
+        assert op.run_once() == [] and jobs == []
+        assert {r["reason"] for r in op.status()["catalog_blocks"]} == {"catalog_unavailable"}
+        assert op.status()["lung_probe"]["Sovereign GPU 1"]["reachable"] is True
+
+
+def test_shared_gateway_rejects_invalid_catalog_and_never_uses_root(monkeypatch):
+    from email.message import Message
+    import pytest
+
+    for raw, status, media, remainder in [
+        (b'{"data":[]}', 206, "application/json", 0),
+        (b'{"data":[]}', 200, "text/html", 0),
+        (b'{"data":[]}', 200, "application/json", 1),
+        (b'{"data":[]}' + b" " * 65536, 200, "application/json", 0),
+        (b'{"data":[{"id":" x"}]}', 200, "application/json", 0),
+        (b'{"data":[{"id":"x"},{"id":"x"}]}', 200, "application/json", 0),
+        (b'{"data":[{"id":true}]}', 200, "application/json", 0),
+        (b'{"data":[],"error":{}}', 200, "application/json", 0),
+        (b'{"data":[],"x":NaN}', 200, "application/json", 0),
+    ]:
+        response = io.BytesIO(raw)
+        response.status, response.length = status, remainder
+        response.headers = Message()
+        response.headers["Content-Type"] = media
+        with pytest.raises(ValueError):
+            OP._read_dispatch_catalog(response)
+
+    monkeypatch.delenv("A11OY_GPU_TOKEN", raising=False)
+    with _probe_server(lambda req: (404 if req.path.endswith("/models") else 200, {})) as (base, calls):
+        old = [frozenset({"chat-fixture"})]
+        assert OP._http_reachable(base, timeout=0.5, catalog=old) is False
+        assert old == []
+        assert calls == [("GET", "/v1/models", None)]
+
+
 def test_energy_dispatch_codes_are_bounded():
     import httpx
 
