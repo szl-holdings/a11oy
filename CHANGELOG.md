@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - Kimi K3.1 Pro and Nemotron 3.5 Super voters (BLOCKED through a11oy)
+- Two catalogue voters, `kimi-k3.1-pro` and `nemotron-3.5-super`, call an operator's Ollama
+  server (`A11OY_OLLAMA_URL`) for `kimi-k3.1-pro:cloud` and `nemotron-3.5-super:cloud`.
+  `/api/a11oy/v4/agent/ask` still returns BLOCKED for every non-sovereign voter, so through
+  a11oy they are BLOCKED; calling `vote()` directly is an operator-side library path. The
+  hosted Space joins no tailnet, so a tailnet-only endpoint is UNAVAILABLE there. No live run
+  is recorded in the tree.
+- The reply is bounded while it streams (1,000,000 bytes, checked against `Content-Length`
+  first), must not be compressed, must finish within 120 s in total, and is not sent through
+  proxy variables. Redirects, other models' replies, duplicate JSON keys, empty answers and
+  answers cut off at the token budget are errors, not votes. Error reasons clip upstream text.
+- `tests/test_ollama_voters.py` runs in the demo-critical job.
+
 ### Fixed - restraint canary records why its one POST was refused
 - A wrong operator key, a missing operator key and an unavailable signer all ended
   as `HTTP_RESPONSE_REJECTED`, because the status check ran before the refusal body

@@ -180,3 +180,122 @@ def test_metadata_is_honest_about_unknowns(monkeypatch):
     assert meta["bfcl_score"] is None
     assert meta["license"].startswith("UNVERIFIED")
     assert meta["env_vars"] == [OLLAMA_URL_ENV]
+
+
+# -- bounded transport (peer review of #4962) -----------------------------------------
+
+
+def _stream(chunks, *, sleep=0.0, headers=None, read=None):
+    async def body():
+        for chunk in chunks:
+            if read is not None:
+                read.append(len(chunk))
+            if sleep:
+                await asyncio.sleep(sleep)
+            yield chunk
+
+    return httpx.Response(200, headers=headers or {}, content=body())
+
+
+def _ready_body():
+    return json.dumps({"model": "kimi-k3.1-pro", "message": {"role": "assistant", "content": "ready"},
+                       "done": True, "done_reason": "stop"}).encode()
+
+
+def test_reply_is_bounded_while_it_streams(endpoint):
+    read = []
+    result, _ = _vote(KimiK31ProVoter(), lambda r: _stream([b"x" * 65536] * 400, read=read))
+    assert result["status"] == "error"
+    assert "size bound" in result["reason"]
+    assert len(read) <= 17  # stops just past 1,000,000 bytes instead of reading 26 MB
+
+
+def test_declared_oversize_is_refused_before_reading(endpoint):
+    read = []
+    result, _ = _vote(KimiK31ProVoter(),
+                      lambda r: _stream([b"x" * 65536] * 4, headers={"Content-Length": "5000000"}, read=read))
+    assert result["status"] == "error"
+    assert "size bound" in result["reason"]
+    assert read == []
+
+
+def test_compressed_reply_is_refused(endpoint):
+    import gzip
+
+    result, seen = _vote(KimiK31ProVoter(), lambda r: httpx.Response(
+        200, headers={"Content-Encoding": "gzip"}, content=gzip.compress(_ready_body())))
+    assert result["status"] == "error"
+    assert "encoded" in result["reason"]
+    assert seen[0].headers["Accept-Encoding"] == "identity"
+
+
+def test_truncated_reply_is_not_a_vote(endpoint):
+    result, _ = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "The answer is", done_reason="length"))
+    assert result["status"] == "error"
+    assert result["text"] is None
+    assert "cut off" in result["reason"]
+
+
+def test_error_reasons_cap_upstream_text(endpoint):
+    result, _ = _vote(KimiK31ProVoter(), lambda r: _reply("m" * 5000, "ready"))
+    assert result["status"] == "error"
+    assert len(result["reason"]) < 300
+
+
+def test_slow_reply_hits_the_total_deadline(endpoint, monkeypatch):
+    monkeypatch.setattr(KimiK31ProVoter, "TIMEOUT_SECONDS", 0.2)
+    body = _ready_body()
+    pieces = [body[i:i + 8] for i in range(0, len(body), 8)]
+    result, _ = _vote(KimiK31ProVoter(), lambda r: _stream(pieces, sleep=0.05))
+    assert result["status"] == "error"
+    assert result["reason"].startswith("TimeoutError")
+
+
+def test_chat_url_is_not_doubled():
+    assert ollama_chat_url("http://ollama.test:11434/api/chat") == "http://ollama.test:11434/api/chat"
+    assert ollama_chat_url("http://ollama.test:11434/proxy/api/chat/") == "http://ollama.test:11434/proxy/api/chat"
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["http://169.254.169.254", "http://[fe80::1]:11434", "http://0.0.0.0:11434",
+     "http://[::ffff:169.254.169.254]:11434", "http://224.0.0.1:11434"],
+)
+def test_link_local_and_unspecified_endpoints_are_refused(monkeypatch, address):
+    monkeypatch.setenv(OLLAMA_URL_ENV, address)
+    result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "ready"))
+    assert result["status"] == "error"
+    assert seen == []
+
+
+def test_proxy_environment_is_not_used(monkeypatch):
+    import http.server
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            body = _ready_body()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv(OLLAMA_URL_ENV, f"http://127.0.0.1:{server.server_port}")
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+            monkeypatch.setenv(name, "http://127.0.0.1:9")
+        for name in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        result = asyncio.run(KimiK31ProVoter().vote("Reply with one word", max_tokens=256))
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert result["status"] == "ok", result["reason"]
+    assert result["text"] == "ready"

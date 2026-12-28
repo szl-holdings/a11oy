@@ -14,7 +14,8 @@ serve.py owns the single early GET/HEAD /agent operator-page route:
   POST /api/a11oy/v4/agent/ask        — Khipu public ask; other fan-out BLOCKED
 
 ARCHITECTURE
-  - 14 catalogued voters: khipu-gguf sovereign + qwen-local + 3 HF + 9 roster
+  - 16 catalogued voters: khipu-gguf sovereign + qwen-local + 3 HF + 9 roster
+    + 2 Ollama-served (Kimi K3.1 Pro, Nemotron 3.5 Super)
   - Sovereign-default: khipu-gguf (pinned SZL-Khipu GGUF CPU lab) is ALWAYS included
   - Non-sovereign voters are BLOCKED even for operators until hard budget and
     concurrency admission exists; an env var is not caller authorization
