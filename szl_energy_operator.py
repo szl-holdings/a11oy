@@ -448,6 +448,35 @@ def _invalid_number(_value):
     raise ValueError("non-finite response")
 
 
+def _blackwell_route_check(model: str) -> str:
+    """Compare a configuration with the restricted catalog. No dispatch or inventory read."""
+    valid = r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}"
+    if not isinstance(model, str) or not re.fullmatch(valid, model):
+        return "MODEL_ID_INVALID"
+    try:
+        from szl_governance_gateway import route
+
+        selection = route(_BLACKWELL_PROMPT, classification="RESTRICTED",
+                          min_tier="T1", task="energy-operator")
+        chosen = selection["chosen"]
+        if (selection["airgap_required"] is not True or selection["sensitivity"]["class"] != "RESTRICTED"
+                or not isinstance(chosen, dict) or chosen.get("zone") != "AIRGAP"
+                or not isinstance(chosen.get("id"), str) or not re.fullmatch(valid, chosen["id"])):
+            return "PRIVATE_ROUTE_UNAVAILABLE"
+        return "ROUTE_MATCH_ONLY" if chosen["id"] == model else "ROUTE_MODEL_MISMATCH"
+    except Exception:
+        return "PRIVATE_ROUTE_UNAVAILABLE"
+
+
+def _blackwell_route_snapshot() -> dict:
+    """Expose only the comparison result and time, never identifiers or provider data."""
+    model = os.getenv("A11OY_BLACKWELL_MODEL_ID", "")
+    code = _blackwell_route_check(model) if model else "MODEL_ID_MISSING"
+    if os.getenv("A11OY_BLACKWELL_MODEL_ID", "") != model:
+        code = "PRIVATE_ROUTE_UNAVAILABLE"
+    return {"schema": "szl.blackwell-route/v1", "checked_at": _now_iso(), "result": code}
+
+
 def _forward_json(port: int, path: str, *, body=None, timeout=4.0) -> dict:
     """Dedicated operator-managed loopback forwards. No proxy, redirects or GPU token."""
     headers = {"Accept": "application/json"}
@@ -2721,13 +2750,17 @@ def register(app, ns: str = "a11oy") -> dict:
     async def _status():  # noqa: ANN202
         return JSONResponse(op.status())
 
+    def _route_check():
+        return JSONResponse(_blackwell_route_snapshot(), headers={"Cache-Control": "no-store"})
+
     prefixes = [f"/api/{ns}/v1/energy/operator", "/v1/energy/operator"]
     routes: list[str] = []
     for p in prefixes:
         app.add_api_route(f"{p}/start", _start, methods=["POST"], include_in_schema=True)
         app.add_api_route(f"{p}/stop", _stop, methods=["POST"], include_in_schema=True)
         app.add_api_route(f"{p}/status", _status, methods=["GET"], include_in_schema=True)
-        routes.extend([f"{p}/start", f"{p}/stop", f"{p}/status"])
+        app.add_api_route(f"{p}/blackwell-route", _route_check, methods=["GET"], include_in_schema=True)
+        routes.extend([f"{p}/start", f"{p}/stop", f"{p}/status", f"{p}/blackwell-route"])
 
     print(f"[{ns}] szl_energy_operator routes registered "
           f"(press-play operator, {len(routes)} routes)", flush=True)
