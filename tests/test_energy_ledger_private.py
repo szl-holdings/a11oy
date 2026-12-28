@@ -2,6 +2,7 @@
 """Public ledger views must protect private models without rewriting evidence."""
 from copy import deepcopy
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -22,6 +23,9 @@ def test_private_job_redacted_on_all_ledger_reads(tmp_path, monkeypatch):
     idem = private["idempotency_key"]
     expected = deepcopy(private)
     expected["job"]["model"] = "private chat model"
+    expected["job"]["node"] = "Sovereign GPU 4"
+    assert expected["receipt"]["decision"]["node"] == "Sovereign GPU 4"
+    assert ledger.sha256_canon(expected["receipt"]["decision"]) == expected["receipt"]["payload_digest"]
     original = path.read_bytes()
 
     # Historical rows must remain protected after the operator changes configuration.
@@ -47,3 +51,58 @@ def test_private_job_redacted_on_all_ledger_reads(tmp_path, monkeypatch):
             assert reader.entries() == [private, ordinary]
             assert reader.verify()["ok"]
             assert path.read_bytes() == original
+
+@pytest.mark.parametrize("decision_node", ["blackwell-primary", "Sovereign GPU 4"])
+def test_historical_private_extensions_are_withheld_on_every_read(tmp_path, monkeypatch, decision_node):
+    import json
+
+    path = tmp_path / "historical.jsonl"
+    source = ledger.EnergyLedger(path=str(path))
+    job = ledger.JobRecord.from_dict({"node": "blackwell-primary", "model": "fixture-old-model"})
+    entry = deepcopy(source.append_job(job)["entry"])
+    # A pre-upgrade receipt committed the private node; this job has no model field.
+    del entry["job"]["model"]
+    entry["job"]["debug"] = {"gpu": "fixture-private-id"}
+    entry["job"]["wall_s"] = {"internal": "fixture-private-id"}
+    entry["operator_context"] = "fixture-private-id"
+    entry["charge"]["payment_intent"] = "fixture-private-id"
+    receipt = entry["receipt"]
+    receipt["debug"] = "fixture-private-id"
+    decision = receipt["decision"]
+    decision["node"] = decision_node
+    decision["extra_evidence"] = {"internal": "fixture-private-id"}
+    receipt["payload_digest"] = ledger.sha256_canon(decision)
+    entry["idempotency_key"] = ledger.d_idem(receipt)
+    entry["entry_digest"] = ledger._entry_digest(entry["seq"], entry["prev_digest"], receipt["payload_digest"])
+    path.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    original = path.read_bytes()
+    reader = ledger.EnergyLedger(path=str(path))
+    monkeypatch.setattr(ledger, "_LEDGER", reader)
+    assert reader.verify()["ok"]
+    app = FastAPI()
+    ledger.register(app)
+    with TestClient(app) as client:
+        base = "/api/a11oy/v1/energy"
+        for path_suffix in ("/ledger", "/ledger/summary?limit=1", "/receipt/" + entry["idempotency_key"]):
+            response = client.get(base + path_suffix)
+            assert response.status_code == 200
+            assert "fixture-private-id" not in response.text and "blackwell-primary" not in response.text
+            doc = response.json()
+            view = doc["entry"] if "entry" in doc else doc["receipts"][0]
+            assert view["receipt"] == {"decision_withheld": True, "payload_digest": receipt["payload_digest"]}
+            assert view["job"]["node"] == "Sovereign GPU 4"
+            assert "model" not in view["job"] and "wall_s" not in view["job"]
+            if "rehash" in doc:
+                assert doc["rehash"]["matches"] is True
+    assert reader.entries() == [entry] and path.read_bytes() == original
+
+def test_public_job_metadata_does_not_inherit_unlisted_fields(tmp_path):
+    writer = ledger.EnergyLedger(path=str(tmp_path / "ledger.jsonl"))
+    raw = writer.append_job(ledger.JobRecord.from_dict({"node": "public-worker", "model": "public-model"}))
+    entry = raw["entry"]
+    historical = deepcopy(entry)
+    historical["job"]["operator_metadata"] = {"secret_fixture": "private"}
+    historical["charge"]["payment_intent"] = "private"
+    historical["private_extension"] = "private"
+    assert ledger._public_entry(historical) == entry
+    assert ledger.sha256_canon(entry["receipt"]["decision"]) == entry["receipt"]["payload_digest"]

@@ -73,3 +73,5 @@ produces no verified window. Check `nodes_degraded`, `window_fresh` and
 Per-job joules remain unavailable and nonbillable. A verified window alone
 establishes no hardware ownership, signed composite receipt, restraint approval
 or production readiness.
+
+Public ledger job metadata is limited to the documented accounting fields. Private jobs display the public node and model labels. New charge decisions use the public node label so clients can hash the complete decision. If a historical decision commits private or unrecognized fields, the public receipt retains its original digest and reports `decision_withheld: true`. The individual receipt endpoint verifies the stored original. The internal ledger retains the original evidence.

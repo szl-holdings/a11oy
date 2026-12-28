@@ -266,17 +266,57 @@ def _entry_digest(seq: int, prev_digest: str, payload_digest: str) -> str:
     )
 
 
+_PRIVATE_NODE = "blackwell-primary"
+_PUBLIC_PRIVATE_NODE = "Sovereign GPU 4"
+_PUBLIC_CHARGE_DECISION_FIELDS = {
+    "receipt_type", "node", "joules_measured", "joules_label", "kwh",
+    "grid_price_eur_mwh", "grid_paid_us_to_compute", "price_per_kwh_cents",
+    "amount_cents", "currency", "ts", "source_job_digest",
+}
+_PUBLIC_HONESTY_FIELDS = {"sovereign", "lambda", "free_energy", "revenue"}
+
+
+def _public_scalars(record: dict, keys) -> dict:
+    return {key: record[key] for key in keys if key in record and
+            (record[key] is None or type(record[key]) in (str, int, float, bool))}
+
+
 def _public_entry(entry: dict) -> dict:
-    """Protect historical private jobs even when the operator is no longer loaded."""
-    job = entry.get("job")
-    if not isinstance(job, dict) or "model" not in job:
-        return entry
-    # Match the persisted node identity, not today's configured model. The
-    # receipt binds the source digest and must remain byte-for-byte verifiable.
-    decision = entry.get("receipt", {}).get("decision", {})
-    if "blackwell-primary" in (job.get("node"), decision.get("node")):
-        return {**entry, "job": {**job, "model": "private chat model"}}
-    return entry
+    """Project a job without changing its durable record or receipt hash."""
+    job = entry.get("job") or {}
+    receipt = entry.get("receipt") or {}
+    decision = receipt.get("decision") or {}
+    private_names = (_PRIVATE_NODE, _PUBLIC_PRIVATE_NODE)
+    private = job.get("node") in private_names or decision.get("node") in private_names
+    if not private and decision.get("schema") == "SZL.Energy.LedgerReset.v1":
+        return entry  # The existing forensic reset record is not a job.
+
+    public = _public_scalars(entry, ("seq", "prev_digest", "billable", "reason",
+                                     "idempotency_key", "entry_digest"))
+    public["job"] = _public_scalars(job, ("node", "model", "tokens", "wall_s", "ts", "nvml_age_s",
+                                        "source_seq", "joules_input", "joules_input_label",
+                                        "joules_input_label_class"))
+    if private:
+        public["job"]["node"] = _PUBLIC_PRIVATE_NODE
+        if "model" in job:
+            public["job"]["model"] = "private chat model"
+    public["charge"] = _public_scalars(entry.get("charge") or {}, ("status", "reason",
+                                     "would_charge_cents", "amount_cents"))
+    public_receipt = _public_scalars(receipt, ("payload_digest",))
+    allowed_decision = _public_scalars(decision, _PUBLIC_CHARGE_DECISION_FIELDS)
+    honesty = decision.get("honesty")
+    if isinstance(honesty, dict):
+        allowed_decision["honesty"] = _public_scalars(honesty, _PUBLIC_HONESTY_FIELDS)
+    # A modified decision would fail independent hashing. Publish the complete
+    # public-format decision or disclose that the original is retained privately.
+    if (decision.get("receipt_type") == "SZL.Energy.JouleCharge.v1" and
+            (not private or decision.get("node") == _PUBLIC_PRIVATE_NODE) and
+            allowed_decision == decision):
+        public_receipt["decision"] = allowed_decision
+    else:
+        public_receipt["decision_withheld"] = True
+    public["receipt"] = public_receipt
+    return public
 
 
 # ---------------------------------------------------------------------------
@@ -602,7 +642,7 @@ class EnergyLedger:
         nvml_age_s = _derive_nvml_age_s(job, now=now)
 
         reading = JouleReading(
-            node=job.node,
+            node=_PUBLIC_PRIVATE_NODE if job.node == _PRIVATE_NODE else job.node,
             joules=0.0,
             label="UNKNOWN",
             nvml_age_s=nvml_age_s,
