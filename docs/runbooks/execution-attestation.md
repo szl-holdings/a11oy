@@ -17,9 +17,10 @@ looking up the nonce. Read the collector's fixed error code before taking action
 
 | Code | Meaning | Next step |
 |---|---|---|
-| `SERIES_A_GITHUB_INVENTORY_UNAVAILABLE` or `SERIES_A_HF_INVENTORY_UNAVAILABLE` | The terminal snapshot names a single unavailable inventory. | Match the status digest to the manifest and check the named public observation. Wait for a fresh successful observation before verification. |
-| `SERIES_A_ESTATE_BLOCKED` | The terminal snapshot is blocked for another or multiple reasons. | Review the matching manifest. This code does not certify storage health. |
-| `SERIES_A_PERSISTENCE_UNAVAILABLE` | The remaining Series-A status and storage contract could not be validated. | Check the source, terminal state, mount, receipt sequence and chain head before attributing failure to disk. |
+| `SERIES_A_GITHUB_INVENTORY_UNAVAILABLE` or `SERIES_A_HF_INVENTORY_UNAVAILABLE` | The terminal snapshot names exactly one unavailable inventory. | Match the status digest to the manifest and check the named observation. Wait for a fresh observation before verification. |
+| `SERIES_A_SINGLETON_FAILED` | The snapshot reports a canonical Space identity failure. | Reconcile the expected Space with the observed inventory before continuing. |
+| `SERIES_A_ESTATE_UNAVAILABLE` | The estate observation is incomplete, stale, ambiguous or has multiple failures. | Inspect the matching public manifest. The code does not identify a single provider. |
+| `SERIES_A_PERSISTENCE_UNAVAILABLE` | The Series-A contract failed before the estate check. | Verify source, terminal state, mount, receipt sequence and chain head before attributing the failure to disk. |
 | `OPERATOR_REQUIRED` | The runtime did not recognize the caller as an operator. | Check the approved operator credential binding. This result tells you nothing about whether an export exists. |
 | `TENANT_REQUIRED` | The tenant check failed. | Verify that the operator and the collector use the configured tenant. |
 | `OPERATOR_BINDING_CHANGED` | The current operator reference differs from the original one. | Stop and verify the original tenant and admission record. |
@@ -29,6 +30,11 @@ looking up the nonce. Read the collector's fixed error code before taking action
 | `RUNTIME_IDENTITY_CHANGED` or `STATE_MANAGER_REPLACED` | The original process or storage binding no longer holds. | Confirm the new deployment identity and obtain new admission. |
 | `EXPORT_CONFLICT` | HTTP 409 supplied no recognized, safely readable reason. | Inspect the trusted operator record. Keep publication blocked. |
 | `READ_RESPONSE_UNAVAILABLE` | A read failed outside the named export refusals. | Check provider stage, route and content type. The collector already waits through bounded startup conditions. |
+
+The collector checks the live state before and after reading an export. A refusal
+on the second check invalidates this collection even if the export was readable.
+Keep the original observation and review the deployment identity before another
+verification. A failed collection does not justify repeating the execution.
 
 Re-running verification cannot manufacture missing evidence. A past export with
 `archive_only: true` is ineligible even if its signatures remain valid.

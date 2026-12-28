@@ -316,43 +316,82 @@ def collection_payloads(c):
             "execution_authorized": False, "passive_probe_modified": False}}
 
 
-@pytest.mark.parametrize(("failures", "mutation", "code"), [
-    (["github_inventory_unavailable"], None, "SERIES_A_GITHUB_INVENTORY_UNAVAILABLE"),
-    (["huggingface_inventory_unavailable"], None, "SERIES_A_HF_INVENTORY_UNAVAILABLE"),
-    (["github_inventory_unavailable", "canonical_a11oy_singleton_failed"], None, "SERIES_A_ESTATE_BLOCKED"),
-    (["DO_NOT_ECHO_PROVIDER_TEXT"], None, "SERIES_A_ESTATE_BLOCKED"),
-    ("github_inventory_unavailable", None, "SERIES_A_ESTATE_BLOCKED"),
-    (["github_inventory_unavailable"], "unfenced", "FENCED_STORAGE_UNAVAILABLE"),
-    (["github_inventory_unavailable"], "boot", "PROCESS_IDENTITY_MISMATCH"),
-    ([], "mount", "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+@pytest.mark.parametrize("state,failures,storage_patch,expected", [
+    ("BLOCKED", ["github_inventory_unavailable"], {}, "SERIES_A_GITHUB_INVENTORY_UNAVAILABLE"),
+    ("BLOCKED", ["huggingface_inventory_unavailable"], {}, "SERIES_A_HF_INVENTORY_UNAVAILABLE"),
+    ("BLOCKED", ["canonical_a11oy_singleton_failed"], {}, "SERIES_A_SINGLETON_FAILED"),
+    ("BLOCKED", ["github_inventory_unavailable", "private-sentinel"], {}, "SERIES_A_ESTATE_UNAVAILABLE"),
+    ("BLOCKED", [{"error": "private-sentinel"}], {}, "SERIES_A_ESTATE_UNAVAILABLE"),
+    ("BLOCKED", "github_inventory_unavailable", {}, "SERIES_A_ESTATE_UNAVAILABLE"),
+    ("OBSERVED", ["github_inventory_unavailable"], {}, "SERIES_A_ESTATE_UNAVAILABLE"),
+    ("STALE", ["github_inventory_unavailable"], {}, "SERIES_A_ESTATE_UNAVAILABLE"),
+    ("BLOCKED", ["github_inventory_unavailable"], {"mount_verified": False}, "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+    ("BLOCKED", ["github_inventory_unavailable"], {"chain_head": None}, "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+    ("OBSERVED", [], {"receipt_count": True}, "SERIES_A_PERSISTENCE_UNAVAILABLE"),
 ])
-def test_early_refusals_are_fixed_and_stop_before_export(combined, failures, mutation, code):
+def test_series_a_refusal_before_export(combined, state, failures, storage_patch, expected):
     import httpx
     payloads = collection_payloads(combined)
     series = payloads[a.ORIGIN + "/api/a11oy/v1/series-a/status"]
-    if mutation == "mount":
-        series["storage"]["mount_verified"] = False
-    else:
-        series.update(state="BLOCKED", critical_failures=failures)
-    if mutation == "unfenced":
-        payloads[a.ORIGIN + "/api/a11oy/v1/storage/status"]["unfenced"] = True
-    if mutation == "boot":
-        series["runtime_boot_id"] = "different"
+    series.update(state=state, critical_failures=failures)
+    series["storage"].update(storage_patch)
     seen = []
 
     def handler(request):
-        seen.append(request.url.path)
-        assert request.method == "GET" and collector.EXPORT_PREFIX not in request.url.path
+        seen.append(request)
         return httpx.Response(200, json=payloads[str(request.url)])
 
     with FixtureHTTPClient(transport=httpx.MockTransport(handler)) as client:
-        with pytest.raises(collector.CollectionBlocked) as raised:
-            collector.collect(client, combined["context"], operator_token="fixture-only",
-                              tenant="fixture-only", now=combined["now"])
-    assert str(raised.value) == code
-    assert collector._safe_reason(raised.value) == code
-    assert len(seen) == (3 if mutation == "boot" else 4)
-    assert not any(collector.EXPORT_PREFIX in path for path in seen)
+        with pytest.raises(collector.CollectionBlocked) as caught:
+            collector.collect(client, combined["context"], operator_token="fixture-only-operator",
+                              tenant="fixture-only-tenant", now=combined["now"])
+    assert str(caught.value) == collector._safe_reason(caught.value) == expected
+    assert len(seen) == 4
+    assert all(r.method == "GET" and collector.EXPORT_PREFIX not in r.url.path
+               and "authorization" not in r.headers and "x-a11oy-tenant" not in r.headers for r in seen)
+
+
+@pytest.mark.parametrize(("failures", "change", "expected"), [
+    (["github_inventory_unavailable"], None, "SERIES_A_GITHUB_INVENTORY_UNAVAILABLE"),
+    (["huggingface_inventory_unavailable"], None, "SERIES_A_HF_INVENTORY_UNAVAILABLE"),
+    (["canonical_a11oy_singleton_failed"], None, "SERIES_A_SINGLETON_FAILED"),
+    (["github_inventory_unavailable", "private-sentinel"], None, "SERIES_A_ESTATE_UNAVAILABLE"),
+    (["github_inventory_unavailable"], "chain", "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+    (["github_inventory_unavailable"], "mount", "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+    (["github_inventory_unavailable"], "writer", "FENCED_STORAGE_UNAVAILABLE"),
+    (["github_inventory_unavailable"], "boot", "PROCESS_IDENTITY_MISMATCH"),
+])
+def test_series_a_refusal_after_export_prevents_acceptance(combined, failures, change, expected):
+    import httpx
+    payloads = collection_payloads(combined)
+    seen = []
+    exports = []
+
+    def handler(request):
+        seen.append(request.url.path)
+        value = copy.deepcopy(payloads[str(request.url)])
+        if collector.EXPORT_PREFIX in request.url.path:
+            exports.append(len(seen))
+        elif exports:
+            if request.url.path.endswith("/series-a/status"):
+                value.update(state="BLOCKED", critical_failures=failures)
+                if change == "chain":
+                    value["storage"]["chain_head"] = None
+                if change == "mount":
+                    value["storage"]["mount_verified"] = False
+                if change == "boot":
+                    value["runtime_boot_id"] = "different"
+            if change == "writer" and request.url.path.endswith("/storage/status"):
+                value["unfenced"] = True
+        return httpx.Response(200, json=value)
+
+    with FixtureHTTPClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(collector.CollectionBlocked) as caught:
+            collector.collect(client, combined["context"], operator_token="fixture-only-operator",
+                              tenant="fixture-only-tenant", now=combined["now"])
+    assert str(caught.value) == collector._safe_reason(caught.value) == expected
+    assert exports == [5]
+    assert seen[5:] == seen[:3 if change == "boot" else 4]
 
 
 def test_get_only_collector_validates_signatures_and_full_before_after_bracket(combined):
