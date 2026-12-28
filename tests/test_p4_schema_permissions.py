@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from test_p4_release_lifecycle import DSN, db  # noqa: F401
+from tests.test_p4_release_lifecycle import DSN, db  # noqa: F401
 from routers import release_lifecycle as lifecycle
 
 
