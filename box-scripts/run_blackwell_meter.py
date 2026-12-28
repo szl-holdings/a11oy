@@ -47,16 +47,14 @@ def main(*, check=False):
         return os.EX_CONFIG
 
     exporter = configured_exporter()
-    rows = exporter._read_gpu_power()
-    counters = exporter._read_gpu_energy_counters()
-    if not any(uuid == gpu and power is not None and counters.get(i, {}).get("uuid") == gpu
-               for i, uuid, _, power in rows):
+    rows, _ = exporter._read_gpu_sample(gpu)
+    if not rows:
         print("Blackwell meter blocked: pinned GPU power and NVML counter unavailable.", file=sys.stderr)
         return os.EX_TEMPFAIL
     if check:
         print("Blackwell meter preflight passed. No listener started.")
         return 0
-    return exporter.main(verifier=verifier)
+    return exporter.main(verifier=verifier, gpu_uuid=gpu)
 
 
 if __name__ == "__main__":

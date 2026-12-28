@@ -59,6 +59,36 @@ class BlackwellMeterService(unittest.TestCase):
                         patch.object(exporter, "_read_gpu_energy_counters", return_value=counters):
                     self.assertEqual(launcher.main(check=True), status)
 
+    def test_every_poll_filters_gpu_and_replacement_breaks_counter_continuity(self):
+        import omen_joule_exporter as exporter
+        other = "GPU-99999999-abcd-abcd-abcd-123456789abc"
+        with patch.object(exporter, "_last_sample", {}), patch.object(exporter, "_cum_joules", {}), \
+                patch.object(exporter, "_cum_counter_joules", {}):
+            def poll(devices, now):
+                rows = [(index, uuid, uuid, 10.0) for index, uuid in devices]
+                counters = {index: {"uuid": uuid, "mj": now * 1000, "ts": now} for index, uuid in devices}
+                with patch.object(exporter, "_read_gpu_power", return_value=rows), \
+                        patch.object(exporter, "_read_gpu_energy_counters", return_value=counters):
+                    self.assertEqual(exporter._read_gpu_sample(), (rows, counters))
+                    selected, measurements = exporter._read_gpu_sample(self.gpu)
+                exporter._record_sample(selected, now=now, dt=1, counters_mj=measurements, retain_missing=False)
+                return exporter._local_engine(now=now)
+
+            poll([(0, self.gpu), (1, other)], 10)
+            engine, total = poll([(0, self.gpu), (1, other)], 11)
+            self.assertEqual([g["gpu_uuid"] for g in engine["gpus"]], [self.gpu])
+            self.assertEqual(total, 1.0)
+            epoch = engine["gpus"][0]["counter_epoch"]
+            for devices in [[(0, other)], [(0, self.gpu), (1, self.gpu)]]:
+                engine, total = poll(devices, 12)
+                self.assertEqual(engine["gpus"], [])
+                self.assertIsNone(total)
+            self.assertIsNone(poll([(1, self.gpu), (0, other)], 13)[1])
+            engine, total = poll([(1, self.gpu), (0, other)], 14)
+            self.assertEqual(total, 1.0)
+            self.assertEqual([g["gpu_uuid"] for g in engine["gpus"]], [self.gpu])
+            self.assertNotEqual(epoch, engine["gpus"][0]["counter_epoch"])
+
     def test_launch_uses_ipv4_only_and_real_request_verifier(self):
         # Import a fresh exporter through the real launcher, with hostile inherited settings.
         from http.server import ThreadingHTTPServer
@@ -80,7 +110,7 @@ class BlackwellMeterService(unittest.TestCase):
             module._read_gpu_power = lambda: [(0, self.gpu, "synthetic", 15.0)]
             module._read_gpu_energy_counters = lambda: {0: {"uuid": self.gpu, "mj": 120, "ts": 1}}
             module.ThreadingHTTPServer = server_factory
-            module._sampler = lambda: None
+            module._sampler = lambda gpu_uuid: None
             state["exporter"] = module
             return module
 

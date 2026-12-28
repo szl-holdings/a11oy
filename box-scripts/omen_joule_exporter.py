@@ -182,7 +182,23 @@ def _read_gpu_energy_counters():
     return counters
 
 
-def _record_sample(rows, *, now, dt, counters_mj=None):
+def _read_gpu_sample(gpu_uuid=None):
+    """Legacy mode observes all GPUs. A private unit admits one UUID on every poll."""
+    rows = _read_gpu_power()
+    counters = _read_gpu_energy_counters()
+    if gpu_uuid is None:
+        return rows, counters
+    matches = [row for row in rows if row[1] == gpu_uuid]
+    indices = [i for i, value in counters.items() if value.get("uuid") == gpu_uuid]
+    if len(matches) != 1 or indices != [matches[0][0]] or matches[0][3] is None:
+        return [], {}
+    index = matches[0][0]
+    if sum(row[0] == index for row in rows) != 1:
+        return [], {}
+    return matches, {index: counters[index]}
+
+
+def _record_sample(rows, *, now, dt, counters_mj=None, retain_missing=True):
     """Record one poll; absent GPUs fail closed and gaps are not extrapolated."""
     seen = set()
     counters_mj = counters_mj or {}
@@ -248,6 +264,12 @@ def _record_sample(rows, *, now, dt, counters_mj=None):
                 "counter_delta_valid": valid_delta,
             }
         for idx in _last_sample.keys() - seen:
+            if not retain_missing:
+                # A returning or renumbered enrolled device starts a fresh epoch.
+                _last_sample.pop(idx)
+                _cum_joules.pop(idx, None)
+                _cum_counter_joules.pop(idx, None)
+                continue
             _last_sample[idx]["live"] = False
             _last_sample[idx]["power_w"] = None
             _last_sample[idx]["counter_mj"] = None
@@ -257,7 +279,7 @@ def _record_sample(rows, *, now, dt, counters_mj=None):
             _cum_counter_joules[idx] = 0.0
 
 
-def _sampler():
+def _sampler(gpu_uuid=None):
     """Background loop: integrate observed power into a MODELED cumulative estimate."""
     prev_ts = time.time()
     while True:
@@ -542,7 +564,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def main(*, verifier=None):
+def main(*, verifier=None, gpu_uuid=None):
     # Configuration validation precedes every listener, sampler and GPU read.
     try:
         if verifier is None:
@@ -553,12 +575,11 @@ def main(*, verifier=None):
         print("omen-joule-exporter BLOCKED: request authentication or bind configuration invalid")
         return 1
     # Warm one immediate sample so the first scrape isn't empty.
-    rows = _read_gpu_power()
-    counters_mj = _read_gpu_energy_counters()
-    _record_sample(rows, now=time.time(), dt=0.0, counters_mj=counters_mj)
+    rows, counters_mj = _read_gpu_sample(gpu_uuid)
+    _record_sample(rows, now=time.time(), dt=0.0, counters_mj=counters_mj, retain_missing=gpu_uuid is None)
     httpd = ThreadingHTTPServer((BIND, PORT), Handler)
     httpd.meter_verifier = verifier
-    threading.Thread(target=_sampler, daemon=True).start()
+    threading.Thread(target=_sampler, args=(gpu_uuid,), daemon=True).start()
     print("omen-joule-exporter serving authenticated reads on %s:%d" % (BIND, PORT))
     httpd.serve_forever()
 

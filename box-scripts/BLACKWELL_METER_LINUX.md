@@ -76,7 +76,9 @@ Confirm the listener is `127.0.0.1:9471`. Expect anonymous GET to return 403.
 From the approved consumer namespace, use its provisioned HMAC client at the
 exact audience to read `/` twice across successive polls. Verify engine
 `blackwell-primary`, the selected GPU UUID, a continuous counter epoch and fresh
-NVML deltas. Enabling a meter does not start an inference operator or establish
+NVML deltas. Every poll selects only the enrolled UUID. Its disappearance or
+ambiguous identity clears the private meter sample. A returning or renumbered
+device needs two new matching observations. Enabling a meter does not start an inference operator or establish
 per-job energy.
 
 Crashes and unavailable hardware retry after 15 seconds, capped at five starts
