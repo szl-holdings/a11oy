@@ -177,6 +177,8 @@ jobs:
         run: |
           python -m unittest tests.test_szl_action_identity_reference tests.test_code_runloop_admission -v
           python -B -m unittest tests.test_a11oy_willay_static_adapter -v
+          python -B -m pytest -q -p no:cacheprovider tests/test_code_passive_health.py
+          node --test tests/test_code_passive_health_ui.mjs
           node --test tests/test_willay_code_ui.mjs
 
   python-policy-receipt-conservation:
