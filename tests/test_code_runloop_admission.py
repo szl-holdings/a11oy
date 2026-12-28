@@ -478,6 +478,30 @@ class CodeRunloopAdmission(unittest.TestCase):
         self.assertEqual(response.json()["journey"]["planning"]["decision"], "REVISE")
         self.assertFalse(any(self.log.rglob("*.ndjson")))
 
+    def test_legacy_log_extends_with_body_bound_receipt(self):
+        self._post_fixed()
+        path = next(self.log.rglob("*.ndjson"))
+        first = json.loads(path.read_bytes())
+        self.assertEqual(first["schema"], "szl.lake.receipt/v2")
+        first.pop("receipt_body_hash")
+        first["schema"] = "szl.lake.receipt/v1"
+        first["chain_hash"] = journey.canonical_hash({
+            key: first[key] for key in ("prev_hash", "receipt_id", "organ", "ts", "chain_index")
+        })
+        prefix = (json.dumps(first) + "\n").encode()
+        path.write_bytes(prefix)
+        self.assertTrue(journey.verify_ledger(str(self.log))["ok"])
+        self._post_fixed(request_id="next-legacy-request")
+        self.assertTrue(path.read_bytes().startswith(prefix))
+        lines = path.read_bytes().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(journey.verify_ledger(str(self.log))["ok"])
+        second = json.loads(lines[1])
+        self.assertEqual(second["schema"], "szl.lake.receipt/v2")
+        second["receipt_body_hash"] = "0" * 64
+        path.write_bytes(prefix + (json.dumps(second) + "\n").encode())
+        self.assertFalse(journey.verify_ledger(str(self.log))["ok"])
+
     def test_missing_parent_and_reordered_lines_fail_closed(self):
         self._post_fixed()
         self._post_fixed(request_id="second-request")
