@@ -39,6 +39,9 @@ MAX_BYTES = 128 * 1024
 MAX_REQUESTS = 9
 TOTAL_SECONDS = 60.0
 IO_SECONDS = 5.0
+# Fixed 503 reasons szl_restraint answers with. Server text outside this set is dropped.
+HANDLER_REFUSALS = frozenset({"OPERATOR_GATE_UNAVAILABLE", "SIGNER_OR_VERIFIER_UNAVAILABLE",
+                              "SIGNED_RECEIPT_VERIFICATION_FAILED"})
 
 
 class CanaryBlocked(ValueError):
@@ -79,6 +82,21 @@ def context_from_environment(source, env):
     return Context(source, runtime, boot, pins["runtime_key_id"], key)
 
 
+def classify_refusal(http_status, body):
+    """Map a refused POST to a fixed reason. Diagnostic only: never success, never a retry."""
+    refusal = {"http_status": http_status, "reason": "UNCLASSIFIED"}
+    if type(body) is not dict or body.get("ok") is not False or body.get("status") != "BLOCKED":
+        return refusal
+    configured, reason = body.get("credential_configured"), body.get("reason")
+    if http_status == 401 and type(configured) is bool:
+        refusal.update(credential_configured=configured,
+                       reason=("OPERATOR_CREDENTIAL_NOT_ACCEPTED" if configured
+                               else "OPERATOR_CREDENTIAL_NOT_CONFIGURED"))
+    elif http_status == 503 and type(reason) is str and reason in HANDLER_REFUSALS:
+        refusal["reason"] = reason
+    return refusal
+
+
 class BoundedClient:
     def __init__(self, client, token, *, clock=time.monotonic):
         require(isinstance(token, str) and 0 < len(token) <= 4096
@@ -89,6 +107,35 @@ class BoundedClient:
         self.requests = 0
         self.post_attempts = 0
         self.verified_receipt = None
+        self.post_refusal = None
+
+    def read_json(self, response):
+        require(response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                == "application/json", "JSON_RESPONSE_REQUIRED")
+        require(response.headers.get("content-encoding", "identity").lower() == "identity",
+                "ENCODED_RESPONSE_REJECTED")
+        length = response.headers.get("content-length")
+        require(length is None or (length.isdigit() and 0 < int(length) <= MAX_BYTES),
+                "RESPONSE_SIZE_INVALID")
+        body = bytearray()
+        for chunk in response.iter_raw():
+            require(self.clock() <= self.deadline, "DEADLINE_EXCEEDED")
+            body.extend(chunk)
+            require(len(body) <= MAX_BYTES, "RESPONSE_TOO_LARGE")
+        require(self.clock() <= self.deadline, "DEADLINE_EXCEEDED")
+        require(length is None or len(body) == int(length), "RESPONSE_SIZE_MISMATCH")
+        require(self.token.encode() not in body, "CREDENTIAL_REFLECTION_REJECTED")
+        value = evidence.strict_json(bytes(body))
+        require(type(value) is dict, "JSON_OBJECT_REQUIRED")
+        return value
+
+    def record_refusal(self, response):
+        """Keep why the server refused the POST, under the same limits as a success body."""
+        try:
+            body = self.read_json(response)
+        except Exception:
+            body = None  # An unreadable refusal is still a refusal; keep only its status.
+        self.post_refusal = classify_refusal(response.status_code, body)
 
     def fetch(self, method, url):
         require((method == "GET" and url in {HF_INFO, BUILD, STATUS, INFO})
@@ -110,26 +157,11 @@ class BoundedClient:
             with self.client.stream(method, url, headers=headers, content=content,
                                     follow_redirects=False,
                                     timeout=httpx.Timeout(min(IO_SECONDS, remaining))) as response:
+                if method == "POST" and response.status_code != 200 and str(response.url) == url:
+                    self.record_refusal(response)
                 require(response.status_code == 200 and str(response.url) == url,
                         "HTTP_RESPONSE_REJECTED")
-                require(response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-                        == "application/json", "JSON_RESPONSE_REQUIRED")
-                require(response.headers.get("content-encoding", "identity").lower() == "identity",
-                        "ENCODED_RESPONSE_REJECTED")
-                length = response.headers.get("content-length")
-                require(length is None or (length.isdigit() and 0 < int(length) <= MAX_BYTES),
-                        "RESPONSE_SIZE_INVALID")
-                body = bytearray()
-                for chunk in response.iter_raw():
-                    require(self.clock() <= self.deadline, "DEADLINE_EXCEEDED")
-                    body.extend(chunk)
-                    require(len(body) <= MAX_BYTES, "RESPONSE_TOO_LARGE")
-                require(self.clock() <= self.deadline, "DEADLINE_EXCEEDED")
-                require(length is None or len(body) == int(length), "RESPONSE_SIZE_MISMATCH")
-            require(self.token.encode() not in body, "CREDENTIAL_REFLECTION_REJECTED")
-            value = evidence.strict_json(bytes(body))
-            require(type(value) is dict, "JSON_OBJECT_REQUIRED")
-            return value
+                return self.read_json(response)
         except (CanaryBlocked, evidence.EvidenceError):
             raise
         except httpx.TimeoutException:
@@ -248,12 +280,14 @@ def main(argv=None):
             result.update(error=reason, requests=transport.requests if transport else 0,
                           post_attempts=attempts,
                           post_effect="UNKNOWN_NO_RETRY" if attempts else "NOT_DISPATCHED")
+            if transport and transport.post_refusal is not None:
+                result["post_refusal"] = transport.post_refusal
             if transport and transport.verified_receipt is not None:
                 result["verified_but_unqualified_receipt"] = transport.verified_receipt
             code = 2
         output.write(json.dumps(result, sort_keys=True, indent=2) + "\n")
     print(json.dumps({k: v for k, v in result.items()
-                      if k in {"state", "error", "requests", "post_attempts", "post_effect",
+                      if k in {"state", "error", "requests", "post_attempts", "post_effect", "post_refusal",
                                "native_receipt_sha256", "execution_authorized", "release_qualified"}}))
     return code
 
