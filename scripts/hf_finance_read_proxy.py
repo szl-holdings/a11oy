@@ -28,7 +28,7 @@ if CFG.get("slug") == "finance":
     import threading as _finance_threading
     import time as _finance_time
     from urllib.parse import urlencode as _finance_urlencode, urlsplit as _finance_urlsplit
-    _FINANCE_ORIGIN = "https://szlholdings-a11oy.hf.space"
+    _FINANCE_ORIGIN = "https://a-11-oy.com"
     _FINANCE_PREFIX = "/api/a11oy/v1/finance/"
     _FINANCE_COMPONENT = __COMPONENT_BINDING__
     _FINANCE_SIGNED_COMPONENT = __SIGNED_COMPONENT_BINDING__

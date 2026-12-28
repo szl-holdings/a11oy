@@ -31,10 +31,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - name: Check out szl-atelier source
+      - name: Check out szl-atelier source (reviewed pin)
+        # szl-atelier is not trusted with the org token (see the publish step's
+        # own comments): its default branch must never be republished live.
+        # This checkout pins the REVIEWED source revision; bumping the pin is a
+        # reviewed commit, exactly like the other reviewed digest pins in this
+        # repository. Measured 2026-12-25 via git ls-remote.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: szl-holdings/szl-atelier
+          # CWE-494: this workflow republishes whatever this checkout contains
+          # to the governed HF Space under the org token. The source must be a
+          # reviewed immutable commit, never a moving default branch — bumping
+          # this pin is a deliberate, reviewed change.
+          ref: c17f41d01e4fd769564bbc31b238afb82d8109d3
           path: atelier
           persist-credentials: false
 

@@ -56,7 +56,9 @@ def _signed_files(private_key):
 
 
 ATTACKER_FILES, ATTACKER_KEYID = _signed_files(Ed25519PrivateKey.generate())
-NO_BUILTIN = {k: v for k, v in KHIPU.items() if k != "builtinKeyId"}
+ATTACKER_SPKI_SHA256 = hashlib.sha256(base64.b64decode(
+    json.loads(ATTACKER_FILES["owner_pubkey.json"])["publicKeySpkiBase64"])).hexdigest()
+NO_BUILTIN = {k: v for k, v in KHIPU.items() if k not in ("builtinKeyId", "builtinSpkiSha256")}
 NO_BUILTIN["pinEnv"] = "A11OY_TEST_UNPINNED_OWNER_KEYID"
 
 
@@ -159,7 +161,7 @@ class OwnerPin(unittest.TestCase):
                 self.assertIs(band["verified"], True)
 
     def test_unset_pin_falls_back_to_code_pin(self):
-        cfg = dict(KHIPU, builtinKeyId=ATTACKER_KEYID)
+        cfg = dict(KHIPU, builtinKeyId=ATTACKER_KEYID, builtinSpkiSha256=ATTACKER_SPKI_SHA256)
         for value in (None, "", "  "):
             with self.subTest(pin=repr(value)):
                 band = _band(cfg, value)
@@ -168,7 +170,7 @@ class OwnerPin(unittest.TestCase):
                 self.assertIs(band["verified"], True)
 
     def test_env_pin_overrides_code_pin(self):
-        cfg = dict(KHIPU, builtinKeyId=ATTACKER_KEYID)
+        cfg = dict(KHIPU, builtinKeyId=ATTACKER_KEYID, builtinSpkiSha256=ATTACKER_SPKI_SHA256)
         self.assertRefused(_band(cfg, "0" * 16), "PIN_MISMATCH", "PIN_MISMATCH_FAIL_CLOSED")
 
     def test_builtin_pins_match_committed_owner_keyids(self):

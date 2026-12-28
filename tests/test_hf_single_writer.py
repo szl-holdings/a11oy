@@ -878,7 +878,11 @@ jobs: {}
     def test_canonical_writer_is_serialized_and_source_bound(self) -> None:
         text = (WORKFLOWS / CANONICAL_WORKFLOW).read_text(encoding="utf-8")
         self.assertTrue(_has_main_push(text))
-        self.assertIn("group: sync-relock-canonical-a11oy", text)
+        self.assertIn(
+            "  group: \"${{ (github.event_name != 'workflow_run' || "
+            "github.event.workflow_run.conclusion == 'success') && "
+            "'sync-relock-canonical-a11oy' || 'sync-relock-inactive-a11oy' }}\"\n",
+            text)
         self.assertIn("cancel-in-progress: false", text)
         self.assertIn("ref: ${{ github.sha }}", text)
         self.assertIn("source-revision-variable: SZL_GIT_SHA", text)

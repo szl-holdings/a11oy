@@ -6,7 +6,7 @@
 import json
 from pathlib import Path
 
-import a11oy_model_support as support
+from tests.model_inventory_history import november_review_inputs
 
 ROOT = Path(__file__).resolve().parents[1]
 DOSSIER = ROOT / "docs/reviews/model-inference-inventory-gap-2026-11-07.json"
@@ -55,9 +55,7 @@ def _later_restored_ids():
 
 def test_recorded_observations_cover_the_gap_without_admission():
     dossier = json.loads(DOSSIER.read_text(encoding="utf-8"))
-    document = support.read_json(support.STATUS_PATH)
-    inventory = support.read_json(support.INVENTORY_PATH)
-    support.validate_document(document, inventory)
+    document, _ = november_review_inputs()
     by_id = {row["id"]: row for row in document["models"]}
     later = _later_recorded_ids() | _later_absorbed_ids()
     removed = _later_removed_rows()

@@ -78,6 +78,7 @@ jobs:
           tests/test_publish_readiness_verdict.py tests/test_canonical_a11oy_relock.py
           tests/test_execution_acceptance.py tests/test_hf_execution_handoff.py
           tests/test_hf_execution_failure_receipt_canonical.py
+          tests/test_governed_operator_lifecycle.py
           tests/test_living_anatomy_guardian_receipts.py tests/test_dockerfile_layer_budget.py
           tests/test_evidence_graph.py tests/test_evidence_receipts.py
           tests/test_evidence_receipt_routes.py tests/test_evidence_snapshot_contract.py
@@ -175,6 +176,8 @@ jobs:
           A11OY_AGENT_REFLECT_DB: ${{ runner.temp }}/a11oy-runloop-admission/reflect.db
         run: |
           python -m unittest tests.test_szl_action_identity_reference tests.test_code_runloop_admission -v
+          python -B -m unittest tests.test_a11oy_willay_static_adapter -v
+          node --test tests/test_willay_code_ui.mjs
 
   python-policy-receipt-conservation:
     name: Policy receipt conservation is derived from events
@@ -374,6 +377,7 @@ jobs:
           tests/test_blocked_final_snapshot.py
           tests/test_series_a_state_store_fence.py
           tests/test_state_store_restore.py
+          tests/test_state_recovery_telemetry_offline.py
           tests/test_current_state_snapshot_rehearsal.py
           tests/test_state_store_wiring.py
           tests/test_storage_path_contract.py
@@ -718,6 +722,11 @@ jobs:
           tests/test_ledger_receipt_records.py
           tests/test_org_lambda_sample_inputs.py
           tests/test_runtime_verifying_key_surfaces.py
+          tests/test_fabric_refresh.py
+          tests/test_compute_pool_event_loop_responsiveness.py
+          tests/test_mint_pool_receipt.py
+          tests/test_compute_pool_contract.py
+          tests/test_pool_receipt_ingest.py
           tests/test_signing_state.py
           tests/test_signing_status_honesty.py
           tests/test_signing_workflow_isolation.py
@@ -932,6 +941,7 @@ jobs:
         run: |
           python3 scripts/test_hf_exact_main_ownership.py
           python3 tests/test_hf_sync_supersession_contract.py
+          python3 tests/test_advance_execution_pins.py
           python3 tests/test_hf_manual_prerequisites_workflow.py
           python3 tests/test_hf_automatic_release_freeze.py
           python3 tests/test_hf_configuration_handover.py

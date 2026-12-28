@@ -534,3 +534,40 @@ def test_amaru_codex_mounted_paths_do_not_duplicate_api_prefix():
         assert client.get("/api/amaru/v1/codex-kernel").status_code == 200
 
 
+@pytest.mark.parametrize("suffix", ["", "/"])
+def test_x402_pricing_serves_packaged_manifest_without_redirect(suffix):
+    from pathlib import Path
+
+    from starlette.testclient import TestClient
+
+    manifest = Path(__file__).resolve().parents[1] / ".well-known" / "x402-pricing.json"
+    expected = manifest.read_bytes()
+    client = TestClient(serve.app, follow_redirects=False)
+    path = "/api/x402/pricing" + suffix
+    response = client.get(path, params={"currency": "ignored"})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json"
+    assert response.content == expected
+    head = client.head(path)
+    assert head.status_code == 200
+    assert head.content == b""
+    assert int(head.headers["content-length"]) == len(expected)
+
+
+def test_x402_pricing_is_read_only_and_never_substitutes_the_price_card(tmp_path):
+    from fastapi import FastAPI
+    from starlette.testclient import TestClient
+
+    from routers.pricing_preview import create_pricing_router
+
+    app = FastAPI()
+    app.include_router(create_pricing_router(manifest_path=tmp_path / "absent.json"))
+    with TestClient(app, follow_redirects=False) as client:
+        assert client.get("/api/a11oy/v1/pricing").status_code == 200
+        for path in ("/api/x402/pricing", "/api/x402/pricing/"):
+            response = client.get(path)
+            assert response.status_code == 503
+            assert response.json() == {"state": "UNAVAILABLE"}
+            assert response.headers["cache-control"] == "no-store"
+            assert client.post(path).status_code == 405
+        assert client.get("/api/x402/pricing/private").status_code == 404

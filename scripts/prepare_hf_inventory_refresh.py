@@ -280,7 +280,7 @@ def hold_for_review(report: dict) -> None:
             raise PreparationError('an open rolling-branch pull request is approved; merge or close it first')
 
 
-def require_no_public_row_loss(old: dict, observed: dict) -> None:
+def require_no_public_row_loss(old: dict, observed: dict, report: dict | None = None) -> None:
     """Refuse a routine refresh that would drop a tracked public row.
 
     The collector observes anonymously by contract, so it cannot distinguish a
@@ -289,13 +289,17 @@ def require_no_public_row_loss(old: dict, observed: dict) -> None:
     never a routine removal, and the refusal reports counts only so private
     repository names stay out of the published stop annotation.
     """
+    absent_counts = {}
     for kind in ('models','datasets','spaces','kernels'):
         tracked={row['id'] for row in old.get('inventory',{}).get(kind) or ()
                  if type(row) is dict and type(row.get('id')) is str}
-        absent=sorted(tracked-{row['id'] for row in observed['inventory'][kind]})
-        require(not absent,
-                f'{len(absent)} tracked {kind} left the anonymous public observation; '
-                'explicit inventory review required')
+        absent_counts[kind] = len(tracked - {row['id'] for row in observed['inventory'][kind]})
+    if any(absent_counts.values()):
+        if report is not None:
+            report['publicRowLoss'] = {'state':'SOURCE_REVIEW_REQUIRED', 'absentCounts':absent_counts}
+        reasons = [f'{count} tracked {kind} left the anonymous public observation'
+                   for kind,count in absent_counts.items() if count]
+        raise PreparationError('; '.join([*reasons, 'explicit inventory review required']))
 
 
 def validate_public_estate_candidate(observed: dict, report: dict) -> None:
@@ -377,13 +381,19 @@ def prepare(source: str, run_id: int, artifact_id: int, archive_digest: str, rep
     import audit_huggingface_ecosystem as collector
     collector.validate_generated_revision_evidence(observed, observed_at=collector.validate_observed_at(observed['observedAt']))
     old=strict((ROOT/CANONICAL).read_bytes())
-    require_no_public_row_loss(old,observed)
-    # Before the semantic shortcut, so no comparison can mask a governed move.
-    # These three preflights only read source. Collect every review blocker before
-    # stopping so operators need not discover them through successive repair runs.
+    # All four preflights are read-only. A missing row must keep the first
+    # refusal, even when the semantic comparison would otherwise be a no-op.
     failures: list[tuple[str, PreparationError]] = []
     try:
-        validate_governed_revision_candidate(old,observed,report)
+        require_no_public_row_loss(old,observed,report)
+    except PreparationError as exc:
+        failures.append(('PUBLIC_ROW_LOSS_PREFLIGHT',exc))
+    # A governed change or an unobserved Space can include a now-private ID
+    # and paths that identify it. Keep detailed diagnostics out of both the
+    # uploaded report and its annotation when public membership shrank.
+    details = {} if failures else report
+    try:
+        validate_governed_revision_candidate(old,observed,details)
     except PreparationError as exc:
         failures.append(('GOVERNED_REVISION_PREFLIGHT',exc))
     if not failures and collector.semantic_manifest(old)==collector.semantic_manifest(observed):
@@ -394,7 +404,7 @@ def prepare(source: str, run_id: int, artifact_id: int, archive_digest: str, rep
         ('INFERENCE_SUPPORT_PREFLIGHT',validate_model_support_candidate),
     ):
         try:
-            validate(observed,report)
+            validate(observed,details)
         except PreparationError as exc:
             failures.append((step,exc))
     report['sourceReview']={

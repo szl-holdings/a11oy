@@ -735,3 +735,128 @@ def test_github_file_bytes_requires_the_matching_blob_sha(monkeypatch):
     with pytest.raises(witness.ContractError, match="blob proof mismatch"):
         witness.github_file_bytes(None, "szl-holdings/a11oy", "Dockerfile", A11OY_TIP,
                                   timeout=1, token=None)
+
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+def test_witness_ci_tracks_real_dockerfile_and_its_parser(event):
+    """A wheel verification change must be caught before the next schedule."""
+    workflow = ROOT / ".github" / "workflows" / "public-estate-live-witness.yml"
+    # The witness job only installs pytest. Inspect the pinned block-list
+    # format directly so this contract does not depend on a YAML dependency.
+    lines = workflow.read_text(encoding="utf-8").splitlines()
+    start = lines.index(f"  {event}:") + 1
+    block = []
+    for line in lines[start:]:
+        if line.strip() and not line.startswith("    "):
+            break
+        block.append(line)
+    paths = block.index("    paths:") + 1
+    included = set()
+    for line in block[paths:]:
+        if not line.startswith("      - "):
+            break
+        included.add(line[8:])
+    assert {
+        "Dockerfile",
+        "scripts/build_gdw_installed_source_manifest.py",
+        "scripts/public_estate_live_witness.py",
+        "governance/public-estate.v1.json",
+        "tests/test_public_estate_live_witness.py",
+        "tests/test_public_estate_availability_readiness_boundary.py",
+        ".github/workflows/public-estate-live-witness.yml",
+    } <= included
+
+
+def test_hf_space_revision_passes_read_token_to_provider_api(monkeypatch):
+    calls = []
+
+    def fake_request_json(opener, url, *, timeout, token=None):
+        calls.append((url, timeout, token))
+        return (
+            type("Observation", (), {"receipt": lambda self: {"status": 200}})(),
+            {"sha": "a" * 40},
+        )
+
+    monkeypatch.setattr(witness, "request_json", fake_request_json)
+    revision, _proof = witness.hf_space_revision(
+        None,
+        "SZLHOLDINGS/example",
+        timeout=7,
+        token="read-token",
+    )
+
+    assert revision == "a" * 40
+    assert calls == [
+        ("https://huggingface.co/api/spaces/SZLHOLDINGS/example", 7, "read-token")
+    ]
+
+
+@pytest.mark.parametrize("reader", [None, "hf-test-reader"])
+def test_live_witness_isolates_provider_credentials(monkeypatch, reader):
+    manifest = witness.load_and_validate_manifest(MANIFEST)
+    manifest["platforms"] = []
+    manifest["public_products"] = [lyte_surface()]
+    install_lyte_observations(monkeypatch, lyte_payload())
+    monkeypatch.setenv("GITHUB_TOKEN", "github-test-reader")
+    monkeypatch.setenv("HF_ORG_TOKEN", "unused-org-token")
+    monkeypatch.setenv("HF_TOKEN", "unused-general-token")
+    monkeypatch.setenv("HF_INVENTORY_READ_TOKEN", reader or "  ")
+    seen = []
+
+    def github_tip(_opener, repository, branch, *, timeout, token):
+        seen.append(("github", token))
+        return "d" * 40, {"status": 200}
+
+    def hf_revision(_opener, repository, *, timeout, token):
+        seen.append(("hf", token))
+        return "f" * 40, {"status": 200}
+
+    monkeypatch.setattr(witness, "github_default_tip", github_tip)
+    monkeypatch.setattr(witness, "hf_space_revision", hf_revision)
+    receipt = witness.run_live(manifest, timeout=1, retry_seconds=0, retry_interval=1)
+    assert seen == [("github", "github-test-reader"), ("hf", reader)]
+    assert receipt["surfaces"][0]["verified"] is True
+    assert "test-reader" not in json.dumps(receipt)
+
+
+def test_provider_unauthorized_cannot_verify_or_fall_back_to_another_token(monkeypatch):
+    install_lyte_observations(monkeypatch, lyte_payload())
+    calls = []
+
+    def denied(_opener, repository, *, timeout, token):
+        calls.append(token)
+        raise witness.urllib.error.HTTPError(
+            "https://huggingface.co/api/spaces/SZLHOLDINGS/lyte",
+            401, "Unauthorized", {}, None,
+        )
+
+    monkeypatch.setattr(witness, "hf_space_revision", denied)
+    row = witness.observe_surface(
+        None, lyte_surface(), timeout=1, token="github-test-reader", hf_token="hf-test-reader"
+    )
+    assert calls == ["hf-test-reader"]
+    assert row["verified"] is False
+    assert any("Hugging Face proof" in msg and "401" in msg for msg in row["failures"])
+    assert "test-reader" not in json.dumps(row)
+
+
+
+def test_hf_reader_stays_on_initial_metadata_request():
+    class CheckRedirect:
+        def open(self, req, *, timeout):
+            assert req.get_header("Authorization") == "Bearer hf-test-reader"
+            redirected = witness.SameHostRedirectHandler().redirect_request(
+                req, None, 302, "Found", {}, "https://huggingface.co/another-path"
+            )
+            assert redirected.get_header("Authorization") is None
+            with pytest.raises(witness.urllib.error.HTTPError):
+                witness.SameHostRedirectHandler().redirect_request(
+                    req, None, 302, "Found", {}, "https://example.org/another-host"
+                )
+            raise TimeoutError("checked before network")
+
+    with pytest.raises(TimeoutError, match="checked before network"):
+        witness.hf_space_revision(
+            CheckRedirect(), "SZLHOLDINGS/lyte", timeout=1, token="hf-test-reader"
+        )

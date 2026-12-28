@@ -208,14 +208,18 @@ def run_case(browser, output, name, source_path, route_path, width, height, css,
         body, content_type = None, None
         if request.is_navigation_request() and path == urlsplit(route_path).path:
             body, content_type = source, "text/html; charset=utf-8"
-        elif path == "/static/shared/szl_command_bar.css":
+        elif path in ("/static/shared/szl_command_bar.css", "/assets/static/shared/szl_command_bar.css"):
             body, content_type = css, "text/css"
-        elif path.startswith("/vendor/fonts/") or path == "/vendor/earth-night.jpg":
-            body = fonts.get(path.removeprefix("/vendor/"))
+        elif path.startswith(("/vendor/fonts/", "/assets/vendor/fonts/")) or path in ("/vendor/earth-night.jpg", "/assets/vendor/earth-night.jpg"):
+            body = fonts.get(path.removeprefix("/assets").removeprefix("/vendor/"))
             content_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
         else:
             directory, relative = None, None
-            if path.startswith("/assets/"):
+            if path.startswith("/assets/vendor/"):
+                directory, relative = ROOT / "static-vendor", path.removeprefix("/assets/vendor/")
+            elif path.startswith("/assets/static/shared/"):
+                directory, relative = ROOT / "static/shared", path.removeprefix("/assets/static/shared/")
+            elif path.startswith("/assets/"):
                 directory, relative = ROOT / "console/assets", path.removeprefix("/assets/")
             elif path.startswith("/vendor/"):
                 directory, relative = ROOT / "static-vendor", path.removeprefix("/vendor/")

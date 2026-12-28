@@ -626,7 +626,10 @@ class HFSyncSupersessionContractTests(unittest.TestCase):
         fresh = step_block(job, "Fresh-read execution pins from repository configuration")
         self.assertIn("secrets.SZL_ORG_PAT", fresh)
         self.assertIn("read_execution_pins.py", fresh)
-        self.assertNotIn("secrets.", job.replace(fresh, ""))
+        metadata = "HF_METADATA_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN }}"
+        self.assertIn(metadata, context)
+        self.assertEqual(job.count(metadata), 1)
+        self.assertNotIn("secrets.", job.replace(fresh, "").replace(metadata, ""))
         self.assertNotIn("HF_TOKEN", job)
         for step in (before, after):
             self.assertIn("scripts/hf_exact_main_ownership.py", step)

@@ -138,13 +138,14 @@ function storageStores(s){
   const entries=Object.entries(s.stores),age=value=>num(value)!==null&&value>=0?`${Math.round(value)}s`:"UNAVAILABLE";
   const rows=entries.slice(0,12).map(([name,value])=>{
     const store=isRecord(value)?value:{};
+    const observed=(key,legacy)=>Object.hasOwn(store,key)?store[key]:store[legacy];
     return node("div",{class:"row"},[
       node("span",{text:`${name} · ${txt(textField(store.health))}`}),
-      node("span",{text:`Snapshot age ${age(store.last_snapshot_age_s)} · unsnapshotted changes ${age(store.unsnapshotted_change_age_s)}`})
+      node("span",{text:`Recorded HEAD object ${age(store.snapshot_object_age_s)} · restored object ${age(store.restored_snapshot_object_age_s)} · local coverage ${age(observed("local_coverage_progress_age_s","last_snapshot_age_s"))} · unsnapshotted changes ${age(observed("pending_dirty_age_s","unsnapshotted_change_age_s"))}`})
     ]);
   });
   return node("section",{"aria-label":"Store observations"},[
-    node("p",{class:"detail",text:`Showing ${rows.length} of ${entries.length} reported stores. Missing ages are unavailable.`}),
+    node("p",{class:"detail",text:`Showing ${rows.length} of ${entries.length} reported stores. Missing ages are unavailable. HEAD object age is recorded metadata, not a fresh remote check; restored object age is the selected boot recovery point, not a measured RPO. Local coverage can advance without upload.`}),
     rows.length?node("div",{class:"rows"},rows):empty("No per-store observations were returned.")
   ]);
 }
