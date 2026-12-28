@@ -11,6 +11,9 @@ Checks (all GET, no redirects followed, honest User-Agent):
 
 Transport problems (non-200, timeouts, challenges) are retried; content verdicts
 (not-ready body, stale ledger) are not retried because retrying cannot change them.
+One exception: when healthz reports only capability probes that missed its short
+deadline, the body holds no verdict yet. It is read once more after
+SMOKE_RETRY_DELAY, and that second read must meet every normal condition.
 This is reachability + freshness monitoring, not a readiness attestation.
 
 Environment (all optional):
@@ -155,6 +158,26 @@ _FRONTIER_NAMES = frozenset({
     "Signed UDS bundle", "Orbital compute tier", "Sovereign compute fabric",
     "Governance / restraint", "Composite inference-provenance receipt",
 })
+
+
+# healthz gives these probes a short deadline while a cold sweep keeps running,
+# so they can mean "not measured yet". Signer and storage faults are excluded.
+_DEADLINE_CODES = frozenset({
+    "frontier-probe-unavailable", "sovereign-probe-unavailable", "brain-probe-unavailable",
+})
+
+
+def cold_probe_codes(resp: dict) -> list[str]:
+    """Return the service blockers if they are all probe deadlines, else an empty list."""
+    if resp.get("status") != 200:
+        return []
+    try:
+        codes = json.loads(resp.get("body", b""))["operational_readiness"]["service_blockers"]
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return []
+    if isinstance(codes, list) and codes and all(isinstance(c, str) and c in _DEADLINE_CODES for c in codes):
+        return codes[:8]
+    return []
 
 
 def _blocker_detail(readiness: dict) -> str:
@@ -309,13 +332,22 @@ def render_markdown(report: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def run(cfg: dict, now: datetime | None = None, fetcher=fetch_with_retries) -> dict:
+def run(cfg: dict, now: datetime | None = None, fetcher=fetch_with_retries, sleep=time.sleep) -> dict:
     now = now or datetime.now(timezone.utc)
     specs = HF_CHECKS + JOURNEY_CHECKS
 
     def one(spec):
         resp = fetcher(spec[1], cfg["timeout"], cfg["attempts"], cfg["retry_delay"])
-        return evaluate(spec, resp, cfg, now)
+        cold = cold_probe_codes(resp) if spec[2] == "healthz" else []
+        if not cold:
+            return evaluate(spec, resp, cfg, now)
+        sleep(cfg["retry_delay"])
+        result = evaluate(spec, fetcher(spec[1], cfg["timeout"], 1, 0), cfg, now)
+        # Only full READY evidence clears the miss. A challenge that policy would
+        # soften to WARN is not evidence, so it stays a failure here.
+        result["status"] = "WARN" if result["status"] == "PASS" else "FAIL"
+        result["message"] += " (second read; first read: " + ", ".join(cold) + ")"
+        return result
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(one, specs))
