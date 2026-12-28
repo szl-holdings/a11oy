@@ -129,11 +129,9 @@ def test_forge_ledger_requires_attribution_not_just_a_counter(
         app, "a11oy", khipu_path=str(tmp_path / "brain-energy-khipu.jsonl")
     )
     route = next(r for r in app.routes if r.path == "/api/a11oy/v1/forge/ledger")
-    # The handler has no await points; step its coroutine directly so this
-    # contract test does not need a Windows socket-backed event loop.
-    with pytest.raises(StopIteration) as done:
-        route.endpoint().send(None)
-    body = done.value.value
+    # FastAPI dispatches this synchronous storage handler on its worker pool.
+    # Direct invocation keeps this contract independent of an event loop.
+    body = route.endpoint()
     assert body["energy_ledger"]["joules_measured_label"] == "UNAVAILABLE"
     assert body["energy_ledger"]["joules_measured_total"] is None
     assert body["energy_ledger"]["measured_jobs"] is None
