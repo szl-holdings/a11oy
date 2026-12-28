@@ -1792,7 +1792,7 @@ try:
             "lambda_status":_FTR_LAM,"slsa":_FTR_SLSA,"role":"cortex / RAG + reasoning engine",
             "section_889_vendors":_FTR_S889,
             "banned_claims":["Iron Bank positive","FedRAMP","CMMC","SWFT","Mission Owner"],
-            "proof_corpus":"https://huggingface.co/datasets/SZLHOLDINGS/lean-proof-corpus-v1","ts":_ftr_now()})
+            "proof_corpus":"https://github.com/szl-holdings/lutar-lean/tree/c7c0ba17c2eaec60ad38ea9172b4a0d9ca0b582f","ts":_ftr_now()})
 
     async def _ftr_amaru_health(request: _FtrReq):
         return _FtrJSON({"status":"ok","flagship":"amaru","doctrine":_FTR_DOCTRINE,
@@ -1813,7 +1813,7 @@ try:
         dig = _ftr_hash.sha256(rp).hexdigest()
         return _FtrJSON({"flagship":"amaru","frontier":"dsse_cited_source","query":q,
             "answer":f"amaru RAG brain (v2.1.0): '{q[:80]}'. Λ={_FTR_LAM}.",
-            "sources":[{"id":"lutar_lean_kernel","uri":"https://huggingface.co/datasets/SZLHOLDINGS/lean-proof-corpus-v1",
+            "sources":[{"id":"lutar_lean_kernel","uri":"https://github.com/szl-holdings/lutar-lean/tree/c7c0ba17c2eaec60ad38ea9172b4a0d9ca0b582f",
                 "title":"Lutar Lean Kernel — 749 declarations, 14 unique axioms",
                 "snippet":"Lean 4 proof corpus for the Lutar Λ-aggregator (Conjecture 1). 749 declarations, 14 unique axioms, 163 tracked sorries. Kernel commit c7c0ba17.",
                 "confidence":0.95,"commitment":"c7c0ba17","license":"Apache-2.0",
