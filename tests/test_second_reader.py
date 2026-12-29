@@ -596,8 +596,8 @@ def test_coding_pair_withholds_unreviewed_or_rejected_text(monkeypatch):
     for response, status in ((ok, "ADMITTED"), (deny, "DENY"),
                              ("", "UNAVAILABLE"), (ok + deny, "UNAVAILABLE"),
                              ('{"wrapped":' + ok + '}', "UNAVAILABLE")):
-        p = StubVoter(sr.DEFAULT_PROPOSER_ID, ANSWER)
-        r = StubVoter(sr.DEFAULT_READER_ID, response)
+        p = StubVoter(sr.DEFAULT_PROPOSER_ID, ANSWER, model_id="kimi-k3.1-pro:cloud")
+        r = StubVoter(sr.DEFAULT_READER_ID, response, model_id="nemotron-3.5-super:cloud")
         monkeypatch.setattr(sr, "_default_lookup", {p.VOTER_ID: p, r.VOTER_ID: r}.get)
         out = sr.coding_review_sync(QUESTION, declared="PUBLIC")
         assert out["status"] == status
@@ -608,6 +608,26 @@ def test_coding_pair_withholds_unreviewed_or_rejected_text(monkeypatch):
             assert ANSWER not in json.dumps(out)
         assert (out["replay"] is None) == (status == "UNAVAILABLE")
         _assert_never_allows(out)
+
+
+@pytest.mark.parametrize("mismatch", ["swapped", "proposer_model", "reader_model", "reader_id"])
+def test_coding_pair_pins_both_roles_before_the_first_request(monkeypatch, mismatch):
+    p = StubVoter(sr.DEFAULT_PROPOSER_ID, ANSWER, model_id="kimi-k3.1-pro:cloud")
+    r = StubVoter(sr.DEFAULT_READER_ID, "scores", model_id="nemotron-3.5-super:cloud")
+    mapping = {p.VOTER_ID: p, r.VOTER_ID: r}
+    if mismatch == "swapped":
+        mapping = {p.VOTER_ID: r, r.VOTER_ID: p}
+    elif mismatch == "proposer_model":
+        p.MODEL_ID = "unexpected:cloud"
+    elif mismatch == "reader_model":
+        r.MODEL_ID = "nemotron-3.5-super"
+    else:
+        r.VOTER_ID = "unexpected"
+    monkeypatch.setattr(sr, "_default_lookup", mapping.get)
+    out = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert out["status"] == "BLOCKED" and out["reason"] == "CODING_PAIR_MISMATCH"
+    assert out["proposal"] is None and out["replay"] is None
+    assert not p.calls and not r.calls
 
 
 def test_coding_pair_blocks_restricted_input_before_lookup(monkeypatch):
@@ -676,6 +696,10 @@ def test_registered_coding_pair_over_mock_http(monkeypatch):
         "proposer": {"input_tokens": 100, "output_tokens": 3},
         "reader": {"input_tokens": 200, "output_tokens": 6},
     }
+    out["usage"]["reader"]["input_tokens"] = 0
+    assert out["replay"]["usage"]["reader"]["input_tokens"] == 200
+    sr.replay_decision(out["replay"], checks=sr.CODING_CHECKS,
+                       payload_digest=out["receipt"]["payload_digest"])
     tampered = {**out["replay"], "usage": {"proposer": None, "reader": None}}
     with pytest.raises(ValueError):
         sr.replay_decision(tampered, checks=sr.CODING_CHECKS,
@@ -683,12 +707,25 @@ def test_registered_coding_pair_over_mock_http(monkeypatch):
     assert out["proposal"] == ANSWER and out["status"] == "ADMITTED"
     assert [(m["model"], m["options"]["num_predict"]) for m in sent] == [
         ("kimi-k3.1-pro:cloud", 2048), ("nemotron-3.5-super:cloud", 4096)]
+    assert all(m["think"] is False for m in sent)
     assert ANSWER in sent[1]["messages"][-1]["content"]
     assert list(out["replay"]["scores"].values()) == [0.97] * 4
     assert out["public_route"] == "BLOCKED"
 
 
-@pytest.mark.parametrize("field", ["prompt", "answer", "score", "digest"])
+def test_concise_is_strict_and_ordinary_votes_keep_provider_default():
+    class Capture(StubVoter):
+        async def vote(self, **kwargs):
+            assert "think" not in kwargs
+            return await super().vote(**kwargs)
+
+    voter = Capture("p", ANSWER)
+    assert asyncio.run(sr._vote(voter, QUESTION, "Answer", 512, 1.0))["status"] == "ok"
+    with pytest.raises(ValueError, match="concise"):
+        _run(concise=1)
+
+
+@pytest.mark.parametrize("field", ["prompt", "answer", "score", "digest", "model", "role", "usage"])
 def test_coding_pair_withholds_mismatched_replay(monkeypatch, field):
     original = sr.second_read_sync
     checks = [check["id"] for check in sr.CODING_CHECKS]
@@ -696,8 +733,17 @@ def test_coding_pair_withholds_mismatched_replay(monkeypatch, field):
     def change(prompt, **kwargs):
         if field == "prompt":
             prompt += " changed"
-        out = original(prompt, proposer=StubVoter("p", ANSWER),
-                       reader=StubVoter("r", _scores_text([0.9] * 4, checks)), **kwargs)
+        p = StubVoter(sr.DEFAULT_PROPOSER_ID, ANSWER, model_id="kimi-k3.1-pro:cloud")
+        r = StubVoter(sr.DEFAULT_READER_ID, _scores_text([0.9] * 4, checks),
+                      model_id="nemotron-3.5-super:cloud")
+        out = original(prompt, proposer=p, reader=r, **kwargs)
+        if field in ("model", "role"):
+            record = out["replay"]
+            left, right = ("proposer_model", "reader_model") if field == "model" else ("proposer", "reader")
+            record[left], record[right] = record[right], record[left]
+            out["receipt"]["payload_digest"] = szl_khipu.KhipuDAG._digest(record)
+        if field == "usage":
+            out["usage"]["reader"] = {"input_tokens": 1, "output_tokens": 2}
         if field == "answer":
             out["answer"] += " changed"
         if field == "score":

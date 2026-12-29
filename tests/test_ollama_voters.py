@@ -129,6 +129,19 @@ def test_unavailable_without_endpoint(monkeypatch):
     assert seen == []
 
 
+@pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+def test_bounded_answer_request_preserves_caps_and_rejects_exhaustion(endpoint, cls):
+    voter = cls()
+    result, calls = _vote(voter, lambda _: _reply(voter.MODEL_ID, "", "length"))
+    assert len(calls) == 1
+    body = json.loads(calls[0].content)
+    assert body["think"] is False
+    assert body["stream"] is False
+    assert body["options"]["num_predict"] == 256
+    assert result["status"] == "error"
+    assert result["text"] is None
+
+
 def test_kimi_vote_requests_cloud_model_and_returns_answer(endpoint):
     result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "  ready \n"))
     assert result["status"] == "ok"

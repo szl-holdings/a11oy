@@ -654,9 +654,14 @@ class _Blackwell:
             return False
 
     def generate(self):
-        doc = _forward_json(self.model_port, "/v1/chat/completions", timeout=30.0, body={
+        body = {
             "model": self.model, "messages": [{"role": "user", "content": _BLACKWELL_PROMPT}],
-            "stream": False, "max_tokens": 64, "temperature": 0})
+            "stream": False, "max_tokens": 64, "temperature": 0,
+        }
+        # Qwen3 defaults to thinking. Reserve the fixed budget for the READY answer.
+        if self.model == "qwen3-8b":
+            body["chat_template_kwargs"] = {"enable_thinking": False}
+        doc = _forward_json(self.model_port, "/v1/chat/completions", timeout=30.0, body=body)
         choices, usage = doc.get("choices"), doc.get("usage")
         if (doc.get("model") != self.model or not isinstance(choices, list) or
                 len(choices) != 1 or not isinstance(choices[0], dict) or

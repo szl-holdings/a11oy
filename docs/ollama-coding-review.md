@@ -20,11 +20,18 @@ if review["proposal"] is not None:
 ```
 
 This is a single operator call. Kimi gets at most 2,048 generated tokens.
-Nemotron gets at most 4,096, including reasoning. The composed review prompt
+Nemotron gets at most 4,096. The helper requests [Ollama's direct response
+mode](https://docs.ollama.com/api/chat) with `think=false` on both calls.
+A truncated response still fails the review. The composed review prompt
 must fit 4,096 characters. Oversized proposals, missing reviewers, conflicting
 JSON reports and explicit reader error or refusal fields yield no proposal. The helper does not run the code,
 retry, open a route or authorize publication. Public fan-out remains blocked.
 There is no shared spending or concurrency control in this helper.
+
+The coding helper checks both registry identities and their exact cloud model
+IDs before dispatch. The replay must identify Kimi as proposer and Nemotron as
+reader. A swapped pair cannot release a draft. The generic second-reader API
+continues to accept other pairs.
 
 ## Provider usage
 

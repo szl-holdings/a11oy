@@ -122,6 +122,10 @@ def test_private_chat_measures_only_host_window(peers):
     for _, _, headers in peers.calls:
         assert not any(key.lower().startswith(("authorization", "x-szl-", "cf-")) for key in headers)
     assert peers.request["model"] == MODEL and peers.request["stream"] is False
+    assert peers.request["chat_template_kwargs"] == {"enable_thinking": False}
+    assert peers.request["chat_template_kwargs"]["enable_thinking"] is False
+    assert peers.request["messages"] == [{"role": "user", "content": op._BLACKWELL_PROMPT}]
+    assert peers.request["max_tokens"] == 64 and peers.request["temperature"] == 0
     assert job["tokens"] == 2 and job["window_joules_measured"] == 2.5
     assert job["joules_measured"] is None and job["joules_label"] == "SAMPLE"
     assert job["window_evidence"]["gpu_windows"][0]["gpu_uuid"] == GPU
@@ -188,6 +192,26 @@ def test_no_dispatch_without_verified_preflight(peers, case):
     assert peers.daemon.run_once() == []
     assert len(peers.calls) == 1 and not hasattr(peers, "request")
     assert not peers.chain and peers.daemon.status()["nodes_degraded"] == ["Sovereign GPU 4"]
+
+
+@pytest.mark.parametrize("model", ["qwen3-8b-instruct", "qwen3-4b", "qwen2.5-8b", "other"])
+def test_template_override_is_specific_to_exact_probe_model(peers, monkeypatch, model):
+    # Test request serialization only. These models do not pass the restricted route.
+    monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", model)
+    peers.completion["model"] = model
+    assert op._Blackwell.configured().generate() == 2
+    assert peers.request == {
+        "model": model, "messages": [{"role": "user", "content": op._BLACKWELL_PROMPT}],
+        "stream": False, "max_tokens": 64, "temperature": 0,
+    }
+
+
+@pytest.mark.parametrize("content", ["", "<think></think>READY", "READY later"])
+def test_probe_does_not_recover_or_retry_inexact_answers(peers, content):
+    peers.completion["choices"][0]["message"]["content"] = content
+    assert peers.daemon.run_once() == []
+    assert [p for m, p, _ in peers.calls if m == "POST"] == ["/v1/chat/completions"]
+    assert not peers.chain and peers.daemon.status()["jobs_done"] == 0
 
 
 @pytest.mark.parametrize("case", [

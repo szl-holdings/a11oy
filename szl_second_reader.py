@@ -58,6 +58,8 @@ import szl_verify_nine
 KIND = "szl.second-reader/v1"
 DEFAULT_PROPOSER_ID = "kimi-k3.1-pro"
 DEFAULT_READER_ID = "nemotron-3.5-super"
+CODING_PAIR = ((DEFAULT_PROPOSER_ID, "kimi-k3.1-pro:cloud"),
+               (DEFAULT_READER_ID, "nemotron-3.5-super:cloud"))
 RECEIPT_ORGAN = "second-reader"
 PUBLIC_ROUTE = "BLOCKED"
 MAX_PROMPT_CHARS = 4096
@@ -289,11 +291,12 @@ def _resolve(voter: Any, lookup: Callable[[str], Any]) -> tuple:
 
 
 async def _vote(voter: Any, prompt: str, system: str, max_tokens: int,
-                timeout_s: float) -> dict:
+                timeout_s: float, *, concise: bool = False) -> dict:
+    options = {"think": False} if concise else {}
     try:
         out = await asyncio.wait_for(
             voter.vote(prompt=prompt, system=system, max_tokens=max_tokens,
-                       temperature=0.0),
+                       temperature=0.0, **options),
             timeout=timeout_s)
     except asyncio.TimeoutError:
         return {"status": "unavailable", "text": None, "reason": "TIMEOUT"}
@@ -404,13 +407,17 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
                       dag: Any = None,
                       timeout_s: float = DEFAULT_TIMEOUT_S,
                       max_tokens: int = DEFAULT_PROPOSER_MAX_TOKENS,
-                      reader_max_tokens: int = DEFAULT_READER_MAX_TOKENS) -> dict:
+                      reader_max_tokens: int = DEFAULT_READER_MAX_TOKENS,
+                      concise: bool = False,
+                      require_coding_pair: bool = False) -> dict:
     """Run one governed propose-then-read pass. Never raises on model failure."""
     frozen = _freeze_checks(checks)
     check_ids = [c["id"] for c in frozen]
     effective_weights = _weights(weights, len(check_ids))
     weight_list = None if weights is None else effective_weights
     tau = _threshold(tau)
+    if type(concise) is not bool:
+        raise ValueError("concise must be a boolean")
     if type(max_tokens) is not int or not 1 <= max_tokens <= MAX_READER_MAX_TOKENS:
         raise ValueError("max_tokens must be an integer in 1..%d" % MAX_READER_MAX_TOKENS)
     if (isinstance(reader_max_tokens, bool) or not isinstance(reader_max_tokens, int)
@@ -452,7 +459,8 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         result["usage"] = usage
         if any(counts is not None for counts in usage.values()):
             # Bind observed counts to this verdict without changing unmetered payloads.
-            payload["usage"] = usage
+            payload["usage"] = {role: counts.copy() if counts is not None else None
+                                for role, counts in usage.items()}
         if stage == "admit":
             # Keep the ordered rubric and effective weights alongside the digest.
             # Neither the question, proposal nor check text enters this record.
@@ -498,6 +506,13 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     if reader_problem:
         return finish(szl_verify_nine.UNAVAILABLE, "reader", reader_problem)
 
+    if require_coding_pair:
+        # Resolve both before dispatch. A registry key alone cannot identify the model.
+        actual = tuple((getattr(obj, "VOTER_ID", None), getattr(obj, "MODEL_ID", None))
+                       for obj in (proposer_obj, reader_obj))
+        if actual != CODING_PAIR or (proposer_id, reader_id) != (DEFAULT_PROPOSER_ID, DEFAULT_READER_ID):
+            return finish(szl_verify_nine.BLOCKED, "setup", "CODING_PAIR_MISMATCH")
+
     # Registry aliases may name one object or the same Ollama model twice.
     def model_key(voter: Any) -> str:
         value = getattr(voter, "MODEL_ID", None)
@@ -514,7 +529,7 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
 
     proposed = await _vote(proposer_obj, prompt,
                            "Answer plainly. Mark anything uncertain.",
-                           max_tokens, timeout_s)
+                           max_tokens, timeout_s, concise=concise)
     result["proposer"] = _voter_summary(proposer_id, proposer_obj, proposed)
     if proposed.get("status") != "ok":
         return finish(szl_verify_nine.UNAVAILABLE, "proposer",
@@ -539,7 +554,8 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     result["answer"] = answer
 
     read = await _vote(reader_obj, reader_prompt,
-                       "Reply with JSON only.", reader_max_tokens, timeout_s)
+                       "Reply with JSON only.", reader_max_tokens, timeout_s,
+                       concise=concise)
     result["reader"] = _voter_summary(reader_id, reader_obj, read)
     if read.get("status") != "ok":
         return finish(szl_verify_nine.UNAVAILABLE, "reader",
@@ -574,7 +590,8 @@ def coding_review_sync(task: str, *, declared: str, weights=None) -> dict:
     prompt = ("Propose a concise implementation and regression tests. "
               "Do not claim to have run them.\n\n" + task)
     out = second_read_sync(prompt, checks=CODING_CHECKS, weights=weights,
-                           declared=declared, max_tokens=2048)
+                           declared=declared, max_tokens=2048, concise=True,
+                           require_coding_pair=True)
     result = {key: out[key] for key in (
         "advisory", "public_route", "status", "reason", "stage", "receipt", "replay")}
     result["usage"] = out["usage"]
@@ -583,7 +600,12 @@ def coding_review_sync(task: str, *, declared: str, weights=None) -> dict:
         try:
             replay = replay_decision(out["replay"], checks=CODING_CHECKS,
                                      payload_digest=out["receipt"]["payload_digest"])
-            if (out["status"] != replay["status"] or replay["admit"] != out["admit"]
+            record = out["replay"]
+            pair = ((record["proposer"], record["proposer_model"]),
+                    (record["reader"], record["reader_model"]))
+            if (pair != CODING_PAIR
+                    or record.get("usage", {"proposer": None, "reader": None}) != out["usage"]
+                    or out["status"] != replay["status"] or replay["admit"] != out["admit"]
                     or _sha256(prompt) != out["replay"]["prompt_sha256"]
                     or not isinstance(out["answer"], str)
                     or _sha256(out["answer"]) != out["replay"]["answer_sha256"]):

@@ -25,9 +25,9 @@ enforced while the body streams in, and proxy environment variables are not
 used. A literal link-local, unspecified or multicast address is refused; a host
 name is not resolved here, because only the operator sets the endpoint.
 
-Both models reason before answering. Ollama counts that reasoning against
-``num_predict``, so a small ``max_tokens`` can end with no answer text; that is
-reported as an error naming the cause instead of being passed on as a vote.
+Request answer-only generation from both cloud models. Ollama counts thinking
+against ``num_predict``. Providers may ignore the request, so an empty or
+truncated reply still fails without a retry or a larger token budget.
 """
 from __future__ import annotations
 
@@ -171,6 +171,7 @@ class OllamaChatVoter(BaseVoter):
             "model": self.MODEL_ID,
             "messages": messages,
             "stream": False,
+            "think": False,
             "options": {"num_predict": max_tokens, "temperature": float(temperature)},
         }
 
