@@ -66,7 +66,10 @@ def peers(tmp_path):
 
     def read():
         completed = hasattr(state, "request")
-        poll(42500 if completed else 40000)
+        if hasattr(state, "probe_readings"):
+            poll(next(state.probe_readings))
+        else:
+            poll(42500 if completed else 40000)
         payload = real_json()
         payload["engines"][0]["gpus"][0].update(state.after if completed else state.before)
         return payload
@@ -640,3 +643,173 @@ def test_configuration_change_during_route_prevents_success(monkeypatch):
     assert report["result"] == "CONFIGURATION_CHANGED"
     assert report["route"] == report["route_result"] == "NOT_CHECKED"
     assert report["configuration_errors"] == ["CONFIGURATION_CHANGED"]
+
+
+
+@pytest.mark.parametrize("roots,node_id,expected", [
+    (None, "node-a", False),
+    ({}, "node-a", False),
+    ({"r": (object(), None)}, "node-a", False),
+    ({"r": (object(), frozenset({"node-a", "node-b"}))}, "node-a", False),
+    ({"r": (object(), frozenset({"node-b"}))}, "node-a", False),
+    ({"r": (object(), frozenset({"node-a"}))}, "node-a", True),
+    ({"r1": (object(), None), "r2": (object(), frozenset({"node-a"}))}, "node-a", True),
+])
+def test_dedicated_root_configured(roots, node_id, expected):
+    from tools.check_blackwell_operator import dedicated_root_configured
+
+    assert dedicated_root_configured(roots, node_id) is expected
+
+
+@pytest.fixture
+def enrollment(peers, monkeypatch):
+    import hashlib
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    public = ec.generate_private_key(ec.SECP256R1()).public_key()
+    fmt = serialization.PublicFormat.SubjectPublicKeyInfo
+    root = {
+        "keyid": "a11oy-pool-attester-fixture-v1",
+        "public_key_pem": public.public_bytes(serialization.Encoding.PEM, fmt).decode(),
+        "sha256": hashlib.sha256(public.public_bytes(serialization.Encoding.DER, fmt)).hexdigest(),
+        "node_ids": ["blackwell-primary"],
+    }
+    monkeypatch.setenv("A11OY_POOL_RECEIPT_TRUST_ROOTS", json.dumps([root]))
+    peers.probe_readings = iter((40000, 42500))
+    return peers, root
+
+
+def test_enrollment_probe_uses_only_authenticated_reads(enrollment, capsys):
+    from tools import check_blackwell_operator as check
+
+    peers, root = enrollment
+    assert check.main(["--enrollment-probe"]) == 0
+    out = capsys.readouterr().out
+    doc = json.loads(out)
+    assert doc["result"] == "ENROLLMENT_PROBE_ONLY"
+    assert doc["trust"] == "DEDICATED_ROOT"
+    assert doc["meter"] == "ADVANCING"
+    assert doc["inventory"] == "MATCHED_TWICE"
+    assert doc["policy"] == "PASSED"
+    assert doc["meter_and_inventory"] == "OBSERVED"
+    assert all(doc[k] is False for k in ("artifact_verified", "inference_requested", "receipt_emitted",
+                                         "production_ready", "billable", "execution_authority"))
+    assert all(value not in out for value in (MODEL, GPU, root["keyid"], root["sha256"],
+                                               "BEGIN PUBLIC KEY", "key_hex", "never-send"))
+    assert [(m, p) for m, p, _ in peers.calls] == [("GET", "/v1/models")] * 2
+    assert not hasattr(peers, "request") and len(peers.chain) == 0
+
+
+@pytest.mark.parametrize("case", ["absent", "shared", "bad-pin", "duplicate", "wrong-node"])
+def test_bad_enrollment_root_stops_before_network(enrollment, case, monkeypatch):
+    from tools import check_blackwell_operator as check
+
+    peers, root = enrollment
+    if case == "shared":
+        root["node_ids"].append("other")
+    elif case == "wrong-node":
+        root["node_ids"] = ["other"]
+    elif case == "bad-pin":
+        root["sha256"] = "0" * 64
+    roots = [root, root] if case == "duplicate" else [root]
+    monkeypatch.setenv("A11OY_POOL_RECEIPT_TRUST_ROOTS", "" if case == "absent" else json.dumps(roots))
+    monkeypatch.setattr(op, "_forward_json", lambda *a, **kw: pytest.fail("unexpected network"))
+    doc = check.check_enrollment()
+    assert doc["result"] == "DEDICATED_ROOT_UNAVAILABLE"
+    assert doc["policy"] == "NOT_CHECKED"
+    assert peers.calls == []
+
+
+def test_mismatched_meter_audience_never_qualifies(enrollment, monkeypatch):
+    from tools import check_blackwell_operator as check
+
+    peers, _ = enrollment
+    targets = json.loads(os.environ["SZL_METER_HMAC_TARGETS"])
+    monkeypatch.setenv("SZL_METER_HMAC_TARGETS", json.dumps({"http://127.0.0.1:1": next(iter(targets.values()))}))
+    assert check.check_enrollment()["result"] == "METER_AUTH_CONFIGURATION_INVALID"
+    assert not hasattr(peers, "request") and len(peers.chain) == 0
+
+
+def test_enrollment_refuses_configuration_rotation(enrollment, monkeypatch):
+    from tools import check_blackwell_operator as check
+
+    peers, _ = enrollment
+
+    def rotate(self):
+        monkeypatch.delenv("A11OY_POOL_RECEIPT_TRUST_ROOTS")
+        return True
+
+    monkeypatch.setattr(op._Blackwell, "approved", rotate)
+    doc = check.check_enrollment()
+    assert doc["result"] == "CONFIGURATION_CHANGED"
+    assert doc["policy"] == doc["trust"] == doc["meter"] == "NOT_CHECKED"
+    assert peers.calls == []
+
+
+def test_enrollment_inventory_change_blocks_success(enrollment, monkeypatch):
+    from tools import check_blackwell_operator as check
+
+    peers, _ = enrollment
+    original = op._Blackwell.check_inventory
+
+    def change(self):
+        original(self)
+        peers.inventory = {"data": [{"id": "different"}]}
+
+    monkeypatch.setattr(op._Blackwell, "check_inventory", change)
+    doc = check.check_enrollment()
+    assert doc["result"] == "FINAL_INVENTORY_UNAVAILABLE"
+    assert doc["inventory"] == "INITIAL_MATCH"
+    assert not hasattr(peers, "request") and len(peers.chain) == 0
+
+
+@pytest.mark.parametrize("second,delay,expected", [
+    ((GPU, "restart", 2, 8), 0, "COUNTER_DISCONTINUITY"),
+    ((GPU, "same", 2, 6), 0, "COUNTER_DISCONTINUITY"),
+    ((GPU, "same", 1, 8), 0, "COUNTER_DISCONTINUITY"),
+    ((GPU, "same", 0, 8), 0, "COUNTER_DISCONTINUITY"),
+    ((GPU, "same", 2, 7), 0, "NO_COUNTER_PROGRESS"),
+    ((GPU, "same", 2, 8), 6, "NO_COUNTER_PROGRESS"),
+])
+def test_enrollment_polling_boundary(second, delay, expected, monkeypatch):
+    from tools import check_blackwell_operator as check
+
+    now = [0.0]
+
+    def advance(s):
+        now[0] += s
+
+    def sample(timeout=None):
+        if timeout is not None:
+            advance(delay)
+        return {"gpu_readings": [second if timeout is not None else (GPU, "same", 1, 7)]}
+
+    monkeypatch.setattr(check, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=advance))
+    assert check._check_meter_progress(SimpleNamespace(sample=sample), check._enrollment_inputs()) == expected
+
+
+def test_enrollment_denial_stops_before_network(enrollment, monkeypatch):
+    from tools import check_blackwell_operator as check
+
+    peers, _ = enrollment
+    monkeypatch.setenv("A11OY_GOVERN_COMPUTE", "0")
+    monkeypatch.setattr(op, "_forward_json", lambda *a, **kw: pytest.fail("unexpected network"))
+    assert check.check_enrollment()["result"] == "GOVERNANCE_DENIED"
+    assert peers.calls == []
+
+
+def test_missing_enrollment_and_conflicting_cli_options(monkeypatch, capsys):
+    from tools import check_blackwell_operator as check
+
+    with patch.dict(os.environ, {}, clear=True):
+        monkeypatch.setattr(op, "_forward_json", lambda *a, **kw: pytest.fail("unexpected network"))
+        assert check.main(["--enrollment-probe"]) == 2
+        report = json.loads(capsys.readouterr().out)
+        assert report["result"] == "CONFIGURATION_INVALID"
+        assert report["configuration_errors"]
+        assert report["trust"] == "DEDICATED_ROOT_UNAVAILABLE"
+        for option in ("--probe", "--configuration"):
+            with pytest.raises(SystemExit) as exc:
+                check.main(["--enrollment-probe", option])
+            assert exc.value.code == 2
