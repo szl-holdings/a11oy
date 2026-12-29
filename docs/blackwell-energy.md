@@ -71,6 +71,30 @@ fresh check. Never derive the expected digest from the file under test. The
 supports configurable aliases. Separate the byte comparison from the
 [release provenance check](https://slsa.dev/spec/v1.2/verifying-artifacts).
 
+### Check the listener and a single GGUF on the model host
+
+Use a trusted checkout on the host that serves the file. Supply the independently
+approved `A11OY_BLACKWELL_MODEL_ID` and `A11OY_BLACKWELL_MODEL_SHA256` and the
+dedicated loopback llama.cpp port in `A11OY_BLACKWELL_FORWARD_PORT` for this
+command only. Leave the operator disabled. Use a canonical absolute path visible
+under the same name to both processes. Exclude symlinks and split GGUF files.
+
+```sh
+python -B -m tools.check_blackwell_operator --listener-file /absolute/path/to/model.gguf
+```
+
+The check reads `/v1/models` and `/props` before and after streaming the file.
+The listener must report one catalog ID, no other aliases, the same
+`model_alias` and the exact `model_path`. An unavailable field, an oversized
+response or any mismatch stops the check. Keep the command line private.
+The JSON report omits paths, identifiers, port numbers and digests.
+
+`LISTENER_FILE_MATCH_ONLY` records two consistent observations around a local
+digest match. It cannot establish continuous identity between requests, validate
+the complete GGUF format, prove which bytes are in GPU memory or authorize
+inference. Verify release provenance independently and retain all enrollment,
+meter, governance and receipt requirements. Run outside active jobs to limit I/O.
+
 ### Compare a captured model inventory offline
 
 Before changing either the operator or the model server, feed one complete

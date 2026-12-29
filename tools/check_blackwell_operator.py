@@ -44,7 +44,7 @@ def _identity(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def _check_file(path, expected):
+def _check_file(path, expected, *, gguf=False):
     """Compare local bytes only. A match cannot show which weights a process has loaded."""
     if not _valid_digest(expected):
         return "DIGEST_INVALID"
@@ -58,6 +58,10 @@ def _check_file(path, expected):
             current = os.fstat(stream.fileno())
             if not stat.S_ISREG(current.st_mode) or _identity(initial) != _identity(current):
                 return "FILE_CHANGED"
+            if gguf:
+                if stream.read(4) != b"GGUF":
+                    return "INVALID_GGUF_HEADER"
+                stream.seek(0)
             measured = _hash_bytes(stream, current.st_size)
             if (measured is None or _identity(os.fstat(stream.fileno())) != _identity(initial)
                     or _identity(os.stat(path, follow_symlinks=False)) != _identity(initial)):
@@ -69,21 +73,97 @@ def _check_file(path, expected):
     return "FILE_DIGEST_MATCH_ONLY"
 
 
-def check(*, probe=False, configuration=False, model_file=None):
-    if sum((bool(probe), bool(configuration), model_file is not None)) > 1:
+def _props_match(doc, model, path):
+    """Compare strings only. Never open a path supplied by the listener."""
+    return (isinstance(doc, dict) and "error" not in doc
+            and doc.get("model_alias") == model and doc.get("model_path") == path
+            and all(doc.get(key, []) in ([], [model]) for key in ("aliases", "model_aliases")))
+
+
+def _check_listener_file(path, env, changed):
+    """Observe the model host on both sides of a single-file digest check."""
+    from szl_backend_hardening import blackwell_inventory_matches, valid_blackwell_forward
+
+    model = env["A11OY_BLACKWELL_MODEL_ID"]
+    digest = env["A11OY_BLACKWELL_MODEL_SHA256"]
+    port = env["A11OY_BLACKWELL_FORWARD_PORT"]
+    meter = env["A11OY_BLACKWELL_METER_FORWARD_PORT"]
+    if not _valid_digest(digest):
+        return "DIGEST_INVALID"
+    if not valid_blackwell_forward(port):
+        return "MODEL_PORT_INVALID"
+    if meter and not valid_blackwell_forward(meter):
+        return "METER_PORT_INVALID"
+    if meter == port:
+        return "PORTS_NOT_DISTINCT"
+    try:
+        path = os.fspath(path)
+        if (not isinstance(path, str) or not os.path.isabs(path) or not path.endswith(".gguf")
+                or os.path.realpath(path, strict=True) != path
+                or re.search(r"-[0-9]+-of-[0-9]+\.gguf\Z", path)):
+            return "FILE_UNAVAILABLE"
+        initial = os.stat(path, follow_symlinks=False)
+        if not stat.S_ISREG(initial.st_mode) or initial.st_size < 4:
+            return "FILE_UNAVAILABLE"
+    except (TypeError, OSError, ValueError):
+        return "FILE_UNAVAILABLE"
+
+    def observe():
+        try:
+            if changed():
+                return "CONFIGURATION_CHANGED"
+            inventory = operator._forward_json(int(port), "/v1/models")
+            if not blackwell_inventory_matches(inventory, model):
+                return "INVENTORY_MISMATCH"
+            if changed():
+                return "CONFIGURATION_CHANGED"
+            props = operator._forward_json(int(port), "/props")
+            if not _props_match(props, model, path):
+                return "PROPERTIES_MISMATCH"
+        except Exception:
+            return "LISTENER_UNAVAILABLE"
+        return "CONFIGURATION_CHANGED" if changed() else None
+
+    failure = observe()
+    if failure:
+        return failure
+    code = _check_file(path, digest, gguf=True)
+    if code != "FILE_DIGEST_MATCH_ONLY":
+        return code
+    failure = observe()
+    if failure:
+        return failure
+    if operator._blackwell_route_check(model) != "ROUTE_MATCH_ONLY":
+        return "ROUTE_CHANGED"
+    try:
+        if (os.path.realpath(path, strict=True) != path
+                or _identity(initial) != _identity(os.stat(path, follow_symlinks=False))):
+            return "FILE_CHANGED"
+    except OSError:
+        return "FILE_CHANGED"
+    return "LISTENER_FILE_MATCH_ONLY"
+
+
+def check(*, probe=False, configuration=False, model_file=None, listener_file=None):
+    if sum((bool(probe), bool(configuration), model_file is not None, listener_file is not None)) > 1:
         raise ValueError("choose one check mode")
     mode = "configuration" if configuration else "probe" if probe else "route_only"
+    if listener_file is not None:
+        mode = "listener_file"
+    elif model_file is not None:
+        mode = "model_file"
     result = {
         "schema": "szl.blackwell-operator-check/v1",
-        "mode": "model_file" if model_file is not None else mode,
+        "mode": mode,
         "route": "NOT_CHECKED", "policy": "NOT_CHECKED", "meter_and_inventory": "NOT_CHECKED",
         "artifact_verified": False, "execution_authority": False, "production_ready": False,
         "inference_requested": False, "receipt_emitted": False, "billable": False,
     }
 
     snapshot = _enrollment_inputs() if probe else None
-    env = snapshot[0] if probe else (
-        operator._blackwell_config() if configuration or model_file is not None else None)
+    env = snapshot[0] if probe else None
+    if configuration or model_file is not None or listener_file is not None:
+        env = operator._blackwell_config()
 
     def changed():
         if probe:
@@ -125,6 +205,11 @@ def check(*, probe=False, configuration=False, model_file=None):
     if configuration and result["configuration_errors"]:
         return finish("CONFIGURATION_INVALID")
     if code != "ROUTE_MATCH_ONLY":
+        return finish(code)
+    if listener_file is not None:
+        code = _check_listener_file(listener_file, env, changed)
+        if code == "ROUTE_CHANGED":
+            result["route"] = "NOT_CHECKED"
         return finish(code)
     if model_file is not None:
         return finish(_check_file(model_file, env["A11OY_BLACKWELL_MODEL_SHA256"]))
@@ -376,16 +461,20 @@ def main(argv=None):
                        help="Check node trust, restricted policy, inventory twice and meter progress.")
     modes.add_argument("--model-file", metavar="PATH",
                        help="Compare one local file with the configured SHA-256 without probing.")
+    modes.add_argument("--listener-file", metavar="PATH",
+                       help="Compare local GGUF bytes with two observations of the model listener.")
     args = parser.parse_args(argv)
     if args.inventory_stdin:
         result = check_inventory(sys.stdin.buffer)
     elif args.preflight or args.enrollment_probe:
         result = check_enrollment(preflight=args.preflight)
     else:
-        result = check(probe=args.probe, configuration=args.configuration, model_file=args.model_file)
+        result = check(probe=args.probe, configuration=args.configuration,
+                       model_file=args.model_file, listener_file=args.listener_file)
     print(json.dumps(result, sort_keys=True))
     passed = {"ROUTE_MATCH_ONLY", "CONFIGURATION_ONLY", "PROBE_ONLY", "ENROLLMENT_PROBE_ONLY",
-              "FILE_DIGEST_MATCH_ONLY", "PREFLIGHT_ONLY", "INVENTORY_MATCH_ONLY"}
+              "FILE_DIGEST_MATCH_ONLY", "PREFLIGHT_ONLY", "INVENTORY_MATCH_ONLY",
+              "LISTENER_FILE_MATCH_ONLY"}
     return 0 if result["result"] in passed else 2
 
 
