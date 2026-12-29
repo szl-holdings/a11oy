@@ -48,6 +48,41 @@ def test_stored_reconciliation_regenerates_exactly_and_validates_schema():
     assert set(stored["authorization"].values()) == {False}
 
 
+def test_ayllu_and_family_track_the_verified_receipt_agent_revision():
+    stored = load(ARTIFACT)
+    binding = load(ROOT / "model_release" / "szl-ayllu-binding.json")
+    ref = binding["receipt_agent_artifact_reconciliation"]
+    assert ROOT / ref["artifact"] == ARTIFACT
+    assert ref["qualified_revision"] == stored["qualified_revision"]
+    assert ref["reconciled_public_head_revision"] == stored["public_head_revision"]
+    assert ref["state"] == stored["state"]
+    family = load(ROOT / "model_release" / "szl-forge-family.json")
+    profile = next(p for p in family["profiles"] if p["profile_id"] == "ReceiptAgent-v1")
+    assert profile["artifact_reconciliation"] == ref["artifact"]
+    assert profile["state"] == stored["state"]
+    assert stored["public_head_revision"] in profile["artifact_honesty"]
+    assert family["promotion"]["automatic"] is False
+
+
+def test_reconciled_public_proposals_cannot_enter_the_v1_runtime_directly():
+    """A qualified public proposal is a different contract from an evidence-bound draft."""
+    spec = importlib.util.spec_from_file_location("receipt_runtime", PROGRAM / "receipt_runtime.py")
+    assert spec and spec.loader
+    runtime = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runtime)
+
+    qualification = load(QUALIFICATION)
+    assert qualification["result"] == "PASS"
+    cases = [case for case in qualification["cases"] if case["kind"] == "CONFORMANCE"]
+    assert len(cases) == 3
+    for case in cases:
+        proposal = json.loads(case["output"])
+        assert proposal["decision"] == "DRAFT"
+        assert proposal["executed"] is False
+        with pytest.raises(runtime.ReceiptRuntimeError, match="draft keys mismatch"):
+            runtime.validate_draft(proposal)
+
+
 def test_signature_artifact_and_public_head_claims_remain_distinct():
     stored = load(ARTIFACT)
     assert set(stored["receipt_signature_validity"]) == {

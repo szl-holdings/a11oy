@@ -163,7 +163,16 @@ def verify_split_model(first: Path, expected: str) -> str:
             raise ValueError("invalid shard")
         return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
-    before = [fingerprint(p.lstat()) for p in parts]
+    def snapshot():
+        # Reject conflicting totals and out-of-range indices for this model.
+        pattern = re.compile(re.escape(prefix) + r"-[0-9]{5}-of-[0-9]{5}\.gguf")
+        observed = [fingerprint(p.lstat()) for p in parts]
+        names = {p.name for p in first.parent.iterdir() if pattern.fullmatch(p.name)}
+        if names != {p.name for p in parts}:
+            raise ValueError("ambiguous split model")
+        return observed
+
+    before = snapshot()
     manifest = hashlib.sha256()
     for part, observed in zip(parts, before):
         with part.open("rb") as handle:
@@ -171,7 +180,7 @@ def verify_split_model(first: Path, expected: str) -> str:
                 raise ValueError("shard changed during verification")
             digest = hashlib.file_digest(handle, "sha256").hexdigest()
         manifest.update(f"{digest}  {part.name}\n".encode("ascii"))
-    if before != [fingerprint(p.lstat()) for p in parts] or manifest.hexdigest() != expected:
+    if before != snapshot() or manifest.hexdigest() != expected:
         raise ValueError("shard verification failed")
     return manifest.hexdigest()
 
@@ -232,25 +241,33 @@ def _local_json(port: int, path: str, body: Optional[bytes] = None) -> bytes:
 
 
 def _check_split_listener(args: Any) -> None:
-    rows = _json_object(_local_json(args.port, "/v1/models")).get("data")
+    doc = _json_object(_local_json(args.port, "/v1/models"))
+    rows = doc.get("data") if "error" not in doc else None
     if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
         raise ValueError("single model required")
     row = rows[0]
     if row.get("id") != args.model or row.get("aliases", []) not in ([], [args.model]):
         raise ValueError("model mismatch")
     props = _json_object(_local_json(args.port, "/props"))
-    if props.get("model_alias") != args.model or props.get("model_path") != str(args.first):
+    if ("error" in props or props.get("model_alias") != args.model
+            or props.get("model_path") != str(args.first)):
         raise ValueError("listener configuration mismatch")
 
 
-def probe_split_model(args: Any) -> Dict[str, Any]:
-    """Check a local split GGUF and one chat response without signing or uploading."""
+def check_split_inventory(args: Any) -> str:
+    """Check the listener on both sides of one complete, read-only shard pass."""
     if (not 1024 <= args.port <= 65535 or not args.first.is_absolute()
             or not args.model.strip() or len(args.model) > 256):
         raise ValueError("invalid local model arguments")
     _check_split_listener(args)
     digest = verify_split_model(args.first, args.expected)
     _check_split_listener(args)
+    return digest
+
+
+def probe_split_model(args: Any) -> Dict[str, Any]:
+    """Check a local split GGUF and one chat response without signing or uploading."""
+    digest = check_split_inventory(args)
     request = _probe_body(args)
     started = time.monotonic()
     raw = _local_json(args.port, "/v1/chat/completions", request)
@@ -350,17 +367,27 @@ def mint_once(args: Any, private_key: Any) -> bool:
 
 
 def main() -> int:
-    if sys.argv[1:2] == ["probe-split-model"]:
-        probe = argparse.ArgumentParser(description=probe_split_model.__doc__)
+    if sys.argv[1:2] in (["check-split-inventory"], ["probe-split-model"]):
+        read_only = sys.argv[1] == "check-split-inventory"
+        probe = argparse.ArgumentParser(description=(
+            check_split_inventory.__doc__ if read_only else probe_split_model.__doc__))
         probe.add_argument("--first", required=True, type=Path)
         probe.add_argument("--expected", required=True)
         probe.add_argument("--port", required=True, type=int)
         probe.add_argument("--model", required=True)
         probe.set_defaults(timeout_ms=10000, max_input_tokens=256, max_output_tokens=32)
         try:
-            result = probe_split_model(probe.parse_args(sys.argv[2:]))
+            args = probe.parse_args(sys.argv[2:])
+            if read_only:
+                digest = check_split_inventory(args)
+                result = {"manifest_sha256": digest, "inventory_matched": True,
+                          "inference_requested": False, "inference_verified": False,
+                          "signed": False, "serving": False, "production_authorized": False}
+            else:
+                result = probe_split_model(args)
         except (OSError, http.client.HTTPException, ValueError):
-            print("split model probe failed", file=sys.stderr)
+            print("split inventory check failed" if read_only else "split model probe failed",
+                  file=sys.stderr)
             return 1
         print(json.dumps(result))
         return 0
