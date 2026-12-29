@@ -3,35 +3,101 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
 import json
 import os
+import re
+import stat
 import time
 
 import szl_energy_operator as operator
 from szl_meter_access import MeterAuthConfigurationError
 
 
-def check(*, probe=False, configuration=False):
-    if probe and configuration:
-        raise ValueError("configuration check cannot probe")
+def _valid_digest(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def _compare_digest(expected, measured):
+    if not _valid_digest(expected):
+        return "INVALID_EXPECTED"
+    if not _valid_digest(measured):
+        return "INVALID_MEASURED"
+    return "MATCH" if hmac.compare_digest(expected, measured) else "MISMATCH"
+
+
+def _hash_bytes(stream, size):
+    """Read at most the initial size, with bounded memory even for a growing file."""
+    digest = hashlib.sha256()
+    while size:
+        block = stream.read(min(size, 1024 * 1024))
+        if not block:
+            return None
+        digest.update(block)
+        size -= len(block)
+    return digest.hexdigest()
+
+
+def _identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _check_file(path, expected):
+    """Compare local bytes only. A match cannot show which weights a process has loaded."""
+    if not _valid_digest(expected):
+        return "DIGEST_INVALID"
+    try:
+        initial = os.stat(path, follow_symlinks=False)
+        if not stat.S_ISREG(initial.st_mode) or initial.st_size <= 0:
+            return "FILE_UNAVAILABLE"
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        with open(path, "rb", opener=lambda name, _: os.open(name, flags)) as stream:
+            current = os.fstat(stream.fileno())
+            if not stat.S_ISREG(current.st_mode) or _identity(initial) != _identity(current):
+                return "FILE_CHANGED"
+            measured = _hash_bytes(stream, current.st_size)
+            if (measured is None or _identity(os.fstat(stream.fileno())) != _identity(initial)
+                    or _identity(os.stat(path, follow_symlinks=False)) != _identity(initial)):
+                return "FILE_CHANGED"
+    except (OSError, ValueError, TypeError):
+        return "FILE_UNAVAILABLE"
+    if _compare_digest(expected, measured) != "MATCH":
+        return "FILE_DIGEST_MISMATCH"
+    return "FILE_DIGEST_MATCH_ONLY"
+
+
+def check(*, probe=False, configuration=False, model_file=None):
+    if sum((bool(probe), bool(configuration), model_file is not None)) > 1:
+        raise ValueError("choose one check mode")
+    mode = "configuration" if configuration else "probe" if probe else "route_only"
     result = {
         "schema": "szl.blackwell-operator-check/v1",
-        "mode": "configuration" if configuration else "probe" if probe else "route_only",
+        "mode": "model_file" if model_file is not None else mode,
         "route": "NOT_CHECKED", "policy": "NOT_CHECKED", "meter_and_inventory": "NOT_CHECKED",
         "artifact_verified": False, "execution_authority": False, "production_ready": False,
         "inference_requested": False, "receipt_emitted": False, "billable": False,
     }
 
+    env = operator._blackwell_config() if configuration or probe or model_file is not None else None
+
+    def changed():
+        return env is not None and operator._blackwell_config() != env
+
     def finish(code):
+        if code == "CONFIGURATION_CHANGED" or changed():
+            result.update(route="NOT_CHECKED", policy="NOT_CHECKED", meter_and_inventory="NOT_CHECKED")
+            if configuration:
+                result.update(configuration_errors=["CONFIGURATION_CHANGED"], route_result="NOT_CHECKED")
+            code = "CONFIGURATION_CHANGED"
         return {**result, "result": code}
 
-    env = operator._blackwell_config() if configuration else None
     model = env["A11OY_BLACKWELL_MODEL_ID"] if env is not None else os.getenv("A11OY_BLACKWELL_MODEL_ID", "")
     code = operator._blackwell_route_check(model)
-    if env is not None:
-        if operator._blackwell_config() != env:
-            result.update(configuration_errors=["CONFIGURATION_CHANGED"], route_result="NOT_CHECKED")
-            return finish("CONFIGURATION_CHANGED")
+    if changed():
+        return finish("CONFIGURATION_CHANGED")
+    if configuration:
         result["configuration_errors"] = list(operator._blackwell_config_errors(env))
         result["route_result"] = code
     elif os.getenv("A11OY_BLACKWELL_MODEL_ID", "") != model:
@@ -45,6 +111,8 @@ def check(*, probe=False, configuration=False):
         return finish("CONFIGURATION_INVALID")
     if code != "ROUTE_MATCH_ONLY":
         return finish(code)
+    if model_file is not None:
+        return finish(_check_file(model_file, env["A11OY_BLACKWELL_MODEL_SHA256"]))
     if not probe:
         return finish("CONFIGURATION_ONLY" if configuration else "ROUTE_MATCH_ONLY")
 
@@ -52,9 +120,13 @@ def check(*, probe=False, configuration=False):
     node = operator._Blackwell.configured()
     if node is None or node.model != model:
         return finish("CONFIGURATION_INVALID")
+    if changed():
+        return finish("CONFIGURATION_CHANGED")
     if node.approved() is not True:
         result["policy"] = "DENIED"
         return finish("GOVERNANCE_DENIED")
+    if changed():
+        return finish("CONFIGURATION_CHANGED")
     result["policy"] = "PASSED"
     try:
         node.probe()
@@ -184,11 +256,14 @@ def main(argv=None):
                        help="Also check policy, loopback inventory and authenticated meter GET.")
     modes.add_argument("--enrollment-probe", action="store_true",
                        help="Check node trust, restricted policy, inventory twice and meter progress.")
+    modes.add_argument("--model-file", metavar="PATH",
+                       help="Compare one local file with the configured SHA-256 without probing.")
     args = parser.parse_args(argv)
     result = (check_enrollment() if args.enrollment_probe
-              else check(probe=args.probe, configuration=args.configuration))
+              else check(probe=args.probe, configuration=args.configuration, model_file=args.model_file))
     print(json.dumps(result, sort_keys=True))
-    passed = {"ROUTE_MATCH_ONLY", "CONFIGURATION_ONLY", "PROBE_ONLY", "ENROLLMENT_PROBE_ONLY"}
+    passed = {"ROUTE_MATCH_ONLY", "CONFIGURATION_ONLY", "PROBE_ONLY", "ENROLLMENT_PROBE_ONLY",
+              "FILE_DIGEST_MATCH_ONLY"}
     return 0 if result["result"] in passed else 2
 
 

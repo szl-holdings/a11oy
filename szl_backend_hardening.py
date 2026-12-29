@@ -693,6 +693,12 @@ BLACKWELL_DIGEST_ENV = "A11OY_BLACKWELL_MODEL_SHA256"
 BLACKWELL_PORT_ENV = "A11OY_BLACKWELL_FORWARD_PORT"
 
 
+def valid_blackwell_forward(port: str) -> bool:
+    """Private forwards use canonical unprivileged ports, excluding the Ollama listener."""
+    return (isinstance(port, str) and _re.fullmatch(r"[1-9][0-9]{3,4}", port) is not None
+            and 1024 <= int(port) <= 65535 and port != "11434")
+
+
 def blackwell_pin() -> Optional[Tuple[str, str, int]]:
     """Require explicit model pins before using the dedicated local SSH forward."""
     model = os.environ.get(BLACKWELL_MODEL_ENV, "")
@@ -702,7 +708,7 @@ def blackwell_pin() -> Optional[Tuple[str, str, int]]:
     if not _re.fullmatch(r"[0-9a-f]{64}", digest):
         return None
     port = os.environ.get(BLACKWELL_PORT_ENV, "")
-    if not _re.fullmatch(r"[1-9][0-9]{3,4}", port) or not 1024 <= int(port) <= 65535:
+    if not valid_blackwell_forward(port) or port == os.environ.get("A11OY_BLACKWELL_METER_FORWARD_PORT"):
         return None
     return model, digest, int(port)
 

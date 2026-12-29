@@ -14,7 +14,7 @@ work to the normal Ollama pool, or runs embeddings, RAG or a CPU substitute.
 * Confirm that the server is using the selected GPU. Independently verify the
   model file digest on the host against the approved release and check the ID
   advertised by `GET /v1/models`. These are separate checks. This client can
-  check only the digest format and the advertised ID.
+  check only the digest format and the advertised ID over the forwards.
 * Use `box-scripts/omen_joule_exporter.py` on loopback with NVML counters,
   `OMEN_ENGINE_NAME=blackwell-primary`, peer aggregation off, and synchronized
   clocks. Allow two successful polls before probing. Set the exporter’s
@@ -45,6 +45,23 @@ the two reads, the check returns `CONFIGURATION_CHANGED` and exits 2.
 This mode makes no network requests. It cannot verify weights, the target GPU,
 forward destinations, meter credentials or execution policy. Run it separately
 from `--probe`.
+
+On the model host, run `python -B -m tools.check_blackwell_operator --model-file /absolute/path/to/model.gguf`
+from a trusted source checkout. Supply the model ID and SHA-256 from the approved
+release through the existing operator environment. This optional mode checks
+the restricted catalog selection and streams one local regular file. Pass the
+actual file, since the final path component cannot be a symlink. The command
+does not contact a forward, fetch weights, start inference or emit a receipt.
+It reads up to the initial file size, so schedule large reads outside active work.
+
+`FILE_DIGEST_MATCH_ONLY` means the file matched the supplied digest at check time.
+The source of the digest, the file used by the running server, and the identity
+of the device remain independent checks. The report leaves `artifact_verified`
+and `production_ready` false. A changed file or changed configuration requires a
+fresh check. Never derive the expected digest from the file under test. The
+[llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
+supports configurable aliases. Separate the byte comparison from the
+[release provenance check](https://slsa.dev/spec/v1.2/verifying-artifacts).
 
 After independently verifying the artifact and both forwards, use
 `python -B -m tools.check_blackwell_operator --probe`. It requires the explicit
