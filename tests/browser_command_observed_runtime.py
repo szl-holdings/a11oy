@@ -1,6 +1,6 @@
 """Offline browser regression for the /command observed-runtime readback (draft).
 
-Serves pages/command-center.html from the checkout and answers the six read-only
+Serves pages/command-center.html from the checkout and answers the eight read-only
 API routes from captured public fixtures (tests/fixtures/command_observed/).
 No live network request is made. Run with SZL_TEST_BROWSER=chromium|firefox|webkit.
 """
@@ -19,6 +19,8 @@ ORIGIN = "https://command.fixture.invalid"
 ROUTES = {
     "/api/build-info": "api_build-info.json",
     "/api/a11oy/healthz": "api_a11oy_healthz.json",
+    "/api/a11oy/v1/llm/sovereign/health": "api_a11oy_v1_llm_sovereign_health.json",
+    "/api/a11oy/v1/energy/operator/status": "api_a11oy_v1_energy_operator_status.json",
     "/api/a11oy/v1/ledger": "api_a11oy_v1_ledger.json",
     "/api/a11oy/v1/signing-status": "api_a11oy_v1_signing-status.json",
     "/api/a11oy/v1/brain/command": "api_a11oy_v1_brain_command.json",
@@ -102,7 +104,8 @@ class ObservedRuntimeTests(unittest.TestCase):
         self.assertEqual(self.row("Brain command view").locator(".obs-label").text_content(), "MODELED")
         self.assertIn("e618056e", self.row("Deployed source revision").text_content())
         self.assertIn("WINDOW_VERIFIED", self.row("Receipt ledger").text_content())
-        self.assertIn("6 of 6", self.page.locator("#observed-status").text_content())
+        self.assertEqual(sorted(path for method, path in self.methods), sorted(ROUTES))
+        self.assertIn("8 of 8", self.page.locator("#observed-status").text_content())
         self.assertTrue(all(m == "GET" for m, _ in self.methods), self.methods)
         self.assertEqual(self.errors, [])
 
@@ -119,7 +122,7 @@ class ObservedRuntimeTests(unittest.TestCase):
         for label in ("Operational readiness", "Receipt ledger", "Brain command view"):
             self.assertEqual(self.row(label).locator(".obs-label").text_content(), "UNAVAILABLE", label)
         self.assertNotIn("READY", self.row("Operational readiness").locator(".obs-label").text_content().replace("NOT_READY", ""))
-        self.assertIn("3 of 6", self.page.locator("#observed-status").text_content())
+        self.assertIn("5 of 8", self.page.locator("#observed-status").text_content())
 
     def test_missing_fields_are_not_supplied_not_green(self):
         self.overrides["/api/a11oy/healthz"] = (200, "{}", "application/json")
@@ -140,13 +143,64 @@ class ObservedRuntimeTests(unittest.TestCase):
         before = len(self.methods)
         self.page.locator("#observed-refresh").click()
         self.page.wait_for_function("document.querySelector('#observed-body tr th') !== null")
-        self.assertGreaterEqual(len(self.methods) - before, 6)
+        self.assertEqual(len(self.methods) - before, len(ROUTES))
         self.page.set_viewport_size({"width": 375, "height": 812})
         menu = self.page.locator(".menu")
         self.assertEqual(menu.get_attribute("aria-expanded"), "false")
         menu.click()
         self.assertEqual(menu.get_attribute("aria-expanded"), "true")
         self.assertEqual(menu.get_attribute("aria-controls"), "mob-nav")
+
+    def test_model_and_operator_readback(self):
+        self.open()
+        model = self.row("Model inference")
+        self.assertEqual(model.locator(".obs-label").text_content(), "UNAVAILABLE")
+        self.assertIn("receipt confirmed false", model.text_content())
+        operator = self.row("Energy operator")
+        self.assertEqual(operator.locator(".obs-label").text_content(), "STOPPED")
+        self.assertIn("measured jobs in window 0", operator.text_content())
+        self.assertIn("fresh window false", operator.text_content())
+
+    def test_reachable_does_not_imply_generation_or_receipt(self):
+        self.overrides["/api/a11oy/v1/llm/sovereign/health"] = (
+            200, json.dumps({"state":"UNKNOWN", "endpoint_reachable":True, "model_ready":False,
+                             "operational":False, "inference_receipted":False, "url":PAYLOAD}), "application/json")
+        self.overrides["/api/a11oy/v1/energy/operator/status"] = (
+            200, json.dumps({"lifecycle_state":"RUNNING", "running":True, "window_fresh":False,
+                             "window_measured_jobs":3, "jobs_done":4}), "application/json")
+        self.open()
+        model = self.row("Model inference").text_content()
+        self.assertIn("Endpoint reachable true", model)
+        self.assertIn("model ready false", model)
+        self.assertIn("operational false", model)
+        self.assertIn("receipt confirmed false", model)
+        self.assertNotIn(PAYLOAD, model)
+        self.assertIn("fresh window false", self.row("Energy operator").text_content())
+
+    def test_reject_malformed_fields_and_failed_model(self):
+        self.overrides["/api/a11oy/v1/llm/sovereign/health"] = (503, '{"state":"READY"}', "application/json")
+        self.overrides["/api/a11oy/v1/energy/operator/status"] = (
+            200, '{"lifecycle_state":"READY","running":"true","jobs_done":-1,"window_measured_jobs":true}', "application/json")
+        self.open()
+        self.assertIn("7 of 8", self.page.locator("#observed-status").text_content())
+        self.assertEqual(self.row("Model inference").locator(".obs-label").text_content(), "UNAVAILABLE")
+        operator = self.row("Energy operator").text_content()
+        for k in ("Running", "completed jobs", "measured jobs in window"):
+            self.assertIn(k + " NOT SUPPLIED", operator)
+        self.assertNotIn("READY", operator)
+
+    def test_expiry_hides_old_evidence_until_refresh(self):
+        self.page.clock.install()
+        self.open()
+        before = len(self.methods)
+        self.page.clock.fast_forward(61000)
+        self.assertEqual(self.page.locator("#observed-body .obs-label").all_text_contents(), ["STALE"] * len(ROUTES))
+        self.assertEqual(len(self.methods), before)
+        self.assertNotIn("completed jobs", self.row("Energy operator").text_content())
+        self.page.locator("#observed-refresh").click()
+        self.page.wait_for_function("document.querySelector('#observed-body tr th') !== null")
+        self.assertEqual(self.row("Energy operator").locator(".obs-label").text_content(), "STOPPED")
+        self.assertEqual(self.errors, [])
 
     def test_no_horizontal_overflow_at_320(self):
         self.page.set_viewport_size({"width": 320, "height": 720})

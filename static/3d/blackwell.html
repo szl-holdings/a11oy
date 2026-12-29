@@ -241,6 +241,13 @@
         color: var(--cyan);
         font-size: 11px;
       }
+      .detail .observation {
+        border-left: 2px solid var(--cyan);
+        padding: 3px 10px;
+        color: #d0e4ed;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+      }
       .detail #need {
         color: #dee9ef;
       }
@@ -412,6 +419,40 @@
       #poolState.ok {
         color: var(--green);
       }
+      .route-check {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 6px 18px;
+        margin-top: 16px;
+        padding-top: 16px;
+        border-top: 1px solid var(--edge);
+      }
+      .route-check h3 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .route-check .stamp {
+        color: var(--gold);
+        white-space: normal;
+      }
+      .route-check [data-match="true"] {
+        color: var(--cyan);
+      }
+      .route-check p {
+        grid-column: 1 / -1;
+        margin: 0;
+      }
+      .route-check small {
+        color: var(--soft);
+        grid-column: 1 / -1;
+      }
+      @media (max-width: 550px) {
+        .route-check {
+          grid-template-columns: 1fr;
+        }
+      }
       #poolMsg {
         max-width: 95ch;
       }
@@ -497,6 +538,7 @@
           <div class="detail" aria-live="polite">
             <h3 id="title"></h3>
             <p id="why"></p>
+            <p class="observation" id="reading"></p>
             <div class="micro">Required evidence</div>
             <p id="need"></p>
           </div>
@@ -517,8 +559,8 @@
             <strong id="reachable">—</strong><small>Configured routes</small>
           </div>
           <div class="metric">
-            <div class="micro">Pool ready</div>
-            <strong id="qualified">—</strong><small>Qualified or serving</small>
+            <div class="micro">Pool qualified</div>
+            <strong id="qualified">—</strong><small>Serving <span id="serving">—</span> of these</small>
           </div>
           <div class="metric">
             <div class="micro">Blackwell</div>
@@ -526,6 +568,12 @@
           </div>
         </div>
         <p id="poolMsg">Waiting for the Space to report its pool.</p>
+        <div class="route-check" aria-live="polite" aria-atomic="true">
+          <h3>Restricted model route</h3>
+          <span class="stamp" id="routeState">Unchecked</span>
+          <p id="routeMsg">Waiting for the Space configuration.</p>
+          <small id="routeTime">Configuration only</small>
+        </div>
       </section>
       <footer class="foot">
         <div>
@@ -598,6 +646,7 @@
           .forEach((b, n) => b.setAttribute('aria-pressed', n === i ? 'true' : 'false'));
         by('title').textContent = specs[i][1];
         by('why').textContent = state[i].explanation;
+        by('reading').textContent = state[i].reading || 'Waiting for current observations.';
         by('need').textContent = specs[i][3];
         draw();
       }
@@ -878,6 +927,43 @@
         );
         return t;
       }
+      function describeEvidence(i, tile) {
+        const count = (v) => Number.isSafeInteger(v) && v >= 0 ? v.toLocaleString('en-US') : '—';
+        const quantity = (v, one, many = one + 's') => count(v) + ' ' + (v === 1 ? one : many);
+        const yesNo = (v) => v === true ? 'Verified' : v === false ? 'Unverified' : 'Unknown';
+        if (i === 0) {
+          const status = tile.running === true ? 'Running' : tile.running === false ? 'Stopped' : 'Unknown';
+          return status + ' · ' + quantity(tile.jobs_done, 'job') + ' · ' + quantity(tile.window_measured_jobs, 'metered window') +
+            '. Whole-GPU readings do not establish per-request cost.';
+        }
+        if (i === 1) return quantity(tile.measured_entries, 'measured entry', 'measured entries') + ' · ' +
+          quantity(tile.length, 'total entry', 'total entries') + '. Chain integrity does not establish authorship.';
+        if (i === 2) return quantity(tile.sovereign_gpu_reachable, 'sovereign GPU') + ' reached · ' +
+          quantity(tile.inference_verified_nodes, 'node') + ' with verified inference across the pool.';
+        if (i === 3) return yesNo(tile.signature_verified) + ' runtime signature';
+        return quantity(tile.chain_length, 'chain entry', 'chain entries') + ' · ' + yesNo(tile.signature_verified) + ' signature';
+      }
+
+      function energyDeadline(m) {
+        const tile = m.capabilities.find((v) => v?.name === 'Energy operator');
+        if (tile.operational_readiness.ready !== true) return Infinity;
+        requireValue(tile.running === true && tile.measurement_scope === 'BOUNDED_METER_WINDOW');
+        requireValue(tile.label === 'MEASURED' && Number.isSafeInteger(tile.window_measured_jobs) &&
+          tile.window_measured_jobs > 0 && Number.isFinite(tile.window_joules_measured_total) &&
+          tile.window_joules_measured_total > 0 && Number.isSafeInteger(tile.gpu_nodes_reachable) &&
+          tile.gpu_nodes_reachable > 0);
+        const last = instant(tile.last_window_measured_at);
+        const sample = instant(tile.window_observed_at);
+        const declared = Date.parse(tile.window_expires_at);
+        const age = tile.window_age_s, limit = tile.window_max_age_s;
+        requireValue(typeof tile.window_expires_at === 'string' &&
+          /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(tile.window_expires_at));
+        requireValue(Number.isFinite(declared) && new Date(declared).toISOString().slice(0, 19) ===
+          tile.window_expires_at.slice(0, 19) && Number.isFinite(limit) && limit > 0 &&
+          Number.isFinite(age) && age >= 0 && age < limit && last <= sample && sample <= instant(m.timestamp_utc));
+        return Math.min(declared, last + limit * 1000, sample + (limit - age) * 1000);
+      }
+
       function checks(m) {
         requireValue(
           m.ok === true &&
@@ -905,7 +991,7 @@
             : x.reasons.includes(reasons[i])
               ? detail
               : 'The Space reports this check blocked.';
-          return { name, ready: x.ready, explanation };
+          return { name, ready: x.ready, explanation, reading: describeEvidence(i, hits[0]) };
         });
       }
       function inspect(m, p) {
@@ -974,15 +1060,107 @@
           levels.every((key, i) => p.counts[key.toLowerCase()] === totals[i]) &&
             p.counts.ready === totals[4],
         );
+        const decisions = checks(m);
+        end = Math.min(end, energyDeadline(m));
         requireValue(end > Date.now());
         return {
           manifest_at: m.timestamp_utc,
           pool_at: p.generated_at,
           expires_at: new Date(end).toISOString(),
-          checks: checks(m),
-          pool: { declared: totals[0], reachable: totals[2], qualified: totals[4], node },
+          checks: decisions,
+          pool: { declared: totals[0], reachable: totals[2], qualified: totals[4], serving: totals[5], node },
           release_authorized: false,
         };
+      }
+      const routeLabels = new Map([
+        ['MODEL_ID_MISSING', ['Not configured', 'The Space has no private model selected.']],
+        ['MODEL_ID_INVALID', ['Invalid configuration', 'The configured model ID has an invalid format.']],
+        ['ROUTE_MODEL_MISMATCH', ['Model mismatch', 'The configured model differs from the restricted route selection.']],
+        ['PRIVATE_ROUTE_UNAVAILABLE', ['Unavailable', 'The Space could not confirm its restricted route.']],
+        ['ROUTE_MATCH_ONLY', ['Configuration matches', 'The selected model matches the restricted route. Live inventory, metering and inference still require separate checks.']],
+      ]);
+      function validateRoute(value) {
+        requireValue(value?.schema === 'szl.blackwell-route/v1' && routeLabels.has(value.result));
+        const t = instant(value.checked_at);
+        requireValue(t <= Date.now() + 5000 && t + freshness > Date.now());
+        return { result: value.result, checked_at: value.checked_at };
+      }
+      async function readRoute(signal) {
+        requireValue(/^https?:\/\//.test(origin));
+        const url = origin + '/api/a11oy/v1/energy/operator/blackwell-route';
+        const res = await fetch(url, {
+          signal, mode: 'same-origin', credentials: 'omit', cache: 'no-store',
+          redirect: 'error', referrerPolicy: 'no-referrer',
+        });
+        requireValue(res.ok && !res.redirected && res.url === url);
+        requireValue(res.headers.get('content-type')?.split(';')[0] === 'application/json');
+        return validateRoute(await res.json());
+      }
+      let routeReading = null, routeTimer, routeRequest = 0;
+      function showRoute(value, pending = false) {
+        clearTimeout(routeTimer);
+        routeReading = value;
+        const [label, msg] = value
+          ? routeLabels.get(value.result)
+          : pending
+            ? ['Checking…', 'Reading the Space configuration.']
+            : ['Unverified', 'No current route check. Refresh the Space to try again.'];
+        by('routeState').textContent = label;
+        by('routeState').dataset.match = String(value?.result === 'ROUTE_MATCH_ONLY');
+        by('routeMsg').textContent = msg;
+        by('routeTime').textContent = value
+          ? 'Configuration only · ' + value.checked_at.slice(0, 19).replace('T', ' ') + ' UTC'
+          : 'Configuration only';
+        if (value) routeTimer = setTimeout(expireRoute, Math.max(0, Date.parse(value.checked_at) + freshness - Date.now()));
+      }
+      function expireRoute() {
+        if (!routeReading) return;
+        const left = Date.parse(routeReading.checked_at) + freshness - Date.now();
+        if (left <= 0) showRoute(null);
+        else {
+          clearTimeout(routeTimer);
+          routeTimer = setTimeout(expireRoute, left);
+        }
+      }
+      // Bound both network and body reads. A suspended tab can delay its timer,
+      // and a body reader can ignore abort. Never publish a late result.
+      async function withinDeadline(budget, readValue) {
+        const ctrl = new AbortController();
+        const elapsed = () => globalThis.performance?.now() ?? Date.now();
+        const wallEnd = Date.now() + budget;
+        const elapsedEnd = elapsed() + budget;
+        const late = () => Date.now() >= wallEnd || elapsed() >= elapsedEnd;
+        let timer;
+        try {
+          const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(Error('Deadline exceeded')), budget);
+          });
+          const result = await Promise.race([readValue(ctrl.signal), timeout]);
+          if (late()) return null;
+          return result;
+        } catch (error) {
+          if (late()) return null;
+          throw error;
+        } finally {
+          clearTimeout(timer);
+          ctrl.abort();
+        }
+      }
+      async function refreshRoute() {
+        const id = ++routeRequest;
+        showRoute(null, true);
+        try {
+          const value = await withinDeadline(4000, readRoute);
+          if (id === routeRequest) showRoute(value);
+        } catch {
+          if (id === routeRequest) showRoute(null);
+        }
+      }
+      function snapshot(data) {
+        expireRoute();
+        const stamp = Date.parse(routeReading?.checked_at);
+        const aligned = [data.manifest_at, data.pool_at].every((t) => Math.abs(Date.parse(t) - stamp) <= 30000);
+        return { ...data, route_configuration: aligned ? routeReading : null, release_authorized: false };
       }
       function update(data, message) {
         clearTimeout(expiration);
@@ -994,25 +1172,23 @@
         by('stamp').textContent = data
           ? new Date(data.manifest_at).toISOString().slice(0, 19).replace('T', ' ') + ' UTC'
           : 'Unverified';
-        for (const k of ['declared', 'reachable', 'qualified', 'node'])
+        for (const k of ['declared', 'reachable', 'qualified', 'serving', 'node'])
           by(k).textContent = data?.pool[k] ?? '—';
-        const node = data?.pool.node,
-          ready = ['Qualified', 'Serving'].includes(node);
-        by('poolState').textContent = !data
-          ? 'Unknown'
-          : node === 'Absent'
-            ? 'Not listed'
-            : ready
-              ? 'Receipt reported'
-              : 'Awaiting qualification';
-        by('poolState').classList.toggle('ok', ready);
-        by('poolMsg').textContent = !data
-          ? 'No verified pool reading.'
-          : node === 'Absent'
-            ? 'The Space does not list Blackwell. Reachability on another machine cannot prove enrollment here.'
-            : ready
-              ? 'The Space reports a fresh, verified inference receipt for Blackwell. This view does not verify signatures independently.'
-              : 'Blackwell is listed. The Space has yet to report a qualifying request with a fresh, verified receipt.';
+        const node = data?.pool.node;
+        const status = {
+          Absent: ['Not listed', 'The Space does not list Blackwell. A reachable host alone cannot prove enrollment.'],
+          Qualified: ['Qualified', 'Blackwell has a qualifying receipt. A request on the serving path remains unconfirmed.'],
+          Serving: [
+            'Serving',
+            'The Space reports a Blackwell receipt from the serving path. This view does not verify signatures independently.',
+          ],
+        };
+        const [label, detail] = data
+          ? status[node] ?? ['Awaiting qualification', 'Blackwell is listed without a fresh qualifying receipt.']
+          : ['Unknown', 'No verified pool reading.'];
+        by('poolState').textContent = label;
+        by('poolState').classList.toggle('ok', node === 'Serving');
+        by('poolMsg').textContent = detail;
         if (data) {
           expiry = Date.parse(data.expires_at);
           expiration = setTimeout(expire, Math.max(0, expiry - Date.now()));
@@ -1021,6 +1197,7 @@
         render();
       }
       function expire() {
+        expireRoute();
         if (!observation) return;
         if (Date.now() >= expiry) update(null, 'This reading expired. Refresh to check again.');
         else {
@@ -1048,12 +1225,17 @@
         if (by('reload').disabled) return;
         by('reload').disabled = true;
         by('reload').textContent = 'Checking…';
+        void refreshRoute();
         update(null, 'Requesting the manifest and compute pool…');
-        const ctrl = new AbortController(),
-          timer = setTimeout(() => ctrl.abort(), 18000);
         try {
-          const [m, p] = await Promise.all(['manifest', 'pool'].map((id) => read(id, ctrl.signal)));
-          const data = inspect(m, p);
+          const data = await withinDeadline(18000, async (signal) => {
+            const [m, p] = await Promise.all(['manifest', 'pool'].map((id) => read(id, signal)));
+            return inspect(m, p);
+          });
+          if (!data) {
+            update(null, 'The 18-second check timed out. Refresh to try again.');
+            return;
+          }
           update(
             data,
             'Space readings expire at ' + data.expires_at.slice(11, 19) + ' UTC. Refresh to check again.',
@@ -1064,8 +1246,6 @@
             'Could not confirm two fresh, consistent readings. Check the source links and refresh.',
           );
         } finally {
-          clearTimeout(timer);
-          ctrl.abort();
           by('reload').disabled = false;
           by('reload').textContent = 'Refresh Space ↻';
         }
@@ -1076,7 +1256,7 @@
         if (!observation) return;
         const a = document.createElement('a');
         a.href = URL.createObjectURL(
-          new Blob([JSON.stringify(observation, null, 2)], { type: 'application/json' }),
+          new Blob([JSON.stringify(snapshot(observation), null, 2)], { type: 'application/json' }),
         );
         a.download = 'a11oy-blackwell-checks.json';
         a.click();
@@ -1086,8 +1266,12 @@
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) stop();
         expire();
+        expireRoute();
       });
-      window.addEventListener('pageshow', expire);
+      window.addEventListener('pageshow', () => {
+        expire();
+        expireRoute();
+      });
       refresh();
     </script>
   </body>

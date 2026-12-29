@@ -430,6 +430,12 @@ def test_rental_cannot_claim_home_identity(home_pin, monkeypatch, name):
 
 @pytest.mark.parametrize("status,body,expected", [
     (200, b'{"data":[{"id":"szl-test:exact"}]}', True),
+    (200, b'{"data":[{"id":"szl-test:exact","aliases":[]}]}', True),
+    (200, b'{"data":[{"id":"szl-test:exact","aliases":["szl-test:exact"]}]}', True),
+    (200, b'{"data":[{"id":"szl-test:exact","aliases":["other"]}]}', False),
+    (200, b'{"data":[{"id":"szl-test:exact","aliases":["szl-test:exact","other"]}]}', False),
+    (200, b'{"data":[{"id":"szl-test:exact","aliases":null}]}', False),
+    (200, b'{"data":[{"id":"szl-test:exact"}],"error":"unavailable"}', False),
     (200, b'{"data":[{"id":"wrong"}]}', False),
     (200, b'{"data":[{"id":"szl-test:exact"},{"id":"wrong"}]}', False),
     (200, b'{"data":[]}', False),
@@ -451,6 +457,8 @@ def test_home_checks_upstream_model_and_is_never_an_ollama_anchor(
     from unittest.mock import MagicMock
 
     bh = home_pin
+    # A real timestamp can contain the private port digits in its microseconds.
+    monkeypatch.setattr(bh, "_now_iso", lambda: "2026-07-16T20:00:00+00:00")
     monkeypatch.delenv("A11OY_COMPUTE_POOL_RECEIPT_DIR", raising=False)
     monkeypatch.setenv("A11OY_GPU_NODE_BLACKWELL_PRIMARY_IP", "example.invalid")
     connection = MagicMock()

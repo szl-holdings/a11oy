@@ -1401,6 +1401,9 @@ def test_metered_catalog_does_not_authorize_energy_io(monkeypatch):
         for base in ("https://inference.a-11-oy.com/v1",
                      "https://INFERENCE.A-11-OY.COM.:443/v1/",
                      "https://inference.a-11-oy.com:8443/v1"):
+            prior = [frozenset({"previous-sweep"})]
+            assert not OP._http_reachable(base, catalog=prior)
+            assert prior == []
             assert not OP._http_reachable(base)
             assert OP._probe_outcome(base)["reason"] == "metered_endpoint_excluded"
             for send in (OP._ollama_generate, OP._ollama_embed):
