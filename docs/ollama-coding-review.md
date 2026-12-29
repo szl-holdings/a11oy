@@ -2,7 +2,8 @@
 
 The operator can call `coding_review_sync` from the repository root in an
 existing Python environment. The configured Ollama endpoint must serve
-`kimi-k3.1-pro:cloud` and `nemotron-3.5-super:cloud`. Both calls can incur
+`kimi-k3.1-pro:cloud` and the selected reviewer. The default reviewer is
+`nemotron-3.5-super:cloud`. Both calls can incur
 cloud usage. The operator supplies `A11OY_OLLAMA_URL` and explicitly opts
 in with `A11OY_OLLAMA_ALLOW_CLOUD=1`. Use a task already cleared for that
 provider. The classifier can miss confidential material.
@@ -32,6 +33,38 @@ The coding helper checks both registry identities and their exact cloud model
 IDs before dispatch. The replay must identify Kimi as proposer and Nemotron as
 reader. A swapped pair cannot release a draft. The generic second-reader API
 continues to accept other pairs.
+
+## Explicit Ultra review
+
+For public tasks approved for both cloud models, select the Ultra reader by
+its exact ID. The helper never switches readers on error. This choice does
+not register Ultra for public requests. The task and the combined review
+prompt must both be classified PUBLIC. Keep private data out of the task.
+
+```python
+from szl_second_reader import ULTRA_READER_ID, coding_review_sync
+
+review = coding_review_sync(
+    "Write a Python function to count distinct strings, with two tests.",
+    declared="PUBLIC",
+    reader_id=ULTRA_READER_ID,
+    max_proposal_chars=1200,
+)
+```
+
+The optional inclusive limit is an integer from 1 through 4096. It counts
+Unicode code points in the text returned by the proposer after the Ollama
+adapter strips surrounding whitespace. Exceeding the limit stops before
+the review request and returns `PROPOSAL_LIMIT_EXCEEDED`. The separate
+4096-character bound on the complete review prompt still applies. Neither
+check truncates the proposal. The limit is included in the proposal prompt
+and therefore in its recorded digest. A score alone cannot establish that
+a draft complied with a hard requirement.
+
+Use the [EvalPlus approach](https://arxiv.org/abs/2305.01210) of adding
+independent boundary cases beyond examples provided by the author. Review
+and test the draft independently before using it. A second model can repeat
+a mistake or supply incorrect assertions.
 
 ## Provider usage
 
