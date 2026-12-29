@@ -158,7 +158,6 @@ class OllamaChatVoter(BaseVoter):
             "model": self.MODEL_ID,
             "messages": messages,
             "stream": False,
-            "think": False,
             "options": {"num_predict": max_tokens, "temperature": float(temperature)},
         }
         # Coding requests reserve the bounded generation budget for the answer.
