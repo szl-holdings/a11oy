@@ -74,6 +74,30 @@ def _write_signed(tmp_path, monkeypatch, payload: dict, filename: str = "receipt
     return private
 
 
+def test_pool_projection_preserves_json_and_strict_models(tmp_path, monkeypatch):
+    from pydantic import ValidationError
+
+    monkeypatch.setenv("A11OY_COMPUTE_POOL_RECEIPT_DIR", str(tmp_path))
+    observed = contract.build_compute_pool_contract(_pool())
+    # The wire object must contain strings even when the underlying enums inherit str.
+    node = observed["nodes"][0]
+    for value in (node["state"], node["evidence_class"],
+                  node["reachability"]["evidence_class"],
+                  node["inference_receipt"]["evidence_class"]):
+        assert type(value) is str
+    assert json.loads(json.dumps(observed, allow_nan=False)) == observed
+    for model, data in (
+        (contract.ComputePoolResponse, observed),
+        (contract.PoolNode, node),
+        (contract.ReceiptSummary, node["inference_receipt"]),
+        (contract.Evidence, node["reachability"]),
+    ):
+        model.model_validate(data)
+        with pytest.raises(ValidationError) as error:
+            model.model_validate({**data, "unrecognized_field": True})
+        assert [item["type"] for item in error.value.errors()] == ["extra_forbidden"]
+
+
 def test_reachability_alone_is_never_ready(monkeypatch):
     monkeypatch.delenv("A11OY_COMPUTE_POOL_RECEIPT_DIR", raising=False)
     monkeypatch.delenv("A11OY_POOL_RECEIPT_PUBLIC_KEY_PEM", raising=False)
