@@ -294,6 +294,27 @@ def test_bad_reader_output_fails_closed(text, reason):
 
 
 # ------------------------------------------------------------- availability
+@pytest.mark.parametrize("leaked", [
+    "I need respond briefly.<|close|>think<|sep|><|open|>response<|sep|>Paris.",
+    "<think>let me reason</think>Paris.",
+    "Paris.</think>",
+])
+def test_leaked_reasoning_is_refused_before_the_reader(leaked):
+    out, _, reader, _ = _run(proposer=StubVoter("kimi-stub", leaked))
+    assert out["status"] == "UNAVAILABLE"
+    assert out["reason"] == "PROPOSER_REASONING_LEAKED"
+    assert out["stage"] == "proposer" and reader.calls == []
+    assert out["scores"] is None and out["admit"] is None
+    assert "answer" not in out or out["answer"] != leaked
+
+
+def test_plain_answer_with_angle_brackets_is_not_a_leak():
+    out, _, reader, _ = _run(proposer=StubVoter(
+        "kimi-stub", "Use a < b and b > c; the <div> tag is HTML. " + ANSWER))
+    assert out["reason"] != "PROPOSER_REASONING_LEAKED"
+    assert reader.calls
+
+
 def test_unavailable_proposer_is_unavailable_and_reader_is_not_called():
     out, _, reader, _ = _run(proposer=StubVoter("kimi-stub", status="unavailable"))
     assert out["status"] == "UNAVAILABLE"
