@@ -195,3 +195,9 @@ def test_a_late_reader_does_not_discard_a_replacement_snapshot(sweep, monkeypatc
     monkeypatch.setattr(manifest, "_fabric_sweep_landed", landed)
     assert manifest.build_manifest(sweep.app) is replacement[0]
     assert len(builds) == 2
+
+
+def test_shared_isolation_does_not_create_monkeypatch_for_every_test(request):
+    """Creating it early reorders teardown and leaks environment between test files."""
+    assert "_isolated_frontier_fabric_flights" in request.fixturenames
+    assert "monkeypatch" not in request.fixturenames

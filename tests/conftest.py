@@ -25,8 +25,20 @@ importlib.util.module_from_spec = _registered_module_from_spec
 
 
 @pytest.fixture(autouse=True)
-def _isolated_frontier_fabric_flights(monkeypatch):
-    """A real sweep can outlive the test that began it; never let it answer the next one."""
+def _isolated_frontier_fabric_flights():
+    """A real sweep can outlive the test that began it; never let it answer the next one.
+
+    Do not request monkeypatch here. An autouse fixture would create it before every
+    other fixture and undo it after them, which writes a test's deleted environment
+    variables back once patch.dict has already restored the real environment.
+    """
     manifest = sys.modules.get("szl_frontier_manifest")
-    if manifest is not None:
-        monkeypatch.setattr(manifest, "_FABRIC_FLIGHTS", {}, raising=False)
+    if manifest is None:
+        yield
+        return
+    flights = manifest._FABRIC_FLIGHTS
+    manifest._FABRIC_FLIGHTS = {}
+    try:
+        yield
+    finally:
+        manifest._FABRIC_FLIGHTS = flights
