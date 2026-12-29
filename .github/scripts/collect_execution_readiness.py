@@ -30,7 +30,11 @@ ORIGIN = "https://szlholdings-a11oy.hf.space"
 HF_INFO = "https://huggingface.co/api/spaces/SZLHOLDINGS/a11oy"
 EXPORT_PREFIX = "/api/a11oy/v1/series-a/execution-observations/exports/"
 MAX_BYTES = 2 * 1024 * 1024
-NAMED_EXPORT_CONFLICTS = frozenset({"OBSERVATION_EXPORT_UNAVAILABLE", "OPERATOR_REQUIRED"})
+NAMED_EXPORT_CONFLICTS = frozenset({
+    "OPERATOR_REQUIRED", "TENANT_REQUIRED", "OPERATOR_BINDING_CHANGED",
+    "OBSERVATION_EXPORT_UNAVAILABLE", "OBSERVATION_CHALLENGE_EXPIRED",
+    "OBSERVATION_CANCELLED", "RUNTIME_IDENTITY_CHANGED", "STATE_MANAGER_REPLACED",
+})
 
 # A canonical deploy replaces the served surface, so a first collection attempt
 # can meet a redirect, a boot page or a non-RUNNING stage for a bounded window.
@@ -98,6 +102,7 @@ def fetch_json(client, url, *, authorization=None, tenant=None, hf_token=None):
     # while the runtime remains unchanged. Retry only that sanitized condition;
     # response, identity, size, encoding, and JSON failures remain fail-closed.
     for attempt in range(3):
+        export_conflict = False
         deadline = time.monotonic() + 60
         try:
             with client.stream("GET", url, headers=headers, follow_redirects=False) as response:
@@ -109,6 +114,7 @@ def fetch_json(client, url, *, authorization=None, tenant=None, hf_token=None):
                     require(response.status_code not in (401, 403), "EXPORT_ACCESS_DENIED")
                     require(response.status_code != 404, "EXPORT_NOT_FOUND")
                     if response.status_code == 409:
+                        export_conflict = True
                         content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
                         encoding = response.headers.get("content-encoding", "identity").lower()
                         declared = response.headers.get("content-length")
@@ -124,9 +130,12 @@ def fetch_json(client, url, *, authorization=None, tenant=None, hf_token=None):
                                     conflict = gate.acceptance.strict_json(bytes(raw_conflict))
                                 except Exception:
                                     conflict = None
-                                if (type(conflict) is dict
-                                        and conflict.get("error") in NAMED_EXPORT_CONFLICTS):
-                                    raise CollectionBlocked(conflict["error"])
+                                code = conflict.get("error") if type(conflict) is dict else None
+                                if type(code) is str and code in NAMED_EXPORT_CONFLICTS:
+                                    raise CollectionBlocked(code)
+                        # An authenticated export conflict is a refusal, even if
+                        # its diagnostic is unavailable or unsafe to relay.
+                        raise CollectionBlocked("EXPORT_CONFLICT")
                 require(response.status_code == 200, "READ_RESPONSE_UNAVAILABLE")
                 require(response.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/json",
                         "READ_JSON_REQUIRED")
@@ -146,11 +155,12 @@ def fetch_json(client, url, *, authorization=None, tenant=None, hf_token=None):
             return result
         except CollectionBlocked:
             raise
-        except httpx.ReadTimeout:
-            # Bounded body reads fail closed; connect-phase errors stay retryable.
-            raise CollectionBlocked("READ_TRANSPORT_OR_BODY_UNAVAILABLE") from None
-        except httpx.RequestError:
-            if attempt == 2:
+        except httpx.RequestError as exc:
+            # Once the authenticated endpoint refused the request, losing the
+            # optional diagnostic body cannot justify another export read.
+            if export_conflict:
+                raise CollectionBlocked("EXPORT_CONFLICT") from None
+            if isinstance(exc, httpx.ReadTimeout) or attempt == 2:
                 # Never copy URLs containing signed material, bodies, tokens or
                 # provider exception text into logs or a shared artifact.
                 raise CollectionBlocked("READ_TRANSPORT_OR_BODY_UNAVAILABLE") from None
@@ -186,17 +196,31 @@ def bracket(client, context, *, hf_token=None):
             "PROCESS_IDENTITY_MISMATCH")
     storage = fetch_json(client, ORIGIN + "/api/a11oy/v1/storage/status")
     try:
-        _relock().validate_state_store_status(storage)
+        relock = _relock()
+        relock.validate_state_store_status(storage)
     except Exception:
         raise CollectionBlocked("FENCED_STORAGE_UNAVAILABLE") from None
     try:
-        response = _relock().requests.Response()
+        response = relock.requests.Response()
         response.status_code = 200
         response.url = ORIGIN + "/api/a11oy/v1/series-a/status"
         response.headers["content-type"] = "application/json"
         response._content = gate.acceptance.canonical(series)
-        _relock().validate_route("series_a_status", response, context.source_revision, "SZL_GIT_SHA", ORIGIN,
-                                 series_a_database="/tmp/a11oy-state/series-a/control-plane-v2.sqlite3")
+        relock.validate_route("series_a_status", response, context.source_revision, "SZL_GIT_SHA", ORIGIN,
+                              series_a_database="/tmp/a11oy-state/series-a/control-plane-v2.sqlite3")
+    except relock.SeriesAEstateError:
+        # Never include provider text in a receipt. Only an exact single
+        # failure after the validator checked persistence gets a specific code.
+        code = "SERIES_A_ESTATE_UNAVAILABLE"
+        failures = series.get("critical_failures")
+        if (series.get("state") == "BLOCKED" and type(failures) is list
+                and len(failures) == 1 and type(failures[0]) is str):
+            code = {
+                "github_inventory_unavailable": "SERIES_A_GITHUB_INVENTORY_UNAVAILABLE",
+                "huggingface_inventory_unavailable": "SERIES_A_HF_INVENTORY_UNAVAILABLE",
+                "canonical_a11oy_singleton_failed": "SERIES_A_SINGLETON_FAILED",
+            }.get(failures[0], code)
+        raise CollectionBlocked(code) from None
     except Exception:
         raise CollectionBlocked("SERIES_A_PERSISTENCE_UNAVAILABLE") from None
     persisted = series.get("storage")
@@ -221,7 +245,23 @@ def validate_current_export(export, context, *, now=None):
                            "INVALID_COMPLETED_EXPORT")
     require(export["schema"] == "szl.execution-observation-export/v1", "EXPORT_SCHEMA_MISMATCH")
     require(export["archive_only"] is False, "CURRENT_BOOT_EXPORT_REQUIRED")
-    # Wrapper claims are not used to grant evidence, storage or authority.
+    # Match the governed operator's native export contract before stripping
+    # the wrapper. Only the independent checks below can establish evidence.
+    require(export["publication_eligible"] is False and export["execution_authorized"] is False
+            and export["passive_probe_modified"] is False, "NATIVE_EXPORT_CLAIMS_INVALID")
+    require(type(export["storage_acknowledgment"]) is dict, "INVALID_COMPLETED_EXPORT")
+    # Inspect the entire decoded JSON tree, including nested observations and
+    # acknowledgment metadata. Never treat any such flag as authorization.
+    pending = [export]
+    while pending:
+        item = pending.pop()
+        if type(item) is dict:
+            for field in ("execution_authorized", "publication_eligible"):
+                if field in item:
+                    require(item[field] is False, "NATIVE_EXPORT_CLAIMS_INVALID")
+            pending.extend(item.values())
+        elif type(item) is list:
+            pending.extend(item)
     bundle = export["bundle"]
     require(len(gate.acceptance.canonical(bundle)) <= 1024 * 1024, "ARTIFACT_MEMBER_SIZE_INVALID")
     coverage = gate.validate_execution(bundle, context, source=context.source_revision, now=now)

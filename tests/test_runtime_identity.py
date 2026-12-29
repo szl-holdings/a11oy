@@ -45,6 +45,124 @@ def world(tmp_path, monkeypatch):
                            verifier=verifier, fetch=fetch, transport=transport)
 
 
+def test_recovery_snapshot_starts_without_io_and_queues_one_worker(world, lifecycle, monkeypatch):
+    expected = {"state": "NOT_STARTED", "attempts_started": 0,
+                "next_attempt_in_seconds": None}
+    assert world.subject.snapshot()["recovery"] == expected
+    world.subject.start()
+    world.subject.start()
+    assert len(lifecycle.workers) == 1
+    expected["state"] = "QUEUED"
+    forbidden = Mock(side_effect=AssertionError("snapshot started work"))
+    for name in ("regular", "measure_catalog", "Transport"):
+        monkeypatch.setattr(identity, name, forbidden)
+    assert world.subject.snapshot()["recovery"] == expected
+    assert world.subject.snapshot()["status"] == "BLOCKED"
+    forbidden.assert_not_called()
+    world.fetch.assert_not_called()
+
+
+@pytest.mark.parametrize("failure,state", [
+    (identity.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=4000), "EXHAUSTED"),
+    (identity.EvidenceBlocked("GITHUB_READ_ACCESS_DENIED"), "TERMINAL"),
+])
+def test_recovery_snapshot_explains_why_no_retry_was_scheduled(world, lifecycle, failure, state):
+    world.fetch.side_effect = failure
+    world.subject.start()
+    lifecycle.workers[0]()
+    result = world.subject.snapshot()
+    assert result["recovery"] == {"state": state, "attempts_started": 1,
+                                  "next_attempt_in_seconds": None}
+    assert result["status"] == "BLOCKED" and result["error"] == str(failure)
+    assert result["execution_authority"] is False
+    assert world.fetch.call_count == 1 and not lifecycle.clock.waits
+
+
+def test_recovery_snapshot_counts_down_without_retry_or_rearming(world, lifecycle, monkeypatch):
+    world.fetch.side_effect = [
+        identity.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=600),
+        canonical(world.body),
+    ]
+
+    def wait(delay):
+        assert delay == 600
+        assert world.subject.snapshot()["recovery"] == {
+            "state": "WAITING", "attempts_started": 1, "next_attempt_in_seconds": 600}
+        lifecycle.clock.now += 1.1
+        world.subject.start()
+        for _ in range(3):
+            result = world.subject.snapshot()
+            assert result["recovery"]["next_attempt_in_seconds"] == 599
+            assert result["status"] == "BLOCKED" and result["execution_authority"] is False
+        assert world.fetch.call_count == 1 and len(lifecycle.workers) == 1
+        lifecycle.clock.now = 600
+        return False
+
+    monkeypatch.setattr(world.subject._stop, "wait", wait)
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert world.subject.snapshot()["recovery"] == {
+        "state": "VERIFIED", "attempts_started": 2, "next_attempt_in_seconds": None}
+    assert world.fetch.call_count == 2
+    assert world.subject.snapshot()["execution_authority"] is False
+
+
+def test_recovery_snapshot_distinguishes_attempt_cap_from_active_wait(world, lifecycle, monkeypatch):
+    monkeypatch.setattr(identity, "MAX_RECOVERY_ATTEMPTS", 2)
+    world.fetch.side_effect = identity.EvidenceBlocked("GITHUB_READ_TIMEOUT")
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert world.subject.snapshot()["recovery"] == {
+        "state": "EXHAUSTED", "attempts_started": 2, "next_attempt_in_seconds": None}
+    assert lifecycle.clock.waits == [10]
+    assert world.subject.error == "GITHUB_READ_TIMEOUT"
+
+
+@pytest.mark.parametrize("invalid", ["marker", "credential", "stopped"])
+def test_recovery_snapshot_captured_startup_faults_are_not_pending(world, monkeypatch, invalid):
+    if invalid == "marker":
+        (world.root / identity.MARKER).write_bytes(b"not JSON")
+    elif invalid == "credential":
+        world.env.pop("SZL_READINESS_GH_TOKEN")
+    subject = identity.ProcessIdentity("boot", root=world.root, marker_root=world.root,
+                                       environ=world.env)
+    if invalid == "stopped":
+        subject.stop()
+    thread = Mock(side_effect=AssertionError("invalid startup spawned worker"))
+    monkeypatch.setattr(identity.threading, "Thread", thread)
+    subject.start()
+    assert subject.snapshot()["recovery"] == {
+        "state": "STOPPED" if invalid == "stopped" else "TERMINAL",
+        "attempts_started": 0, "next_attempt_in_seconds": None}
+    thread.assert_not_called()
+
+
+def test_recovery_snapshot_does_not_report_queued_after_thread_start_failure(world, monkeypatch):
+    thread = Mock()
+    thread.start.side_effect = RuntimeError("thread start failed")
+    monkeypatch.setattr(identity.threading, "Thread", lambda **kwargs: thread)
+    with pytest.raises(RuntimeError, match="thread start failed"):
+        world.subject.start()
+    assert world.subject.snapshot()["recovery"] == {
+        "state": "TERMINAL", "attempts_started": 0, "next_attempt_in_seconds": None}
+    world.subject.start()
+    thread.start.assert_called_once()
+    world.fetch.assert_not_called()
+
+
+def test_recovery_snapshot_cannot_call_a_drifted_identity_verified(world):
+    world.subject.verify_once()
+    assert world.subject.snapshot()["recovery"]["state"] == "VERIFIED"
+    (world.root / "serve.py").write_bytes(b"# changed source\n")
+    with pytest.raises(identity.EvidenceBlocked):
+        world.subject.admitted()
+    result = world.subject.snapshot()
+    assert result["status"] == "BLOCKED" and result["recovery"]["state"] == "TERMINAL"
+    assert result["recovery"]["next_attempt_in_seconds"] is None
+    world.fetch.assert_called_once()
+    world.verifier.assert_called_once()
+
+
 def test_authenticated_binding_latches_and_environment_cannot_replace_it(world):
     observed = world.subject.verify_once()
     assert observed.source_revision == "a" * 40 and observed.hf_revision == "b" * 40
@@ -187,9 +305,13 @@ def test_fetch_rejects_foreign_repository_and_duplicate_artifact(world):
         FETCH_BINDING(transport, world.marker)
 
 
-def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world):
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch", "workflow_run"])
+def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world, event):
     import io
     import zipfile
+    if event == "workflow_run":
+        from szl_readiness_artifact import COMPLETION_PUBLISHER
+        world.marker["publisher_sha"] = COMPLETION_PUBLISHER
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as writer:
         writer.writestr("hf-runtime-binding.json", canonical(world.body))
@@ -202,15 +324,27 @@ def test_fetch_binds_exact_attempt_artifact_and_validates_zip(world):
             "workflow_run": {"id": 123, "head_sha": "a" * 40, "head_branch": "main",
                              "repository_id": identity.REPOSITORY_ID, "head_repository_id": identity.REPOSITORY_ID}}
     transport = Mock()
-    transport.json.side_effect = [run, {"artifacts": [meta], "total_count": 1}, meta]
+    run["event"] = event
+    prefix = [run]
+    if event == "workflow_run":
+        from szl_readiness_artifact import ADMISSION_JOB, SOURCE_ADMISSION
+        run.update(workflow_id=288177871, status="in_progress", conclusion=None)
+        run["referenced_workflows"] = [{"path": identity.SIGNER + "@" + COMPLETION_PUBLISHER,
+                                       "sha": COMPLETION_PUBLISHER}]
+        job = dict(id=10, name=ADMISSION_JOB, run_id=123, run_attempt=2,
+                   head_sha=run["head_sha"], head_branch="main",
+                   status="completed", conclusion="success")
+        source = dict(job, id=9, name=SOURCE_ADMISSION)
+        prefix.append({"total_count": 2, "jobs": [source, job]})
+    transport.json.side_effect = prefix + [{"artifacts": [meta], "total_count": 1}, meta]
     transport.archive.return_value = archive
     assert FETCH_BINDING(transport, world.marker) == canonical(world.body)
     transport.archive.assert_called_once_with(7)
-    transport.json.side_effect = [run, {"artifacts": [meta], "total_count": 1}, {**meta, "expired": True}]
+    transport.json.side_effect = prefix + [{"artifacts": [meta], "total_count": 1}, {**meta, "expired": True}]
     with pytest.raises(identity.EvidenceBlocked, match="METADATA_MISMATCH"):
         FETCH_BINDING(transport, world.marker)
     for name in ["hf-runtime-identity-123-1", "other"]:
-        transport.json.side_effect = [run, {"artifacts": [{**meta, "name": name}], "total_count": 1}]
+        transport.json.side_effect = prefix + [{"artifacts": [{**meta, "name": name}], "total_count": 1}]
         with pytest.raises(identity.EvidenceBlocked, match="ARTIFACT_UNAVAILABLE"):
             FETCH_BINDING(transport, world.marker)
 
@@ -452,6 +586,156 @@ def test_invalid_or_unaffordable_retry_after_cannot_create_unbounded_work(world,
     assert world.subject.snapshot()["status"] == "BLOCKED"
 
 
+@pytest.mark.parametrize("code", ["GITHUB_READ_RATE_LIMITED", "ARTIFACT_DOWNLOAD_RATE_LIMITED"])
+def test_full_hour_reset_leaves_room_for_one_verified_binding(world, lifecycle, code):
+    world.fetch.side_effect = [identity.EvidenceBlocked(code, retry_after=3600), canonical(world.body)]
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert lifecycle.clock.waits == [3600]
+    assert world.subject._deadline == 3900
+    assert world.subject.admitted().runtime_boot_id == "boot-one"
+    world.verifier.assert_called_once()
+    assert world.subject.snapshot()["execution_authority"] is False
+
+
+@pytest.mark.parametrize("code", [
+    "GITHUB_READ_RATE_LIMITED", "ARTIFACT_DOWNLOAD_RATE_LIMITED",
+    "GITHUB_READ_UPSTREAM_UNAVAILABLE", "ARTIFACT_DOWNLOAD_UPSTREAM_UNAVAILABLE",
+])
+def test_competing_caller_during_provider_hold_cannot_fetch(world, lifecycle, code):
+    world.fetch.side_effect = [identity.EvidenceBlocked(code, retry_after=120),
+                               canonical(world.body)]
+    with pytest.raises(identity.EvidenceBlocked, match=code):
+        world.subject.verify_once()
+    lifecycle.clock.now = 29
+    for _ in range(3):
+        assert world.subject.snapshot()["status"] == "BLOCKED"
+        with pytest.raises(identity.EvidenceBlocked, match=code) as caught:
+            world.subject.verify_once()
+        assert caught.value.retry_after == 91
+    assert world.fetch.call_count == 1 and not world.verifier.called
+    lifecycle.clock.now = 120
+    assert world.subject.verify_once().runtime_boot_id == "boot-one"
+    assert world.fetch.call_count == 2
+
+
+def test_http_503_holds_other_callers_until_retry_after(world, lifecycle, monkeypatch):
+    import httpx
+    from szl_readiness_artifact import Transport
+
+    requests = []
+
+    def respond(request):
+        requests.append(request.method)
+        if len(requests) == 1:
+            return httpx.Response(503, headers={"Retry-After": "300"})
+        return httpx.Response(200, json=world.body)
+
+    def transport(token, stop):
+        return Transport(token, stop, clock=lifecycle.clock,
+                         client=httpx.Client(transport=httpx.MockTransport(respond)))
+
+    monkeypatch.setattr(identity, "Transport", transport)
+    world.fetch.side_effect = lambda transport, marker: canonical(transport.json("/fixture"))
+    world.subject.start()
+
+    def wait(delay):
+        assert delay == 300
+        lifecycle.clock.now = 299
+        with pytest.raises(identity.EvidenceBlocked, match="GITHUB_READ_UPSTREAM_UNAVAILABLE") as held:
+            world.subject.verify_once()
+        assert held.value.retry_after == 1
+        assert requests == ["GET"] and not world.verifier.called
+        lifecycle.clock.now = 300
+        return False
+
+    monkeypatch.setattr(world.subject._stop, "wait", wait)
+    lifecycle.workers[0]()
+    assert requests == ["GET", "GET"]
+    assert world.subject.admitted().runtime_boot_id == "boot-one"
+    assert world.subject._deadline == 3600
+    assert world.subject.snapshot()["execution_authority"] is False
+
+
+@pytest.mark.parametrize("code", ["GITHUB_READ_RATE_LIMITED", "ARTIFACT_DOWNLOAD_RATE_LIMITED"])
+def test_reset_just_before_cutoff_can_finish_verification(world, lifecycle, code):
+    world.fetch.side_effect = [identity.EvidenceBlocked(code, retry_after=3599), canonical(world.body)]
+
+    def verify(*args, **kwargs):
+        assert kwargs["deadline"] == 3900
+        lifecycle.clock.now += 2
+
+    world.verifier.side_effect = verify
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert lifecycle.clock.waits == [3599]
+    assert lifecycle.clock.now == 3601
+    assert world.fetch.call_count == 2
+    world.verifier.assert_called_once()
+    assert world.subject.admitted().runtime_boot_id == "boot-one"
+    assert world.subject.snapshot()["execution_authority"] is False
+
+
+@pytest.mark.parametrize("code,remaining,extended", [
+    ("GITHUB_READ_RATE_LIMITED", 75, True),
+    ("GITHUB_READ_RATE_LIMITED", 76, False),
+    ("GITHUB_READ_UPSTREAM_UNAVAILABLE", 1, False),
+    ("ARTIFACT_DOWNLOAD_UPSTREAM_UNAVAILABLE", 1, False),
+])
+def test_only_a_rate_reset_short_on_verification_time_uses_grace(
+        world, lifecycle, code, remaining, extended):
+    delay = identity.RECOVERY_WINDOW - remaining
+    world.fetch.side_effect = [identity.EvidenceBlocked(code, retry_after=delay), canonical(world.body)]
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert lifecycle.clock.waits == [delay]
+    assert world.subject._deadline == (3900 if extended else 3600)
+    assert world.subject.admitted().runtime_boot_id == "boot-one"
+
+
+def test_rate_reset_cannot_admit_a_late_verification(world, lifecycle):
+    world.fetch.side_effect = [identity.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=3599),
+                               canonical(world.body)]
+
+    def verify(*args, **kwargs):
+        lifecycle.clock.now = 3900
+
+    world.verifier.side_effect = verify
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert lifecycle.clock.waits == [3599]
+    world.verifier.assert_called_once()
+    assert world.subject._deadline == 3900
+    assert world.subject.snapshot()["status"] == "BLOCKED"
+
+
+def test_reset_grace_is_fixed_and_cannot_roll_forward(world, lifecycle):
+    world.fetch.side_effect = [identity.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=3600),
+                               identity.EvidenceBlocked("ARTIFACT_DOWNLOAD_RATE_LIMITED", retry_after=300)]
+    world.subject.start()
+    lifecycle.workers[0]()
+    world.subject.start()
+    assert len(lifecycle.workers) == 1
+    assert lifecycle.clock.waits == [3600]
+    assert world.subject._deadline == 3900 and not world.verifier.called
+    assert world.subject.snapshot()["status"] == "BLOCKED"
+
+
+@pytest.mark.parametrize("code,delay", [
+    ("GITHUB_READ_UPSTREAM_UNAVAILABLE", 3600),
+    ("ARTIFACT_DOWNLOAD_UPSTREAM_UNAVAILABLE", 3600),
+    ("ARTIFACT_DOWNLOAD_RATE_LIMITED", 3900),
+    ("GITHUB_READ_ACCESS_DENIED", 3600),
+])
+def test_other_failures_and_out_of_budget_reset_cannot_unlock_grace(world, lifecycle, code, delay):
+    world.fetch.side_effect = identity.EvidenceBlocked(code, retry_after=delay)
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert world.subject._deadline == 3600 and not lifecycle.clock.waits
+    assert world.fetch.call_count == 1 and not world.verifier.called
+    assert world.subject.snapshot()["status"] == "BLOCKED"
+
+
 def test_finite_retry_after_is_not_shortened(world, lifecycle):
     failure = identity.EvidenceBlocked("GITHUB_READ_RATE_LIMITED")
     failure.retry_after = 600
@@ -462,7 +746,7 @@ def test_finite_retry_after_is_not_shortened(world, lifecycle):
     assert world.subject.admitted().runtime_boot_id == "boot-one"
 
 
-@pytest.mark.parametrize("retry_after,expected_attempts", [(600, 2), (4000, 1)])
+@pytest.mark.parametrize("retry_after,expected_attempts", [(600, 2), (3600, 2), (4000, 1)])
 def test_real_http_retry_delay_reaches_startup_worker(world, lifecycle, monkeypatch, retry_after, expected_attempts):
     import httpx
     from szl_readiness_artifact import Transport
@@ -488,7 +772,7 @@ def test_real_http_retry_delay_reaches_startup_worker(world, lifecycle, monkeypa
     assert all(request.method == "GET" for request in seen)
     assert all(value.client.is_closed for value in transports)
     if expected_attempts == 2:
-        assert lifecycle.clock.waits == [600]
+        assert lifecycle.clock.waits == [retry_after]
         assert world.subject.admitted().runtime_boot_id == "boot-one"
     else:
         assert not lifecycle.clock.waits
@@ -634,3 +918,18 @@ def test_opened_file_is_bounded_even_if_it_grows_after_path_check(world, monkeyp
     monkeypatch.setattr(identity.os, "open", racing_open)
     with pytest.raises(identity.EvidenceBlocked, match="TOO_LARGE"):
         identity.regular(world.root, "serve.py", 10)
+
+
+def test_completion_rejects_marker_pin_before_artifact_read(world):
+    from szl_readiness_artifact import COMPLETION_PUBLISHER
+    run = dict(id=123, run_attempt=2, head_sha="a" * 40, head_branch="main",
+               path=identity.WORKFLOW, event="workflow_run", workflow_id=288177871,
+               status="in_progress", conclusion=None, repository={"id": identity.REPOSITORY_ID},
+               head_repository={"id": identity.REPOSITORY_ID},
+               referenced_workflows=[{"path": identity.SIGNER + "@" + COMPLETION_PUBLISHER,
+                                      "sha": COMPLETION_PUBLISHER}])
+    transport = Mock()
+    transport.json.return_value = run
+    with pytest.raises(identity.EvidenceBlocked, match="PUBLISHER_PIN_MISMATCH"):
+        FETCH_BINDING(transport, world.marker)
+    transport.json.assert_called_once_with("/actions/runs/123/attempts/2")

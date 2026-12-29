@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {buildContract, handleRequest} from '../cloudflare/a11oy-governed-inference-worker.mjs';
 const require = createRequire(import.meta.url);
@@ -40,6 +41,7 @@ const proposal = await (await worker('/api/v2/governed-infer', {
   body: JSON.stringify({prompt: 'Review the supplied evidence.', effort: 'lora', evidence: ['A supplied excerpt.']})
 })).json();
 const clone = value => structuredClone(value);
+const owned = require("./fixtures/governed-proposal/owned-khipu-v1.json");
 
 // Minimal DOM with observable text/attributes/events. Any innerHTML assignment
 // fails: this client must use text nodes, including model and metadata strings.
@@ -237,6 +239,66 @@ test('contradictory authority and unsupported receipt payloads are never display
   }
 });
 
+test('readiness deadline releases a stuck body reader and ignores its late completion after refresh', async () => {
+  let resolveBody, first = true;
+  const stalled = new Promise(resolve => { resolveBody = resolve; });
+  const h = harness({healthResponse: () => {
+    if (!first) return Response.json(health);
+    first = false;
+    return {ok: true, headers: new Headers({'content-type': 'application/json'}), json: () => stalled};
+  }});
+  await flush();
+  [...h.timers.values()].find(timer => timer.ms === 10000).fn();
+  await flush();
+  assert.match(h.status(), /^UNAVAILABLE.*timed out.*Refresh availability/);
+  assert.ok(h.calls.every(call => call.signal.aborted));
+  assert.equal(h.button('Generate proposal').disabled, true);
+  assert.equal(h.button('Refresh availability').disabled, false);
+  await h.button('Refresh availability').click();
+  assert.match(h.status(), /^AVAILABLE/);
+  resolveBody({status: 'UNAVAILABLE'});
+  await flush();
+  assert.match(h.status(), /^AVAILABLE/);
+  assert.equal(h.calls.length, 4);
+  assert.equal(postCalls(h).length, 0);
+  assert.equal(h.timers.size, 0);
+  h.api.destroy();
+});
+
+test('health governance timeout remains unavailable with a manual recovery path', async () => {
+  const h = await ready({healthResponse: () => Response.json({
+    ...health, status: 'UNAVAILABLE', error: 'governance_evidence_timeout'
+  }, {status: 503})});
+  assert.match(h.status(), /^UNAVAILABLE.*governance check timed out.*Refresh availability/);
+  assert.equal(h.button('Generate proposal').disabled, true);
+  assert.equal(h.button('Refresh availability').disabled, false);
+  assert.equal(postCalls(h).length, 0);
+  h.api.destroy();
+});
+
+test('edge timeout guidance preserves draft and attempt ID without retrying or claiming cancellation', async () => {
+  for (const [status, error, guidance] of [
+    [408, 'request_body_timeout', /Check your connection/],
+    [503, 'governance_evidence_timeout', /Refresh availability/],
+    [504, 'model_timeout', /Generation may still finish/]
+  ]) {
+    const h = await ready(); await fillLora(h);
+    h.setPost(() => Response.json({
+      schema: 'szl.cloudflare-governed-inference-error/v1', error,
+      executed: false, authority_state: 'NO_ACTION_AUTHORITY', attempt_id: proposal.attempt_id
+    }, {status}));
+    await h.form().fire('submit');
+    assert.match(h.status(), guidance);
+    assert.ok(h.status().includes(proposal.attempt_id));
+    assert.equal(h.get('prompt').value, 'Review the supplied evidence.');
+    assert.equal(h.button('Generate proposal').disabled, false);
+    assert.equal(h.button('Download unsigned receipt'), undefined);
+    assert.equal(postCalls(h).length, 1);
+    assert.equal(h.timers.size, 0);
+    h.api.destroy();
+  }
+});
+
 test('HTTP error shows a returned attempt identifier and never retries', async () => {
   const h = await ready(); await fillLora(h);
   h.setPost(() => Response.json({
@@ -360,4 +422,214 @@ test('ancestor detachment during hashing or availability clears inputs without a
   assert.equal(pendingPrompt.value, '');
   assert.equal(loading.button('Generate proposal').disabled, true);
   assert.equal(postCalls(loading).length, 0);
+});
+
+test('panel shows the worker timeout attempt once and discards late model output', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const h = await ready(); await fillLora(h);
+  t.after(() => h.api.destroy());
+  const started = Promise.withResolvers(), stalled = Promise.withResolvers();
+  let calls = 0, edge;
+  h.setPost(async (path, init) => {
+    const request = new Request('https://a-11-oy.com' + path, init);
+    const response = await handleRequest(request, {
+      ...env, AI: {run() { calls++; started.resolve(); return stalled.promise; }}
+    }, evidenceFetch);
+    edge = response.clone();
+    return response;
+  });
+  const submitted = h.form().fire('submit');
+  await started.promise;
+  assert.ok([...h.timers.values()].some(timer => timer.ms === 90000));
+  t.mock.timers.tick(75000);
+  await submitted;
+  assert.equal(edge.status, 504);
+  const body = await edge.json();
+  assert.equal(body.error, 'model_timeout');
+  assert.equal(body.executed, false);
+  assert.equal(body.authority_state, 'NO_ACTION_AUTHORITY');
+  assert.ok(body.attempt_id);
+  assert.equal(body.attempt_id, edge.headers.get('x-szl-attempt-id'));
+  const status = h.status();
+  assert.match(status, /^FAILED.*Generation may still finish/);
+  assert.ok(status.includes('Attempt ID: ' + body.attempt_id));
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.button('Generate proposal').disabled, false);
+  stalled.resolve({response: 'Late proposal must stay hidden'});
+  await flush();
+  assert.equal(h.status(), status);
+  assert.doesNotMatch(h.container.textContent, /Late proposal must stay hidden/);
+  assert.equal(h.button('Download unsigned receipt'), undefined);
+  assert.equal(postCalls(h).length, 1);
+  assert.equal(calls, 1);
+});
+
+// Fixture generated by the Python contract and response builders with the pinned Nemo rules,
+// mocked generation and synthetic public evidence.
+// The core JS suite has no model or provider dependency.
+test('Space accepts only the owned CPU contract, sends public retrieval settings and checks the receipt', async () => {
+  const h = await ready(owned);
+  assert.match(h.status(), /^AVAILABLE.*Khipu/);
+  assert.equal(h.get('effort').value, 'khipu');
+  assert.equal(h.button('Add evidence item').disabled, true);
+  assert.equal(h.calls.length, 2);
+  assert.equal(postCalls(h).length, 0);
+  assert.doesNotMatch(h.container.textContent, /Cloudflare|Unsigned edge/);
+  h.get('prompt').value = 'Review public evidence.';
+  h.setPost(async () => Response.json(owned.proposal, {headers: owned.headers}));
+  await h.form().fire('submit');
+  assert.deepEqual(JSON.parse(postCalls(h)[0].body), {prompt: 'Review public evidence.', max_new_tokens: 64, k: 3});
+  assert.equal(postCalls(h)[0].url, '/api/v2/governed-infer');
+  assert.equal(postCalls(h)[0].redirect, 'error');
+  assert.equal(postCalls(h)[0].credentials, 'same-origin');
+  assert.match(h.status(), /^PROPOSAL RECEIVED/);
+  assert.ok(h.container.textContent.includes(owned.proposal.output));
+  assert.ok(h.container.textContent.includes(owned.proposal.receipt.receipt_sha256));
+  assert.match(h.container.textContent, /node-a/);
+  h.api.destroy();
+});
+
+test('mismatched, unauthorized and incomplete Khipu observations cannot submit', async () => {
+  for (const change of [
+    x => { x.health = health; }, x => { x.contract = contract; },
+    x => { x.health.source_revision = 'b'.repeat(40); },
+    x => { x.health.checks.owned_model.sha256 = '0'.repeat(64); },
+    x => { x.contract.authority.tool_execution = true; },
+    x => { x.contract.endpoints.infer = 'https://example.invalid/post'; },
+    x => { x.health.checks.second_brain.private_graph_present = true; },
+    x => { x.contract.nemo.generative = true; },
+    x => { x.health.checks.formula_authority.lambda.can_authorize = true; }
+  ]) {
+    const x = clone(owned); change(x);
+    const h = await ready(x);
+    assert.match(h.status(), /^UNAVAILABLE/);
+    assert.equal(h.button('Generate proposal').disabled, true);
+    await h.form().fire('submit');
+    assert.equal(postCalls(h).length, 0);
+    h.api.destroy();
+  }
+});
+
+test('a different provider on refresh requires a new page before submission', async () => {
+  for (const startOwned of [false, true]) {
+    let current = startOwned ? owned : {contract, health};
+    const h = await ready({contractResponse: () => Response.json(current.contract), healthResponse: () => Response.json(current.health)});
+    assert.match(h.status(), /^AVAILABLE/);
+    h.get('prompt').value = 'Unsent draft';
+    current = startOwned ? {contract, health} : owned;
+    await h.api.refresh();
+    assert.match(h.status(), /^UNAVAILABLE.*reload/i);
+    await h.form().fire('submit');
+    assert.equal(postCalls(h).length, 0);
+    h.api.destroy();
+  }
+});
+
+test('Khipu rejects unsupported inputs, ignores late generation and never retries', async () => {
+  const h = await ready(owned);
+  assert.match(h.status(), /^AVAILABLE/);
+  h.get('prompt').value = 'Review public evidence.';
+  h.get('tokens').value = '129';
+  await h.form().fire('submit');
+  assert.equal(postCalls(h).length, 0);
+  h.get('tokens').value = '64';
+  const finish = h.deferred();
+  const send = h.form().fire('submit');
+  await h.button('Stop waiting').click();
+  finish(Response.json(owned.proposal, {headers: owned.headers}));
+  await send;
+  assert.equal(postCalls(h).length, 1);
+  assert.match(h.status(), /STOPPED WAITING/);
+  assert.ok(!h.container.textContent.includes(owned.proposal.output));
+  h.api.destroy();
+});
+
+test('a Khipu response must be bound to the request, public evidence, witnesses and source', async () => {
+  for (const change of [
+    x => { x.proposal.receipt.payload.executed = true; },
+    x => { x.proposal.receipt.signature.durable = true; },
+    x => { x.proposal.receipt.receipt_sha256 = '1'.repeat(64); },
+    x => { x.proposal.evidence_handles[0].source = 'different'; },
+    x => { x.proposal.nemo[2].decision = 'DENY'; },
+    x => { x.proposal.citations = ['unknown']; },
+    x => { x.proposal.honesty.action_authority = true; },
+    x => { x.proposal.anatomy_observation.event.private_graph_present = true; },
+    x => { x.proposal.output += ' changed'; },
+    x => { x.proposal.model.revision = '1'.repeat(40); },
+    x => { x.proposal.receipt.payload.prompt = 'unexpected'; },
+    x => { x.headers = {}; }, x => { x.prompt = 'Different prompt'; },
+    x => { x.tokens = 99; }
+  ]) {
+    const x = clone(owned); change(x);
+    const h = await ready(x);
+    assert.match(h.status(), /^AVAILABLE/);
+    h.get('prompt').value = x.prompt || 'Review public evidence.';
+    h.get('tokens').value = String(x.tokens || 64);
+    h.setPost(async () => Response.json(x.proposal, {headers: x.headers}));
+    await h.form().fire('submit');
+    assert.equal(postCalls(h).length, 1);
+    assert.ok(!h.container.textContent.includes(owned.proposal.output));
+    assert.doesNotMatch(h.status(), /PROPOSAL RECEIVED/);
+    h.api.destroy();
+  }
+});
+
+// Rebind the fields the browser computes from synthetic evidence. The fixture's
+// opaque engine observations stay fixed. No signing or model call takes place.
+function withEvidence(handles) {
+  const proposal = clone(owned.proposal);
+  const payload = proposal.receipt.payload;
+  const event = proposal.anatomy_observation.event;
+  function hash(value) {
+    const json = JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
+    return createHash('sha256').update(json).digest('hex');
+  }
+  proposal.evidence_handles = handles;
+  proposal.evidence_set_sha256 = event.evidence_set_sha256 = payload.evidence_set_sha256 = hash(handles);
+  proposal.request_id = event.request_id = payload.request_id = hash({
+    source_revision: proposal.source_revision, prompt_sha256: payload.prompt_sha256,
+    evidence_set_sha256: payload.evidence_set_sha256, model_revision: proposal.model.revision,
+    max_new_tokens: 64, k: 3
+  }).slice(0, 32);
+  event.receipt_sha256 = proposal.receipt.receipt_sha256 = hash(payload);
+  return proposal;
+}
+
+test('Khipu can cite the fourth public handle while k stays three', async () => {
+  const cited = owned.proposal.evidence_handles[0];
+  const seeds = Array.from({length: 4}, (_, i) => ({
+    node_id: 'seed-' + i, source: 'https://example.invalid/seed/' + i,
+    sha256: createHash('sha256').update('seed-' + i).digest('hex')
+  }));
+  async function submit(proposal, failure) {
+    const h = await ready(owned);
+    try {
+      h.get('prompt').value = 'Review public evidence.';
+      h.setPost(async () => Response.json(proposal, {headers: owned.headers}));
+      await h.form().fire('submit');
+      assert.equal(postCalls(h).length, 1);
+      assert.equal(JSON.parse(postCalls(h)[0].body).k, 3);
+      if (failure) {
+        assert.match(h.status(), failure);
+        assert.ok(!h.container.textContent.includes(proposal.output));
+      } else {
+        assert.match(h.status(), /^PROPOSAL RECEIVED/);
+        assert.ok(h.container.textContent.includes(cited.source));
+        assert.ok(!h.container.textContent.includes(seeds[0].source));
+        assert.ok(h.container.textContent.includes(proposal.receipt.receipt_sha256));
+      }
+    } finally { h.api.destroy(); }
+  }
+  for (let n = 1; n <= 4; n++) {
+    await submit(withEvidence([...seeds.slice(0, n - 1), cited]));
+  }
+  const inconsistent = /citations are missing or inconsistent/;
+  await submit(withEvidence([]), inconsistent);
+  await submit(withEvidence(seeds), inconsistent);
+  await submit(withEvidence([...seeds, cited]), inconsistent);
+  await submit(withEvidence([{...seeds[0], node_id: cited.node_id}, cited]), inconsistent);
+  const altered = withEvidence([...seeds.slice(0, 3), {...cited}]);
+  altered.evidence_handles[3].source = 'https://example.invalid/changed';
+  await submit(altered, /evidence for a different request/);
 });

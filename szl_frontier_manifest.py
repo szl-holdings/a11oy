@@ -291,10 +291,91 @@ def _non_negative_seconds(value: Any) -> float | None:
     return float(value)
 
 
+_ENERGY_PROBE_FAILURES = frozenset({
+    "access_configuration_error", "auth_refused", "connection_refused", "dns_failure",
+    "http_error", "network_error", "probe_error", "redirect_refused", "timeout", "tls_error",
+})
+
+
+def _last_energy_probe_failures(status: dict) -> list[str]:
+    """Project only bounded failure codes, never endpoint names or exception details.
+
+    These are last-observed diagnostics. They neither establish freshness nor
+    replace the sweep and counter evidence required for a ready operator.
+    """
+    rows = status.get("lung_probe")
+    if not isinstance(rows, dict):
+        return []
+    codes = set()
+    for row in rows.values():
+        if not isinstance(row, dict) or row.get("reachable") is not False:
+            continue
+        reason = row.get("reason")
+        if isinstance(reason, str) and reason in _ENERGY_PROBE_FAILURES:
+            codes.add("last_energy_probe_" + reason)
+    return sorted(codes)
+
+
+def _window_expiry(status: dict, observed_at: str) -> str | None:
+    """Never extend a meter window by rebuilding or caching the manifest."""
+    age = _non_negative_seconds(status.get("window_age_s"))
+    limit = _non_negative_seconds(status.get("window_max_age_s"))
+    if age is None or limit is None or limit <= 0 or age > limit:
+        return None
+    try:
+        now = datetime.datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+        last = datetime.datetime.fromisoformat(status["last_window_measured_at"].replace("Z", "+00:00"))
+        if last.utcoffset() != datetime.timedelta(0) or last > now:
+            return None
+        deadline = min(last + datetime.timedelta(seconds=limit),
+                       now + datetime.timedelta(seconds=limit - age))
+        return deadline.astimezone(datetime.timezone.utc).isoformat()
+    except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def _expired_energy_window(tile: dict, now: str) -> bool:
+    if tile.get("name") != "Energy operator" or tile.get("label") != MEASURED:
+        return False
+    try:
+        end = datetime.datetime.fromisoformat(tile["window_expires_at"])
+        current = datetime.datetime.fromisoformat(now)
+        return current >= end or current < datetime.datetime.fromisoformat(tile["window_observed_at"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return True
+
+
+def _energy_window_elapsed(snapshot: dict) -> bool:
+    now = _now_iso()
+    return any(_expired_energy_window(tile, now) for tile in snapshot.get("capabilities", []))
+
+
+def _last_energy_dispatch_blocks(status: dict) -> list[str]:
+    """Explain pre-dispatch skips without turning past POST failures into evidence."""
+    codes = set()
+    probes = status.get("lung_probe")
+    if isinstance(probes, dict) and any(
+        isinstance(row, dict) and row.get("reachable") is False
+        and row.get("reason") == "metered_endpoint_excluded"
+        for row in probes.values()
+    ):
+        codes.add("last_energy_metered_endpoint_excluded")
+    blocks = status.get("catalog_blocks")
+    if isinstance(blocks, list):
+        for row in blocks:
+            if not isinstance(row, dict):
+                continue
+            kind, reason = row.get("kind"), row.get("reason")
+            if kind in ("generate", "embed") and reason in ("catalog_unavailable", "model_not_advertised"):
+                codes.add(f"last_energy_{kind}_{reason}")
+    return sorted(codes)
+
+
 def _tile_energy_operator() -> dict:
     import szl_energy_operator as eo
+    observed_at = _now_iso()
     st = eo.handle_status()
-    running = bool(st.get("running"))
+    running = st.get("running") is True
     measured_total = st.get("joules_measured_total")
     measured_jobs = st.get("measured_jobs")
     # A GPU counts only when a configured node answered the operator's latest sweep
@@ -345,6 +426,8 @@ def _tile_energy_operator() -> dict:
         measurement_scope=_WINDOW_SCOPE,
         running=running,
         window_measured_jobs=windows,
+        window_observed_at=observed_at,
+        window_expires_at=_window_expiry(st, observed_at) if window_ok else None,
         window_joules_measured_total=(round(window_total, 6)
                                       if window_total is not None else None),
         window_age_s=_non_negative_seconds(st.get("window_age_s")),
@@ -376,7 +459,8 @@ def _tile_energy_operator() -> dict:
                     (total_invalid, "invalid_window_joules_total"),
                     (stale, "measured_energy_window_stale"),
                 ) if failed
-            ],
+            ] + (_last_energy_probe_failures(st) + _last_energy_dispatch_blocks(st)
+                 if not gpu_reachable else []),
         },
     )
 
@@ -615,20 +699,42 @@ def _tile_compute_fabric() -> dict:
     # credited only from a verified compute-pool/v1 receipt bound to a reachable
     # node and a named model; nothing here can prove GPU ownership.
     import szl_backend_hardening as bh
+    from szl_compute_pool_contract import _iso, _transport_current
+
     pool = bh.probe_fabric_pool()
     nodes = pool.get("nodes", []) or []
-    reachable_n = sum(1 for n in nodes if n.get("reachable") is True)
-    gpu_reachable = sum(1 for n in nodes
+    transport_current = _transport_current(
+        _iso(pool.get("cached_at")), datetime.datetime.now(datetime.timezone.utc)
+    )
+    # Retain the configured inventory, but expired probes cannot measure reachability.
+    current_nodes = nodes if transport_current else []
+    reachable_n = sum(1 for n in current_nodes if n.get("reachable") is True)
+    gpu_reachable = sum(1 for n in current_nodes
                         if n.get("reachable") is True and "gpu" in str(n.get("kind", "")))
     # Rented capacity is excluded from the sovereign count whatever its flags say.
-    sovereign_gpu_reachable = sum(
-        1 for n in nodes if n.get("reachable") is True and n.get("sovereign") is True
-        and n.get("rented") is not True and "gpu" in str(n.get("kind", ""))
-    )
-    rented_gpu_reachable = sum(1 for n in nodes
+    sovereign_gpus = [
+        n for n in current_nodes if n.get("reachable") is True and n.get("sovereign") is True
+        and n.get("rented", False) is False and n.get("kind") in ("gpu", "sovereign-gpu")
+    ]
+    sovereign_gpu_reachable = len(sovereign_gpus)
+    rented_gpu_reachable = sum(1 for n in current_nodes
                                if n.get("reachable") is True and n.get("rented") is True)
-    inference_evidence = _fabric_inference_evidence(pool)
+    # The pool contract keeps the first row per ID. Never join its receipt to
+    # another row with the same name, even if both transports are reachable.
+    node_ids = [n.get("name") for n in nodes]
+    identities_valid = (
+        all(isinstance(key, str) and 0 < len(key) <= 128 and key == key.strip()
+            for key in node_ids)
+        and len(set(node_ids)) == len(node_ids)
+    )
+    inference_evidence = _fabric_inference_evidence(pool) if transport_current and identities_valid else []
     inference_verified = bool(inference_evidence)
+    # Keep valid rental inference visible, but a different machine's receipt
+    # cannot qualify the configured sovereign GPU.
+    verified_ids = {row["node"] for row in inference_evidence}
+    sovereign_inference_verified = identities_valid and any(
+        n["name"] in verified_ids for n in sovereign_gpus
+    )
     total = len(nodes)
     expected_counts = {
         "nodes_total": total,
@@ -637,7 +743,7 @@ def _tile_compute_fabric() -> dict:
         "sovereign_gpu_nodes_reachable": sovereign_gpu_reachable,
     }
     reported_counts = pool.get("counts") or {}
-    counts_consistent = isinstance(reported_counts, dict) and all(
+    counts_consistent = transport_current and isinstance(reported_counts, dict) and all(
         type(reported_counts.get(key)) is int and reported_counts[key] == value
         for key, value in expected_counts.items()
     )
@@ -653,12 +759,13 @@ def _tile_compute_fabric() -> dict:
         whole = bool(
             reachable_n == total
             and counts_consistent
-            and inference_verified
-            and sovereign_gpu_reachable >= 1
+            and sovereign_inference_verified
         )
         head = "OK" if whole else "DEGRADED"
         status = (f"{head} ({reachable_n}/{total} nodes transport reachable, "
                   f"{sovereign_gpu_reachable} configured sovereign GPU; {inference_note})")
+    elif not transport_current:
+        status = "UNAVAILABLE (no current transport observation)"
     else:
         # Empty fabric is UNAVAILABLE, not a live IDLE of 0. The probe count is
         # real; do not invent node numbers or stamp LIVE on an empty pool.
@@ -685,27 +792,31 @@ def _tile_compute_fabric() -> dict:
                            "probe; rented nodes are never sovereign"),
         inference_verified=inference_verified,
         inference_verified_nodes=len(inference_evidence),
+        sovereign_inference_verified=sovereign_inference_verified,
         inference_evidence=inference_evidence,
         ownership_verified=False,
         operational_evidence={
             # Ownership is configured metadata a transport probe cannot verify, so it
             # stays documented (ownership_verified=False + sovereignty_scope) instead
             # of permanently blocking a predicate the runtime CAN satisfy (#3654).
-            "predicate": ("at least one configured sovereign GPU is transport-reachable, "
-                          "probe counts are consistent, and deployed-model inference "
-                          "is verified from a bound compute-pool/v1 receipt"),
-            "satisfied": bool(sovereign_gpu_reachable >= 1 and counts_consistent
-                              and inference_verified),
+            "predicate": ("probe counts and node identities are consistent and a reachable "
+                          "configured sovereign GPU has its own verified compute-pool/v1 "
+                          "inference receipt"),
+            "satisfied": counts_consistent and sovereign_inference_verified,
             "reasons": [
                 reason for failed, reason in (
+                    (not transport_current, "fabric_transport_observation_not_current"),
+                    (not identities_valid, "fabric_node_identity_ambiguous"),
                     (sovereign_gpu_reachable < 1, "no_sovereign_gpu_reachable"),
+                    (sovereign_gpu_reachable > 0 and not sovereign_inference_verified,
+                     "sovereign_gpu_inference_not_verified"),
                     (not counts_consistent, "fabric_probe_counts_missing_or_inconsistent"),
                     (not inference_verified,
                      "model_inference_not_verified_by_transport_probe"),
                 ) if failed
             ],
             "verification_required": [
-                "execute a governed request against the exact deployed model",
+                "execute a governed request on the configured sovereign GPU and exact model",
                 "verify the resulting execution receipt and model identity",
                 "keep ownership documented; never infer it from a transport probe",
             ],
@@ -919,6 +1030,17 @@ _MANIFEST_TTL = 20.0  # seconds
 _MANIFEST_CACHE_LOCK = threading.Lock()
 
 
+def _manifest_pin():
+    """Read the inventory binding without starting a probe."""
+    try:
+        import szl_backend_hardening as bh
+    except ImportError:
+        # The compute tile itself reports unavailable without this dependency.
+        return None
+    read_pin = getattr(bh, "blackwell_pin", None)
+    return read_pin() if read_pin is not None else None
+
+
 def _manifest_cache(app=None):
     """Use a per-app cache for HTTP requests; retain a module cache for CLI callers.
 
@@ -929,9 +1051,13 @@ def _manifest_cache(app=None):
     with _MANIFEST_CACHE_LOCK:
         cache = (getattr(app.state, "szl_frontier_manifest_cache", None)
                  if app is not None else getattr(_manifest_cache, "_cache", None))
-        if cache is None:
+        # Replace the whole cache on rotation. An old in-flight composition can
+        # only populate its detached cache. Pin metadata stays off the wire.
+        pin = _manifest_pin()
+        if cache is None or getattr(cache, "_frontier_pin", None) != pin:
             import szl_backend_hardening as bh
             cache = bh.TTLCache(ttl=_MANIFEST_TTL)
+            cache._frontier_pin = pin
             if app is not None:
                 app.state.szl_frontier_manifest_cache = cache
             else:
@@ -955,6 +1081,16 @@ def _build_manifest(app=None) -> dict:
         concept = _unavailable_tile("Composite inference-provenance receipt",
                                     "frontier-concept", {}, c_err or "unknown error")
     tiles.append(concept)
+
+    # Composition may itself take longer than the remaining meter window.
+    # Downgrade before calculating both the card and the aggregate.
+    composed_at = _now_iso()
+    for tile in tiles:
+        if _expired_energy_window(tile, composed_at):
+            tile["label"] = UNAVAILABLE
+            evidence = tile["operational_evidence"]
+            evidence["satisfied"] = False
+            evidence["reasons"].append("measured_energy_window_stale")
 
     label_counts: dict[str, int] = {}
     for t in tiles:
@@ -1083,37 +1219,105 @@ def _build_manifest(app=None) -> dict:
             },
         },
         "capabilities": tiles,
-        "timestamp_utc": _now_iso(),
+        "timestamp_utc": composed_at,
     }
+
+
+def _fabric_window_elapsed(snapshot: dict) -> bool:
+    """A cached compute card cannot extend the transport or receipt window.
+
+    Recheck only the clock on reads. A full composition still owns verification
+    and the join to the reachable node. One expired row invalidates the entire
+    snapshot so the card, explanation and aggregate change together.
+    """
+    for tile in snapshot.get("capabilities", []):
+        if tile.get("category") != "compute":
+            continue
+        # Once downgraded, a card with no reachability or receipt must be cacheable.
+        if not tile.get("nodes_reachable") and not tile.get("inference_verified"):
+            continue
+        from szl_compute_pool_contract import (
+            _freshness_seconds, _iso, _RECEIPT_FUTURE_SKEW_S, _transport_current,
+        )
+
+        now = datetime.datetime.now(datetime.timezone.utc)
+        provenance = tile.get("provenance")
+        probe = _iso(provenance.get("cached_at")) if isinstance(provenance, dict) else None
+        if not _transport_current(probe, now):
+            return True
+        if not tile.get("inference_verified"):
+            continue
+        rows = tile.get("inference_evidence")
+        if not isinstance(rows, list) or not rows:
+            return True
+        max_age = _freshness_seconds()
+        for row in rows:
+            observed = _iso(row.get("observed_at")) if isinstance(row, dict) else None
+            if observed is None:
+                return True
+            age = (now - observed).total_seconds()
+            if not -_RECEIPT_FUTURE_SKEW_S <= age <= max_age:
+                return True
+    return False
+
+
+def _refresh_cached_inventory(cache, pin) -> None:
+    # A manifest hit skips the compute tile. Let the inventory cache decide
+    # whether its remaining lifetime warrants a single background refresh.
+    # The hint is optional. Normal expiry and every readiness check still apply.
+    try:
+        peek = getattr(cache, "peek", None)
+        if not callable(peek) or peek() is None:
+            return
+        from szl_backend_hardening import refresh_fabric_if_due
+        refresh_fabric_if_due(pin)
+    except Exception:  # noqa: BLE001
+        return
 
 
 def build_manifest(app=None) -> dict:
     """Cached entrypoint: serve the last real composition for _MANIFEST_TTL seconds.
 
-    A GET re-walks every tile at most once per TTL window; within it the prior real
-    manifest is returned verbatim (with a `cached_at` stamp). The cache is honest — it
-    only ever holds the output of a real _build_manifest() call. If the TTL helper is
-    unavailable for any reason, fall back to composing fresh (correctness over caching)."""
+    Reuse a composition only while its model, digest, forward, meter and receipt windows
+    and signer observations remain current. If the cache is unavailable,
+    compose a fresh manifest."""
     compose = lambda: _build_manifest(app)
-    try:
-        cache = _manifest_cache(app)
-        snapshot = cache.get_or_compute(compose)
-        if app is not None:
-            # A cached READY must not outlive its signer/verifier observation.
-            # This is a read-only recheck: it never mints or verifies a receipt.
-            live, _ = _safe(lambda: _tile_governance(app))
-            cached = next((tile for tile in snapshot.get("capabilities", [])
-                           if tile.get("category") == "governance"), {})
-            live_ready = live.get("signature_verified") is True if live else False
-            cached_ready = cached.get("signature_verified") is True
-            live_identity = (live.get("signer_health") or {}).get("signer_identity") if live else None
-            cached_identity = (cached.get("signer_health") or {}).get("signer_identity")
-            if (live_ready, live_identity) != (cached_ready, cached_identity):
+    for _ in range(2):
+        pin = _manifest_pin()
+        try:
+            cache = _manifest_cache(app)
+            if getattr(cache, "_frontier_pin", None) != pin:
+                continue
+            _refresh_cached_inventory(cache, pin)
+            snapshot = cache.get_or_compute(compose)
+            signer_changed = False
+            if app is not None:
+                # A cached READY must not outlive its signer/verifier observation.
+                # This is a read-only recheck: it never mints or verifies a receipt.
+                live, _ = _safe(lambda: _tile_governance(app))
+                cached = next((tile for tile in snapshot.get("capabilities", [])
+                               if tile.get("category") == "governance"), {})
+                live_ready = live.get("signature_verified") is True if live else False
+                cached_ready = cached.get("signature_verified") is True
+                live_identity = (live.get("signer_health") or {}).get("signer_identity") if live else None
+                cached_identity = (cached.get("signer_health") or {}).get("signer_identity")
+                signer_changed = (live_ready, live_identity) != (cached_ready, cached_identity)
+            if signer_changed or _fabric_window_elapsed(snapshot) or _energy_window_elapsed(snapshot):
                 cache.invalidate()
                 snapshot = cache.get_or_compute(compose)
-        return snapshot
-    except Exception:  # noqa: BLE001 — caching is an optimization, never a correctness gate
-        return compose()
+        except Exception:  # noqa: BLE001 — an unavailable cache cannot supply readiness
+            snapshot = compose()
+        # A rotation during a slow composition or signer read also invalidates
+        # the result. Retry once, then let handle_manifest report unavailable.
+        if _manifest_pin() == pin:
+            # A replacement, uncached build or final pin read can outlast a
+            # receipt. Fail closed here without starting another composition.
+            if _fabric_window_elapsed(snapshot):
+                raise RuntimeError("compute evidence outside freshness window")
+            if _energy_window_elapsed(snapshot):
+                raise RuntimeError("energy evidence outside freshness window")
+            return snapshot
+    raise RuntimeError("compute inventory changed during manifest read")
 
 
 def handle_manifest(app=None) -> dict:

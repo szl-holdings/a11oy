@@ -44,6 +44,52 @@ class CollectorReasonCodes(unittest.TestCase):
         self.assertEqual(set(result), {"collected", "error", "execution_authorized"})
         return result
 
+    def current_export(self):
+        return {"schema": "szl.execution-observation-export/v1", "bundle": {"fixture": True},
+                "storage_acknowledgment": {"entry": {"label": "series_a"}},
+                "archive_only": False, "publication_eligible": False,
+                "execution_authorized": False, "passive_probe_modified": False}
+
+    def test_export_claims_require_literal_false_before_bundle_verification(self):
+        for name in ("publication_eligible", "execution_authorized", "passive_probe_modified"):
+            for value in (True, 0, None, "false"):
+                with self.subTest(name=name, value=value), mock.patch.object(
+                        self.c.gate, "validate_execution") as verify:
+                    export = self.current_export()
+                    export[name] = value
+                    with self.assertRaisesRegex(self.c.CollectionBlocked, "^NATIVE_EXPORT_CLAIMS_INVALID$"):
+                        self.c.validate_current_export(export, mock.Mock())
+                    verify.assert_not_called()
+
+    def test_export_acknowledgment_must_be_an_object(self):
+        for ack in (None, [], "confirmed", True):
+            with self.subTest(ack=ack), mock.patch.object(self.c.gate, "validate_execution") as verify:
+                export = self.current_export()
+                export["storage_acknowledgment"] = ack
+                with self.assertRaisesRegex(self.c.CollectionBlocked, "^INVALID_COMPLETED_EXPORT$"):
+                    self.c.validate_current_export(export, mock.Mock())
+                verify.assert_not_called()
+
+    def test_native_export_cannot_inject_nested_authority(self):
+        for section in ("storage_acknowledgment", "bundle"):
+            for field in ("execution_authorized", "publication_eligible"):
+                with self.subTest(section=section, field=field), mock.patch.object(
+                        self.c.gate, "validate_execution") as verify:
+                    export = self.current_export()
+                    export[section] = {"extra": [{"nested": {field: True}}]}
+                    with self.assertRaisesRegex(self.c.CollectionBlocked, "^NATIVE_EXPORT_CLAIMS_INVALID$"):
+                        self.c.validate_current_export(export, mock.Mock())
+                    verify.assert_not_called()
+
+    def test_valid_wrapper_still_requires_independent_bundle_verification(self):
+        export = self.current_export()
+        context = mock.Mock()
+        with mock.patch.object(self.c.gate, "validate_execution",
+                               side_effect=self.c.gate.CombinedEvidenceError("FIXTURE_REFUSED")) as verify:
+            with self.assertRaisesRegex(self.c.gate.CombinedEvidenceError, "^FIXTURE_REFUSED$"):
+                self.c.validate_current_export(export, context)
+            verify.assert_called_once_with(export["bundle"], context, source=context.source_revision, now=None)
+
     def test_unset_context_code_unchanged(self):
         out = self.run_main("", "", "", {})
         self.assertEqual(out, {"collected": False, "error": "EXECUTION_CONTEXT_REQUIRED", "execution_authorized": False})
@@ -195,7 +241,85 @@ class CollectorReasonCodes(unittest.TestCase):
         with self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler)) as client:
             with self.assertRaises(self.c.CollectionBlocked) as caught:
                 self.c.fetch_json(client, export_url, authorization="fixture-auth", tenant="fixture-tenant")
-        self.assertEqual(str(caught.exception), "READ_RESPONSE_UNAVAILABLE")
+        self.assertEqual(str(caught.exception), "EXPORT_CONFLICT")
+
+    def test_authenticated_export_conflicts_never_enter_the_boot_wait(self):
+        for reason in (
+            "OPERATOR_REQUIRED", "TENANT_REQUIRED", "OPERATOR_BINDING_CHANGED",
+            "OBSERVATION_EXPORT_UNAVAILABLE", "OBSERVATION_CHALLENGE_EXPIRED",
+            "OBSERVATION_CANCELLED", "RUNTIME_IDENTITY_CHANGED", "STATE_MANAGER_REPLACED",
+            "UNTRUSTED_PROVIDER_DETAIL", ["invalid"],
+        ):
+            with self.subTest(reason=reason):
+                calls = []
+
+                def handler(request):
+                    calls.append(request.method)
+                    return self.c.httpx.Response(409, json={"status": "BLOCKED", "error": reason})
+
+                context = mock.Mock(run_nonce="a" * 64, source_revision="b" * 40)
+                expected = ("EXPORT_CONFLICT" if reason in ("UNTRUSTED_PROVIDER_DETAIL", ["invalid"])
+                            else reason)
+                with (
+                    self.c.httpx.Client(transport=self.c.httpx.MockTransport(handler)) as client,
+                    mock.patch.object(self.c.gate, "_context"),
+                    mock.patch.object(self.c.gate, "canonical_matrix"),
+                    mock.patch.object(self.c, "bracket", return_value={}),
+                    mock.patch.object(self.c.time, "sleep", side_effect=AssertionError("retry")),
+                    self.assertRaises(self.c.CollectionBlocked) as caught,
+                ):
+                    self.c.collect(client, context, operator_token="fixture-auth", tenant="fixture-tenant")
+                self.assertEqual(calls, ["GET"])
+                self.assertEqual(str(caught.exception), expected)
+                self.assertEqual(self.c._safe_reason(caught.exception), expected)
+
+    def test_interrupted_conflict_diagnostic_never_retries_the_export(self):
+        httpx = self.c.httpx
+        export_url = self.c.ORIGIN + self.c.EXPORT_PREFIX + "a" * 64
+        for failure in (httpx.RemoteProtocolError, httpx.ReadError, httpx.ReadTimeout):
+            with self.subTest(failure=failure.__name__):
+                calls = []
+
+                class Interrupted(httpx.SyncByteStream):
+                    def __iter__(self):
+                        yield b"{"
+                        raise failure("fixture-private-detail")
+
+                def handler(request):
+                    calls.append(request.method)
+                    return httpx.Response(409, stream=Interrupted(), headers={
+                        "Content-Type": "application/json", "Content-Length": "25"})
+
+                with (
+                    httpx.Client(transport=httpx.MockTransport(handler)) as client,
+                    mock.patch.object(self.c.time, "sleep") as sleep,
+                    self.assertRaises(self.c.CollectionBlocked) as caught,
+                ):
+                    self.c.fetch_json(client, export_url, authorization="fixture-auth", tenant="fixture-tenant")
+                self.assertEqual(calls, ["GET"])
+                sleep.assert_not_called()
+                self.assertEqual(str(caught.exception), "EXPORT_CONFLICT")
+
+    def test_export_transport_failure_before_response_remains_retryable(self):
+        httpx = self.c.httpx
+        export_url = self.c.ORIGIN + self.c.EXPORT_PREFIX + "a" * 64
+        calls = []
+
+        def handler(request):
+            calls.append(request.method)
+            if len(calls) == 1:
+                raise httpx.ConnectError("fixture-private-detail")
+            return httpx.Response(409, json={"error": "OPERATOR_REQUIRED"})
+
+        with (
+            httpx.Client(transport=httpx.MockTransport(handler)) as client,
+            mock.patch.object(self.c.time, "sleep") as sleep,
+            self.assertRaises(self.c.CollectionBlocked) as caught,
+        ):
+            self.c.fetch_json(client, export_url, authorization="fixture-auth", tenant="fixture-tenant")
+        self.assertEqual(calls, ["GET", "GET"])
+        sleep.assert_called_once_with(0.5)
+        self.assertEqual(str(caught.exception), "OPERATOR_REQUIRED")
 
     def test_bracket_movement_has_fixed_classes_without_releasing_state(self):
         base = {

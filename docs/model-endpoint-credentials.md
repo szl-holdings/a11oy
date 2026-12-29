@@ -83,10 +83,29 @@ selected `A11OY_BRAIN_URL` or `A11OY_MODEL_BASE_URL`. It uses the same dedicated
 model bearer, rejects redirects, and performs no generation or signing. Other
 explicit registry targets are refused while this contract is enabled. Catalog
 reachability does not establish inference, ownership, or production acceptance.
-The registry's legacy generation method refuses this protected contract; the
-older orchestration, streaming, and energy adapters remain separate and are not
-qualified by enabling these settings. In particular, the VM Bonsai gateway has
-no native embedding interface and does not accept streaming requests.
+The registry's legacy generation method refuses this protected contract.
+
+## Protected Forge profiles and Second Brain
+
+With any model Access setting present, Forge profile status reads the same
+protected catalog. Set `A11OY_BRAIN_URL` to the HTTPS origin or its `/v1`
+base. The `A11OY_MODEL_BASE_URL` alias is used when the primary name is absent.
+The configured Access origin must remain a bare origin. Missing or malformed
+configuration stops the request before any network call.
+
+A profile turn binds one catalog GET and at most one non-streaming
+`/v1/chat/completions` POST to the same validated URL origin and credentials.
+The catalog must contain the exact configured tag. The completion must identify
+that same tag and supply one complete assistant message with valid output usage
+within the requested budget. A denial, redirect, timeout, malformed response or
+identity mismatch ends the turn without a retry or provider substitution.
+
+Access credentials never go to native Ollama metadata routes. The artifact
+therefore stays unbound. A successful catalog read does not enable legacy GPU
+routing or streaming. Non-profile requests follow their separate router
+configuration. Energy, hardware, retrieval, citation, signing and promotion
+checks remain independent. The VM Bonsai gateway has no native embedding
+interface and does not accept streaming requests.
 
 Deployment and configuration remain separate work. Before activation, the
 configuration owner must verify the Access application's hostname/path and
@@ -99,3 +118,61 @@ This source change provisions no credentials and claims no live qualification.
 Cloudflare's [service-token contract](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)
 documents the two headers and Service Auth policy. The two-header mode preserves
 the model gateway's independent `Authorization` header.
+
+## Separate energy operator anchor
+
+The energy operator may use a second Cloudflare Access application for the
+always-on node. Leave all three settings absent to keep the existing behavior.
+This does not change the code engine's single-origin credential contract.
+
+| Setting | Kind | Meaning |
+| --- | --- | --- |
+| `A11OY_OMEN_CF_ACCESS_ORIGIN` | Variable | Bare HTTPS origin for the anchor, port 443 |
+| `A11OY_OMEN_CF_ACCESS_CLIENT_ID` | Secret | Dedicated anchor service token ID |
+| `A11OY_OMEN_CF_ACCESS_CLIENT_SECRET` | Secret | Matching dedicated secret |
+
+Use an explicit `A11OY_OMEN_BASE_URL` or its existing energy alias. It must
+match the anchor origin and may end in `/v1`. Confirm the anchor's Service Auth
+policy and the allowed paths before provisioning. The operator uses the pair
+only for the configured catalog probe, chat completion and native embedding
+routes. The GPU bearer remains separate. Keep the gateway and anchor origins
+distinct and use different credentials. A partial pair or mismatched origin
+blocks the anchor request. Remove the three optional settings together during
+a coordinated handover to roll back. Do not copy the gateway pair to the anchor.
+
+The operator status field `dispatch_failures` lists the most recent unresolved
+failure per public node and operation in the current process. Each row contains
+a fixed reason, job kind and UTC observation time. A successful response clears
+only the matching operation. A failure can predate a subsequent probe, so
+compare timestamps and check the measurement window separately. A 404 can
+mean a missing route or model. Verify the provider's catalog and API support
+before changing routing. No model, URL, prompt, exception body or credential
+is included in these rows.
+
+## Catalog checks for energy sweeps
+
+When the primary node uses the shared `A11OY_MODEL_BASE_URL`, each sweep
+reads its existing `/models` response once. Only exact configured IDs can
+proceed to chat or native embedding. The same check covers additional
+corpus embedding batches. A missing model never selects a replacement.
+The standalone native node defaults and the private Blackwell worker
+keep their existing transport contracts.
+
+Inspect `catalog_blocks` on the energy operator status for skipped work.
+`model_not_advertised` means an exact ID was absent from a valid listing.
+`catalog_unavailable` means the transport answered without a usable inventory.
+A failed transport appears in `lung_probe`. A sweep with a missing capability
+keeps that node degraded. A later valid listing can clear a catalog block,
+but only a successful job can clear a matching `dispatch_failures` row.
+
+The list is scoped to one sweep and limited to 64 KiB. Check the serving
+contract separately. An advertised model does not guarantee a native
+embedding route, an authorized inference result, or a measured GPU window.
+
+The unattended worker excludes the public metered inference gateway before
+opening a connection. This also clears any model inventory supplied by an
+earlier probe. In a blocked sweep with no computing GPU, the Frontier
+manifest and page show this exclusion separately from network errors.
+They report skipped generation and embedding by operation and reason only.
+The last observations cannot establish freshness or override verified work
+on another node. Inspect operator status for timestamps and previous requests.

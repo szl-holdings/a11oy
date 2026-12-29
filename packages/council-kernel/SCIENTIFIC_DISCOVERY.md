@@ -5,6 +5,9 @@ were missing from the existing governance surface.
 
 - Active discovery records each bounded intervention, its observation digest,
   the experiment round, and the rationale for selecting the intervention.
+- The first accepted experiment fixes the positive integer round budget for the session.
+  A final evaluation must account for every experiment and every hypothesis revision
+  exactly once, even if later observations contradict the proposed law.
 - Hypothesis revisions reference the exact experiment digests that motivated
   them.
 - Final discovery records require held-out prediction and explanation scores

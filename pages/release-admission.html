@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>a11oy Release Admission</title>
+  <meta name="description" content="Release Admission &amp; Evidence Factory: operator lifecycle, release train, immutable candidate barrier and P0-P6 gates. Read-only."/>
+  <meta name="szl-evidence-boundary" content="szl.public-surface-boundary/v1;surface=a11oy-release-admission;origin=OBSERVED_LEDGER_OR_NOT_RUN;signer=UNAVAILABLE"/>
+  <style>
+    :root { --void:#080c14; --panel:#0a1019; --teal:#3af4c8; --fg:#e8eef6; --muted:#aebccf; --border:#1c2942;
+            --deny:#e25c5c; --signal:#e4d3a5; --conjecture:#7b8898; --mono: ui-monospace, Menlo, monospace; }
+    * { box-sizing:border-box; }
+    html, body { margin:0; background:var(--void); color:var(--fg); font-family:ui-sans-serif, system-ui, sans-serif; line-height:1.5; }
+    .wrap { max-width:72rem; margin:0 auto; padding:1.5rem; }
+    h1 { letter-spacing:-.03em; margin:.2rem 0 1rem; }
+    h2 { font-size:1rem; text-transform:uppercase; letter-spacing:.12em; color:var(--muted); margin:0 0 .6rem; }
+    section { border:1px solid var(--border); background:var(--panel); border-radius:.6rem; padding:1rem; margin:0 0 1rem; }
+    table { width:100%; border-collapse:collapse; font-size:.88rem; }
+    th, td { text-align:left; padding:.35rem .5rem; border-bottom:1px solid var(--border); vertical-align:top; }
+    code, .mono { font-family:var(--mono); font-size:.8rem; }
+    .lbl { font-family:var(--mono); font-size:.75rem; padding:.1rem .45rem; border-radius:.3rem; border:1px solid var(--border); }
+    .READY, .VERIFIED, .ACTIVE, .SUCCESS { color:var(--teal); }
+    .HOLD, .PROMOTING, .CANCELLED, .SUPERSEDED { color:var(--signal); }
+    .BLOCKED, .FAILED, .OPERATOR_REVOKED, .OPERATOR_EXPIRED, .OPERATOR_UNVERIFIED { color:var(--deny); }
+    .NOT_RUN, .QUEUED, .TESTING, .PASSED { color:var(--conjecture); }
+    .muted { color:var(--muted); }
+  </style>
+  <link rel="stylesheet" href="/assets/szl-holo-v2.css" data-szl-holo-asset="style-v2" />
+  <link rel="stylesheet" href="/assets/szl-flow.css" data-szl-flow-asset="style" />
+</head>
+<body>
+<div class="wrap">
+  <p class="muted mono">a11oy · release admission · read-only</p>
+  <h1>Release Admission &amp; Evidence Factory</h1>
+  <p id="ra-meta" class="muted">Loading status…</p>
+  <section><h2>P0–P6 gates</h2><div id="ra-gates"></div></section>
+  <section><h2>P0 operator lifecycle</h2><div id="ra-operators"></div></section>
+  <section><h2>P1 release train queue</h2><div id="ra-train"></div></section>
+  <section><h2>Immutable candidate barrier</h2><div id="ra-barrier"></div></section>
+  <section><h2>Events (superseded is not failed)</h2><div id="ra-events"></div></section>
+</div>
+<script id="ra-render">
+(function (root) {
+  "use strict";
+  var ENDPOINT = "/api/a11oy/v1/release-admission/status";
+  function esc(v) {
+    return String(v === null || v === undefined ? "—" : v).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function cls(v) { return String(v || "").replace(/[^A-Z_]/g, ""); }
+  function label(v) { return '<span class="lbl ' + cls(v) + '">' + esc(v) + "</span>"; }
+  function short(sha) { return sha ? esc(String(sha).slice(0, 12)) : "—"; }
+  function table(head, rows) {
+    if (!rows.length) return '<p class="muted">NOT_RUN — nothing recorded.</p>';
+    return "<table><thead><tr>" + head.map(function (h) { return "<th>" + esc(h) + "</th>"; }).join("") +
+      "</tr></thead><tbody>" + rows.map(function (r) { return "<tr>" + r.map(function (c) { return "<td>" + c + "</td>"; }).join("") + "</tr>"; }).join("") +
+      "</tbody></table>";
+  }
+  function render(data) {
+    var out = {};
+    out.meta = "Schema " + esc(data.schema) + " · evidence " + label(data.evidence_label) + " · generated " + esc(data.generated_at);
+    out.gates = table(["Gate", "Title", "Label", "Reason"], (data.gates || []).map(function (g) {
+      return [esc(g.id), esc(g.title), label(g.label), esc(g.reason)];
+    }));
+    out.operators = table(["Operator", "State", "Keys"], (data.operators || []).map(function (o) {
+      return [esc(o.operator_id), label(o.state), (o.keys || []).map(function (k) {
+        return '<span class="mono">' + esc(k.key_id) + " " + esc(k.status) + (k.not_after ? " until " + esc(k.not_after) : "") + "</span>";
+      }).join("<br/>")];
+    }));
+    var rt = data.release_train || {};
+    out.train = '<p class="muted">Trigger: <code>' + esc(rt.merge_group_trigger) + "</code> · required checks (kept per workflow): " +
+      (rt.required_checks || []).map(function (c) { return "<code>" + esc(c) + "</code>"; }).join(", ") + "</p>" +
+      table(["Candidate", "State", "PRs", "Head"], (rt.queue || []).map(function (c) {
+        return [esc(c.candidate_id), label(c.state), esc((c.batched_prs || []).join(", ")), '<span class="mono">' + short(c.candidate_head_sha) + "</span>"];
+      }));
+    var b = data.barrier || {};
+    out.barrier = '<p>Active promotion: <code>' + esc(b.active_promotion) + "</code> · last verified: <code>" + esc(b.last_verified) + "</code></p>" +
+      table(["Candidate", "State", "Superseded by", "Merge group", "Publisher", "Execution proof"], (b.candidates || []).map(function (c) {
+        return [esc(c.candidate_id), label(c.state), esc(c.superseded_by), '<span class="mono">' + short(c.merge_group_sha) + "</span>",
+          c.publisher ? label(String(c.publisher.conclusion || "").toUpperCase()) : label("NOT_RUN"),
+          c.execution_proof ? '<span class="mono">' + esc(c.execution_proof.digest).slice(0, 24) + "</span>" : label("NOT_RUN")];
+      }));
+    out.events = table(["At", "Event", "Candidate", "Detail"], (data.events || []).slice().reverse().map(function (e) {
+      return [esc(e.at), label(e.event), esc(e.candidate_id), esc(e.superseded_by || e.run_id || "")];
+    }));
+    return out;
+  }
+  function paint(doc, data) {
+    var out = render(data);
+    Object.keys(out).forEach(function (k) {
+      var el = doc.getElementById("ra-" + k);
+      if (el) el.innerHTML = out[k];
+    });
+  }
+  function load(doc, fetchFn) {
+    return fetchFn(ENDPOINT, { headers: { accept: "application/json" }, cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function (data) { paint(doc, data); return data; })
+      .catch(function (err) {
+        var el = doc.getElementById("ra-meta");
+        if (el) el.innerHTML = label("NOT_RUN") + " status unavailable (" + esc(err.message) + "). Nothing is shown as live.";
+      });
+  }
+  root.SZLReleaseAdmission = { ENDPOINT: ENDPOINT, render: render, paint: paint, load: load };
+  if (typeof document !== "undefined" && typeof fetch === "function") load(document, fetch.bind(root));
+})(typeof window !== "undefined" ? window : globalThis);
+</script>
+  <script src="/assets/szl-holo-v2.js" defer data-szl-holo-asset="script-v2"></script>
+  <script src="/assets/szl-flow.js" defer data-szl-flow-asset="script"></script>
+</body>
+</html>

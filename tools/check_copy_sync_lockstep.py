@@ -466,7 +466,11 @@ REVIEWED_TOP_LEVEL_ENV = {
 }
 REVIEWED_TOP_LEVEL_PERMISSIONS = {"contents": "read"}
 REVIEWED_TOP_LEVEL_CONCURRENCY = {
-    "group": "sync-relock-canonical-a11oy",
+    # All admitted events still serialize with recovery and maintenance.
+    "group": (
+        "${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') "
+        "&& 'sync-relock-canonical-a11oy' || 'sync-relock-inactive-a11oy' }}"
+    ),
     "cancel-in-progress": "false",
 }
 
@@ -849,7 +853,7 @@ REVIEWED_SOURCE_ADMISSION_HELPER_SHA256 = "9184aea135b776023f73f7615cc77a44c1aee
 # wins, live source binding), never an exact run, artifact or parent identity.
 # These exact job bodies and their complete local helper closure establish
 # reviewed source coverage only; they never establish provider success.
-REVIEWED_PREFLIGHT_JOB_SHA256 = "c09cb55e5db36900072aeb12a8db02b5f6ff089a5dd2f5db7e39cf151e44cdd6"
+REVIEWED_PREFLIGHT_JOB_SHA256 = "b0dcb81c0f7b8e00fcc27af193cb1113c788b95613be8638ea2d3e7a0b9f8b32"
 REVIEWED_RUNTIME_CONFIG_JOB_SHA256 = "97e8984ca6c46878b548d7815c52ea5b3048a81d5639964cc9e9729815653d28"
 # This exact post-deploy readiness job has no provider credential, verifies the
 # candidate at both literal reviewed origins, witnesses both routes in the
@@ -862,16 +866,17 @@ REVIEWED_READINESS_VERDICT_JOB_SHA256 = "eade691f88a879ed6586d54669df40d990d0bc7
 # failure bypass cannot inherit that authority unnoticed.
 REVIEWED_RELOCK_JOB_SHA256 = "7ecd3eb7e956dc1d87af222b81841f600c0f058a69c8db1caf2584903d65c94b"
 # The separate collection job is authenticated only for the fixed GET export.
-REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "e011ef01c90c2d8981dad3e77744f6a5fdaa5d3a69671c5b28af92f242d8e44b"
+REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "b328754066726d8d1124e38db3abb215353f45444ef4ebcf39fc582c22a4006f"
 # The GET-only handoff freezes independent expected context and authority pins.
 # Its manual verification branch excludes every provider configuration/deploy job.
 REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "47050a7683666de9caaedf6a8c724047082a28d07646ed3a3a9f03ad3e457ba2"
 REVIEWED_DEPLOY_HELPERS_SHA256 = {
+    ".github/scripts/stage_execution_evidence.sh": "60368092ef16aa055049f309aa40863a0dbeca89d2b8496b7ed786f7d0cce254",
     # Reviewed GET-only handoff, collection, public authority materialization and crypto closure.
-    ".github/scripts/admit_execution_handoff.py": "89d9ef5f7b20a12edfb0a86851b78c58fdeffde1e91af2799fe4858ffedd0825",
+    ".github/scripts/admit_execution_handoff.py": "dd84ddcdd40fd68a87cfe59ed5b977e0cba9c24f58321f3f954d93a63ccf1a6e",
     # The first source-admission gate imports this pure plan parser by a fixed path.
     # Its complete bytes are part of the reviewed deployment helper closure.
-    "scripts/estate_repair_dispatch.py": "94bbbf48839e9d394264986255d87590e33a2b75aba3fd7d8d9a17b62e68982e",    ".github/scripts/collect_execution_readiness.py": "e2e3b8324e36a32377b4acb1ad6a5d46990ba032c7618ee483dcfab245e475c7",
+    "scripts/estate_repair_dispatch.py": "94bbbf48839e9d394264986255d87590e33a2b75aba3fd7d8d9a17b62e68982e",    ".github/scripts/collect_execution_readiness.py": "d2adf4d808f88aa4ec85fe7e40c3c9b6426e88b1df36f0397c7060515cc4bf4f",
     ".github/scripts/materialize_execution_authority_pins.py": "70c0aa8857127ce4cec78e512b8f1ccc36affb78ab5ee334f6b8c6f003f448df",
     "szl_execution_readiness.py": "9b4b4102037ee1f941bf4a6e01ad05e163c9159722ab394a6833a58fb51e49cd",
     "observer_adapters.py": "84b80c124c8e6e70c0292934f150873ea93340a8995795e48cab477628e90b66",
@@ -882,7 +887,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # Read-only wait for the deployed revision after a convergence write.
     ".github/scripts/await_hf_runtime_serving.py": "2fb80ffe94124f359e55166f51e2c24105033348adc624421619a4311d42b98e",
     # Read-only observation after each configuration batch, including deferred writes.
-    ".github/scripts/await_hf_configuration_handover.py": "cc6e383934e2a681daf529690f9d14cad84bd4bc191e94fe428aea3ff4c739a1",
+    ".github/scripts/await_hf_configuration_handover.py": "af8cf05eb65d92c658780489712a642c9fea84742777063480180780ff39a530",
     # Zero-write post-cutover release admission, bound to private HEAD and canonical store health.
     ".github/scripts/admit_hf_fenced_runtime.py": "7936e60da45121f94c2c43f8d30aebcd238b6c31eaf9f571f7110aac0cd538e5",
     "scripts/configure_hf_series_a_runtime.py": "dc4d54b31beb794e62e66ec614bd46257353d0ecdf2645e7295655cb2d96f60c",
@@ -904,13 +909,13 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     "tools/readiness-harness/canonical_unavailable.mjs": "ca50ca28195281bccdc3cfae09831eabdacff2028946ebaf0c403776cb905e24",
     "tools/readiness-harness/tabs.json": "612c58b45c69811305c96b1b23fa010a842a1a1b960fc83bcaf82bc589484c0a",
     # Read-only terminal verifier used by the exact relock job.
-    ".github/scripts/verify_canonical_a11oy.py": "1193886dc7d405176f34f200c016108b99a9e166612d833debe0e2e8c7502f3c",
+    ".github/scripts/verify_canonical_a11oy.py": "f0ee97c255cd671e915dec6766e63113f72dccba4d3d70fc2ece6888eff927aa",
     # LAP119 execution-pin-refresh lane: fresh-read pin helpers.
     # 2026-12-10 pin-contract fix: the Space publish is derived (never the
     # GitHub SHA), so pin advance proves the source via build_revision and
     # requires space_sha == runtime_sha. Reviewed pin advanced accordingly.
-    ".github/scripts/read_execution_pins.py": "570ee8422a570fe4ce980861b0ad7caffe5056b51b172cb1363bcd31e978d9a1",
-    ".github/scripts/advance_execution_pins.py": "aff7edd83c4a0e21935108ccb3b14e7fd3e8c3a9bbe1bb8ba5b396b609cc33af",
+    ".github/scripts/read_execution_pins.py": "cdf98152ae85a61fcc9206175655d52dc9fd2b4805b5df6f30c968a3c66298ea",
+    ".github/scripts/advance_execution_pins.py": "a7134adc8cd55fb7f9fc3454e89b9ddad7ae55a4c57a4adecf75aee917894aa0",
 }
 REVIEWED_DEPLOY_GATES = {
     "needs": "[source-admission, preflight]",

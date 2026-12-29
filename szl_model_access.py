@@ -135,6 +135,46 @@ def model_access_headers_for_origin(url: str, *, env=None) -> dict[str, str]:
     return model_access_headers(url, env=env)
 
 
+ANCHOR_ORIGIN_ENV = "A11OY_OMEN_CF_ACCESS_ORIGIN"
+ANCHOR_ID_ENV = "A11OY_OMEN_CF_ACCESS_CLIENT_ID"
+ANCHOR_SECRET_ENV = "A11OY_OMEN_CF_ACCESS_CLIENT_SECRET"
+
+
+def anchor_access_configured(*, env) -> bool:
+    """Even an empty setting opts into strict validation."""
+    return any(env.get(name) is not None for name in
+               (ANCHOR_ORIGIN_ENV, ANCHOR_ID_ENV, ANCHOR_SECRET_ENV))
+
+
+def anchor_base(*, env) -> str:
+    return (env.get("A11OY_OMEN_BASE_URL")
+            or env.get("A11OY_ENERGY_OMEN_URL") or "").strip().rstrip("/")
+
+
+def validated_anchor_pair(*, env) -> dict[str, str]:
+    """Validate the explicit anchor binding offline. The caller checks the route."""
+    if not anchor_access_configured(env=env):
+        return {}
+    base = anchor_base(env=env)
+    if not base:
+        raise ModelAccessConfigurationError("ENERGY_ACCESS_BASE_REQUIRED")
+    root = base.removesuffix("/v1")
+    pair = model_access_headers(root, env={
+        ACCESS_ORIGIN_ENV: env.get(ANCHOR_ORIGIN_ENV),
+        ACCESS_ID_ENV: env.get(ANCHOR_ID_ENV),
+        ACCESS_SECRET_ENV: env.get(ANCHOR_SECRET_ENV),
+    })
+    if urlsplit(root).path:
+        raise ModelAccessConfigurationError("ENERGY_ACCESS_BASE_INVALID")
+    if model_access_headers_for_origin(root, env=env):
+        raise ModelAccessConfigurationError("ENERGY_ACCESS_ORIGIN_COLLISION")
+    for header, key in (("CF-Access-Client-Id", ACCESS_ID_ENV),
+                        ("CF-Access-Client-Secret", ACCESS_SECRET_ENV)):
+        if pair[header] == env.get(key):
+            raise ModelAccessConfigurationError("ENERGY_ACCESS_PAIR_REUSED")
+    return pair
+
+
 def model_access_catalog_request(base: str) -> tuple[str, dict[str, str]]:
     """Build one explicit catalog GET using the protected code endpoint's bearer.
 
