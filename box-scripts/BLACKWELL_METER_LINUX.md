@@ -6,6 +6,28 @@ owner enables the unit, approve the exact source revision and pinned Python
 wheel, GPU UUID, destination host and SSH host key, private-forward allocation,
 client enrollment, and deployment window.
 
+## Check both unit scopes before staging
+
+On a Linux GPU host, use the owning account and its normal user bus. From a
+reviewed checkout run `/usr/bin/python3 -ISB box-scripts/check_blackwell_meter_host.py`.
+The command checks the system manager and **that account's user manager**.
+A missing system unit alone says nothing about an existing user service.
+Other accounts' user managers are outside this observation.
+
+Exit 0 with `HOST_LISTENER_ONLY` means one enabled running unit owns the
+single IPv4 loopback listener at port 9471. The listener returned HTTP 403
+for an anonymous GET. The tool checks the owner before and after the GET
+and compares the unit's PID, invocation ID and restart count. It never
+reads the service credentials, starts a service or follows redirects.
+
+Exit 2 means this observation is unavailable. A failed user-bus query,
+an invisible process owner and two loaded units all block success.
+Reconcile the existing deployment with its owner before installing or
+changing a service. Neither exit code authorizes installation. Continue
+to require independent release and GPU approval, an authenticated consumer
+probe and two fresh counter observations. This host check cannot verify
+the running binary, private forward, enrolled client or workload energy.
+
 ## Stage without touching an installed service
 
 From the reviewed checkout, set REV to the approved full commit ID. Use an empty

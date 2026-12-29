@@ -86,6 +86,12 @@ def test_fixture_serves_real_page_headers_and_explicit_unavailable_health():
                 assert response.json() == {
                     "ready": False, "state": "UNAVAILABLE",
                     "blockers": ["LOCAL_PRESENTATION_FIXTURE"], "scope": witness.SCOPE}
+            observation = client.get(fixture["origin"] + witness.SOURCE_PATH)
+            assert observation.headers["cache-control"] == "no-store"
+            assert observation.json() == {"schema": "szl.series-a-status/v1", "state": "UNAVAILABLE",
+                                          "source_revision": REVISION, "scope": witness.SCOPE}
+            assert not witness.request_allowed("POST", fixture["origin"] + witness.SOURCE_PATH,
+                                               fixture["origin"])
             inventory = client.get(fixture["origin"] + "/api/a11oy/v1/command-centre/inventory").json()
             assert inventory["state"] == "UNAVAILABLE" and inventory["counts"] is None
             build = client.get(fixture["origin"] + "/api/build-info").json()
