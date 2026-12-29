@@ -142,6 +142,10 @@ class RelockError(RuntimeError):
     """The live canonical deployment does not satisfy the reviewed contract."""
 
 
+class SeriesAEstateError(RelockError):
+    """Series-A passed the persistence checks but lacks a clean estate observation."""
+
+
 @lru_cache(maxsize=1)
 def execution_validator():
     spec = importlib.util.spec_from_file_location("_relock_execution_readiness", REPOSITORY_ROOT / "szl_execution_readiness.py")
@@ -938,9 +942,6 @@ def validate_route(
         if (
             payload.get("schema") != "szl.series-a-status/v1"
             or payload.get("terminal") is not True
-            or payload.get("state") != "OBSERVED"
-            or not isinstance(critical_failures, list)
-            or critical_failures
             or str(payload.get("source_revision") or "").lower() != source_sha
             or payload.get("signing_key_source")
             != "persistent:env:SZL_COSIGN_PRIVATE_PEM"
@@ -975,6 +976,10 @@ def validate_route(
                 raise RelockError("empty Series-A receipt chain has a head")
         elif re.fullmatch(r"[0-9a-f]{64}", str(chain_head or "")) is None:
             raise RelockError("Series-A receipt chain head is invalid")
+        # Check storage first so an estate outage cannot hide a broken chain.
+        if (payload.get("state") != "OBSERVED"
+                or not isinstance(critical_failures, list) or critical_failures):
+            raise SeriesAEstateError("Series-A estate state is incomplete or blocked")
         evidence["source_bound"] = True
         evidence["estate_state"] = payload["state"]
         evidence["critical_failures"] = list(critical_failures)

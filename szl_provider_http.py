@@ -13,11 +13,14 @@ including cloud metadata ranges, remain forbidden even with that opt-in.
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import http.client
 import ipaddress
 import json
 import math
 import queue
+import selectors
 import socket
 import ssl
 import threading
@@ -60,6 +63,43 @@ class _Target:
     addresses: tuple[str, ...]
 
 
+class _CallCancellation:
+    """One worker invocation, including DNS, TLS, and the response body."""
+
+    def __init__(self) -> None:
+        self.stopped = threading.Event()
+        self.active: _SocketDeadline | None = None
+
+    def register(self, guard: _SocketDeadline) -> None:
+        self.active = guard
+        if self.stopped.is_set():
+            guard._interrupt()
+
+    def stop(self) -> None:
+        self.stopped.set()
+        guard = self.active
+        if guard is not None:
+            guard._interrupt()
+
+
+_cancellation: contextvars.ContextVar[_CallCancellation | None] = contextvars.ContextVar(
+    "provider_call_cancellation", default=None)
+
+
+async def cancellable_call(fn, /, *args, **kwargs):
+    """Run a bounded provider call off-loop and wake its socket on task cancellation."""
+    scope = _CallCancellation()
+    token = _cancellation.set(scope)
+    try:
+        # to_thread copies this task's context into the worker.
+        return await asyncio.to_thread(fn, *args, **kwargs)
+    except asyncio.CancelledError:
+        scope.stop()
+        raise
+    finally:
+        _cancellation.reset(token)
+
+
 class _SocketDeadline:
     """Interrupt socket I/O at the absolute deadline, including buffered framing.
 
@@ -77,6 +117,9 @@ class _SocketDeadline:
         self._timer.name = "provider-http-deadline"
         self._timer.daemon = True
         self._timer.start()
+        scope = _cancellation.get()
+        if scope is not None:
+            scope.register(self)
 
     def _interrupt(self) -> None:
         if self._cancelled.is_set():
@@ -126,11 +169,33 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
         remaining = _remaining(self._absolute_deadline)
         if remaining <= 0:
             raise TimeoutError("provider deadline exceeded")
-        self.sock = socket.create_connection(
-            (self._validated_address, self.port),
-            remaining,
-            self.source_address,
-        )
+        if _cancellation.get() is None:
+            self.sock = socket.create_connection(
+                (self._validated_address, self.port),
+                remaining,
+                self.source_address,
+            )
+        else:
+            # Numeric, already validated address only. Poll for cancellation
+            # while TCP connects, before there is a TLS socket to interrupt.
+            family = socket.AF_INET6 if ":" in self._validated_address else socket.AF_INET
+            self.sock = socket.socket(family, socket.SOCK_STREAM)
+            self.sock.setblocking(False)
+            try:
+                self.sock.connect((self._validated_address, self.port))
+            except BlockingIOError:
+                with selectors.DefaultSelector() as selector:
+                    selector.register(self.sock, selectors.EVENT_WRITE)
+                    while (left := _remaining(self._absolute_deadline)) > 0:
+                        if selector.select(min(left, 0.05)):
+                            if self.sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR):
+                                raise OSError("provider connect failed")
+                            break
+                    else:
+                        raise TimeoutError("provider deadline exceeded")
+            if _remaining(self._absolute_deadline) <= 0:
+                raise TimeoutError("provider deadline exceeded")
+            self.sock.settimeout(_remaining(self._absolute_deadline))
         # Assign the SSL socket before its handshake so the timer can interrupt
         # it, and retain hostname verification against the original URL host.
         self.sock = self._context.wrap_socket(
@@ -146,6 +211,9 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
 
 
 def _remaining(deadline: float) -> float:
+    scope = _cancellation.get()
+    if scope is not None and scope.stopped.is_set():
+        return 0.0
     return max(0.0, deadline - time.monotonic())
 
 
@@ -179,10 +247,13 @@ def _resolve_bounded(hostname: str, port: int, deadline: float) -> tuple[Any, st
             pass
 
     threading.Thread(target=_worker, name="provider-dns", daemon=True).start()
-    try:
-        return result.get(timeout=remaining)
-    except queue.Empty:
-        return None, "TIMEOUT"
+    while (remaining := _remaining(deadline)) > 0:
+        try:
+            delay = min(remaining, 0.05) if _cancellation.get() is not None else remaining
+            return result.get(timeout=delay)
+        except queue.Empty:
+            continue
+    return None, "TIMEOUT"
 
 
 def _classify_address(value: str, *, allow_private: bool) -> str | None:
@@ -319,6 +390,7 @@ def _request_once(
         remaining = _remaining(deadline)
         if remaining <= 0:
             return None, None, "TIMEOUT"
+        request_started = False
         connection: http.client.HTTPConnection | None = None
         response: http.client.HTTPResponse | None = None
         guard: _SocketDeadline | None = None
@@ -347,6 +419,8 @@ def _request_once(
             guard.refresh_timeout()
             hop_headers = dict(headers)
             hop_headers["Host"] = target.host_header
+            # request() can raise after a partial send. Mark it before entry.
+            request_started = True
             connection.request(
                 method,
                 target.request_target,
@@ -374,7 +448,7 @@ def _request_once(
             connection.close()
         # A lost POST acknowledgement leaves the remote outcome unknown. Trying
         # another resolved address could duplicate the inference or other effect.
-        if method == "POST":
+        if method == "POST" and request_started:
             break
     return None, None, last_error
 
@@ -398,6 +472,29 @@ def _read_response_bounded(
             return None, "RESPONSE_TOO_LARGE"
     guard.check()
     return bytes(raw), None
+
+
+def completed_generation_text(doc: Any, *, native: bool, model: str) -> str | None:
+    """Accept one final text answer. Never promote a partial/error body to a receipt."""
+    if (not isinstance(doc, dict) or "error" in doc or doc.get("model", model) != model
+            or doc.get("done", True) is not True or doc.get("done_reason", "stop") != "stop"):
+        return None
+    if native:
+        text = doc.get("response")
+    else:
+        choices = doc.get("choices")
+        if not isinstance(choices, list) or len(choices) != 1:
+            return None
+        choice = choices[0]
+        if not isinstance(choice, dict) or choice.get("finish_reason", "stop") != "stop":
+            return None
+        message = choice.get("message")
+        if not isinstance(message, dict) or message.get("refusal") or message.get("tool_calls"):
+            return None
+        text = message.get("content")
+    # Older compatible servers omit finish metadata. Preserve the original
+    # answer bytes for replay when no explicit terminal signal contradicts it.
+    return text if isinstance(text, str) and text.strip() else None
 
 
 def http_json(
@@ -545,7 +642,7 @@ def http_json(
                 return None, status_error
 
             content_length = response.getheader("Content-Length")
-            if content_length:
+            if content_length is not None:
                 try:
                     parsed_length = int(content_length)
                     if parsed_length < 0:
@@ -557,6 +654,10 @@ def http_json(
             raw, read_error = _read_response_bounded(response, guard, max_response_bytes)
             if read_error or raw is None:
                 return None, read_error or "NETWORK_FAILURE"
+            # read1() can return EOF without raising IncompleteRead. Even a
+            # parseable JSON prefix is unusable if the HTTP body is incomplete.
+            if content_length is not None and len(raw) != parsed_length:
+                return None, "INCOMPLETE_RESPONSE"
             try:
                 document = json.loads(raw.decode("utf-8"))
                 guard.check()
@@ -588,5 +689,7 @@ __all__ = [
     "MAX_REDIRECTS",
     "MAX_RESPONSE_BYTES",
     "MAX_TIMEOUT_S",
+    "cancellable_call",
+    "completed_generation_text",
     "http_json",
 ]

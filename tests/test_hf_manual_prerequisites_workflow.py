@@ -97,6 +97,7 @@ CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
 UPLOAD = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
 HF_CREDENTIAL = "${{ secrets.HF_ORG_TOKEN || secrets.HF_TOKEN }}"
+HF_METADATA_CREDENTIAL = "${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN }}"
 CONTROL_CLIENT = 'python -I -m pip install --disable-pip-version-check "huggingface_hub==1.31.0" "requests==2.32.5" "cryptography==50.0.1"'
 EXACT_CHECKOUT = {"name": "Checkout exact protected source", "uses": CHECKOUT,
                   "with": {"ref": "${{ github.sha }}", "persist-credentials": False, "fetch-depth": "1"}}
@@ -159,8 +160,39 @@ if [ "${STAGE:-}" = 'PAUSED' ] || [ "${DISPATCH_WINDOW:-false}" = 'true' ]; then
 fi
 live=""
 if [ "${STAGE:-}" = 'RUNNING' ]; then
-  live="$(curl -fsS --max-time 20 "$CANONICAL_ORIGIN/api/build-info" \
-    | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(((d.get("build") or {}).get("revision") or ""))')" || live=""
+  # Retry only curl's timeout once. Never parse, append or reuse partial bytes.
+  for attempt in 1 2; do
+    body="$RUNNER_TEMP/window-build-info-$attempt.json"
+    if status="$(curl -q -fsS --proto '=https' --max-time 20 --max-filesize 262144 \
+        --output "$body" --write-out '%{http_code}' "$CANONICAL_ORIGIN/api/build-info")"; then
+      if [ "$status" = '200' ]; then
+        live="$(python3 -I - "$body" <<'PY'
+import json, re, sys
+def unique(pairs):
+    doc = dict(pairs)
+    if len(doc) != len(pairs):
+        raise ValueError
+    return doc
+try:
+    with open(sys.argv[1], "rb") as handle:
+        raw = handle.read(262145)
+    if len(raw) > 262144:
+        raise ValueError
+    revision = json.loads(raw, object_pairs_hook=unique)["build"]["revision"]
+    if isinstance(revision, str) and re.fullmatch("[0-9a-f]{40}", revision):
+        print(revision)
+except (KeyError, TypeError, ValueError, OSError, RecursionError):
+    pass
+PY
+        )" || live=""
+      fi
+      break
+    else
+      rc=$?
+      if [ "$rc" -ne 28 ] || [ "$attempt" -ne 1 ]; then break; fi
+      echo "::notice::Build identity read timed out. Retrying the read once."
+    fi
+  done
 fi
 if [ -n "$live" ] && [ "$live" = "$GITHUB_SHA" ]; then
   echo "::notice::Deploy window closed; live /api/build-info already equals protected main ${GITHUB_SHA}."
@@ -302,10 +334,10 @@ test -s "$PLATFORM_CANDIDATE_ORIGIN_REPORT"
 test -s "$PLATFORM_CANDIDATE_PRODUCT_REPORT"
 test -s "$PLATFORM_CANDIDATE_BROWSER_REPORT"'''
 RUN_VERDICT = "${{ needs.execution-readiness.outputs.verdict }}"
-# Reviewed publisher 5f140bab: isolated identity attestation and exact-main gates.
-REVIEWED_DEPLOY_JOB_SHA256 = "e127459c58a84fcc6e89f5aec6ae4f93cd355b914bb19949d96bf98b6ac4ebce"
+# Reviewed publisher 12fd7665: isolated identity attestation and exact-main gates.
+REVIEWED_DEPLOY_JOB_SHA256 = "ff9ca6389900362189f44e2f1a3f76cf99b113ab3f5170ffa7ccf96a419dd32f"
 REVIEWED_RELOCK_JOB_SHA256 = "7ecd3eb7e956dc1d87af222b81841f600c0f058a69c8db1caf2584903d65c94b"
-REVIEWED_HANDOFF_JOB_SHA256 = "f0b9fbd528b17b4decbf38935c9defdd4846244e0868453aebf915465c4068b2"
+REVIEWED_HANDOFF_JOB_SHA256 = "47050a7683666de9caaedf6a8c724047082a28d07646ed3a3a9f03ad3e457ba2"
 
 
 def exact_job_digest(source: str, name: str) -> str:
@@ -395,6 +427,7 @@ def assert_execution_evidence_contract(jobs, source):
                 '"huggingface_hub==1.23.0" "requests==2.32.5" "cryptography==50.0.2" "httpx==0.28.1"'},
         {"name": "Collect the independently admitted completed execution export",
          "env": {"EXECUTION_EVIDENCE_DIR": "${{ runner.temp }}/execution-evidence",
+                 "HF_METADATA_TOKEN": HF_METADATA_CREDENTIAL,
                  "A11OY_EXECUTION_AUTHORITY_PINS_JSON": "${{ needs.execution-handoff.outputs.authority_pins }}",
                  "A11OY_CODE_ADMIN_KEY": "${{ secrets.A11OY_CODE_ADMIN_KEY }}",
                  "A11OY_CODE_TENANT": "${{ secrets.A11OY_CODE_TENANT }}"},
@@ -403,16 +436,15 @@ def assert_execution_evidence_contract(jobs, source):
                 '--boot-id "$EXPECTED_EXECUTION_BOOT_ID" --run-nonce "$EXPECTED_EXECUTION_RUN_NONCE" '
                 '--out-dir "$EXECUTION_EVIDENCE_DIR"'},
         {"name": "Stage unchanged passive evidence beside the execution export",
-         "if": "always()",
+         "if": "success()",
          "env": {"VERDICT_PATH": "${{ runner.temp }}/passive-evidence/readiness-verdict.json",
                  "EXECUTION_EVIDENCE_DIR": "${{ runner.temp }}/execution-evidence"},
-         "run": 'mkdir -p -- "$EXECUTION_EVIDENCE_DIR"\n'
-                'cp -- "$VERDICT_PATH" "$EXECUTION_EVIDENCE_DIR/readiness-verdict.json"'},
-        {"name": "Upload immutable full probe evidence", "if": "always()", "uses": UPLOAD,
+         "run": "bash .github/scripts/stage_execution_evidence.sh"},
+        {"name": "Upload immutable full probe evidence", "if": "success()", "uses": UPLOAD,
          "with": {"name": "canonical-a11oy-readiness-${{ github.run_id }}-${{ github.run_attempt }}",
                   "path": "${{ runner.temp }}/execution-evidence/readiness-verdict.json\n${{ runner.temp }}/execution-evidence/execution-observations.json",
                   "if-no-files-found": "error", "retention-days": "90"}},
-        {"name": "Maintain current readiness evidence alias for reruns", "if": "always()", "uses": UPLOAD,
+        {"name": "Maintain current readiness evidence alias for reruns", "if": "success()", "uses": UPLOAD,
          "with": {"name": "canonical-a11oy-readiness-${{ github.run_id }}-current",
                   "path": "${{ runner.temp }}/execution-evidence/readiness-verdict.json\n${{ runner.temp }}/execution-evidence/execution-observations.json",
                   "if-no-files-found": "error", "overwrite": True, "retention-days": "90"}},
@@ -473,13 +505,17 @@ def assert_deploy_path_contract(source):
         "run": "python3 -I -B .github/scripts/admit_execution_handoff.py --validate-invocation",
     }, "verification invocation must reject contradictory provider inputs")
     handoff = jobs["execution-handoff"]
-    # Ruling SZL-KIMI-LAP119-HFSYNC-PIN-ORDERING: only the reviewed fresh-read
-    # pin step may hold the scoped org PAT; every other part of the handoff
-    # job stays secret-free and read-only.
+    # Isolate the pin reader and the metadata reader in separate steps.
     fresh_read = named_step(handoff, "Fresh-read execution pins from repository configuration")
-    if (fresh_read.get("env") != {"GITHUB_TOKEN": "${{ secrets.SZL_ORG_PAT }}"}
+    context = named_step(handoff, "Admit exact current runtime with independent context")
+    context_env = dict(context.get("env", {}))
+    metadata = context_env.pop("HF_METADATA_TOKEN", None)
+    if (metadata != HF_METADATA_CREDENTIAL
+            or "secrets." in json.dumps(dict(context, env=context_env))
+            or fresh_read.get("env") != {"GITHUB_TOKEN": "${{ secrets.SZL_ORG_PAT }}"}
             or "secrets." in json.dumps({key: value for key, value in handoff.items() if key != "steps"})
-            or any("secrets." in json.dumps(step) for step in handoff["steps"] if step is not fresh_read)
+            or any("secrets." in json.dumps(step) for step in handoff["steps"]
+                   if step is not fresh_read and step is not context)
             or handoff.get("permissions") != {"contents": "read"}
             or "HF_TOKEN" in json.dumps(handoff)
             or exact_job_digest(source, "execution-handoff") != REVIEWED_HANDOFF_JOB_SHA256):
@@ -593,7 +629,7 @@ def assert_deploy_path_contract(source):
                 "GH_TOKEN": "",
                 "GITHUB_TOKEN": "",
                 "SOURCE_SHA": "${{ github.sha }}",
-                "VERDICT_PATH": "/tmp/readiness-verdict.json",
+                "VERDICT_PATH": "tools/readiness-harness/readiness-verdict.json",
                 "PLATFORM_CANDIDATE_ORIGIN_REPORT": "/tmp/platform-candidate-origin.json",
                 "PLATFORM_CANDIDATE_PRODUCT_REPORT": "/tmp/platform-candidate-product.json",
                 "PLATFORM_CANDIDATE_BROWSER_REPORT": "/tmp/platform-candidate-browser.json",
@@ -1038,10 +1074,17 @@ class DeployPathWorkflowTests(unittest.TestCase):
         self.assertEqual(recorder.get("env"), {
             "HANDOFF_OWNER_BEFORE_OUTCOME": "${{ steps.owner_before.outcome }}",
             "HANDOFF_OWNER_BEFORE_STATUS": "${{ steps.owner_before.outputs.ownership_status }}",
+            "HANDOFF_PINS_OUTCOME": "${{ steps.fresh_pins.outcome }}",
             "HANDOFF_CONTEXT_OUTCOME": "${{ steps.context.outcome }}",
             "HANDOFF_OWNER_AFTER_OUTCOME": "${{ steps.owner_after.outcome }}",
             "HANDOFF_OWNER_AFTER_STATUS": "${{ steps.owner_after.outputs.ownership_status }}",
         })
+        fresh = named_step(handoff, "Fresh-read execution pins from repository configuration")
+        self.assertIn('set -euo pipefail', fresh["run"])
+        self.assertIn('| tee "$RUNNER_TEMP/execution-pin-result.txt"', fresh["run"])
+        self.assertIn('--pin-result "$RUNNER_TEMP/execution-pin-result.txt"', recorder["run"])
+        for retained in (succeeded, failed):
+            self.assertNotIn("execution-pin-result.txt", retained["with"]["path"])
         self.assertIn("--record-workflow-failure", recorder.get("run", ""))
         self.assertIn('--summary-output "$GITHUB_STEP_SUMMARY"', recorder.get("run", ""))
 
@@ -1073,6 +1116,8 @@ class DeployPathWorkflowTests(unittest.TestCase):
              "verification invocation"),
             ("--validate-invocation", "--unreviewed-mode", "verification invocation"),
             ("  execution-handoff:\n", "  execution-handoff:\n    env:\n      HF_TOKEN: ${{ secrets.HF_TOKEN }}\n",
+             "execution handoff read-only authority"),
+            ("HF_METADATA_TOKEN: " + HF_METADATA_CREDENTIAL, "HF_METADATA_TOKEN: " + HF_CREDENTIAL,
              "execution handoff read-only authority"),
             ('--output "$RUNNER_TEMP/execution-handoff.json"', '--output "$RUNNER_TEMP/execution-handoff.json" --execute',
              "execution handoff read-only authority"),
@@ -1299,6 +1344,53 @@ class DeployPathWorkflowTests(unittest.TestCase):
                 with self.assertRaisesRegex(WorkflowContractError, "execution collection"):
                     assert_deploy_path_contract(changed)
 
+    def test_failed_collection_cannot_publish_either_readiness_name(self):
+        block = re.search(r"(?ms)^  execution-readiness:\n.*?(?=^  relock:\n)", self.source).group(0)
+        for name in ("Stage unchanged passive evidence beside the execution export",
+                     "Upload immutable full probe evidence",
+                     "Maintain current readiness evidence alias for reruns"):
+            with self.subTest(step=name):
+                guard = f"- name: {name}\n        if: success()"
+                self.assertIn(guard, block)
+                mutation = block.replace(guard, guard.replace("success()", "always()"), 1)
+                with self.assertRaisesRegex(WorkflowContractError, "execution collection"):
+                    assert_deploy_path_contract(self.source.replace(block, mutation, 1))
+
+    @unittest.skipUnless(os.name == "posix", "the publisher runs bash on Linux")
+    def test_staging_requires_both_nonempty_files_and_preserves_bytes(self):
+        import subprocess
+
+        # Confirm the exact script and step context before using temporary fixtures.
+        assert_deploy_path_contract(self.source)
+        job = workflow_document(self.source)["jobs"]["execution-readiness"]
+        stage = named_step(job, "Stage unchanged passive evidence beside the execution export")
+        self.assertEqual(stage["run"], "bash .github/scripts/stage_execution_evidence.sh")
+        for passive in (None, b"", b'{"passive":true}\n'):
+            for bundle in (None, b"", b'{"execution":true}\n'):
+                with self.subTest(passive=passive, bundle=bundle), tempfile.TemporaryDirectory() as folder:
+                    verdict = Path(folder) / "passive input.json"
+                    evidence = Path(folder) / "execution evidence"
+                    evidence.mkdir()
+                    export = evidence / "execution-observations.json"
+                    staged = evidence / "readiness-verdict.json"
+                    if passive is not None:
+                        verdict.write_bytes(passive)
+                    if bundle is not None:
+                        export.write_bytes(bundle)
+                    run = subprocess.run(
+                        ["bash", ".github/scripts/stage_execution_evidence.sh"],
+                        env={"PATH": os.defpath, "VERDICT_PATH": str(verdict),
+                             "EXECUTION_EVIDENCE_DIR": str(evidence)},
+                        capture_output=True, timeout=10,
+                    )
+                    if passive and bundle:
+                        self.assertEqual(run.returncode, 0, run.stderr)
+                        self.assertEqual(staged.read_bytes(), passive)
+                        self.assertEqual(export.read_bytes(), bundle)
+                    else:
+                        self.assertNotEqual(run.returncode, 0)
+                        self.assertFalse(staged.exists())
+
     def test_runtime_paths_use_supported_step_contexts(self):
         jobs = workflow_document(self.source)["jobs"]
         assert_job_environment_contexts(jobs)
@@ -1361,6 +1453,40 @@ class DeployPathWorkflowTests(unittest.TestCase):
         changed = self.source.replace(before, "        run: python -I -B scripts/hf_publish_vertical_flagships_v4.py\n", 1)
         with self.assertRaisesRegex(WorkflowContractError, "vertical source and plan gate"):
             assert_deploy_path_contract(changed)
+
+
+class SpaceSecretMutationProhibitionTests(unittest.TestCase):
+    """Space-secret mutation is a credential-forwarding donor effect.
+
+    The one-shot operator credential donor (sync-operator-credential.yml) was
+    removed after its single reviewed dispatch; the donor effect stays removed
+    everywhere except the reviewed universal-frontend estate writer.
+    """
+
+    def test_one_shot_operator_credential_donor_stays_removed(self):
+        donor = ROOT / ".github" / "workflows" / "sync-operator-credential.yml"
+        self.assertFalse(
+            donor.exists(),
+            "the one-shot operator credential donor workflow must stay removed",
+        )
+
+    def test_space_secret_mutation_stays_outside_the_reviewed_estate_writer(self):
+        reviewed_writers = {"hf-universal-frontend-estate.yml"}
+        workflow_paths = sorted(
+            list((ROOT / ".github" / "workflows").glob("*.yml"))
+            + list((ROOT / ".github" / "workflows").glob("*.yaml"))
+        )
+        self.assertTrue(workflow_paths)
+        for path in workflow_paths:
+            if path.name in reviewed_writers:
+                continue
+            with self.subTest(workflow=path.name):
+                source = path.read_text(encoding="utf-8")
+                for token in ("add_space_secret", "delete_space_secret"):
+                    self.assertNotIn(
+                        token, source,
+                        "Space-secret mutation must stay removed from unreviewed workflows",
+                    )
 
 
 class RestartDrillWorkflowTests(unittest.TestCase):

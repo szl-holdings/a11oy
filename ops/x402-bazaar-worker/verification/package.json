@@ -12,5 +12,8 @@
   "devDependencies": {
     "@x402/extensions": "2.31.0",
     "@x402/core": "2.31.0"
+  },
+  "overrides": {
+    "ws": "8.23.0"
   }
 }

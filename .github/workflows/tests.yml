@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -12,6 +15,30 @@ permissions:
   packages: read
 
 jobs:
+  p4-release-lifecycle:
+    name: P4 release lifecycle on disposable PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install pinned lifecycle test dependencies
+        run: >-
+          python -m pip install --only-binary=:all: --require-hashes
+          -r .github/requirements/ci-core.txt
+          -r .github/requirements/ci-p4-isolated-py312.txt
+      - name: Exercise migrations, leases, proof checks and UI states
+        run: bash .github/scripts/test_p4_isolated.sh
+
   yachay-lean-snapshot:
     name: Historical Lean snapshot identity
     runs-on: ubuntu-latest
@@ -78,12 +105,14 @@ jobs:
           tests/test_publish_readiness_verdict.py tests/test_canonical_a11oy_relock.py
           tests/test_execution_acceptance.py tests/test_hf_execution_handoff.py
           tests/test_hf_execution_failure_receipt_canonical.py
+          tests/test_governed_operator_lifecycle.py
           tests/test_living_anatomy_guardian_receipts.py tests/test_dockerfile_layer_budget.py
           tests/test_evidence_graph.py tests/test_evidence_receipts.py
           tests/test_evidence_receipt_routes.py tests/test_evidence_snapshot_contract.py
           tests/test_model_endpoint_credentials.py
           tests/test_energy_ledger_observation.py
           tests/test_model_access.py test_provider_http.py
+          tests/test_ollama_responses.py
           tests/test_model_companion_boundary.py
           tests/test_model_declaration_check.py
           tests/test_collector_reason_codes.py
@@ -119,6 +148,10 @@ jobs:
           tests/test_second_brain_release_schema.py
           tests/test_verify_second_brain_live.py
           tests/test_forge_profile_runtime.py
+          tests/test_forge_family_artifact_layers.py
+          tests/test_receipt_agent_artifact_reconciliation.py
+          tests/test_khipu_plan_guard.py
+          tests/test_khipu_backend_plan_guard.py
           tests/test_model_catalog_observation.py
           tests/test_ayllu_routes.py
           tests/test_atelier_curated_snapshot.py
@@ -175,6 +208,10 @@ jobs:
           A11OY_AGENT_REFLECT_DB: ${{ runner.temp }}/a11oy-runloop-admission/reflect.db
         run: |
           python -m unittest tests.test_szl_action_identity_reference tests.test_code_runloop_admission -v
+          python -B -m unittest tests.test_a11oy_willay_static_adapter -v
+          python -B -m pytest -q -p no:cacheprovider tests/test_code_passive_health.py
+          node --test tests/test_code_passive_health_ui.mjs
+          node --test tests/test_willay_code_ui.mjs
 
   python-policy-receipt-conservation:
     name: Policy receipt conservation is derived from events
@@ -374,6 +411,7 @@ jobs:
           tests/test_blocked_final_snapshot.py
           tests/test_series_a_state_store_fence.py
           tests/test_state_store_restore.py
+          tests/test_state_recovery_telemetry_offline.py
           tests/test_current_state_snapshot_rehearsal.py
           tests/test_state_store_wiring.py
           tests/test_storage_path_contract.py
@@ -502,6 +540,13 @@ jobs:
         with:
           path: ~/.cache/szl-chromium-debs
           key: ${{ steps.chromium-debs.outputs.cache-primary-key }}
+      - name: Verify pricing inquiries offline in the system browser
+        # Use the runner-installed browser with its OS sandbox profile.
+        env:
+          PRICING_BROWSER: chrome
+        run: |
+          python -B tests/browser_pricing_inquiry.py -v
+          python -B -m unittest discover -s tests -p test_commercial_funnel.py -v
       - name: Verify evidence inspector and runtime API browser contract
         env:
           SZL_REQUIRE_EVIDENCE_BROWSER: "1"
@@ -706,6 +751,8 @@ jobs:
           tests/test_attest_meter_evidence.py
           tests/test_runtime_contracts.py
           tests/test_khipu_verify_tamper.py
+          tests/test_khipu_aat_export.py
+          tests/test_second_reader.py
           tests/test_monetized_surfaces.py
           tests/test_frontier_now_control_plane.py
           tests/test_holographic_static_route_runtime.py
@@ -713,11 +760,17 @@ jobs:
           tests/test_khipu_chat_proxy.py
           tests/test_khipu_console_panel.py
           tests/test_v4_agent_voters.py
+          tests/test_ollama_voters.py
           tests/test_v4_agent_operator_boundary.py
           tests/test_identity_lock.py
           tests/test_ledger_receipt_records.py
           tests/test_org_lambda_sample_inputs.py
           tests/test_runtime_verifying_key_surfaces.py
+          tests/test_fabric_refresh.py
+          tests/test_compute_pool_event_loop_responsiveness.py
+          tests/test_mint_pool_receipt.py
+          tests/test_compute_pool_contract.py
+          tests/test_pool_receipt_ingest.py
           tests/test_signing_state.py
           tests/test_signing_status_honesty.py
           tests/test_signing_workflow_isolation.py
@@ -731,6 +784,8 @@ jobs:
           tests/test_x402_origin_admission.py
           tests/test_x402_admission_cache_contract.py
           tests/test_spend_cap.py
+          tests/test_spend_admission.py
+          tests/test_spend_admission_state_store.py
           -q
       - name: Verify signing state route no-write guard in isolation
         # The original process-wide no-write assertion is unchanged and the
@@ -932,9 +987,11 @@ jobs:
         run: |
           python3 scripts/test_hf_exact_main_ownership.py
           python3 tests/test_hf_sync_supersession_contract.py
+          python3 tests/test_advance_execution_pins.py
           python3 tests/test_hf_manual_prerequisites_workflow.py
           python3 tests/test_hf_automatic_release_freeze.py
           python3 tests/test_hf_configuration_handover.py
+          python3 -B -m unittest tests.test_hf_pending_identity_capture -v
           python3 tests/test_hf_sync_no_exact_pins.py
           python3 tests/test_resume_hf_space.py
 
@@ -1518,6 +1575,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+      - name: Check runtime and P4 lock parity offline
+        run: python -I -B tests/test_runtime_lock_parity.py
       - name: Install scoped test dependencies
         run: |
           pip install --require-hashes -r .github/requirements/ci-core.txt

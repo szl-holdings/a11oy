@@ -52,7 +52,7 @@ jobs:
         env:
           SZL_PW_DEB_CACHE: ~/.cache/szl-chromium-debs
         run: |
-          python -m pip install --disable-pip-version-check 'playwright==1.57.0'
+          python -m pip install --disable-pip-version-check --require-hashes -r .github/requirements/browser-1-57.txt
           bash .github/scripts/install_playwright_chromium.sh python -m playwright
       - name: Save Chromium OS packages for later jobs
         if: success() && steps.chromium-debs.outputs.cache-hit != 'true'

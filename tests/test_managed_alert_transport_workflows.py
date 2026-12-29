@@ -25,6 +25,7 @@ EXPECTED = {
     "release-receipt-summary-guard.yml",
     "release-receipt-verify.yml",
     "scap-scan.yml",
+    "smoke-monitor.yml",
     "sovereign-node-drop.yml",
 }
 

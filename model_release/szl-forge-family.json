@@ -24,7 +24,7 @@
       "training_contract": "model_release/szl-forge/training-contract.json",
       "runtime_tag": "receiptagent:latest",
       "artifact_reconciliation": "model_release/receipt-agent/reconciliation/receipt-agent-artifact-reconciliation.v1.json",
-      "artifact_honesty": "The exact qualified revision binds raw model/adapter SHA-256 values separately from the original signer's SHA256(UTF8 basename || raw bytes) digest domain. At frozen public head 2e62cb5f8e6a17052da532305a467861094a2109, all 12 inference-bearing Git blobs equal the qualified revision; only a non-inference estate marker was added. This is MEASURED artifact reconciliation, not promotion, deployment, hosted serving, general quality, or independent owner-identity assurance."
+      "artifact_honesty": "The model and adapter match their raw SHA-256 digests and the signer's separate basename-plus-bytes digests. All 12 inference-bearing Git blobs at 271875c2751425ed91a1169cf92dadcd079ef9c1 match the qualified revision. Only README.md changed since the previous review. This evidence covers artifact identity. Promotion and hosted serving remain unverified."
     },
     {
       "profile_id": "BrainNavigator-v1",

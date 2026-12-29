@@ -49,13 +49,43 @@ def _page(**overrides):
 
 
 def test_space_url_prefers_observed_host() -> None:
-    record = _space(host="szlholdings-custom.hf.space")
+    record = _space(subdomain="szlholdings-custom", host="szlholdings-custom.hf.space")
     assert MODULE.space_url(record) == "https://szlholdings-custom.hf.space/"
 
 
 def test_space_url_fallback_is_deterministic() -> None:
     record = _space(id="SZLHOLDINGS/Example_Space.v1")
     assert MODULE.space_url(record) == "https://szlholdings-example-space-v1.hf.space/"
+
+
+def test_static_space_origin_uses_advertised_host_family() -> None:
+    for slug in ("khipu-hologram", "szl-bench-suite", "szl-brand-campaign", "szl-safe-stack"):
+        record = _space(id=f"SZLHOLDINGS/{slug}", sdk="static", subdomain=f"szlholdings-{slug}")
+        expected = f"https://szlholdings-{slug}.static.hf.space/"
+        assert MODULE.space_url(record) == expected
+        assert MODULE.space_url(dict(record, host=expected[:-1])) == expected
+    assert MODULE.space_url(_space(sdk="static")) == "https://szlholdings-example-space.static.hf.space/"
+
+
+def test_conflicting_or_unbound_origin_fails_closed() -> None:
+    for overrides in (
+        {"host": "https://szlholdings-example-space.hf.space:443"},
+        {"host": "http://szlholdings-example-space.hf.space"},
+        {"host": "https://szlholdings-example-space.hf.space/path"},
+        {"host": "https://szlholdings-example-space.hf.space/?redirect=1"},
+        {"host": "https://user@szlholdings-example-space.hf.space"},
+        {"host": "https://szlholdings-example-space.hf.space.evil.test"},
+        {"host": "https://other.hf.space"},
+        {"sdk": "static", "host": "https://szlholdings-example-space.hf.space"},
+        {"subdomain": "someone-else-space"},
+        {"subdomain": "szlholdings-example-space.evil.test"},
+        {"subdomain": "szlholdings-example-space/"},
+        {"id": "OTHER/example-space"},
+        {"sdk": None},
+    ):
+        record = _space(**overrides)
+        assert MODULE.space_url(record) is None
+        assert "SPACE_ORIGIN_UNAVAILABLE" in {f["code"] for f in MODULE.metadata_failures(record)}
 
 
 def test_metadata_accepts_bound_running_docker_space() -> None:
@@ -257,3 +287,36 @@ def test_missing_runtime_is_reported_as_unobserved_not_as_a_stage() -> None:
         if failure["code"] == "SPACE_RUNTIME_NOT_RUNNING"
     ]
     assert details == ["Observed runtime stage is PAUSED."]
+
+
+def test_primary_selectors_cover_keyboard_and_cta_patterns() -> None:
+    """v1.1: in-fold hero CTAs, menu buttons, and ARIA buttons are primary targets.
+
+    Live probes (2026-12-23) showed the flagship front door renders two
+    >=44px in-fold CTAs (hero-artifact/hero-tool inside .cta-row) and a 48px
+    header menu button at mobile widths, while the v1 selector list matched
+    none of them and reported PRIMARY_TARGETS_MISSING on a page that does
+    render primary interactions.
+    """
+    selectors = set(MODULE.PRIMARY_SELECTORS)
+    assert {
+        "input[type='submit']",
+        "[role='button']",
+        "header button",
+        ".cta-row a",
+    } <= selectors
+    # The v1 patterns stay: this is coverage, not a replacement.
+    assert "header nav a" in selectors and ".btn" in selectors
+
+
+def test_page_contract_still_rejects_targets_missing() -> None:
+    result = _page(metrics={
+        "viewport_meta": "width=device-width, initial-scale=1",
+        "inner_width": 390,
+        "scroll_width": 390,
+        "horizontal_overflow": False,
+        "primary_targets": 0,
+        "undersized_primary_targets": [],
+    })
+    codes = {failure["code"] for failure in MODULE.evaluate_page(result)}
+    assert "PRIMARY_TARGETS_MISSING" in codes

@@ -45,11 +45,14 @@ jobs:
     steps:
       - name: Resolve tag name
         id: tag
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          DISPATCH_TAG: ${{ inputs.tag_name }}
         run: |
           if [[ "${{ github.event_name }}" == "release" ]]; then
-            TAG="${{ github.event.release.tag_name }}"
+            TAG="${RELEASE_TAG:-}"
           else
-            TAG="${{ inputs.tag_name }}"
+            TAG="${DISPATCH_TAG:-}"
           fi
           if [[ -z "${TAG}" ]]; then
             # No tag context (e.g. manual dispatch on main): attest the current ref.
@@ -145,11 +148,14 @@ jobs:
     steps:
       - name: Resolve tag name
         id: tag
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          DISPATCH_TAG: ${{ inputs.tag_name }}
         run: |
           if [[ "${{ github.event_name }}" == "release" ]]; then
-            TAG="${{ github.event.release.tag_name }}"
+            TAG="${RELEASE_TAG:-}"
           else
-            TAG="${{ inputs.tag_name }}"
+            TAG="${DISPATCH_TAG:-}"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

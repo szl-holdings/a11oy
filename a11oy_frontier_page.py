@@ -536,6 +536,15 @@ def _page_html(ns: str) -> str:
           <p class="ceg-empty">Select a returned edge to inspect its content and declared parents.</p>
         </section>
       </div>
+      <section class="ceg-relationships" aria-labelledby="ceg-rel-heading">
+        <h3 id="ceg-rel-heading">Declared parent relationships</h3>
+        <p id="ceg-rel-count" class="ceg-caption" aria-live="polite">No evidence snapshot is available.</p>
+        <div id="ceg-relationships" class="ceg-rel-scroll" tabindex="0" role="region"
+          aria-labelledby="ceg-rel-heading">
+          <p class="ceg-empty">No evidence snapshot is available.</p>
+        </div>
+        <noscript>Parent links are listed in the raw evidence JSON above, in each edge's parents field.</noscript>
+      </section>
       <div class="ceg-footer">
         <a href="{evidence_ep}">Open raw evidence JSON</a>
         <span class="ceg-caption">Read-only snapshot. No signing or status promotion occurs here.</span>
@@ -894,6 +903,16 @@ function capabilityReadiness(value) {{
   return value;
 }}
 
+const ENERGY_REASON_TEXT = new Map([
+  ['last_energy_metered_endpoint_excluded', 'The worker skipped the metered endpoint before connecting.'],
+  ['last_energy_generate_model_not_advertised', 'The catalog did not list the configured generation model.'],
+  ['last_energy_embed_model_not_advertised', 'The catalog did not list the configured embedding model.'],
+  ['last_energy_generate_catalog_unavailable', 'The worker could not verify the catalog for generation.'],
+  ['last_energy_embed_catalog_unavailable', 'The worker could not verify the catalog for embeddings.'],
+  ['last_energy_probe_dns_failure', 'The last probe could not resolve the host name.'],
+  ['last_energy_probe_redirect_refused', 'The last probe refused a redirect.'],
+]);
+
 function readinessHtml(t) {{
   const readiness = capabilityReadiness(t.operational_readiness);
   const state = readiness ? readiness.state : 'UNAVAILABLE';
@@ -912,7 +931,7 @@ function readinessHtml(t) {{
       explanation += '<span class="readiness-title">Unmet conditions</span>'
         + '<ul class="readiness-reasons">' + readiness.reasons.map(reason => {{
           const text = reason.replace(/[_-]+/g, ' ');
-          const readable = text.charAt(0).toUpperCase() + text.slice(1);
+          const readable = ENERGY_REASON_TEXT.get(reason) || (text.charAt(0).toUpperCase() + text.slice(1));
           return `<li><span>${{esc(readable)}}</span><code>${{esc(reason)}}</code></li>`;
         }}).join('') + '</ul>';
     }} else {{

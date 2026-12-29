@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Regenerate under CPython 3.14 on Linux x86_64; keep runtime primary pins aligned.
+fastapi==0.168.3
+httpx==0.29.0
+starlette==1.11.2
+cryptography==50.0.2
+psycopg[binary]==3.3.11
+pytest==9.2.0

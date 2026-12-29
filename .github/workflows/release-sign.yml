@@ -7,6 +7,12 @@ on:
       - 'v*'
   workflow_dispatch:
 
+# Least-privilege default for every job that does not declare its own
+# permissions. The release job below still declares the write scopes it needs
+# (contents: write, id-token: write). Fixes Scorecard Token-Permissions alert
+# #1655 ("no topLevel permission defined").
+permissions: read-all
+
 concurrency:
   group: release-sign-${{ github.repository }}-${{ github.ref }}
   cancel-in-progress: false

@@ -26,6 +26,7 @@ import uuid
 from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Mapping
 from urllib.parse import urlsplit
@@ -33,6 +34,7 @@ from urllib.parse import urlsplit
 import httpx
 import a11oy_state_store
 import gdw_durable_runtime as durable_storage
+from szl_readiness_artifact import EvidenceBlocked, provider_retry_delay
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
@@ -988,15 +990,52 @@ class Observation:
 class GitHubHTTPError(RuntimeError):
     """Fixed-origin HTTP failure without upstream body or credential content."""
 
-    def __init__(self, status_code: int) -> None:
+    def __init__(self, status_code: int, retry_after: float | None = None) -> None:
         super().__init__(f"HTTP {status_code}")
         self.status_code = status_code
+        self.retry_after = retry_after
 
 
-def _github_failure_detail(status_code: int | None = None) -> dict[str, Any]:
+def _github_backoff(response: httpx.Response) -> float | None:
+    """A bare 403 is ambiguous. Retain only a wait duration on a throttle."""
+    if response.status_code not in (403, 429):
+        return None
+    # Bound each field independently. One malformed instruction must not
+    # discard a longer valid wait from a different provider field.
+    headers = {}
+    for name in ("date", "retry-after", "x-ratelimit-remaining", "x-ratelimit-reset"):
+        value = response.headers.get(name, "")
+        if len(value) <= 128:
+            headers[name] = value
+    if response.status_code == 403 and headers.get("x-ratelimit-remaining", "").strip() != "0":
+        retry = headers.get("retry-after", "").strip()
+        if not retry:
+            return None
+        if not (retry.isascii() and retry.isdecimal()):
+            try:
+                if parsedate_to_datetime(retry).tzinfo is None:
+                    return None
+            except (ValueError, TypeError, OverflowError):
+                return None
+    try:
+        return provider_retry_delay(headers, time.time())
+    except EvidenceBlocked:
+        return 60.0
+
+
+_GITHUB_STAGES = ("REPOSITORIES", "PULL_REQUEST_SEARCH")
+
+
+def _github_deferred(stage: str) -> dict[str, str]:
+    return {"code": "GITHUB_RETRY_DEFERRED", "stage": stage,
+            "error": "GitHub public inventory refresh deferred"}
+
+
+def _github_failure_detail(status_code: int | None = None, *, stage: str | None = None,
+                           limited: bool = False) -> dict[str, Any]:
     """Only fixed diagnostics may cross the public GitHub observation boundary."""
     if type(status_code) is int and 100 <= status_code <= 599 and status_code != 200:
-        return {
+        detail = {
             "error_class": "GitHubHTTPError",
             "error": f"HTTP {status_code}",
             "code": (
@@ -1006,6 +1045,11 @@ def _github_failure_detail(status_code: int | None = None) -> dict[str, Any]:
             ),
             "http_status": status_code,
         }
+        if status_code in (403, 429) and stage in _GITHUB_STAGES:
+            detail["stage"] = stage
+            if limited:
+                detail["code"] = "GITHUB_RATE_LIMITED"
+        return detail
     return {
         "code": "GITHUB_COLLECTION_FAILED",
         "error": "GitHub public inventory collection failed",
@@ -1065,6 +1109,10 @@ def _public_github_snapshot_ready(latest: Mapping[str, Any]) -> bool:
         if type(counts.get("github_open_pull_requests")) is not int or counts["github_open_pull_requests"] != pr_count:
             return False
     elif github.get("state") == "UNAVAILABLE":
+        failures = manifest.get("critical_failures")
+        if (manifest.get("status") != "BLOCKED" or not isinstance(failures, list)
+                or "github_inventory_unavailable" not in failures):
+            return False
         if set(github) not in ({"state"}, {"state", "detail"}):
             return False
         if "detail" in github:
@@ -1075,7 +1123,16 @@ def _public_github_snapshot_ready(latest: Mapping[str, Any]) -> bool:
                 http_status = detail["http_status"]
                 if type(http_status) is not int or not 100 <= http_status <= 599 or http_status == 200:
                     return False
-                if detail != _github_failure_detail(http_status):
+                # Preserve previous signed diagnostics without permitting a
+                # provider-supplied string, URL, body or header in a new one.
+                expected = _github_failure_detail(http_status)
+                if "stage" in detail:
+                    limited = http_status == 429 or detail.get("code") == "GITHUB_RATE_LIMITED"
+                    expected = _github_failure_detail(http_status, stage=detail["stage"], limited=limited)
+                if detail != expected:
+                    return False
+            elif detail.get("stage") in _GITHUB_STAGES:
+                if detail != _github_deferred(detail["stage"]):
                     return False
             elif detail != _github_failure_detail():
                 return False
@@ -1101,6 +1158,7 @@ class Collector:
             "DEDICATED_PUBLIC_READ_TOKEN" if self.github_token else "PUBLIC_ANONYMOUS"
         )
         self.hf_token = (os.environ.get("HF_TOKEN") or "").strip()
+        self._github_wait: tuple[float, str] | None = None
 
     async def _json(
         self,
@@ -1116,7 +1174,7 @@ class Collector:
         response = await client.get(url, params=params)
         if response.status_code != 200:
             if allowed_host == "api.github.com":
-                raise GitHubHTTPError(response.status_code)
+                raise GitHubHTTPError(response.status_code, _github_backoff(response))
             raise RuntimeError(f"HTTP {response.status_code}")
         if len(response.content) > MAX_RESPONSE_BYTES:
             raise RuntimeError("response exceeded byte limit")
@@ -1126,6 +1184,14 @@ class Collector:
         return response.json(), response
 
     async def github(self) -> Observation:
+        # The service serializes refreshes. Never sleep while holding its
+        # lock or reuse a previous count as a fresh observation.
+        if self._github_wait is not None:
+            deadline, previous_stage = self._github_wait
+            if time.monotonic() < deadline:
+                return Observation("UNAVAILABLE", detail=_github_deferred(previous_stage))
+            self._github_wait = None
+        stage = "REPOSITORIES"
         headers = {"accept": "application/vnd.github+json", "user-agent": "szl-series-a/1"}
         if self.github_token:
             headers["authorization"] = f"Bearer {self.github_token}"
@@ -1142,18 +1208,29 @@ class Collector:
                     )
                     if not isinstance(values, list):
                         raise RuntimeError("repository listing was not an array")
-                    repos.extend(item for item in values if isinstance(item, dict))
+                    if any(not isinstance(item, dict) for item in values):
+                        return Observation("UNAVAILABLE", detail=_github_failure_detail())
+                    repos.extend(values)
                     if len(values) < 100:
                         complete = True
                         break
                 if not complete:
                     raise RuntimeError("repository pagination exceeded bounded window")
+                stage = "PULL_REQUEST_SEARCH"
                 pr_data, _ = await self._json(
                     client,
                     "https://api.github.com/search/issues",
                     params={"q": f"org:{ORG} is:pr is:open is:public", "per_page": 1},
                     allowed_host="api.github.com",
                 )
+            if (not isinstance(pr_data, dict) or pr_data.get("incomplete_results") is not False
+                    or type(pr_data.get("total_count")) is not int or pr_data["total_count"] < 0):
+                return Observation("UNAVAILABLE", detail=_github_failure_detail())
+            # Page one requests one result. Its membership must agree with the reported total.
+            items = pr_data.get("items")
+            if (not isinstance(items, list) or len(items) != min(pr_data["total_count"], 1)
+                    or (items and not isinstance(items[0], dict))):
+                return Observation("UNAVAILABLE", detail=_github_failure_detail())
             rows = [
                 {
                     "name": str(item.get("name") or ""),
@@ -1169,16 +1246,18 @@ class Collector:
                 "OBSERVED",
                 {
                     "repository_count": len(rows),
-                    "open_pull_request_count": int((pr_data or {}).get("total_count", 0)),
+                    "open_pull_request_count": pr_data["total_count"],
                     "pagination_complete": True,
                     "repositories": rows,
                 },
                 {"authenticated": bool(self.github_token)},
             )
         except GitHubHTTPError as exc:
+            if exc.retry_after is not None:
+                self._github_wait = (time.monotonic() + exc.retry_after, stage)
             return Observation(
                 "UNAVAILABLE",
-                detail=_github_failure_detail(exc.status_code),
+                detail=_github_failure_detail(exc.status_code, stage=stage, limited=exc.retry_after is not None),
             )
         except Exception:
             return Observation("UNAVAILABLE", detail=_github_failure_detail())

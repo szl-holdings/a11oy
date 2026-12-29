@@ -20,7 +20,7 @@ class LandingInjectionMiddleware:
             raise ValueError("bounded chunk limit required")
         self.app, self.max_bytes, self.max_chunks = app, max_bytes, max_chunks
         self.marker = b"landing-honest-bind.js"
-        self.tag = b'<script src="/static/landing-honest-bind.js" defer data-szl-honest-bind="1"></script>'
+        self.tag = b'<script src="/assets/landing-honest-bind.js" defer data-szl-honest-bind="1"></script>'
 
     async def __call__(self, scope: Message, receive: Callable, send: Send) -> None:
         if scope.get("type") != "http" or scope.get("method") != "GET" or scope.get("path") != "/":

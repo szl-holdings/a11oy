@@ -157,7 +157,7 @@ jobs:
           set +e
           python scripts/verify_aegis_proof_cells_live.py \
             --origin "$ORIGIN" \
-            --source-sha "$EXPECTED_SOURCE_SHA" \
+            --source-sha "$VERIFIER_SOURCE_SHA" \
             --report "$LIVE_REPORT" \
             --attempts 18 \
             --retry-seconds 10
@@ -191,7 +191,7 @@ jobs:
           report = json.loads(Path(os.environ["LIVE_REPORT"]).read_text(encoding="utf-8"))
           assert report.get("ok") is True
           assert report.get("status") == "PASS"
-          assert report.get("source_sha") == os.environ["EXPECTED_SOURCE_SHA"]
+          assert report.get("source_sha") == os.environ["VERIFIER_SOURCE_SHA"]
           assert report.get("registry", {}).get("source_code_copied") is False
           assert report.get("registry", {}).get("effectors") == 0
           assert report.get("authority", {}).get("external_writes") == "DISABLED"

@@ -14,7 +14,8 @@ serve.py owns the single early GET/HEAD /agent operator-page route:
   POST /api/a11oy/v4/agent/ask        — Khipu public ask; other fan-out BLOCKED
 
 ARCHITECTURE
-  - 14 catalogued voters: khipu-gguf sovereign + qwen-local + 3 HF + 9 roster
+  - 16 catalogued voters: khipu-gguf sovereign + qwen-local + 3 HF + 9 roster
+    + 2 Ollama-served (Kimi K3.1 Pro, Nemotron 3.5 Super)
   - Sovereign-default: khipu-gguf (pinned SZL-Khipu GGUF CPU lab) is ALWAYS included
   - Non-sovereign voters are BLOCKED even for operators until hard budget and
     concurrency admission exists; an env var is not caller authorization
@@ -236,7 +237,9 @@ def _build_agent_html() -> str:
                      "env var not set — unavailable")
         status_cls = "available" if is_sovereign and avail else "unavailable"
         bfcl = f" · BFCL {v.BFCL_SCORE}" if v.BFCL_SCORE else ""
-        tooltip = f"{v.LICENSE} · {v.PROVIDER} · ctx {v.CONTEXT_WINDOW:,}{bfcl}"
+        ctx = v.CONTEXT_WINDOW
+        ctx_text = f"{ctx:,}" if isinstance(ctx, int) and ctx > 0 else "UNKNOWN"
+        tooltip = f"{v.LICENSE} · {v.PROVIDER} · ctx {ctx_text}{bfcl}"
         disabled_attr = ('checked disabled title="Legacy default retained in catalog: inference RETIRED"' if is_sovereign
                          else f'disabled title="BLOCKED pending hard budget admission · {tooltip}"')
         rows += f"""

@@ -1,0 +1,351 @@
+{
+  "contract": {
+    "schema": "szl.a11oy.owned-khipu-cortex-contract/v1",
+    "version": "1.0.0",
+    "source_repository": "szl-holdings/a11oy",
+    "source_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "endpoints": {
+      "health": "/api/v2/governed-health",
+      "contract": "/api/v2/governed-contract",
+      "infer": "/api/v2/governed-infer",
+      "anatomy_last": "/api/v2/anatomy/last"
+    },
+    "model": {
+      "kind": "OWNED_KHIPU_GGUF_LOCAL_CPU",
+      "repository": "SZLHOLDINGS/SZL-Khipu-1.5B-GGUF",
+      "revision": "67d60ec577730747055491640cfb91fc4a4b5d25",
+      "filename": "SZL-Khipu-1.5B-Q4_K_M.gguf",
+      "sha256": "13c1a1993063e1dff92f7413ccf48eaca6d48efc8801ae9af35961ae3396623a",
+      "size": 986047904,
+      "lineage": "SZL fine-tune of Qwen/Qwen2.5-1.5B-Instruct; not a foundation model trained from scratch"
+    },
+    "second_brain": {
+      "implementation": "szl_brain_api.BrainIndex.ask",
+      "retrieval": "HippoRAG-style PPR plus GraphRAG community context",
+      "content_access": "PUBLIC_PROJECTION_HANDLES_ONLY",
+      "private_graph_allowed": false
+    },
+    "formula_authority": {
+      "implementation": "szl_formula_registry",
+      "locked_proven_count": 8,
+      "locked_proven_ids": [
+        "F1",
+        "F4",
+        "F7",
+        "F11",
+        "F12",
+        "F18",
+        "F19",
+        "F22"
+      ],
+      "applicability": "EVIDENCE_BOUND_PER_REQUEST",
+      "f_id_to_callable_mapping": "UNKNOWN_NOT_ASSERTED",
+      "lambda": {
+        "formula_id": "F23",
+        "status": "CONJECTURE_1_ADVISORY",
+        "can_authorize": false,
+        "can_be_sole_allow_basis": false
+      }
+    },
+    "nemo": {
+      "package": "szl-nemo",
+      "version": "0.4.0",
+      "revision": "810231a531188bb569e3faa17396386eb0a5e260",
+      "envelope_rules": "doctrine-v11/E1-E10",
+      "text_rules": "doctrine-v11/R1-R5",
+      "generative": false,
+      "not_nemotron": true
+    },
+    "authority": {
+      "model_authority": "PROPOSAL_ONLY",
+      "tool_execution": false,
+      "autonomous_execution": false,
+      "action_authority": "NONE"
+    },
+    "trace_observation": {
+      "schema": "szl.trace.receipt-observation/v1",
+      "delivery": "RESPONSE_SIDECAR_ONLY",
+      "signature_status": "UNSIGNED_DERIVED_OBSERVATION",
+      "authority": "NONE",
+      "collector_delivery": "UNVERIFIED",
+      "requires_server_trace_context": true
+    },
+    "receipts": {
+      "schema": "szl.a11oy.owned-khipu-cortex-receipt/v1",
+      "signature_status": "UNSIGNED_RUNTIME",
+      "persistence": "EPHEMERAL_PROCESS_MEMORY_ONLY",
+      "raw_prompt_persisted": false,
+      "raw_evidence_persisted": false,
+      "private_reasoning_persisted": false,
+      "must_be_signed_before_consequential_action": true
+    }
+  },
+  "health": {
+    "schema": "szl.a11oy.owned-khipu-cortex-health/v1",
+    "status": "READY",
+    "source_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "checks": {
+      "source_revision": {
+        "state": "READY",
+        "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "formula_authority": {
+        "state": "READY",
+        "registry_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "locked_proven_count": 8,
+        "locked_proven_ids": [
+          "F1",
+          "F4",
+          "F7",
+          "F11",
+          "F12",
+          "F18",
+          "F19",
+          "F22"
+        ],
+        "lambda": {
+          "formula_id": "F23",
+          "status": "CONJECTURE_1_ADVISORY",
+          "can_authorize": false,
+          "can_be_sole_allow_basis": false
+        }
+      },
+      "nemo": {
+        "state": "READY",
+        "version": "0.4.0",
+        "revision": "810231a531188bb569e3faa17396386eb0a5e260",
+        "envelope_rules": "doctrine-v11/E1-E10",
+        "text_rules": "doctrine-v11/R1-R5"
+      },
+      "second_brain": {
+        "state": "READY",
+        "node_count": 575,
+        "content_hash": "brain-hash",
+        "content_access": "PUBLIC_PROJECTION_HANDLES_ONLY",
+        "private_graph_present": false,
+        "probe_handle_count": 1
+      },
+      "owned_model": {
+        "state": "READY",
+        "repository": "SZLHOLDINGS/SZL-Khipu-1.5B-GGUF",
+        "revision": "67d60ec577730747055491640cfb91fc4a4b5d25",
+        "filename": "SZL-Khipu-1.5B-Q4_K_M.gguf",
+        "sha256": "13c1a1993063e1dff92f7413ccf48eaca6d48efc8801ae9af35961ae3396623a",
+        "size": 986047904,
+        "runtime": {
+          "engine": "llama-cpp-python",
+          "version": "0.3.35",
+          "library_version": "0.3.35",
+          "hardware_fingerprint": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "device": "CPU",
+          "threads": 2
+        }
+      }
+    },
+    "model_kind": "OWNED_KHIPU_GGUF_LOCAL_CPU",
+    "model_repository": "SZLHOLDINGS/SZL-Khipu-1.5B-GGUF",
+    "model_revision": "67d60ec577730747055491640cfb91fc4a4b5d25",
+    "tools": false,
+    "executed": false,
+    "action_authority": "NONE",
+    "receipt_persistence": "EPHEMERAL_PROCESS_MEMORY_ONLY"
+  },
+  "proposal": {
+    "schema": "szl.a11oy.owned-khipu-cortex-response/v1",
+    "request_id": "b9aae9af76118b55edb1a35c05301303",
+    "state": "PROPOSAL",
+    "decision": "review",
+    "output": "Lambda remains Conjecture 1 and advisory [node-a].",
+    "output_sha256": "a8f29a394a28fd649b3caf65b68df8615bf9023f21c1828eaf93b74617dc0067",
+    "source_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "executed": false,
+    "tool_execution": false,
+    "authority_state": "NO_ACTION_AUTHORITY",
+    "model": {
+      "repository": "SZLHOLDINGS/SZL-Khipu-1.5B-GGUF",
+      "revision": "67d60ec577730747055491640cfb91fc4a4b5d25",
+      "filename": "SZL-Khipu-1.5B-Q4_K_M.gguf",
+      "sha256": "13c1a1993063e1dff92f7413ccf48eaca6d48efc8801ae9af35961ae3396623a",
+      "ownership": "SZL_HOLDINGS_OWNED_ARTIFACT"
+    },
+    "runtime": {
+      "engine": "llama-cpp-python",
+      "version": "0.3.35",
+      "library_version": "0.3.35",
+      "hardware_fingerprint": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "device": "CPU",
+      "threads": 2
+    },
+    "second_brain": {
+      "state": "READY",
+      "retrieval": "PPR",
+      "node_count": 575,
+      "content_hash": "brain-hash",
+      "content_access": "PUBLIC_PROJECTION_HANDLES_ONLY",
+      "private_graph_present": false,
+      "query_latency": {
+        "label": "MEASURED",
+        "value_ms": 2
+      }
+    },
+    "evidence_handles": [
+      {
+        "node_id": "node-a",
+        "source": "https://a-11-oy.com/proof",
+        "sha256": "e02fbdba6bbd233e87b15f50ddbcedcf7cd27028dccdf6cbd0a934de9b9ebba6"
+      }
+    ],
+    "evidence_set_sha256": "2da234874eeff1b312e777d36964306f54498907af0164b583f670370184feb8",
+    "citations": [
+      "node-a"
+    ],
+    "citations_sha256": "dd0d4d3324b634f9e1355518c7f2e129e1d59636edf29ca726cd476dc458178b",
+    "claims": [
+      {
+        "label": "MODELED",
+        "statement_sha256": "a8f29a394a28fd649b3caf65b68df8615bf9023f21c1828eaf93b74617dc0067"
+      }
+    ],
+    "claims_sha256": "7bd5ea18b37cf745e8bbe48c69eb0212fd5d6a54581707dcc618c829e1b7e82b",
+    "formula_authority": {
+      "locked_proven_count": 8,
+      "locked_proven_ids": [
+        "F1",
+        "F4",
+        "F7",
+        "F11",
+        "F12",
+        "F18",
+        "F19",
+        "F22"
+      ],
+      "applications": [
+        {
+          "formula_id": "F1",
+          "applicability": "APPLIES",
+          "basis_sha256": "e7f37232b95dbe53aec8c1dccc0176c8a1531ca4aedcb5470e99c441abbd5ef8",
+          "scope": "REPLAY_HASH_DETERMINISM_ONLY",
+          "can_authorize_action": false
+        }
+      ],
+      "authorization_basis_ids": [],
+      "lambda": {
+        "formula_id": "F23",
+        "status": "CONJECTURE_1_ADVISORY",
+        "can_authorize": false,
+        "can_be_sole_allow_basis": false
+      }
+    },
+    "nemo": [
+      {
+        "stage": "PRE_GENERATION",
+        "decision": "ALLOW",
+        "violated_rules": [],
+        "rule_version": "doctrine-v11/E1-E10",
+        "input_hash": "sha256:08869fbf268400e09d2073884ac5037b5ac00eb0498f97adc14504943668aec3",
+        "reasons": []
+      },
+      {
+        "stage": "TEXT_R1_R5",
+        "decision": "ALLOW",
+        "violated_rules": [],
+        "rule_version": "doctrine-v11/R1-R5",
+        "input_hash": "sha256:1d77a4b9233452b84570fb24e2438f6d3f245ac1533abaf3953efdc82b259b4c",
+        "reasons": []
+      },
+      {
+        "stage": "POST_GENERATION",
+        "decision": "ALLOW",
+        "violated_rules": [],
+        "rule_version": "doctrine-v11/E1-E10",
+        "input_hash": "sha256:893fcb943b5770211d4594a6221ae066d89b921cf609d281c9f3608f2ca78225",
+        "reasons": []
+      }
+    ],
+    "metrics": {},
+    "receipt": {
+      "schema": "szl.a11oy.owned-khipu-cortex-receipt/v1",
+      "payload": {
+        "schema": "szl.a11oy.owned-khipu-cortex-receipt/v1",
+        "request_id": "b9aae9af76118b55edb1a35c05301303",
+        "source_repository": "szl-holdings/a11oy",
+        "source_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "prompt_sha256": "a5fa62ff994152a2a7e4a6abb69ebd0b35bed6e1adc7e63568d7b888e9bfc4d0",
+        "evidence_set_sha256": "2da234874eeff1b312e777d36964306f54498907af0164b583f670370184feb8",
+        "output_sha256": "a8f29a394a28fd649b3caf65b68df8615bf9023f21c1828eaf93b74617dc0067",
+        "model": {
+          "repository": "SZLHOLDINGS/SZL-Khipu-1.5B-GGUF",
+          "revision": "67d60ec577730747055491640cfb91fc4a4b5d25",
+          "filename": "SZL-Khipu-1.5B-Q4_K_M.gguf",
+          "sha256": "13c1a1993063e1dff92f7413ccf48eaca6d48efc8801ae9af35961ae3396623a",
+          "kind": "OWNED_KHIPU_GGUF_LOCAL_CPU"
+        },
+        "formula_applications": [
+          {
+            "formula_id": "F1",
+            "applicability": "APPLIES",
+            "basis_sha256": "e7f37232b95dbe53aec8c1dccc0176c8a1531ca4aedcb5470e99c441abbd5ef8",
+            "scope": "REPLAY_HASH_DETERMINISM_ONLY",
+            "can_authorize_action": false
+          }
+        ],
+        "nemo": {
+          "revision": "810231a531188bb569e3faa17396386eb0a5e260",
+          "pre_input_hash": "sha256:08869fbf268400e09d2073884ac5037b5ac00eb0498f97adc14504943668aec3",
+          "text_input_hash": "sha256:1d77a4b9233452b84570fb24e2438f6d3f245ac1533abaf3953efdc82b259b4c",
+          "post_input_hash": "sha256:893fcb943b5770211d4594a6221ae066d89b921cf609d281c9f3608f2ca78225"
+        },
+        "decision": "REVIEW_PROPOSAL_ONLY",
+        "authority_state": "NO_ACTION_AUTHORITY",
+        "executed": false,
+        "tool_execution": false
+      },
+      "receipt_sha256": "275759895e6ccaaf7102c5070131e153c16beef4124898eb429812051f157171",
+      "signature": {
+        "status": "UNSIGNED_RUNTIME",
+        "durable": false,
+        "must_be_signed_before_consequential_action": true
+      },
+      "persistence": "EPHEMERAL_PROCESS_MEMORY_ONLY",
+      "prompt_or_evidence_text_persisted": false
+    },
+    "anatomy_observation": {
+      "delivery": "DELIVERED",
+      "persistence": "EPHEMERAL_PROCESS_MEMORY_ONLY",
+      "observer_authority": "NONE",
+      "observation_count": 1,
+      "event": {
+        "schema": "szl.anatomy.ephemeral-owned-inference/v1",
+        "request_id": "b9aae9af76118b55edb1a35c05301303",
+        "source_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "prompt_sha256": "a5fa62ff994152a2a7e4a6abb69ebd0b35bed6e1adc7e63568d7b888e9bfc4d0",
+        "evidence_set_sha256": "2da234874eeff1b312e777d36964306f54498907af0164b583f670370184feb8",
+        "output_sha256": "a8f29a394a28fd649b3caf65b68df8615bf9023f21c1828eaf93b74617dc0067",
+        "receipt_sha256": "275759895e6ccaaf7102c5070131e153c16beef4124898eb429812051f157171",
+        "model_revision": "67d60ec577730747055491640cfb91fc4a4b5d25",
+        "raw_prompt_present": false,
+        "raw_evidence_present": false,
+        "raw_output_present": false,
+        "private_reasoning_present": false,
+        "private_graph_present": false,
+        "observer_authority": "NONE"
+      }
+    },
+    "honesty": {
+      "output_is_owned_khipu_inference": true,
+      "output_is_model_proposal": true,
+      "output_is_signed": false,
+      "action_authority": false,
+      "lambda_is_theorem": false,
+      "private_chain_of_thought_exposed": false
+    }
+  },
+  "headers": {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-SZL-Governed-Inference": "owned-khipu-v1",
+    "X-SZL-Source-Revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "X-SZL-Model-Revision": "67d60ec577730747055491640cfb91fc4a4b5d25",
+    "X-SZL-Nemo-Revision": "810231a531188bb569e3faa17396386eb0a5e260"
+  }
+}

@@ -188,3 +188,9 @@ def test_historical_key_falls_back_to_static_verifier(monkeypatch) -> None:
 
     assert result["status"] == szl_public_verify.VERIFIED
     assert result["keyid_expected"] == "historical-key"
+
+
+def test_receipt_bearing_share_links_are_not_generated() -> None:
+    envelope, _, _ = _runtime_fixture()
+    assert szl_public_verify._shareable_link(envelope, "synthetic-receipt-id") == {}
+    assert szl_public_verify._shareable_link(envelope, None) == {}

@@ -634,3 +634,216 @@ def test_public_experience_gate_uses_the_stylesheets_actually_shipped() -> None:
     assert "target/a11oy_landing.html" in command
     assert "apex-v2.css" not in command
     assert "--allow-no-skip-link" not in command
+
+
+def _asset_inputs():
+    from hashlib import sha256
+
+    blobs = {ext: (ROOT / f"console/assets/szl-governed-proposal.{ext}").read_bytes()
+             for ext in ("css", "js")}
+    digests = {ext: sha256(data).hexdigest() for ext, data in blobs.items()}
+    html = (
+        f'<link rel="stylesheet" href="/assets/szl-governed-proposal.css?v={digests["css"]}">'
+        f'<script defer src="/assets/szl-governed-proposal.js?v={digests["js"]}"></script>'
+    )
+    return blobs, digests, html
+
+
+def _exercise_assets(monkeypatch, *, transform=lambda h: h, after=None, stale=False, offline=False):
+    blobs, digests, html = _asset_inputs()
+    identity = {f"a11oy_{side}_build": _build_payload("a" * 40) for side in ("space", "domain")}
+    domain = "https://a-11-oy.com/"
+    space = "https://szlholdings-a11oy.hf.space/"
+    calls = []
+
+    def read(url, *args, **kwargs):
+        calls.append(url)
+        root = domain if url.startswith(domain) else space
+        if url == root + "api/build-info":
+            return json.dumps(after if root == domain and after is not None else _build_payload("a" * 40)).encode()
+        if url == root + "console?view=ask":
+            return (transform(html) if root == domain else html).encode()
+        for ext in blobs:
+            if url == root + f'assets/szl-governed-proposal.{ext}?v={digests[ext]}':
+                if root == domain and ext == "js":
+                    if offline:
+                        raise TimeoutError("untrusted transport detail")
+                    if stale:
+                        return blobs["css"]
+                return blobs[ext]
+        raise AssertionError("unexpected network destination")
+
+    monkeypatch.setattr(MODULE, "_read_console_bytes", read)
+    evidence, failures = MODULE.check_proposal_assets(identity, "a" * 40)
+    assert evidence["space"]["status"] == "match"
+    assert all(url.startswith((domain, space)) for url in calls)
+    assert "untrusted transport detail" not in json.dumps([evidence, failures])
+    return evidence["domain"], failures
+
+
+def test_proposal_asset_match_and_stale_cache(monkeypatch):
+    item, failures = _exercise_assets(monkeypatch)
+    assert item["status"] == "match" and not failures
+    item, failures = _exercise_assets(monkeypatch, stale=True)
+    assert item["status"] == "drift"
+    assert item["observed"]["js"] != item["expected"]["js"]
+    assert MODULE.build_summary([], failures)["status"] == "BLOCKED"
+
+
+def test_proposal_asset_read_is_bracketed_by_build_observations(monkeypatch):
+    item, failures = _exercise_assets(monkeypatch, after=_build_payload("b" * 40))
+    assert item["status"] == "changed" and failures
+    item, failures = _exercise_assets(monkeypatch, after={})
+    assert item["status"] == "unknown" and failures
+    item, failures = _exercise_assets(monkeypatch, offline=True)
+    assert item["status"] == "unknown" and failures
+
+
+def test_proposal_references_must_be_unique_and_canonical(monkeypatch):
+    for change in (
+        lambda h: h + h,
+        lambda h: h.replace("stylesheet", "preload"),
+        lambda h: h.replace(" src=", ' src="/other" src='),
+        lambda h: h.replace("defer", "nomodule"),
+        lambda h: h.replace("defer", 'defer type="text/plain"'),
+        lambda h: h.replace("defer", "defer async"),
+        lambda h: h.replace("<link ", '<link media="print" '),
+        lambda h: h.replace("<link ", '<link disabled '),
+        lambda h: h.replace("/assets/", "https://example.org/assets/"),
+        lambda h: h.replace("?v=", "?extra=1&amp;v="),
+        lambda h: '<base href="https://example.org/">' + h,
+        lambda h: "<template>" + h + "</template>",
+        lambda h: h.split("<script")[0],
+    ):
+        item, failures = _exercise_assets(monkeypatch, transform=change)
+        assert item["status"] != "match" and failures
+    _, digests, _ = _asset_inputs()
+    item, failures = _exercise_assets(
+        monkeypatch, transform=lambda h: h.replace(digests["js"], "0" * 64)
+    )
+    assert item["status"] == "drift" and failures
+
+
+def test_proposal_asset_observation_priorities():
+    expected = {"js": "1" * 64, "css": "2" * 64}
+    other = {"js": "2" * 64, "css": "1" * 64}
+    a, b = "a" * 40, "b" * 40
+    for start, end, refs, bodies, status in (
+        (a, a, expected, expected, "match"),
+        (a, b, expected, expected, "changed"),
+        (b, b, expected, expected, "drift"),
+        (None, a, expected, expected, "unknown"),
+        (a, None, expected, expected, "unknown"),
+        (a, a, expected, other, "drift"),
+        (a, a, other, expected, "drift"),
+        (a, a, expected, {}, "unknown"),
+        (a, a, {}, expected, "unknown"),
+        (b, b, {}, expected, "unknown"),
+    ):
+        assert MODULE.asset_status(a, start, end, expected, refs, bodies) == status
+
+
+def test_proposal_fetch_rejects_wrong_status_type_size_and_redirects(monkeypatch):
+    import io
+    from email.message import Message
+    import pytest
+
+    class Response(io.BytesIO):
+        def __init__(self, status, mime, body):
+            super().__init__(body)
+            self.status = status
+            self.headers = Message()
+            self.headers["Content-Type"] = mime
+
+    class Opener:
+        def open(self, req, timeout):
+            assert req.get_header("Accept-encoding") == "identity"
+            assert timeout == 12
+            return Response(*case)
+
+    def opener(*handlers):
+        assert any(isinstance(h, MODULE._NoRedirect) for h in handlers)
+        return Opener()
+
+    monkeypatch.setattr(MODULE.urllib.request, "build_opener", opener)
+    url = MODULE.TARGETS["a11oy-domain"] + "assets/szl-governed-proposal.css"
+    case = (200, "text/css; charset=utf-8", b"1234")
+    assert MODULE._read_console_bytes(url, ("text/css",), 4) == b"1234"
+    for case in (
+        (206, "text/css", b"1234"),
+        (200, "text/html", b"oops"),
+        (200, "text/css", b""),
+        (200, "text/css", b"12345"),
+    ):
+        with pytest.raises(ValueError):
+            MODULE._read_console_bytes(url, ("text/css",), 4)
+    with pytest.raises(ValueError):
+        MODULE._NoRedirect().redirect_request(None, None, 302, "", {}, "https://example.org/")
+
+
+def test_both_build_reads_reject_ambiguous_or_non_object_json(monkeypatch):
+    import pytest
+
+    for side in ("space", "domain"):
+        url = MODULE.IDENTITY_URLS[f"a11oy_{side}_build"]
+        for raw in (b'{"build":{"revision":"a","revision":"b"}}', b'[]'):
+            monkeypatch.setattr(MODULE, "_read_console_bytes", lambda *args: raw)
+            for read in (MODULE._read_json, MODULE._read_console_build):
+                with pytest.raises(ValueError):
+                    read(url)
+    assert MODULE._observed_revision(_build_payload("A" * 40)) is None
+
+
+def test_missing_protected_files_block_both_origins(monkeypatch, tmp_path):
+    _, _, html = _asset_inputs()
+    monkeypatch.setattr(MODULE, "_ASSET_DIR", tmp_path)
+    build = _build_payload("a" * 40)
+    identity = {f"a11oy_{side}_build": build for side in ("domain", "space")}
+
+    def read(url, *args):
+        if url.endswith("/api/build-info"):
+            return json.dumps(build).encode()
+        assert url.endswith("/console?view=ask")
+        return html.encode()
+
+    monkeypatch.setattr(MODULE, "_read_console_bytes", read)
+    evidence, failures = MODULE.check_proposal_assets(identity, "a" * 40)
+    assert len(failures) == 2
+    assert all(item["status"] == "unknown" for item in evidence.values())
+    assert MODULE.build_summary([], failures)["status"] == "BLOCKED"
+
+
+def test_proposal_references_inside_inactive_text_do_not_admit_assets(monkeypatch):
+    for tag in ("textarea", "title", "xmp", "iframe", "noembed", "noframes", "plaintext"):
+        item, failures = _exercise_assets(
+            monkeypatch,
+            transform=lambda html, tag=tag: f"<{tag}>" + html + f"</{tag}>",
+        )
+        assert item["status"] != "match" and failures, tag
+
+
+def test_active_proposal_references_after_closed_text_still_match(monkeypatch):
+    for tag in ("textarea", "title", "xmp", "iframe", "noembed", "noframes"):
+        item, failures = _exercise_assets(
+            monkeypatch,
+            transform=lambda html, tag=tag: f"<{tag}>" + html + f"</{tag}>" + html,
+        )
+        assert item["status"] == "match" and not failures, tag
+
+
+def test_self_closing_nonvoid_containers_keep_proposal_assets_inactive(monkeypatch):
+    for tag in ("textarea", "title", "xmp", "iframe", "noembed", "noframes", "style", "template", "noscript"):
+        item, failures = _exercise_assets(
+            monkeypatch,
+            transform=lambda html, tag=tag: f"<{tag}/>" + html,
+        )
+        assert item["status"] != "match" and failures, tag
+
+
+def test_plaintext_inside_an_inert_container_cannot_reactivate_assets(monkeypatch):
+    for tag in ("template", "noscript"):
+        item, failures = _exercise_assets(
+            monkeypatch,
+            transform=lambda html, tag=tag: f"<{tag}><plaintext></{tag}>" + html,
+        )
+        assert item["status"] != "match" and failures, tag

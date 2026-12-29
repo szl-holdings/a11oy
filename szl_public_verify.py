@@ -14,9 +14,8 @@ ENDPOINT (registered BEFORE the SPA catch-all):
   GET  /api/a11oy/v1/verify/receipt/{receipt_id}   (shareable convenience)
 PAGE:
   GET  /verify   (web/verify-receipt.html) — paste box + PASS/FAIL panel.
-  Shareable links resolved by the page:
-    /verify?receipt=<digest>
-    /verify?envelope=<base64url(JSON DSSE envelope)>   (compact, self-contained)
+  Legacy query links may prefill fields; navigating to one sends its query to the host.
+  This verifier no longer generates receipt-bearing URLs. Prefer manual local paste.
 
 WHAT IS CHECKED (each labelled honestly, never a fabricated verdict):
   1. signature      — ECDSA-P256-SHA256 over the DSSE PAE. POST (the /verify page):
@@ -463,19 +462,12 @@ def verify_receipt(envelope: Any = None, receipt_id: Optional[str] = None,
 
 
 def _shareable_link(env: dict[str, Any], rid: Optional[str]) -> dict[str, Any]:
-    """Produce the two shareable-link forms an auditor can re-verify with."""
-    out: dict[str, Any] = {}
-    if rid:
-        out["by_receipt_id"] = f"/verify?receipt={rid}"
-    try:
-        compact = base64.urlsafe_b64encode(_canon(env)).decode("ascii").rstrip("=")
-        # Only advertise the compact form if it is a sane URL length.
-        if len(compact) <= 6000:
-            out["by_envelope"] = f"/verify?envelope={compact}"
-        out["envelope_b64url_len"] = len(compact)
-    except Exception:
-        pass
-    return out
+    """Retain the response field, but never generate receipt-bearing URLs.
+
+    Envelope contents and receipt identifiers may be sensitive. URL encoding
+    is not redaction, and query parameters reach the host on navigation.
+    """
+    return {}
 
 
 # ---------------------------------------------------------------------------
@@ -614,9 +606,9 @@ def _selftest() -> dict:
     assert cdig["status"] == VERIFIED, cres
     out["compact_envelope_link"] = True
 
-    # 6) shareable link forms present.
-    assert "by_receipt_id" in res["shareable_link"], res["shareable_link"]
-    out["shareable_link_present"] = True
+    # 6) Legacy response field remains but never contains receipt material.
+    assert res["shareable_link"] == {}, res["shareable_link"]
+    out["receipt_bearing_links_disabled"] = True
 
     return out
 

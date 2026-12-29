@@ -30,7 +30,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 exec python3 - "$@" <<'PY'
-import argparse, hashlib, json, os, re, stat, subprocess, sys, urllib.parse, urllib.request
+import argparse, hashlib, json, os, re, stat, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 MANIFEST = "vendor.manifest.json"
 if not os.path.exists(MANIFEST):
@@ -152,8 +152,17 @@ def fetch_source(path, pin):
             check=True, capture_output=True, timeout=60, env=git_env).stdout
     url = f"https://raw.githubusercontent.com/{MONO}/{pin}/{urllib.parse.quote(path)}"
     req = urllib.request.Request(url, headers={"User-Agent": "sync-from-monorepo"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return r.read()
+    # Retry transient HTTP capacity/rate-limit failures without changing the pin
+    # or accepting incomplete reads. Exhaustion remains a failed vendor entry.
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.read()
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            if exc.code not in (429, 500, 502, 503, 504) or attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
 
 if mode == "pin":
     ref = args.ref

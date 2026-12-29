@@ -422,3 +422,63 @@ test("the served price card holds exactly the approved prices", async () => {
   );
   assert.equal(card.source.repository, "szl-holdings/szl-billing");
 });
+
+test("a newly published viewer bypasses a stored miss on the first read", async () => {
+  const url = "https://a-11-oy.com/static/3d/blackwell.html?view=pool";
+  for (const method of ["GET", "HEAD"]) {
+    let calls = 0;
+    const response = await handleRequest(new Request(url, { method }), async (request, init) => {
+      calls += 1;
+      assert.equal(request.url, "https://szlholdings-a11oy.hf.space/static/3d/blackwell.html?view=pool");
+      assert.equal(request.method, method);
+      assert.equal(request.redirect, "manual");
+      return init?.cache === "no-store"
+        ? new Response("current", { headers: { "cache-control": "public, max-age=300" } })
+        : new Response("old miss", { status: 404 });
+    });
+    assert.equal(calls, 1);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(await response.text(), method === "HEAD" ? "" : "current");
+  }
+});
+
+test("real viewer errors remain errors without reusable cache directives", async () => {
+  for (const status of [404, 503]) {
+    const response = await handleRequest(
+      new Request("https://a-11-oy.com/spectral"),
+      async (request, init) => {
+        assert.equal(new URL(request.url).pathname, "/static/3d/holographic.html");
+        assert.equal(init?.cache, "no-store");
+        return new Response("unavailable", { status, headers: {
+          "cache-control": "max-age=3600", "cdn-cache-control": "public",
+          "cloudflare-cdn-cache-control": "public", "surrogate-control": "max-age=600",
+        } });
+      },
+    );
+    assert.equal(response.status, status);
+    assert.equal(await response.text(), "unavailable");
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    for (const key of ["cdn-cache-control", "cloudflare-cdn-cache-control", "surrogate-control"]) {
+      assert.equal(response.headers.has(key), false);
+    }
+  }
+});
+
+test("viewer policy leaves assets, APIs, other paths and writes alone", async () => {
+  for (const [method, path] of [
+    ["GET", "/static/3d/scene.glb"], ["GET", "/static/3d/sub/viewer.html"],
+    ["GET", "/api/build-info"], ["GET", "/static/3d/blackwell.html.bak"],
+    ["POST", "/static/3d/blackwell.html"],
+  ]) {
+    const result = await handleRequest(
+      new Request("https://a-11-oy.com" + path, { method }),
+      async (_request, init) => {
+        assert.equal(init, undefined);
+        return new Response("unchanged", { headers: { "cache-control": "max-age=30" } });
+      },
+    );
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get("cache-control"), "max-age=30");
+  }
+});

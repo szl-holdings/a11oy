@@ -81,6 +81,8 @@ def backend_status() -> dict[str, Any]:
         "has_credential": has_cred,
         "local_backend_ready": local_ready,
         "backend_ready": backend_ready,
+        "mode_scope": "GENERIC_ROUTER" if (profile_runtime or {}).get("protected_catalog")
+                      else "DEFAULT_BACKEND",
         "mode": mode,
         "note": {
             "unavailable": "a11oy_code_orchestrator not importable — ask/council return "
@@ -156,13 +158,18 @@ async def model_complete(
             if not grounding.get("ready"):
                 attestation = None
                 try:
-                    attestation = await asyncio.to_thread(
-                        _o.attest_local_model, profile)
+                    from szl_provider_http import cancellable_call
+
+                    attestation = await asyncio.wait_for(
+                        cancellable_call(_o.attest_local_model, profile),
+                        timeout=bounded_timeout,
+                    )
                 except Exception:
                     pass
                 return {
                     "text": None,
-                    "model": ((attestation or {}).get("expected_model") or "khipu-unavailable"),
+                    # No inference ran. Profile intent belongs in the attestation.
+                    "model": None,
                     "stub": True,
                     "timeout": False,
                     "token_budget": bounded_tokens,
@@ -199,7 +206,7 @@ async def model_complete(
                 "timeout_s": bounded_timeout,
                 "honesty": (
                     f"model turn exceeded the {bounded_timeout:g}s deadline; "
-                    "the request was cancelled and no answer was fabricated"
+                    "the client stopped waiting and no answer was fabricated"
                 ),
             }
         except Exception as exc:
@@ -226,58 +233,20 @@ async def model_complete(
                 "honesty": "model backend returned a non-contract value; no answer was used",
             }
         answer = result.get("text", "")
-        if profile == "BrainNavigator-v1" and grounding is not None:
+        if profile == "BrainNavigator-v1" and grounding is not None and result.get("stub"):
+            # Preserve the refusal reason and never parse a stub as model output.
+            answer = None
+        elif profile == "BrainNavigator-v1" and grounding is not None:
             citation_state = "NOT_DECLARED_UNSTRUCTURED_OUTPUT"
             cited_node_ids: list[str] = []
             citation_error = None
-            parsed_answer = None
-            if isinstance(answer, str):
-                candidate = answer.strip()
-                if candidate.startswith("```") and candidate.endswith("```"):
-                    candidate = candidate[3:-3].strip()
-                    if candidate.lower().startswith("json"):
-                        candidate = candidate[4:].lstrip()
-                try:
-                    parsed_answer = json.loads(candidate)
-                except (TypeError, ValueError):
-                    parsed_answer = None
-                if isinstance(parsed_answer, dict):
-                    declared = (
-                        parsed_answer.get("citedNodeIds")
-                        if "citedNodeIds" in parsed_answer
-                        else parsed_answer.get("cited_node_ids")
-                        if "cited_node_ids" in parsed_answer
-                        else None
-                    )
-                    if declared is not None:
-                        if (not isinstance(declared, list)
-                                or any(not isinstance(item, str) or not item
-                                       for item in declared)):
-                            citation_state = "INVALID_CITATION_CONTRACT"
-                            citation_error = "cited node IDs must be a list of non-empty strings"
-                        else:
-                            cited_node_ids = list(dict.fromkeys(declared))
-                            offered = {
-                                row.get("nodeId") for row in grounding.get("handles", [])
-                                if isinstance(row, dict) and isinstance(row.get("nodeId"), str)
-                            }
-                            unknown = sorted(set(cited_node_ids) - offered)
-                            if unknown:
-                                citation_state = "UNKNOWN_CITATION_REFUSED"
-                                citation_error = (
-                                    "model cited node IDs outside the controller-offered handle set"
-                                )
-                            else:
-                                citation_state = "CITATIONS_WITHIN_OFFERED_HANDLES"
-            if (
-                citation_error is None
-                and isinstance(parsed_answer, dict)
-                and parsed_answer.get("decision") in ("NAVIGATE", "ABSTAIN")
-            ):
-                # Source/handle proof, never the model's assertion of semantic
-                # relevance. Legacy PLAN responses retain their original scope.
-                from .khipu_plan_guard import validate_khipu_plan
+            from .khipu_plan_guard import (
+                legacy_plan_citations, parse_navigator_answer, validate_khipu_plan,
+            )
 
+            parsed_answer = parse_navigator_answer(answer)
+            decision = (parsed_answer or {}).get("decision")
+            if decision in ("NAVIGATE", "ABSTAIN"):
                 check = validate_khipu_plan(
                     parsed_answer, grounding.get("handles"),
                     grounding.get("evidence"), requested_query=prompt or "",
@@ -296,24 +265,32 @@ async def model_complete(
                         "decision/citation/evidence invariants"
                     )
                 else:
+                    citation_state = "CITATIONS_WITHIN_OFFERED_HANDLES"
                     cited_node_ids = list(check.cited_node_ids)
-            if citation_error is None:
-                if citation_state == "NOT_DECLARED_UNSTRUCTURED_OUTPUT":
-                    citation_state = "MISSING_KHIPU_CITATION_CONTRACT_REFUSED"
-                    citation_error = (
-                        "Khipu model output did not declare a structured "
-                        "citation or abstention contract"
+            elif decision == "PLAN":
+                legacy = legacy_plan_citations(parsed_answer)
+                if legacy is None:
+                    citation_state = (
+                        "EMPTY_LEGACY_PLAN_REFUSED"
+                        if not (parsed_answer.get("citedNodeIds")
+                                or parsed_answer.get("cited_node_ids"))
+                        else "INVALID_CITATION_CONTRACT"
                     )
-                elif (
-                    isinstance(parsed_answer, dict)
-                    and parsed_answer.get("decision") == "PLAN"
-                    and not cited_node_ids
-                ):
-                    citation_state = "EMPTY_LEGACY_PLAN_REFUSED"
-                    citation_error = (
-                        "legacy Khipu PLAN must cite at least one "
-                        "controller-offered handle"
-                    )
+                    citation_error = "legacy PLAN requires one list of unique offered handles"
+                else:
+                    offered = {
+                        row["nodeId"] for row in grounding.get("handles", [])
+                        if isinstance(row, dict) and isinstance(row.get("nodeId"), str)
+                    }
+                    if not set(legacy) <= offered:
+                        citation_state = "UNKNOWN_CITATION_REFUSED"
+                        citation_error = "model cited node IDs outside the controller-offered handle set"
+                    else:
+                        citation_state = "CITATIONS_WITHIN_OFFERED_HANDLES"
+                        cited_node_ids = list(legacy)
+            else:
+                citation_state = "MISSING_KHIPU_CITATION_CONTRACT_REFUSED"
+                citation_error = "Khipu model output did not declare a recognized retrieval decision"
             grounding["citation_validation"] = {
                 "state": citation_state,
                 "cited_node_ids": cited_node_ids,
@@ -325,7 +302,7 @@ async def model_complete(
             if citation_error:
                 grounding["citation_validation"]["honesty"] = citation_error
                 rejected_output_sha256 = (
-                    hashlib.sha256(answer.encode("utf-8")).hexdigest()
+                    hashlib.sha256(answer.encode("utf-8", errors="surrogatepass")).hexdigest()
                     if isinstance(answer, str) else None
                 )
                 grounding["rejected_model_output_sha256"] = rejected_output_sha256

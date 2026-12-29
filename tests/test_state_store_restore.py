@@ -334,6 +334,10 @@ def test_status_route_shape_names_labels_but_no_paths(world, monkeypatch):
     assert body["lease"]["state"] == ss.STATE_ACTIVE and body["epoch"] == 1
     assert set(body["stores"]) == {spec.label for spec in ss.STORES}
     gdw = body["stores"]["gdw"]
+    assert gdw["snapshot_object_age_s"] == 0
+    assert gdw["restored_snapshot_object_age_s"] is None
+    assert gdw["local_coverage_progress_age_s"] == gdw["last_snapshot_age_s"] == 0
+    assert gdw["pending_dirty_age_s"] is gdw["unsnapshotted_change_age_s"] is None
     assert len(gdw["sha16"]) == 16 and gdw["integrity"] in ("integrity_check", "quick_check")
     rendered = json.dumps(body)
     assert str(world["tmp"]) not in rendered and "/data" not in rendered

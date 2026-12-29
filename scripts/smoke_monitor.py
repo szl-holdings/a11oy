@@ -6,15 +6,18 @@ Checks (all GET, no redirects followed, honest User-Agent):
   * 6 flagship hf.space probes (legacy group: fails only if >= 3 of 6 are down)
   * https://a-11-oy.com/                       -> HTTP 200
   * https://a-11-oy.com/verify                 -> HTTP 200
-  * https://a-11-oy.com/api/a11oy/healthz      -> HTTP 200 AND operational_readiness.ready == true
+  * https://a-11-oy.com/api/a11oy/healthz      -> HTTP 200 and consistent service and frontier readiness
   * https://a-11-oy.com/api/a11oy/v1/ledger    -> newest Khipu receipt younger than SMOKE_LEDGER_MAX_AGE_HOURS
 
 Transport problems (non-200, timeouts, challenges) are retried; content verdicts
 (not-ready body, stale ledger) are not retried because retrying cannot change them.
+One exception: when healthz reports only capability probes that missed its short
+deadline, the body holds no verdict yet. It is read once more after
+SMOKE_RETRY_DELAY, and that second read must meet every normal condition.
 This is reachability + freshness monitoring, not a readiness attestation.
 
 Environment (all optional):
-  SMOKE_LEDGER_MAX_AGE_HOURS  default 24
+  SMOKE_LEDGER_MAX_AGE_HOURS  positive finite hours, default 24
   SMOKE_CHALLENGE_POLICY      fail (default) | warn   - Cloudflare bot challenge seen by the monitor
   SMOKE_ATTEMPTS              default 3
   SMOKE_RETRY_DELAY           seconds between attempts, default 10
@@ -25,6 +28,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import sys
 import time
@@ -79,6 +83,8 @@ def fetch(url: str, timeout: float) -> dict:
             out["body"] = exc.read(MAX_BYTES)
         except Exception:  # noqa: BLE001
             out["body"] = b""
+        finally:
+            exc.close()
     except Exception as exc:  # noqa: BLE001  (timeouts, DNS, TLS ...)
         out["error"] = type(exc).__name__ + ": " + str(exc)[:160]
     out["elapsed"] = round(time.monotonic() - started, 2)
@@ -134,11 +140,96 @@ def parse_ts(value):
         return None
     try:
         dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        # A legal offset can move a year-1 or year-9999 value outside UTC's range.
         return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+
+
+# Public codes from serve.healthz and tile names from szl_frontier_manifest.
+# Unknown values still block readiness. They never become CI/issue/webhook text.
+_SERVICE_CODES = frozenset({
+    "node-backend-unavailable", "storage-unavailable", "signer-probe-unavailable",
+    "frontier-probe-unavailable", "sovereign-probe-unavailable", "brain-probe-unavailable",
+    "preflight-unavailable", "gdw-storage-blocked",
+})
+_FRONTIER_NAMES = frozenset({
+    "Energy operator", "Tamper-evident energy ledger", "Energy provenance chain",
+    "Signed UDS bundle", "Orbital compute tier", "Sovereign compute fabric",
+    "Governance / restraint", "Composite inference-provenance receipt",
+})
+
+
+# healthz gives these probes a short deadline while a cold sweep keeps running,
+# so they can mean "not measured yet". Signer and storage faults are excluded.
+_DEADLINE_CODES = frozenset({
+    "frontier-probe-unavailable", "sovereign-probe-unavailable", "brain-probe-unavailable",
+})
+
+
+def cold_probe_codes(resp: dict) -> list[str]:
+    """Return the service blockers if they are all probe deadlines, else an empty list."""
+    if resp.get("status") != 200:
+        return []
+    try:
+        body = json.loads(resp.get("body", b""))
+        readiness = body["operational_readiness"]
+        codes = readiness["service_blockers"]
+        frontier = readiness["frontier"]
+        rollup = body["rollup"]
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return []
+    if (not isinstance(codes, list) or not 1 <= len(codes) <= len(_DEADLINE_CODES)
+            or not all(isinstance(c, str) and c in _DEADLINE_CODES for c in codes)
+            or len(set(codes)) != len(codes) or not isinstance(rollup, dict)
+            or body.get("status") != "degraded" or body.get("degraded_reasons") != codes
+            or readiness.get("ready") is not False):
+        return []
+    # The public blocker labels cover both deadlines and actual probe failures.
+    # Compare the whole set to the underlying observations before a second read.
+    deadlines = set()
+    for name in ("frontier", "sovereign", "brain"):
+        probe = rollup.get(name)
+        if not isinstance(probe, dict):
+            return []
+        if probe.get("error") == "HEALTH_PROBE_DEADLINE":
+            deadlines.add(name + "-probe-unavailable")
+        elif probe.get("error") is not None:
+            return []
+    if deadlines != set(codes):
+        return []
+    if "frontier-probe-unavailable" in deadlines:
+        # A deadline has no completed capability report.
+        return codes if frontier is None and readiness.get("status") == "UNAVAILABLE" else []
+    if (readiness.get("status") == "NOT_READY" and isinstance(frontier, dict)
+            and frontier.get("state") == "READY" and frontier.get("ready") is True
+            and frontier.get("blocked_tiles") == []):
+        return codes
+    return []
+
+
+def _blocker_detail(readiness: dict) -> str:
+    """Describe each available source independently, including partial health snapshots."""
+    services = readiness.get("service_blockers")
+    frontier = readiness.get("frontier")
+    blocked = frontier.get("blocked_tiles") if isinstance(frontier, dict) else None
+    parts = []
+    if not isinstance(services, list):
+        parts.append("service evidence unavailable")
+    elif services:
+        names = [s if isinstance(s, str) and s in _SERVICE_CODES else "unknown service blocker"
+                 for s in services[:8]]
+        parts.append("service blocked by " + ", ".join(names) + (" ..." if len(services) > 8 else ""))
+    if not isinstance(blocked, list):
+        parts.append("frontier evidence unavailable")
+    elif blocked:
+        labels = (t.get("name") if isinstance(t, dict) else None for t in blocked[:8])
+        names = [s if isinstance(s, str) and s in _FRONTIER_NAMES else "unknown frontier blocker"
+                 for s in labels]
+        parts.append("frontier blocked by " + ", ".join(names) + (" ..." if len(blocked) > 8 else ""))
+    return ". ".join(parts)
 
 
 def evaluate_healthz(body: dict) -> tuple[str, str]:
@@ -147,27 +238,31 @@ def evaluate_healthz(body: dict) -> tuple[str, str]:
     readiness = body.get("operational_readiness")
     if not isinstance(readiness, dict):
         return "FAIL", "healthz has no operational_readiness object"
-    problems = []
+    # Mirror the readiness portion of szl_runtime_observation._healthz.
+    # A stale top-level flag must never clear an incident on its own.
     if body.get("status") != "ok":
-        problems.append("service status=%r" % body.get("status"))
-    blockers = list(readiness.get("service_blockers") or [])
-    frontier = readiness.get("frontier") if isinstance(readiness.get("frontier"), dict) else {}
-    for tile in frontier.get("blocked_tiles") or []:
-        if isinstance(tile, dict) and tile.get("name"):
-            blockers.append(str(tile["name"]))
-    if readiness.get("ready") is not True:
-        problems.append(
-            "operational_readiness=%s (ready=%s)" % (readiness.get("status"), readiness.get("ready"))
-        )
-    if problems:
-        msg = "; ".join(problems)
-        if blockers:
-            msg += "; blocked: " + ", ".join(blockers[:8]) + (" ..." if len(blockers) > 8 else "")
-        return "FAIL", msg
+        detail = _blocker_detail(readiness)
+        return "FAIL", "service status is not ok" + (". " + detail if detail else "")
+    # Readiness requires both lists explicitly empty, independently of how
+    # the diagnostics are formatted or which public names are recognized.
+    frontier = readiness.get("frontier")
+    if (readiness.get("service_blockers") != [] or not isinstance(frontier, dict)
+            or frontier.get("blocked_tiles") != []):
+        return "FAIL", "operational_readiness NOT_READY. " + _blocker_detail(readiness)
+
+    if readiness.get("ready") is not True or readiness.get("status") != "READY":
+        return "FAIL", "operational_readiness NOT_READY"
+    if frontier.get("ready") is not True or frontier.get("state") != "READY":
+        return "FAIL", "frontier NOT_READY"
+    tiles = frontier.get("ready_tiles")
+    if not isinstance(tiles, list) or not tiles or not all(isinstance(t, str) and t.strip() for t in tiles):
+        return "FAIL", "missing or invalid frontier.ready_tiles"
     return "PASS", "operational_readiness READY"
 
 
-def evaluate_ledger(body: dict, now: datetime, max_age_hours: float) -> tuple[str, str, dict]:
+def evaluate_ledger(body: dict, now: datetime, max_age_hours: float | None) -> tuple[str, str, dict]:
+    if max_age_hours is None or not math.isfinite(max_age_hours) or max_age_hours <= 0:
+        return "FAIL", "SMOKE_LEDGER_MAX_AGE_HOURS must be a positive finite number", {}
     if not isinstance(body, dict) or not isinstance(body.get("receipts"), list):
         return "FAIL", "ledger body has no receipts list", {}
     stamps = []
@@ -179,7 +274,7 @@ def evaluate_ledger(body: dict, now: datetime, max_age_hours: float) -> tuple[st
                     stamps.append(dt)
                     break
     if not stamps:
-        return "FAIL", "ledger returned no receipt with a parseable timestamp (count=%s)" % body.get("count"), {}
+        return "FAIL", "ledger returned no receipt with a parseable timestamp (count=%s)" % len(body["receipts"]), {}
     newest = max(stamps)
     age_h = (now - newest).total_seconds() / 3600.0
     detail = {"newest_receipt_utc": newest.isoformat(), "age_hours": round(age_h, 1), "max_age_hours": max_age_hours}
@@ -204,7 +299,18 @@ def evaluate(spec, resp: dict, cfg: dict, now: datetime) -> dict:
     name, url, kind, group = spec
     problem = _http_problem(resp, cfg)
     if problem:
-        return _result(name, url, group, problem[0], problem[1], http=resp.get("status"))
+        message = problem[1]
+        # A boot-time storage block intentionally returns 503 with health JSON.
+        # Preserve the transport verdict even if that body claims readiness.
+        if kind == "healthz" and resp.get("status") == 503 and not is_challenge(resp):
+            try:
+                body = json.loads(resp.get("body", b""))
+            except (ValueError, TypeError, RecursionError):
+                body = None
+            readiness = body.get("operational_readiness") if isinstance(body, dict) else None
+            if isinstance(readiness, dict) and (detail := _blocker_detail(readiness)):
+                message += ". " + detail
+        return _result(name, url, group, problem[0], message, http=resp.get("status"))
     if kind == "page":
         return _result(name, url, group, "PASS", "HTTP 200 in %ss" % resp.get("elapsed"), http=200)
     try:
@@ -256,13 +362,22 @@ def render_markdown(report: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def run(cfg: dict, now: datetime | None = None, fetcher=fetch_with_retries) -> dict:
+def run(cfg: dict, now: datetime | None = None, fetcher=fetch_with_retries, sleep=time.sleep) -> dict:
     now = now or datetime.now(timezone.utc)
     specs = HF_CHECKS + JOURNEY_CHECKS
 
     def one(spec):
         resp = fetcher(spec[1], cfg["timeout"], cfg["attempts"], cfg["retry_delay"])
-        return evaluate(spec, resp, cfg, now)
+        cold = cold_probe_codes(resp) if spec[2] == "healthz" else []
+        if not cold:
+            return evaluate(spec, resp, cfg, now)
+        sleep(cfg["retry_delay"])
+        result = evaluate(spec, fetcher(spec[1], cfg["timeout"], 1, 0), cfg, now)
+        # Only full READY evidence clears the miss. A challenge that policy would
+        # soften to WARN is not evidence, so it stays a failure here.
+        result["status"] = "WARN" if result["status"] == "PASS" else "FAIL"
+        result["message"] += " (second read; first read: " + ", ".join(cold) + ")"
+        return result
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(one, specs))
@@ -272,8 +387,13 @@ def run(cfg: dict, now: datetime | None = None, fetcher=fetch_with_retries) -> d
 
 def config_from_env(env=os.environ) -> dict:
     policy = (env.get("SMOKE_CHALLENGE_POLICY") or "fail").strip().lower()
+    try:
+        ledger_max_age_hours = float(env.get("SMOKE_LEDGER_MAX_AGE_HOURS") or 24)
+    except (ValueError, OverflowError):
+        # Let the ledger check fail in the report without losing the other probes.
+        ledger_max_age_hours = None
     return {
-        "ledger_max_age_hours": float(env.get("SMOKE_LEDGER_MAX_AGE_HOURS") or 24),
+        "ledger_max_age_hours": ledger_max_age_hours,
         "challenge_policy": policy if policy in ("fail", "warn") else "fail",
         "attempts": max(1, int(env.get("SMOKE_ATTEMPTS") or 3)),
         "retry_delay": float(env.get("SMOKE_RETRY_DELAY") or 10),

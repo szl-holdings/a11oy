@@ -23,6 +23,7 @@ const assetPaths = new Map([
   ['/assets/szl/orbit-v2/szl-icon-32.svg', 'console/assets/szl/orbit-v2/szl-icon-32.svg'],
   ['/social-preview-v5.svg', 'console/social-preview-v5.svg'],
   ['/static/landing-honest-bind.js', 'static/landing-honest-bind.js'],
+  ['/assets/landing-honest-bind.js', 'static/landing-honest-bind.js'],
 ]);
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 function readAt(path, revision) {

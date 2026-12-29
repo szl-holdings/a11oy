@@ -35,6 +35,8 @@ from szl_action_identity import (
 from szl_lake_store import (
     CHAIN_HASH,
     SCHEMA as LAKE_SCHEMA,
+    LEGACY_SCHEMA as LAKE_LEGACY_SCHEMA,
+    strict_json_loads,
     ReceiptLedger,
     canonical_hash,
 )
@@ -986,12 +988,14 @@ def _load_lines(root: str) -> tuple[Optional[list[dict]], Optional[str]]:
             raw = open(path, "rb").read()
         except OSError as exc:
             return None, type(exc).__name__
-        for line in raw.splitlines():
+        if not raw.endswith(b"\n") and raw.rsplit(b"\n", 1)[-1].strip():
+            return None, "unterminated receipt line"
+        for line in raw.split(b"\n"):
             if not line.strip():
                 continue
             try:
-                env = json.loads(line.decode("utf-8"))
-            except (UnicodeError, json.JSONDecodeError):
+                env = strict_json_loads(line.decode("utf-8"))
+            except (ValueError, RecursionError):
                 return None, "malformed receipt line"
             if not isinstance(env, dict):
                 return None, "malformed receipt line"
@@ -1027,9 +1031,13 @@ def _check_v3_identity(receipt: dict, rid: Any) -> Optional[str]:
 
 def _check_envelope(env: dict, prev_hash: Optional[str], prev_index: int,
                     prev_id: Optional[str]) -> Optional[str]:
-    if set(env) != _ENVELOPE_KEYS:
+    version = env.get("schema")
+    expected_keys = _ENVELOPE_KEYS
+    if version == LAKE_SCHEMA:
+        expected_keys = expected_keys | {"receipt_body_hash"}
+    if set(env) != expected_keys:
         return "unexpected ledger envelope"
-    if env.get("schema") != LAKE_SCHEMA or env.get("chain_alg") != CHAIN_HASH:
+    if version not in (LAKE_SCHEMA, LAKE_LEGACY_SCHEMA) or env.get("chain_alg") != CHAIN_HASH:
         return "unexpected ledger schema"
     if env.get("organ") != ORGAN:
         return "unexpected organ"
@@ -1069,18 +1077,23 @@ def _check_envelope(env: dict, prev_hash: Optional[str], prev_index: int,
     if receipt.get("parent_receipt_id") != prev_id:
         return "missing or unexpected parent"
     chain_index = env.get("chain_index")
-    if chain_index != prev_index + 1:
+    if type(chain_index) is not int or chain_index != prev_index + 1:
         return "chain index is out of order"
     if env.get("prev_hash") != prev_hash:
         return "parent hash mismatch"
-    chain_hash = canonical_hash({
+    link = {
         "prev_hash": prev_hash,
         "receipt_id": rid,
         "organ": ORGAN,
         "ts": env.get("ts"),
         "chain_index": chain_index,
-    })
-    if env.get("chain_hash") != chain_hash:
+    }
+    if version == LAKE_SCHEMA:
+        body_hash = canonical_hash(receipt)
+        if env.get("receipt_body_hash") != body_hash:
+            return "ledger receipt body mismatch"
+        link["receipt_body_hash"] = body_hash
+    if env.get("chain_hash") != canonical_hash(link):
         return "ledger chain hash mismatch"
     return None
 

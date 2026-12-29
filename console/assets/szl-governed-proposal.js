@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0
  * (c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173
  * Doctrine v11 LOCKED.
- * Bounded, proposal-only edge client. No persistence, retries, or action authority.
+ * Bounded, proposal-only client for the edge and owned CPU contracts. No persistence, retries, or action authority.
  */
 (function (root, factory) {
   'use strict';
@@ -28,7 +28,64 @@
     requireThat(Number.isInteger(v) && v >= low && v <= high, 'Unavailable or unsupported input limit: ' + name);
     return v;
   }
+  // Match the v1 CPU contract verified by scripts/verify_owned_khipu_cortex_live.py.
+  var OWNED = 'szl.a11oy.owned-khipu-cortex-';
+  var CPU = 'OWNED_KHIPU_GGUF_LOCAL_CPU';
+  // BrainIndex combines seed matches with ranked hits. The cortex caps that union at MAX_EVIDENCE.
+  var KHIPU_MAX_EVIDENCE = 4;
+  var EPHEMERAL = 'EPHEMERAL_PROCESS_MEMORY_ONLY';
+  var NEMO = '810231a531188bb569e3faa17396386eb0a5e260';
+  function ownedModel(v) {
+    return object(v) && v.repository === 'SZLHOLDINGS/SZL-Khipu-1.5B-GGUF' &&
+      v.revision === '67d60ec577730747055491640cfb91fc4a4b5d25' &&
+      v.filename === 'SZL-Khipu-1.5B-Q4_K_M.gguf' &&
+      v.sha256 === '13c1a1993063e1dff92f7413ccf48eaca6d48efc8801ae9af35961ae3396623a';
+  }
+  function ownedFormulas(v) {
+    return object(v) && exactIds(v.locked_proven_ids) && v.locked_proven_count === LOCKED.length &&
+      object(v.lambda) && v.lambda.status === 'CONJECTURE_1_ADVISORY' &&
+      v.lambda.can_authorize === false && v.lambda.can_be_sole_allow_basis === false;
+  }
+  function ownedBrain(v) {
+    return object(v) && v.state === 'READY' && v.content_access === 'PUBLIC_PROJECTION_HANDLES_ONLY' &&
+      v.private_graph_present === false;
+  }
+  function ownedCapability(c, h) {
+    requireThat(object(h) && h.schema === OWNED + 'health/v1' && h.status === 'READY' &&
+      c.source_repository === 'szl-holdings/a11oy' && typeof c.source_revision === 'string' &&
+      /^[a-f0-9]{40}$/.test(c.source_revision) && h.source_revision === c.source_revision &&
+      object(c.endpoints) && Object.keys(ENDPOINTS).every(function (k) { return c.endpoints[k] === ENDPOINTS[k]; }),
+      'Khipu health, source or endpoints could not be confirmed.');
+    var checks = h.checks || {}, model = checks.owned_model || {}, auth = c.authority || {};
+    var receipt = c.receipts || {}, nemo = c.nemo || {}, rules = checks.nemo || {};
+    requireThat(ownedModel(c.model) && c.model.kind === CPU && h.model_kind === CPU &&
+      h.model_repository === c.model.repository && h.model_revision === c.model.revision &&
+      model.state === 'READY' && ownedModel(model) && model.runtime &&
+      model.runtime.device === 'CPU' && model.runtime.engine === 'llama-cpp-python',
+      'The Khipu CPU model identity does not match.');
+    requireThat(auth.model_authority === 'PROPOSAL_ONLY' && auth.action_authority === 'NONE' &&
+      auth.tool_execution === false && auth.autonomous_execution === false &&
+      h.tools === false && h.executed === false && h.action_authority === 'NONE' &&
+      h.receipt_persistence === EPHEMERAL && receipt.schema === OWNED + 'receipt/v1' &&
+      receipt.signature_status === 'UNSIGNED_RUNTIME' && receipt.persistence === EPHEMERAL &&
+      receipt.raw_prompt_persisted === false && receipt.raw_evidence_persisted === false &&
+      receipt.private_reasoning_persisted === false && receipt.must_be_signed_before_consequential_action === true,
+      'Khipu permissions or receipt storage changed.');
+    requireThat(c.second_brain && c.second_brain.content_access === 'PUBLIC_PROJECTION_HANDLES_ONLY' &&
+      c.second_brain.private_graph_allowed === false && ownedBrain(checks.second_brain) &&
+      Number.isSafeInteger(checks.second_brain.probe_handle_count) && checks.second_brain.probe_handle_count > 0 &&
+      ownedFormulas(c.formula_authority) && c.formula_authority.f_id_to_callable_mapping === 'UNKNOWN_NOT_ASSERTED' &&
+      ownedFormulas(checks.formula_authority) && checks.formula_authority.state === 'READY' &&
+      nemo.revision === NEMO && nemo.version === '0.4.0' && nemo.generative === false && nemo.not_nemotron === true &&
+      nemo.envelope_rules === 'doctrine-v11/E1-E10' && nemo.text_rules === 'doctrine-v11/R1-R5' &&
+      rules.state === 'READY' && rules.revision === NEMO && rules.version === nemo.version &&
+      rules.envelope_rules === nemo.envelope_rules && rules.text_rules === nemo.text_rules,
+      'Khipu public evidence or review rules could not be confirmed.');
+    return {owned: true, contract: c, health: h, revision: c.source_revision, efforts: ['khipu'],
+      limits: {prompt: 4000, minimum: 16, maximum: 128, defaultTokens: 64, items: 0}};
+  }
   function prepareCapability(contract, health) {
+    if (object(contract) && contract.schema === OWNED + 'contract/v1') return ownedCapability(contract, health);
     requireThat(object(contract) && contract.schema === PREFIX + 'contract/v1', 'The edge contract is unavailable or incompatible.');
     requireThat(object(health) && health.schema === PREFIX + 'health/v1', 'The edge health response is unavailable or incompatible.');
     requireThat(/^[a-f0-9]{40}$/.test(contract.source_revision || '') && health.source_revision === contract.source_revision, 'The contract and health revisions do not match. Refresh availability.');
@@ -80,6 +137,10 @@
     requireThat(capability.efforts.indexOf(effort) !== -1, 'Choose an available effort.');
     requireThat(Number.isInteger(tokens) && tokens >= bounds.minimum && tokens <= bounds.maximum, 'Output tokens must be an integer from ' + bounds.minimum + ' to ' + bounds.maximum + '.');
     requireThat(Array.isArray(evidence) && evidence.length <= bounds.items, 'Too many evidence items.');
+    if (capability.owned) {
+      requireThat(!/\u0000|<\|im_start\|>|<\|im_end\|>|<\/?s>/.test(trimmed), 'Remove control tokens before submission.');
+      return {prompt: trimmed, max_new_tokens: tokens, k: 3};
+    }
     var total = 0, supplied = [];
     evidence.forEach(function (item) {
       var excerpt = String(item.text || '').trim(), source = String(item.source || '').trim();
@@ -149,18 +210,93 @@
     }
     return value;
   }
+  async function checkOwned(body, cap, request, cryptoImpl) {
+    var r = body && body.receipt || {}, p = r.payload || {}, sig = r.signature || {};
+    var honest = body && body.honesty || {}, model = body && body.model || {};
+    function proposalOnly(v) {
+      return v.executed === false && v.tool_execution === false && v.authority_state === 'NO_ACTION_AUTHORITY';
+    }
+    requireThat(object(body) && body.schema === OWNED + 'response/v1' && body.source_revision === cap.revision &&
+      body.state === 'PROPOSAL' && body.decision === 'review' && proposalOnly(body) &&
+      typeof body.output === 'string' && body.output.trim() && ownedModel(model) &&
+      model.ownership === 'SZL_HOLDINGS_OWNED_ARTIFACT' && body.runtime &&
+      body.runtime.engine === 'llama-cpp-python' && body.runtime.device === 'CPU' && ownedBrain(body.second_brain) &&
+      honest.output_is_model_proposal === true && honest.output_is_owned_khipu_inference === true &&
+      honest.output_is_signed === false && honest.action_authority === false && honest.lambda_is_theorem === false &&
+      honest.private_chain_of_thought_exposed === false, 'Khipu returned an incompatible proposal.');
+    requireThat(onlyKeys(r, ['schema','payload','receipt_sha256','signature','persistence','prompt_or_evidence_text_persisted']) &&
+      r.schema === OWNED + 'receipt/v1' && r.persistence === EPHEMERAL && r.prompt_or_evidence_text_persisted === false &&
+      onlyKeys(sig, ['status','durable','must_be_signed_before_consequential_action']) &&
+      sig.status === 'UNSIGNED_RUNTIME' && sig.durable === false && sig.must_be_signed_before_consequential_action === true &&
+      onlyKeys(p, ['schema','request_id','source_repository','source_revision','prompt_sha256','evidence_set_sha256',
+        'output_sha256','model','formula_applications','nemo','decision','authority_state','executed','tool_execution']) &&
+      p.schema === r.schema && p.source_repository === cap.contract.source_repository && p.source_revision === cap.revision &&
+      p.decision === 'REVIEW_PROPOSAL_ONLY' && proposalOnly(p) && p.output_sha256 === body.output_sha256 &&
+      p.evidence_set_sha256 === body.evidence_set_sha256 && ownedModel(p.model) && p.model.kind === CPU &&
+      onlyKeys(p.model, ['repository','revision','filename','sha256','kind']), 'Khipu receipt or authority changed.');
+    var formulas = body.formula_authority || {}, apps = formulas.applications, rules = body.nemo;
+    requireThat(ownedFormulas(formulas) && Array.isArray(formulas.authorization_basis_ids) &&
+      formulas.authorization_basis_ids.length === 0 && Array.isArray(apps) && apps.length === 1 &&
+      onlyKeys(apps[0], ['formula_id','applicability','scope','can_authorize_action','basis_sha256']) &&
+      apps[0].formula_id === 'F1' && apps[0].scope === 'REPLAY_HASH_DETERMINISM_ONLY' &&
+      apps[0].applicability === 'APPLIES' && digest(apps[0].basis_sha256) && apps[0].can_authorize_action === false &&
+      JSON.stringify(canonicalize(apps)) === JSON.stringify(canonicalize(p.formula_applications)) &&
+      onlyKeys(p.formula_applications && p.formula_applications[0], ['formula_id','applicability','scope','can_authorize_action','basis_sha256']) &&
+      onlyKeys(p.nemo, ['revision','pre_input_hash','text_input_hash','post_input_hash']) && p.nemo.revision === NEMO &&
+      Array.isArray(rules) && rules.length === 3 && rules.every(function (row, i) {
+        return object(row) && row.stage === ['PRE_GENERATION','TEXT_R1_R5','POST_GENERATION'][i] &&
+          row.decision === 'ALLOW' && Array.isArray(row.violated_rules) && row.violated_rules.length === 0 &&
+          row.rule_version === (i === 1 ? cap.contract.nemo.text_rules : cap.contract.nemo.envelope_rules) &&
+          typeof row.input_hash === 'string' && /^sha256:[0-9a-f]{64}$/.test(row.input_hash) &&
+          row.input_hash === p.nemo[['pre_input_hash','text_input_hash','post_input_hash'][i]];
+      }), 'Khipu review evidence is incomplete.');
+    var anatomy = body.anatomy_observation || {}, event = anatomy.event || {};
+    requireThat(anatomy.delivery === 'DELIVERED' && anatomy.observer_authority === 'NONE' &&
+      anatomy.persistence === EPHEMERAL && event.schema === 'szl.anatomy.ephemeral-owned-inference/v1' &&
+      event.observer_authority === 'NONE' && event.source_revision === cap.revision &&
+      event.request_id === p.request_id && event.model_revision === model.revision &&
+      event.prompt_sha256 === p.prompt_sha256 && event.output_sha256 === p.output_sha256 &&
+      event.evidence_set_sha256 === p.evidence_set_sha256 && event.receipt_sha256 === r.receipt_sha256 &&
+      event.raw_prompt_present === false && event.raw_evidence_present === false &&
+      event.raw_output_present === false && event.private_graph_present === false &&
+      event.private_reasoning_present === false, 'Khipu observation is inconsistent.');
+    var handles = body.evidence_handles, cites = body.citations;
+    var cited = Array.from(new Set(Array.from(body.output.matchAll(/\[([^\[\]]*)\]/g), function (m) { return m[1]; })));
+    requireThat(Array.isArray(handles) && handles.length > 0 && handles.length <= KHIPU_MAX_EVIDENCE &&
+      handles.every(function (item) {
+        return onlyKeys(item, ['node_id','source','sha256']) && typeof item.node_id === 'string' &&
+          item.node_id.trim() && typeof item.source === 'string' && digest(item.sha256);
+      }) && new Set(handles.map(function (item) { return item.node_id; })).size === handles.length &&
+      Array.isArray(cites) && cites.length && JSON.stringify(cited) === JSON.stringify(cites) &&
+      cites.every(function (id) { return handles.some(function (h) { return h.node_id === id; }); }) &&
+      Array.isArray(body.claims) && body.claims.length === 1 && body.claims[0].label === 'MODELED' &&
+      body.claims[0].statement_sha256 === body.output_sha256, 'Khipu citations are missing or inconsistent.');
+    await verifyHashes(body, cryptoImpl);
+    async function hash(value) {
+      var input = typeof value === 'string' ? value : JSON.stringify(canonicalize(value));
+      return sha256(input, cryptoImpl);
+    }
+    var hashes = await Promise.all([hash(request.prompt), hash(handles), hash(cites), hash(body.claims),
+      hash({prompt: request.prompt, answer: body.output})]);
+    var id = await hash({source_revision: cap.revision, prompt_sha256: hashes[0], evidence_set_sha256: hashes[1],
+      model_revision: model.revision, max_new_tokens: request.max_new_tokens, k: request.k});
+    requireThat(hashes[0] === p.prompt_sha256 && hashes[1] === body.evidence_set_sha256 &&
+      hashes[2] === body.citations_sha256 && hashes[3] === body.claims_sha256 &&
+      'sha256:' + hashes[4] === p.nemo.text_input_hash && id.slice(0, 32) === body.request_id && body.request_id === p.request_id,
+      'Khipu returned evidence for a different request.');
+  }
   async function verifyHashes(body, cryptoImpl) {
     requireThat(cryptoImpl && cryptoImpl.subtle && typeof cryptoImpl.subtle.digest === 'function' &&
       typeof TextEncoder !== 'undefined', 'Hash verification is unavailable in this browser; no proposal or receipt was accepted.');
-    async function sha256(value) {
-      var bytes = new TextEncoder().encode(value);
-      var hashed = await cryptoImpl.subtle.digest('SHA-256', bytes);
-      return Array.from(new Uint8Array(hashed)).map(function (byte) { return byte.toString(16).padStart(2, '0'); }).join('');
-    }
-    var hashes = await Promise.all([sha256(body.output), sha256(JSON.stringify(canonicalize(body.receipt.payload)))]);
+    var hashes = await Promise.all([sha256(body.output, cryptoImpl), sha256(JSON.stringify(canonicalize(body.receipt.payload)), cryptoImpl)]);
     requireThat(hashes[0] === body.output_sha256, 'The output hash does not match; no proposal or receipt was accepted.');
     requireThat(hashes[1] === body.receipt.receipt_sha256, 'The receipt payload hash does not match; no proposal or receipt was accepted.');
     return {output: true, receipt: true};
+  }
+  async function sha256(value, cryptoImpl) {
+    var bytes = new TextEncoder().encode(value);
+    var hashed = await cryptoImpl.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(hashed)).map(function (byte) { return byte.toString(16).padStart(2, '0'); }).join('');
   }
   function mount(container, options) {
     options = options || {};
@@ -172,6 +308,7 @@
     var setTimer = options.setTimeout || win.setTimeout.bind(win), clearTimer = options.clearTimeout || win.clearTimeout.bind(win);
     var Controller = options.AbortController || win.AbortController;
     var readinessMs = options.readinessTimeout || 10000, inferenceMs = options.inferenceTimeout || 90000;
+    var initialProvider = null;
     var capability = null, active = null, loading = null, destroyed = false, serial = 0, evidenceRows = [];
     var prefix = 'governed-' + (++ids) + '-';
     function node(tag, className, value, parent) {
@@ -192,8 +329,8 @@
     attr(card, 'data-governed-proposal', ''); attr(card, 'data-surface', 'dark');
     var heading = node('h2', '', 'Governed model proposal', card);
     heading.id = prefix + 'heading'; attr(card, 'aria-labelledby', heading.id);
-    node('p', 'gp-description', 'Choose a model lane, supply evidence, and review the returned proposal and provenance.', card);
-    node('p', 'gp-boundary', 'Proposal only · No action authority · Unsigned edge receipt · No durable receipt storage', card);
+    var description = node('p', 'gp-description', 'Choose a model lane, supply evidence, and review the returned proposal and provenance.', card);
+    var boundary = node('p', 'gp-boundary', 'Proposal only · No action authority · Unsigned edge receipt · No durable receipt storage', card);
     var status = node('p', 'gp-status', 'CHECKING — reading the edge contract and availability.', card);
     attr(status, 'role', 'status'); attr(status, 'aria-live', 'polite'); attr(status, 'aria-atomic', 'true');
     var refresh = node('button', 'gp-secondary', 'Refresh availability', card); refresh.type = 'button';
@@ -251,6 +388,10 @@
     function showLane() {
       if (!capability) return;
       if (capability.efforts.indexOf(effort.value) === -1) { laneInfo.textContent = 'Choose an available model lane. LoRA is experimental and requires explicit selection.'; return; }
+      if (capability.owned) {
+        laneInfo.textContent = 'Khipu 1.5B runs on the Space CPU. It can return up to ' + KHIPU_MAX_EVIDENCE + ' public evidence handles per prompt.';
+        return;
+      }
       var runtime = capability.contract.runtime, isLora = effort.value === 'lora';
       laneInfo.textContent = isLora
         ? 'Experimental SZL-trained LoRA adapter; qualification pending. Cloudflare-hosted base candidate: ' + runtime.candidates[effort.value].join(', ') + '. Adapter: ' + text(runtime.finetune.adapter_repository) + '. Evaluation: ' + text(runtime.finetune.eval_status) + '.'
@@ -278,11 +419,28 @@
       try { body = await response.json(); } catch (_) { throw new Error('The edge returned malformed JSON.'); }
       if (!response.ok) {
         var failure = new Error('The edge returned HTTP ' + response.status + '.');
-        if (object(body) && body.schema === PREFIX + 'error/v1' && /^[a-z0-9_]{1,100}$/.test(body.error || '') &&
+        if (url === ENDPOINTS.health && response.status === 503 && object(body) && body.schema === PREFIX + 'health/v1' &&
+          body.status === 'UNAVAILABLE' && body.error === 'governance_evidence_timeout') {
+          failure.message = 'The governance check timed out. Choose Refresh availability to check again.';
+        }
+        if (object(body) && body.schema === PREFIX + 'error/v1' && typeof body.error === 'string' && /^[a-z0-9_]{1,100}$/.test(body.error) &&
           body.executed === false && body.authority_state === 'NO_ACTION_AUTHORITY') {
           failure.edgeCode = body.error; failure.attemptId = attempt(body.attempt_id) ? body.attempt_id : null;
+          if (response.status === 504 && body.error === 'model_timeout')
+            failure.guidance = 'The model timed out. Generation may still finish on the server. Resubmitting starts a new request.';
+          if (response.status === 503 && body.error === 'governance_evidence_timeout')
+            failure.guidance = 'The governance check timed out. Refresh availability before resubmitting.';
+          if (response.status === 408 && body.error === 'request_body_timeout')
+            failure.guidance = 'The request upload timed out. Check your connection before resubmitting.';
         }
         throw failure;
+      }
+      if (url === ENDPOINTS.infer && capability && capability.owned) {
+        var headers = response.headers;
+        requireThat(headers.get('X-SZL-Governed-Inference') === 'owned-khipu-v1' &&
+          headers.get('X-SZL-Source-Revision') === capability.revision &&
+          headers.get('X-SZL-Model-Revision') === capability.contract.model.revision &&
+          headers.get('X-SZL-Nemo-Revision') === NEMO, 'Khipu response identity changed.');
       }
       return body;
     }
@@ -290,31 +448,55 @@
       if (!connected() || loading || active) return;
       capability = null; loading = new Controller(); var thisLoad = loading;
       disabled(false); status.textContent = 'CHECKING — reading the edge contract and availability.';
-      var timer = setTimer(function () { thisLoad.abort(); }, readinessMs);
+      // Bound the panel wait even when a fetch or body reader ignores abort.
+      var timer, deadline = new Promise(function (_, reject) {
+        timer = setTimer(function () { reject(new Error('The availability check timed out. Choose Refresh availability to check again.')); }, readinessMs);
+      });
       try {
-        var responses = await Promise.all([
+        var responses = await Promise.race([deadline, Promise.all([
           json(ENDPOINTS.contract, {method: 'GET', signal: thisLoad.signal}),
           json(ENDPOINTS.health, {method: 'GET', signal: thisLoad.signal})
-        ]);
+        ])]);
         if (!connected() || thisLoad.signal.aborted) return;
-        capability = prepareCapability(responses[0], responses[1]);
+        var next = prepareCapability(responses[0], responses[1]);
+        var provider = next.owned ? 'owned' : 'edge';
+        requireThat(initialProvider === null || initialProvider === provider,
+          'The provider changed. Keep a copy of your draft and reload before continuing.');
+        initialProvider = provider;
+        capability = next;
+        if (capability.owned) {
+          description.textContent = 'Ask Khipu a question and inspect the public evidence behind its proposal.';
+          boundary.textContent = 'Proposal only · No action authority · Unsigned receipt held in memory';
+          privacy.textContent = 'Generate proposal sends your prompt to the Khipu CPU service on this Space. No draft is saved in browser storage.';
+          evidenceDetails.hidden = true;
+        }
         var selected = effort.value; effort.replaceChildren();
         var placeholder = node('option', '', 'Choose a model lane', effort); placeholder.value = '';
-        capability.efforts.forEach(function (key) { var option = node('option', '', EFFORTS[key], effort); option.value = key; });
+        capability.efforts.forEach(function (key) { var option = node('option', '', capability.owned ? 'SZL Khipu · CPU' : EFFORTS[key], effort); option.value = key; });
         effort.value = capability.efforts.indexOf(selected) !== -1 ? selected : (capability.efforts.find(function (key) { return key !== 'lora'; }) || '');
         prompt.maxLength = capability.limits.prompt; tokens.min = capability.limits.minimum; tokens.max = capability.limits.maximum;
         if (!tokens.value) tokens.value = capability.limits.defaultTokens;
-        evidenceHint.textContent = 'Up to ' + capability.limits.items + ' items; ' + capability.limits.item + ' characters each; ' + capability.limits.total + ' characters combined.';
+        if (!capability.owned) evidenceHint.textContent = 'Up to ' + capability.limits.items + ' items; ' + capability.limits.item + ' characters each; ' + capability.limits.total + ' characters combined.';
         evidenceRows.forEach(function (row) { row.excerpt.maxLength = capability.limits.item; });
         availableBody.replaceChildren();
         var facts = node('dl', 'gp-facts', null, availableBody);
         pair(facts, 'Runtime source revision', capability.revision);
+        if (capability.owned) {
+          pair(facts, 'Model', capability.contract.model.repository);
+          pair(facts, 'Model revision', capability.contract.model.revision);
+          pair(facts, 'Public evidence handles in readiness check', count(capability.health.checks.second_brain.probe_handle_count));
+          pair(facts, 'Receipt', 'Unsigned · Process memory only');
+          showLane();
+          status.textContent = 'AVAILABLE — Khipu CPU is ready for a proposal. Review is required.';
+          return;
+        }
         pair(facts, 'Provider', text(capability.contract.runtime.provider));
         pair(facts, 'Receipt signature', 'UNSIGNED_EDGE — verification unavailable');
         pair(facts, 'Receipt persistence', 'NONE');
         memory(availableBody, capability.health.second_brain);
         showLane(); status.textContent = 'AVAILABLE — choose a model lane and explicitly generate a proposal. Model quality is not verified.';
       } catch (error) {
+        capability = null;
         if (connected()) {
           status.textContent = 'UNAVAILABLE — ' + (thisLoad.signal.aborted ? 'The availability check timed out.' : error.message);
           availableBody.replaceChildren(); node('p', 'gp-note', 'No compatible runtime contract is available. Refresh to check again.', availableBody);
@@ -329,6 +511,19 @@
       result.replaceChildren(); result.hidden = false;
       node('h3', '', 'Model proposal · unverified', result);
       node('pre', 'gp-output', body.output, result);
+      if (capability.owned) {
+        node('p', 'gp-boundary', 'Unsigned Khipu proposal · CPU · No action authority', result);
+        var evidence = node('dl', 'gp-facts', null, result);
+        pair(evidence, 'Request ID', body.request_id);
+        pair(evidence, 'Model revision', body.model.revision);
+        pair(evidence, 'Source revision', body.source_revision);
+        body.evidence_handles.forEach(function (item) {
+          if (body.citations.includes(item.node_id)) pair(evidence, '[' + item.node_id + ']', item.source);
+        });
+        pair(evidence, 'Receipt SHA-256', body.receipt.receipt_sha256);
+        pair(evidence, 'Receipt storage', 'Process memory only');
+        return;
+      }
       node('p', 'gp-boundary', 'No action was authorized. The receipt is unsigned and has no durable edge storage.', result);
       var details = node('details', 'gp-details', null, result); details.open = true;
       node('summary', '', 'Inspect run evidence', details);
@@ -403,16 +598,20 @@
       try {
         var body = await json(ENDPOINTS.infer, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(request), signal: run.controller.signal});
         if (!connected() || active !== run || run.controller.signal.aborted) return;
-        validateProposal(body, capability, request.effort);
-        if (!connected() || active !== run || run.controller.signal.aborted) return;
-        await verifyHashes(body, win.crypto);
+        if (capability.owned) {
+          await checkOwned(body, capability, request, win.crypto);
+        } else {
+          validateProposal(body, capability, request.effort);
+          if (!connected() || active !== run || run.controller.signal.aborted) return;
+          await verifyHashes(body, win.crypto);
+        }
         if (!connected() || active !== run || run.controller.signal.aborted) return;
         renderProposal(body, request.effort);
         status.textContent = 'PROPOSAL RECEIVED — hashes matched locally. Review required; unsigned receipt, no action authority.';
       } catch (error) {
         if (!connected() || active !== run) return;
         status.textContent = error.edgeCode
-          ? 'FAILED — ' + error.edgeCode + (error.attemptId ? '. Attempt ID: ' + error.attemptId : '') + '. No automatic retry was made.'
+          ? 'FAILED — ' + (error.guidance ? error.guidance + ' ' : '') + error.edgeCode + (error.attemptId ? '. Attempt ID: ' + error.attemptId : '') + '. No automatic retry was made.'
           : 'OUTCOME UNKNOWN — ' + error.message + ' The server may have completed generation. No automatic retry was made.';
       } finally {
         clearTimer(run.timer);

@@ -483,6 +483,8 @@ class SourceAndWorkflowContractTests(unittest.TestCase):
             "SZL_SECURITY_TOKEN_1",
             "SZL_SECURITY_TOKEN_5",
             "github.token",
+            "secrets.SZL_ORG_PAT",
+            "SZL_SECURITY_TOKEN_6",
             "--revision \"$GITHUB_SHA\"",
             "--apply",
             "retention-days: 90",
@@ -500,6 +502,86 @@ class SourceAndWorkflowContractTests(unittest.TestCase):
             "SZL_SECURITY_TOKEN: ${{",
         ):
             self.assertNotIn(forbidden, workflow)
+
+    def test_slot_six_preserves_owner_provisioned_fallback(self):
+        workflow = (ROOT / ".github" / "workflows" / "private-security-posture.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("SZL_SECURITY_TOKEN_6: ${{ secrets.SZL_ORG_PAT }}", workflow)
+        self.assertLess(
+            posture.SECURITY_TOKEN_ENV_NAMES.index("SZL_SECURITY_TOKEN_5"),
+            posture.SECURITY_TOKEN_ENV_NAMES.index("SZL_SECURITY_TOKEN_6"),
+        )
+
+    def test_slot_six_fallback_follows_the_workflow_token(self):
+        environ = {"SZL_SECURITY_TOKEN_5": "token-five", "SZL_SECURITY_TOKEN_6": "token-six"}
+        self.assertEqual(posture.security_token_candidates(environ), ["token-five", "token-six"])
+
+    def test_observation_fallback_cannot_authorize_issue_writes(self):
+        for slot_five in (None, "", "  "):
+            environ = {"SZL_SECURITY_TOKEN_6": "token-six"}
+            if slot_five is not None:
+                environ["SZL_SECURITY_TOKEN_5"] = slot_five
+            with self.subTest(slot_five=slot_five):
+                self.assertEqual(posture.security_token_candidates(environ), ["token-six"])
+                with self.assertRaisesRegex(posture.PostureError, "ISSUE_TOKEN_UNAVAILABLE"):
+                    posture.issue_token_candidate(environ)
+        self.assertEqual(posture.issue_token_candidate({"SZL_SECURITY_TOKEN_5": " token-five "}), "token-five")
+
+    def test_main_uses_workflow_token_for_issues_not_observation_fallback(self):
+        clients = []
+
+        def client(token):
+            clients.append(token)
+            return object()
+
+        report = None
+        with tempfile.TemporaryDirectory() as directory:
+            report = str(Path(directory) / "receipt.json")
+            argv = [
+                "private_security_posture.py",
+                "--repository",
+                "szl-holdings/a11oy",
+                "--revision",
+                "a" * 40,
+                "--report",
+                report,
+                "--apply",
+            ]
+            with (
+                mock.patch.dict(
+                    posture.os.environ,
+                    {"SZL_SECURITY_TOKEN_5": " token-five ", "SZL_SECURITY_TOKEN_6": "token-six"},
+                    clear=True,
+                ),
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.object(posture, "GitHubClient", side_effect=client),
+                mock.patch.object(
+                    posture,
+                    "collect_family_with_fallback",
+                    return_value={
+                        "status": "OBSERVED",
+                        "reason": None,
+                        "http_status": 200,
+                        "open_count": 0,
+                        "severity": {name: 0 for name in posture.SEVERITIES},
+                        "pages_observed": 1,
+                    },
+                ),
+                mock.patch.object(
+                    posture, "collect_status_with_fallback", return_value={"status": "UNAVAILABLE"}
+                ),
+                mock.patch.object(posture, "collect_governance_with_fallback", return_value={}),
+                mock.patch.object(posture, "synchronize_issue", return_value="NOT_REQUIRED") as sync,
+            ):
+                self.assertEqual(posture.main(), 0)
+            receipt = json.loads(Path(report).read_text(encoding="utf-8"))
+        self.assertEqual(clients, ["token-five", "token-six", "token-five"])
+        self.assertEqual(sync.call_args.args[1], "szl-holdings/a11oy")
+        self.assertEqual(receipt["incident_action"], "NOT_REQUIRED")
+        self.assertEqual(posture.public_receipt_errors(receipt), [])
+        self.assertNotIn("token-five", json.dumps(receipt))
+        self.assertNotIn("token-six", json.dumps(receipt))
 
 
 if __name__ == "__main__":

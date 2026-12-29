@@ -57,18 +57,24 @@ jobs:
           set -euo pipefail
           mkdir -p reports
           source_sha="$(git rev-parse HEAD)"
+          # Raw rejects stay on the read-only runner. Re-fetch exact inputs in
+          # the second job using authenticated run and artifact metadata.
           python scripts/materialize_brain_frontier_v7.py \
+            --private-diagnostics-dir "$RUNNER_TEMP/brain-frontier-private" \
             --output console/assets/brain-frontier-v7.json \
             | tee reports/brain-frontier-v7-materialization.json
           python -m py_compile scripts/materialize_brain_frontier_v7.py scripts/brain_frontier_v7_refresh.py scripts/observe_ouroboros_frontier.py
           node --check console/assets/brain-frontier-v7.js
           python -m pip install --disable-pip-version-check --no-cache-dir "pytest==8.3.5" "PyYAML==6.0.2"
-          python -m pytest -q \
+          PYTHONPATH=.:tests:scripts python -m pytest -q \
             tests/test_brain_frontier_v7.py \
             tests/test_brain_frontier_v7_surface.py \
             tests/test_brain_frontier_v7_refresh.py \
             tests/test_brain_frontier_loop_wiring.py \
-            tests/test_ouroboros_frontier_observation.py
+            tests/test_ouroboros_frontier_observation.py \
+            tests/test_brain_frontier_rejected_rollover.py \
+            tests/test_brain_frontier_private_rejection.py \
+            tests/test_brain_frontier_audit_only.py
           git diff --check
           changed=false
           if ! git diff --quiet -- console/assets/brain-frontier-v7.json; then
@@ -152,6 +158,8 @@ jobs:
         if: needs.materialize.result == 'success' && needs.materialize.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.BRAIN_FRONTIER_PR_TOKEN || github.token }}
+          GH_READ_TOKEN: ${{ secrets.GH_READ_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
           CREDENTIAL_KIND: ${{ secrets.BRAIN_FRONTIER_PR_TOKEN != '' && 'automation-token' || 'github-token' }}
           BRAIN_FRONTIER_SIGN: "1"
           BRAIN_FRONTIER_COMMITTER_NAME: "Lutar, Stephen P."
@@ -195,6 +203,7 @@ jobs:
           path: |
             ${{ env.RECEIPT }}
             ${{ env.PROPOSAL }}
+            console/assets/brain-frontier-v7.json
           if-no-files-found: error
           retention-days: 90
       - name: Require a verified review PR or validated no-change outcome

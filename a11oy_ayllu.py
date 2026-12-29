@@ -13,7 +13,7 @@ Receipts use `szl_dsse` when present, else an honest UNSIGNED DSSE envelope (nev
 fabricated signature). The DSSE payload chains the backend model + energy-receipt hash.
 
 Routes:
-  GET  /api/{ns}/v1/ayllu/roster   — roster + honest live/stub backend status
+  GET  /api/{ns}/v1/ayllu/roster   — roster + router configuration and catalog evidence
   POST /api/{ns}/v1/ayllu/ask      — one persona, bounded + honest + receipted
   POST /api/{ns}/v1/ayllu/council  — bounded multi-persona deliberation (capped fan-out)
   GET  /api/{ns}/v1/ayllu/lounge   — recent collaboration feed
@@ -768,6 +768,100 @@ def _mint_council_chain(contract: Dict[str, Any], ns: str = "a11oy",
         }
 
 
+def _profile_state(row: Any) -> str:
+    """Classify one profile. Tag presence never promotes an artifact."""
+    if not isinstance(row, dict):
+        return "UNKNOWN"
+    expected = row.get("expected_model")
+    if not isinstance(expected, str) or not expected.strip():
+        return "UNKNOWN"
+    state = row.get("catalog_state")
+    if state in ("MODEL_CATALOG_UNAUTHORIZED", "MODEL_CATALOG_MALFORMED",
+                 "MODEL_CATALOG_UNAVAILABLE"):
+        return state
+    if state != "MODEL_CATALOG_OBSERVED":
+        return "UNKNOWN"
+    if expected != expected.strip():
+        return "CONFIG_MISMATCH"
+    if (row.get("available") is True and row.get("served_model") == expected
+            and row.get("state") == "EXACT_TAG_OBSERVED_ARTIFACT_UNBOUND"):
+        return "TAG_ONLY"
+    if (row.get("available") is False and row.get("served_model") is None
+            and row.get("state") == "MODEL_TAG_MISSING"):
+        return "MISSING"
+    return "INCONSISTENT"
+
+
+def _profile_checks(family: dict, evidence: dict) -> dict:
+    """Project the same snapshot onto all declared profiles, even on denied requests."""
+    runtime = family.get("runtime_profile_status")
+    rows = runtime.get("profiles") if isinstance(runtime, dict) else None
+    checks = {}
+    for binding in family["personas"]:
+        name = binding["primary_profile"]
+        if name in checks:
+            continue
+        row = rows.get(name) if isinstance(rows, dict) else None
+        tag = row.get("expected_model") if isinstance(row, dict) else None
+        state = evidence["catalog"]
+        if state in ("OBSERVED", "EMPTY"):
+            state = _profile_state(row)
+        checks[name] = {
+            "tag": tag if isinstance(tag, str) and tag and tag == tag.strip() else None,
+            "observation": state,
+            "release_state": binding["profile_state"],
+        }
+    return checks
+
+
+def _roster_evidence(backend: dict[str, Any]) -> dict[str, Any]:
+    """Summarize this request's snapshot. A tag cannot identify a served turn."""
+    mode = backend.get("mode")
+    router = {"live": "CONFIGURED", "stub": "STUB", "unavailable": "UNAVAILABLE"}
+    result: dict[str, Any] = {
+        "router": router.get(mode, "UNKNOWN") if isinstance(mode, str) else "UNKNOWN",
+        "catalog": "UNKNOWN",
+        "turn": "NOT_OBSERVED",
+    }
+    runtime = backend.get("forge_profiles")
+    if not isinstance(runtime, dict):
+        return result
+
+    state = runtime.get("catalog_state")
+    denial = runtime.get("catalog_denial_http_status")
+    denied = type(denial) is int and denial in (401, 403)
+    if state == "MODEL_CATALOG_UNAUTHORIZED" or denied:
+        result["catalog"] = "DENIED"
+        if denied:
+            result["denial_http_status"] = denial
+        return result
+    if state == "MODEL_CATALOG_UNAVAILABLE":
+        result["catalog"] = "UNAVAILABLE"
+        return result
+    if state == "MODEL_CATALOG_MALFORMED":
+        result["catalog"] = "MALFORMED"
+        return result
+    if state != "MODEL_CATALOG_OBSERVED" or denial is not None:
+        return result
+
+    count = runtime.get("served_model_count")
+    profiles = runtime.get("profiles")
+    if type(count) is not int or count < 0 or not isinstance(profiles, dict) or not profiles:
+        return result
+    matches = []
+    for profile in profiles.values():
+        observation = _profile_state(profile)
+        if observation == "TAG_ONLY":
+            matches.append(profile["expected_model"])
+        elif observation != "MISSING":
+            return result
+    if len(set(matches)) > count:
+        return result
+    result.update(catalog="OBSERVED" if count else "EMPTY",
+                  matched_profiles=len(matches), reported_profiles=len(profiles))
+    return result
+
+
 # --- The /ayllu page: a working chat + council UI. 0-CDN (pure inline markup, no
 #     external assets). `__NS__`/`__VERSION__` are substituted at render time so the
 #     JS+CSS braces stay literal (no f-string brace-doubling). --------------------
@@ -788,7 +882,7 @@ h2{font-size:16px;margin:0 0 10px;color:var(--fg)}
 .sub,#family{color:var(--dim);margin:0 0 22px;min-width:0;overflow-wrap:anywhere}
 .badge{font-size:11px;font-weight:700;letter-spacing:.04em;padding:3px 8px;border-radius:20px;
 border:1px solid var(--line);color:var(--dim)}
-.badge.live{color:#0a1;background:#0a2a17;border-color:#1c5}
+.badge.configured{color:#b9d8ff;background:#14283e;border-color:#51739e}
 .badge.stub{color:#da3;background:#2a2109;border-color:#a83}
 .badge.warn{color:#e66;background:#2a1010;border-color:#a44}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 16px;margin:0 0 16px}
@@ -876,6 +970,7 @@ section[id]{scroll-margin-top:72px}
 <span id="count">?</span> personas, one guarded loop. v__VERSION__ ·
 <span title="Curated, cited text appended to every persona's system prompt — no weights changed anywhere.">knowledge instilled, never "trained"</span> ·
 <span id="family">model binding loading</span></p>
+<p id="catalog-status" class="sub" role="status">Checking model catalog…</p>
 
 <section class="card" id="sec-ask">
   <h2>Ask a persona</h2>
@@ -909,6 +1004,8 @@ section[id]{scroll-margin-top:72px}
 
 <section class="card" id="sec-roster">
   <h2>Roster</h2>
+  <p class="small">Forge profiles show the requested tag and its release status.
+  A tag match alone cannot verify the model weights.</p>
   <table id="roster"><thead><tr><th>Persona</th><th>Quechua</th><th>Archetype</th>
   <th>a11oy domain</th><th>Forge intent</th><th>Autonomy</th><th>Knowledge</th></tr></thead><tbody></tbody></table>
   <div class="src" style="margin-top:6px">"Instilled ✓" = the shared, cited Wave-13 leaders
@@ -995,20 +1092,52 @@ function renderTurn(t){
        + `<span class="meta">${model}${tier}${stub}</span></div>`
        + `<div class="ans">${ans}</div></div>`;
 }
+function showRosterEvidence(evidence){
+  const e=evidence||{};
+  const badge=document.getElementById('badge');
+  const router=['CONFIGURED','STUB','UNAVAILABLE'].includes(e.router)?e.router:'UNKNOWN';
+  badge.textContent=router==='CONFIGURED'?'ROUTER CONFIGURED':router;
+  badge.className='badge '+(router==='STUB'?'stub':router==='CONFIGURED'?'configured':'warn');
+  badge.title='Router configuration only. Check each turn for the reported model.';
+  let catalog='Catalog status unknown';
+  if(e.catalog==='DENIED'){
+    const code=[401,403].includes(e.denial_http_status)?' (HTTP '+e.denial_http_status+')':'';
+    catalog='Catalog access denied'+code;
+  }else if(e.catalog==='UNAVAILABLE') catalog='Catalog unavailable';
+  else if(e.catalog==='MALFORMED') catalog='Invalid catalog response';
+  else if(e.catalog==='EMPTY') catalog='Empty catalog';
+  else if(e.catalog==='OBSERVED'){
+    const m=e.matched_profiles, n=e.reported_profiles;
+    if(Number.isSafeInteger(m)&&Number.isSafeInteger(n)&&m>=0&&n>0&&m<=n){
+      catalog='Exact model tags matched for '+m+' of '+n+' reported profiles';
+    }
+  }
+  const status=document.getElementById('catalog-status');
+  status.textContent=catalog+'. Model identity requires a turn receipt.';
+}
+function profileDetail(check){
+  if(!check) return 'No profile evidence';
+  const status=check.observation;
+  const label=status==='TAG_ONLY'?'Tag observed, weights unverified':
+    status==='MISSING'?'Exact tag missing':
+    status==='DENIED'?'Catalog access denied':
+    status==='UNAVAILABLE'?'Catalog unavailable':
+    status==='MALFORMED'?'Invalid catalog response':'Tag unverified';
+  const release=String(check.release_state||'RELEASE_UNKNOWN').replaceAll('_',' ').toLowerCase();
+  return esc(check.tag||'No declared tag')+' | '+label+'<br>'+esc(release);
+}
 async function loadRoster(){
   const {ok,status,data}=await j(api('roster'));
-  if(!ok){
+  if(!ok||!data||!Array.isArray(data.personas)){
     document.getElementById('count').textContent='—';
-    const badge=document.getElementById('badge');
-    badge.textContent='UNAVAILABLE';badge.className='badge warn';
-    badge.title='roster endpoint unavailable ('+String(status)+') — no live state fabricated';
+    showRosterEvidence({router:'UNAVAILABLE'});
+    document.getElementById('catalog-status').textContent=
+      ok?'Invalid roster response.':'Roster unavailable ('+String(status)+').';
+    document.getElementById('family').textContent='model binding unavailable';
     return;
   }
   document.getElementById('count').textContent=data.count;
-  const b=data.backend||{}, badge=document.getElementById('badge'), mode=b.mode||'?';
-  badge.textContent=mode.toUpperCase();
-  badge.className='badge '+(mode==='live'?'live':mode==='stub'?'stub':'warn');
-  badge.title=b.note||'';
+  showRosterEvidence(data.roster_evidence);
   const mf=data.model_family||{}, family=document.getElementById('family');
   family.textContent=(mf.family_id||'model family unknown')+' · '+(mf.binding_state||'UNAVAILABLE');
   family.title='Profile intent only. The actual model is named by each turn receipt.';
@@ -1022,7 +1151,8 @@ async function loadRoster(){
     const mb=p.model_binding||{};
     rows.push(`<tr><td>${chip(p.name)} <b>${esc(p.name)}</b></td><td>${esc(p.quechua)}</td>`
       +`<td>${esc(p.archetype)}</td><td>${esc(p.domain)}</td>`
-      +`<td>${esc(mb.primary_profile||'UNBOUND')}</td>`
+      +`<td>${esc(mb.primary_profile||'UNBOUND')}<br><span class="small">`
+      +profileDetail((data.profile_checks||{})[mb.primary_profile])+'</span></td>'
       +`<td>${esc(p.autonomy_level)}</td><td class="src">${kn}</td></tr>`);
   });
   document.querySelector('#roster tbody').innerHTML=rows.join('');
@@ -1447,9 +1577,28 @@ def register(app, ns: str = "a11oy") -> str:
         except Exception:
             return False
 
+    # Never run blocking catalog I/O on the ASGI event loop. Limit concurrency
+    # per registration, keep observations request-local and propagate cancellation.
+    observation_slots = asyncio.Semaphore(2)
+
+    async def _observe(fn, *args, **kwargs):
+        from szl_provider_http import cancellable_call
+
+        async with observation_slots:
+            return await cancellable_call(fn, *args, **kwargs)
+
     async def _roster(request: "Request") -> "JSONResponse":
-        backend = _backend.backend_status()
+        backend = await _observe(_backend.backend_status)
+        evidence = _roster_evidence(backend)
+        if backend.get("mode") == "live":
+            backend = {
+                **backend,
+                "note": "Router configured. Check the receipt for each turn's reported model.",
+            }
+        family = family_binding(namespace=ns, backend_status=backend)
         return JSONResponse({
+            "roster_evidence": evidence,
+            "profile_checks": _profile_checks(family, evidence),
             "count": len(ROSTER),
             "namespace": ns,
             "personas": [
@@ -1457,7 +1606,7 @@ def register(app, ns: str = "a11oy") -> str:
                 for p in ROSTER
             ],
             "backend": backend,
-            "model_family": family_binding(namespace=ns, backend_status=backend),
+            "model_family": family,
             "law": "a11oy bounded-autonomy (fail-closed Λ-gate); the tribe's unbounded "
                    "'always execute' mandate is NOT adopted",
             "provenance": "ingested from the AlloyScape tribe design; see ayllu/INGEST.md",
@@ -1466,12 +1615,12 @@ def register(app, ns: str = "a11oy") -> str:
 
     async def _model_binding(request: "Request") -> "JSONResponse":
         return JSONResponse(family_binding(
-            namespace=ns, backend_status=_backend.backend_status()))
+            namespace=ns, backend_status=await _observe(_backend.backend_status)))
 
     async def _second_brain(request: "Request") -> "JSONResponse":
         try:
             import a11oy_org_rag as _org_rag
-            rag = _org_rag.status()
+            rag = await _observe(_org_rag.status)
         except Exception as exc:
             rag = {
                 "built": False,
@@ -1480,7 +1629,7 @@ def register(app, ns: str = "a11oy") -> str:
             }
         return JSONResponse(second_brain_binding(
             namespace=ns,
-            backend_status=_backend.backend_status(),
+            backend_status=await _observe(_backend.backend_status),
             rag_status=rag,
             signer_ready=_runtime_signer_ready(request),
         ))
@@ -1488,7 +1637,7 @@ def register(app, ns: str = "a11oy") -> str:
     async def _council_manifest(request: "Request") -> "JSONResponse":
         storage = getattr(request.app.state, "ayllu_council_khipu_storage",
                           council_storage)
-        return JSONResponse(council_manifest(ns, storage))
+        return JSONResponse(await _observe(council_manifest, ns, storage))
 
     async def _ask(request: "Request") -> "JSONResponse":
         ok, retry = _ASK_BUCKET.check()
@@ -1653,7 +1802,7 @@ def register(app, ns: str = "a11oy") -> str:
         council_id = str(uuid.uuid4())
         signer = _runtime_signer(request)
         nemo_route = _nemo_council_route(prompt, sign_fn=signer)
-        contract = _build_council_contract(prompt, result, nemo_route, ns=ns)
+        contract = await _observe(_build_council_contract, prompt, result, nemo_route, ns=ns)
         store = getattr(request.app.state, "ayllu_council_khipu", council_store)
         storage = getattr(request.app.state, "ayllu_council_khipu_storage",
                           council_storage)
@@ -1700,7 +1849,7 @@ def register(app, ns: str = "a11oy") -> str:
 
     app.add_api_route(f"/api/{ns}/v1/ayllu/roster", _roster, methods=["GET"],
                       tags=["ayllu"],
-                      summary="a11oy-native agent roster + live/stub backend status")
+                      summary="a11oy-native agent roster + router configuration and catalog evidence")
     app.add_api_route(f"/api/{ns}/v1/ayllu/model-binding", _model_binding,
                       methods=["GET"], tags=["ayllu"],
                       summary="Honest SZL-Forge family and Yupaq proposal binding")

@@ -19,11 +19,27 @@
 //                         [--out readiness-verdict.json]
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalUnavailableStatus } from "./canonical_unavailable.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+
+// The verdict path comes from --out (a CLI value CodeQL treats as untrusted).
+// Fail closed: the artifact may only be written inside the harness directory,
+// as a .json file, so a hostile --out can never redirect the write elsewhere
+// (CodeQL js/http-to-file-access). Callers today use the in-dir default.
+export function resolveVerdictOutPath(raw, rootDir = HERE) {
+  const root = resolve(rootDir);
+  const resolved = resolve(String(raw));
+  if (!resolved.startsWith(root + sep)) {
+    throw new Error(`--out must stay inside the harness directory (${root}); refusing to write outside it: ${resolved}`);
+  }
+  if (extname(resolved) !== ".json") {
+    throw new Error(`--out must be a .json path (got ${resolved})`);
+  }
+  return resolved;
+}
 
 function arg(name, def) {
   const i = process.argv.indexOf("--" + name);
@@ -53,7 +69,7 @@ const SAMPLES = boundedIntegerArg("samples", 5, { min: 1, max: 20 });
 const CONCURRENCY = boundedIntegerArg("concurrency", 2, { min: 1, max: 32 });
 const TIMEOUT_MS = boundedIntegerArg("timeout", 15000, { min: 1, max: 120000 });
 const REPORT_ONLY = !!arg("report-only", false) || !!arg("soft", false);
-const OUT = String(arg("out", join(HERE, "readiness-verdict.json")));
+const OUT = resolveVerdictOutPath(arg("out", join(HERE, "readiness-verdict.json")));
 const RETRIES = boundedIntegerArg("retries", 2, { min: 0, max: 10 }); // cold-burst 404s on deep tabs
 const AWAIT_READINESS = arg("await-readiness", false) === true;
 const AWAIT_TIMEOUT_MS = boundedIntegerArg("await-timeout", 180000, {

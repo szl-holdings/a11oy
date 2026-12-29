@@ -150,6 +150,8 @@ def test_service_fault_blocks_otherwise_ready_capabilities(health_route, monkeyp
     assert body["status"] == "degraded"
     assert body["operational_readiness"]["ready"] is False
     assert body["operational_readiness"]["service_blockers"] == ["storage-unavailable"]
+    assert body["operational_readiness"]["status"] == "NOT_READY"
+    assert body["operational_readiness"]["frontier"]["blocked_tiles"] == []
 
 
 def test_unknown_capability_evidence_never_becomes_ready(health_route):
@@ -340,3 +342,190 @@ def test_malformed_or_mismatched_not_runtime_verifiable_fails_closed(
 
     assert result["status"] == "unavailable"
     assert result["endpoints_live"] is None
+
+
+@pytest.mark.parametrize("mutation", [
+    lambda r: r.pop("not_runtime_verifiable"),
+    lambda r: r.update(not_runtime_verifiable=None),
+    lambda r: r.update(not_runtime_verifiable={}),
+    lambda r: r.update(ready_tiles=["running", "running"]),
+    lambda r: r.update(ready_tiles=["running", "unobserved"]),
+    lambda r: r.update(ready_tiles=["running"], not_runtime_verifiable=[{"name": "composite"}]),
+    lambda r: r.update(state="NOT_READY"),
+])
+def test_inconsistent_partition_cannot_report_ready(signal, monkeypatch, mutation):
+    observed = producer(monkeypatch, tile("running"))
+    mutation(observed["summary"]["operational_readiness"])
+    assert signal()["status"] == "unavailable"
+
+
+def test_blocked_capability_cannot_be_reclassified_as_exempt(signal, monkeypatch):
+    observed = producer(monkeypatch, tile("stopped", ready=False))
+    readiness = observed["summary"]["operational_readiness"]
+    readiness.update(ready=True, state="READY", blocked_tiles=[],
+                     not_runtime_verifiable=[{"name": "stopped"}])
+    assert signal()["status"] == "unavailable"
+
+
+def test_duplicate_card_and_matching_duplicate_name_fail_closed(signal, monkeypatch):
+    producer(monkeypatch, tile("running"), tile("running"))
+    assert signal()["status"] == "unavailable"
+
+
+def test_summary_can_list_the_same_ready_capabilities_in_another_order(signal, monkeypatch):
+    observed = producer(monkeypatch, tile("running"))
+    observed["summary"]["operational_readiness"]["ready_tiles"].reverse()
+    assert signal()["status"] == "ok"
+
+
+def test_health_deadline_is_shared_and_preserves_independent_observations(
+        health_route, monkeypatch):
+    import threading
+    import szl_backend_hardening as bh
+
+    client, scope = health_route
+    release = threading.Event()
+    entered = threading.Event()
+    calls = []
+
+    def cold_frontier():
+        calls.append("frontier")
+        entered.set()
+        assert release.wait(5)
+        return {"status": "ok", "operational_readiness": {"ready": True}}
+
+    monkeypatch.setattr(bh, "HEALTH_PROBE_BUDGET_S", 0.2)
+    scope["_frontier_liveness_signal"] = cold_frontier
+    scope["_sovereign_health_signal"] = lambda: {"label": "observed"}
+    scope["_brain_health_signal"] = lambda: {"pulse_ok": True}
+    with client:
+        try:
+            for _ in range(2):
+                response = client.get("/api/a11oy/healthz")
+                assert entered.is_set()
+                assert response.status_code == 200
+                body = response.json()
+                assert body["operational_readiness"]["ready"] is False
+                assert body["operational_readiness"]["status"] == "UNAVAILABLE"
+                assert "frontier-probe-unavailable" in body["degraded_reasons"]
+                assert body["operational_readiness"]["frontier"] is None
+                assert body["operational_readiness"]["service_blockers"] == body["degraded_reasons"]
+                assert body["rollup"]["frontier"]["error"] == "HEALTH_PROBE_DEADLINE"
+                assert body["rollup"]["sovereign"] == {"label": "observed"}
+                assert body["rollup"]["brain"] == {"pulse_ok": True}
+            assert calls == ["frontier"]
+        finally:
+            release.set()
+
+
+def test_health_waiter_cancellation_never_duplicates_probe_or_reuses_completed_result():
+    import asyncio
+    import threading
+    import szl_backend_hardening as bh
+
+    async def scenario():
+        app = FastAPI()
+        entered = threading.Event()
+        release = threading.Event()
+        calls = []
+
+        def probe():
+            calls.append(1)
+            entered.set()
+            assert release.wait(5)
+            return {"sample": len(calls)}
+
+        async def dep():
+            return {"status": "ok"}
+
+        async def read():
+            return await bh.health_probe_snapshot(app, dep, probe, dict, dict)
+
+        first = asyncio.create_task(read())
+        try:
+            assert await asyncio.to_thread(entered.wait, 2)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            others = [asyncio.create_task(read()) for _ in range(24)]
+            await asyncio.sleep(0)
+        finally:
+            release.set()
+        for snapshot in await asyncio.gather(*others):
+            assert snapshot[1] == {"sample": 1}
+        assert len(calls) == 1
+        assert (await read())[1] == {"sample": 2}
+
+    asyncio.run(scenario())
+
+
+def test_health_deadline_preserves_storage_block_and_redacts_errors(health_route, monkeypatch):
+    import asyncio
+    import szl_backend_hardening as bh
+
+    client, scope = health_route
+
+    async def slow():
+        await asyncio.sleep(5)
+
+    def failed():
+        raise ValueError("sensitive probe details")
+
+    monkeypatch.setattr(bh, "HEALTH_PROBE_BUDGET_S", 0.15)
+    scope["sys"].modules["gdw_runtime"] = SimpleNamespace(
+        storage_block=lambda: {"reason": "TEST_BLOCK"})
+    scope["_healthz_dep_ping"] = slow
+    scope["_frontier_liveness_signal"] = failed
+    scope["_sovereign_health_signal"] = failed
+    scope["_brain_health_signal"] = failed
+    with client:
+        response = client.get("/api/a11oy/healthz")
+    body = response.json()
+    assert response.status_code == 503
+    assert body["operational_readiness"]["ready"] is False
+    assert "gdw-storage-blocked" in body["degraded_reasons"]
+    assert "node-backend-unavailable" in body["degraded_reasons"]
+    assert "sovereign-probe-unavailable" in body["degraded_reasons"]
+    assert "brain-probe-unavailable" in body["degraded_reasons"]
+    assert body["rollup"]["sovereign"]["reachable"] is False
+    assert body["rollup"]["brain"]["pulse_ok"] is False
+    assert body["rollup"]["frontier"]["error"] == "HEALTH_PROBE_FAILED"
+    assert "sensitive probe details" not in response.text
+
+def test_slow_storage_read_is_shared_and_cannot_block_unrelated_liveness(health_route, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import szl_backend_hardening as bh
+
+    client, scope = health_route
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def cold_storage():
+        calls.append(1)
+        entered.set()
+        release.wait(3)
+        return {"status": "available"}
+
+    async def heartbeat():
+        return {"progress": True}
+
+    scope["app"].add_api_route("/probe-test/heartbeat", heartbeat)
+    scope["_ledger_storage_signal"] = cold_storage
+    monkeypatch.setattr(bh, "HEALTH_PROBE_BUDGET_S", 0.2)
+    with client, ThreadPoolExecutor(max_workers=3) as workers:
+        first = workers.submit(client.get, "/api/a11oy/healthz")
+        try:
+            assert entered.wait(1)
+            heartbeat_reply = workers.submit(client.get, "/probe-test/heartbeat")
+            assert heartbeat_reply.result(timeout=1).json() == {"progress": True}
+            second = workers.submit(client.get, "/api/a11oy/healthz")
+            for future in (first, second):
+                body = future.result(timeout=1).json()
+                assert body["status"] == "degraded"
+                assert "storage-unavailable" in body["degraded_reasons"]
+                assert body["storage"]["error"] == "HEALTH_PROBE_DEADLINE"
+            assert calls == [1]
+        finally:
+            release.set()
