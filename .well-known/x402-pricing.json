@@ -2,12 +2,12 @@
   "schema": "szl.x402-pricing/v2",
   "protocol": "x402",
   "x402_version": 2,
-  "as_of": "2026-12-28T02:34:00Z",
+  "as_of": "2026-12-28T02:53:15Z",
   "source": {
     "catalog": "https://github.com/szl-holdings/szl-gov/blob/main/pricing/catalog.yaml",
-    "catalog_sha256": "b9c569b8f047444d14fa0143e6519a614337c6e4b70d9c9dce3a219848735bce",
+    "catalog_sha256": "3f9e99ff96f29a9fdb043e14ae1126f9b6124d49241bbd2adca159624ade4184",
     "generator": "szl-gov tools/pricing_catalog.py",
-    "rules_checked_against": "the Cloudflare API readback on 28 December 2026 and unsigned HTTP 402 responses from the three inference endpoints"
+    "rules_checked_against": "the 28 December 2026 redacted export with the single observed provider expression update applied"
   },
   "authority": "The HTTP 402 PAYMENT-REQUIRED response from the gateway is authoritative. This file lists what the exported gateway rules charged at as_of; a rule edited in the Cloudflare dashboard after as_of is not reflected until the catalog is updated and regenerated.",
   "payment": {
@@ -24,19 +24,16 @@
   "paid_surfaces": [
     {
       "id": "inference-completions-responses",
-      "surface": "chat, completions and responses",
+      "surface": "chat completions",
       "zone": "a-11-oy.com",
       "host": "inference.a-11-oy.com",
       "host_note": "the rule matches this hostname only",
-      "path_prefixes": [
-        "/v1/completions",
-        "/v1/responses",
-        "/v1/chat/completions"
-      ],
+      "path_exact": "/v1/chat/completions",
+      "query_empty": true,
       "methods": [
         "POST"
       ],
-      "methods_basis": "The active rule selects POST explicitly. Unsigned POST requests to all three paths returned HTTP 402.",
+      "methods_basis": "The provider rule selects only POST on the exact chat path with an empty query.",
       "audience": "everyone",
       "scheme": "exact",
       "amount_atomic": "20000",
@@ -165,7 +162,7 @@
     }
   ],
   "rule_counts": {
-    "as_of": "2026-12-28T02:34:00Z",
+    "as_of": "2026-12-28T02:53:15Z",
     "zones": [
       {
         "zone": "a-11-oy.com",
@@ -187,7 +184,7 @@
     "rules_enabled": 1
   },
   "limits": [
-    "This rule matches POST requests by path prefix. GET and OPTIONS are outside its scope. Check the live payment request before paying.",
+    "Only POST to the exact chat path with an empty query matches the provider rule. Do not pay Worker challenges on other paths.",
     "No paid request was submitted. Origin access and successful inference after payment remain unverified.",
     "Eligibility: Cloudflare's Monetization Gateway requires buyers and sellers to be based in the United States.",
     "A payment request does not establish settlement or revenue."
