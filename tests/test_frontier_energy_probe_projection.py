@@ -66,3 +66,44 @@ class EnergyProbeProjectionTests(unittest.TestCase):
             ready, reasons = frontier._tile_operational_readiness(tile)
             self.assertFalse(ready)
             self.assertIn("no_gpu_reachable", reasons)
+
+    def test_skipped_dispatch_is_distinct_from_failed_requests(self):
+        tile = self.tile(running=False, node_status={}, window_measured_jobs=0,
+                         lung_probe={
+                             "sensitive": {"reachable": False, "reason": "metered_endpoint_excluded"},
+                             "other": {"reachable": False, "reason": "dns_failure"},
+                         },
+                         catalog_blocks=[
+                             {"kind": "embed", "reason": "catalog_unavailable", "node": "sensitive"},
+                             {"kind": "generate", "reason": "model_not_advertised"},
+                             {"kind": "embed", "reason": "catalog_unavailable"},
+                             {"kind": [], "reason": "model_not_advertised"},
+                             {"kind": "generate", "reason": {"sensitive": 1}},
+                             {"kind": "unexpected", "reason": "catalog_unavailable"}, None,
+                         ],
+                         dispatch_failures=[{"kind": "generate", "reason": "private-http-error"}])
+        ready, reasons = frontier._tile_operational_readiness(tile)
+        self.assertFalse(ready)
+        self.assertIn("no_measured_energy_window", reasons)
+        self.assertEqual([r for r in reasons if r.startswith("last_energy_")], [
+            "last_energy_probe_dns_failure",
+            "last_energy_embed_catalog_unavailable",
+            "last_energy_generate_model_not_advertised",
+            "last_energy_metered_endpoint_excluded",
+        ])
+        for hidden in ("private-http-error", "sensitive", "unexpected"):
+            self.assertNotIn(hidden, json.dumps(tile))
+
+    def test_exclusion_requires_literal_false_and_valid_container(self):
+        for flag in (None, 0, "false", True):
+            tile = self.tile(node_status={}, catalog_blocks={"reason": "catalog_unavailable"},
+                             lung_probe={"secret": {"reachable": flag, "reason": "metered_endpoint_excluded"}})
+            ready, reasons = frontier._tile_operational_readiness(tile)
+            self.assertFalse(ready)
+            self.assertFalse(any(r.startswith("last_energy_") for r in reasons))
+
+    def test_other_skips_do_not_veto_a_verified_sweep(self):
+        tile = self.tile(lung_probe={"another": {"reachable": False, "reason": "metered_endpoint_excluded"}},
+                         catalog_blocks=[{"kind": "generate", "reason": "model_not_advertised"}])
+        self.assertEqual(frontier._tile_operational_readiness(tile), (True, []))
+        self.assertEqual(tile["operational_evidence"]["reasons"], [])
