@@ -456,6 +456,10 @@ def test_home_checks_upstream_model_and_is_never_an_ollama_anchor(
     from email.message import Message
     from unittest.mock import MagicMock
 
+    # Freeze only the cache timestamp. Real microseconds can contain the
+    # port fixture (for example, .919765), obscuring an actual disclosure.
+    cached_at = "2026-12-28T23:24:57.000001+00:00"
+    monkeypatch.setattr(home_pin, "_now_iso", lambda: cached_at)
     bh = home_pin
     monkeypatch.delenv("A11OY_COMPUTE_POOL_RECEIPT_DIR", raising=False)
     monkeypatch.setenv("A11OY_GPU_NODE_BLACKWELL_PRIMARY_IP", "example.invalid")
@@ -471,6 +475,7 @@ def test_home_checks_upstream_model_and_is_never_an_ollama_anchor(
     response.read.return_value = body
     cache = bh.TTLCache()
     pool = bh.probe_fabric_pool(cache=cache, timeout=0.4)
+    assert pool["cached_at"] == cached_at
     connection.assert_called_once_with("127.0.0.1", 19765, timeout=0.4)
     conn.request.assert_called_once_with("GET", "/v1/models", headers={"Accept": "application/json"})
     conn.close.assert_called_once()
