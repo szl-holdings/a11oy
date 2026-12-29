@@ -34,6 +34,14 @@ prompt. This default path performs no HTTP calls. A mismatch stops the check.
 Reconcile the approved release and the actual served model before continuing.
 Do not substitute an eligible alias for different weights.
 
+In `szl.blackwell-operator-check/v1` reports, `model_id_status` distinguishes an
+unset or empty model ID (`MISSING`, equivalent to `MODEL_ID_MISSING` on the
+public route with the same configuration) from an invalid ID. `INVALID` includes whitespace
+and path-shaped values. `VALID_FORMAT` checks syntax only. It cannot establish
+a route match, loaded weights or permission to run. Detected configuration changes
+clear the observation to `NOT_CHECKED`. The v1 route check still reports
+`MODEL_ID_INVALID` for both empty and malformed IDs. The CLI never prints the ID.
+
 For a single offline check of all six activation settings, run
 `python -B -m tools.check_blackwell_operator --configuration`. The command
 reports all local errors in `configuration_errors` and the independent route
@@ -62,6 +70,33 @@ fresh check. Never derive the expected digest from the file under test. The
 [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
 supports configurable aliases. Separate the byte comparison from the
 [release provenance check](https://slsa.dev/spec/v1.2/verifying-artifacts).
+
+### Compare a captured model inventory offline
+
+Before changing either the operator or the model server, feed one complete
+`GET /v1/models` response from the verified private listener to the CLI.
+Keep the response private. Use a trusted checkout in the intended operator
+environment and leave any missing model setting unset.
+
+```sh
+python -B -m tools.check_blackwell_operator --inventory-stdin < private-inventory.json
+```
+
+The command reads up to 65,537 bytes from standard input. Input must end at
+EOF and fit in 65,536 bytes. It uses the worker's single-model and alias rules,
+then compares the observed ID independently with the local setting (`pin`) and
+the restricted catalog selection (`observed_route`). A missing pin and a
+route mismatch can appear together. Resolve the release identity before
+setting the pin. Never derive a pin from the captured name.
+
+Exit 0 with `INVENTORY_MATCH_ONLY` means both name comparisons matched.
+Exit 2 means at least one comparison failed or could not be made. The command
+does no network I/O, contacts no meter and grants no authority. A capture
+can be stale or fabricated. It cannot verify a running server, the loaded
+weights, a remote deployment or the source of the response. The live
+governance and authenticated enrollment checks below still apply.
+
+### Check the operator settings
 
 Before testing the forwards, run
 `python -B -m tools.check_blackwell_operator --preflight` in the operator
@@ -136,6 +171,16 @@ Removing the opt-in restores the existing default pool and autostart policy on
 restart, so keep it set while isolating a broken forward.
 
 ## Dispatch policy
+
+A worker keeps its original mode, model ID, artifact digest, GPU UUID and both
+forward ports. It rechecks these settings during startup, before dispatch,
+during meter polling and before recording a job. An observed mismatch blocks
+the next step and reports `access_configuration_error`. A request already sent
+may still consume energy. The worker discards that window if it detects a
+change before recording it. These checks cannot detect a change reverted
+between reads or verify the artifact behind a forward. Stop the worker before
+changing settings, verify the host and forwards, then recreate the worker and
+repeat the operator check before explicit activation.
 
 Both manual start and every inference require governance. The operator evaluates
 the fixed prompt through the read-only governed turn with a RESTRICTED floor.

@@ -1,0 +1,76 @@
+# Advisory coding review with Kimi and Nemotron
+
+The operator can call `coding_review_sync` from the repository root in an
+existing Python environment. The configured Ollama endpoint must serve
+`kimi-k3.1-pro:cloud` and `nemotron-3.5-super:cloud`. Both calls can incur
+cloud usage. The operator supplies `A11OY_OLLAMA_URL` and explicitly opts
+in with `A11OY_OLLAMA_ALLOW_CLOUD=1`. Use a task already cleared for that
+provider. The classifier can miss confidential material.
+
+```python
+from szl_second_reader import CODING_CHECKS, coding_review_sync, replay_decision
+
+review = coding_review_sync(
+    "Write a Python median function and test even, odd and empty inputs.",
+    declared="PUBLIC",
+)
+print(review["stage"], review["status"])
+if review["proposal"] is not None:
+    print("Draft ready for independent tests and review")
+```
+
+This is a single operator call. Kimi gets at most 2,048 generated tokens.
+Nemotron gets at most 4,096, including reasoning. The composed review prompt
+must fit 4,096 characters. Oversized proposals, missing reviewers, conflicting
+JSON reports and explicit reader error or refusal fields yield no proposal. The helper does not run the code,
+retry, open a route or authorize publication. Public fan-out remains blocked.
+There is no shared spending or concurrency control in this helper.
+
+## What the score means
+
+The four checks cover the task, correctness, boundaries and tests. Each has
+weight one unless the caller supplies an ordered sequence of positive weights.
+Rescale extremes to ordinary finite values. Boolean, subnormal, unordered and
+unrepresentable weight inputs are rejected. A11oy caps scores at 0.97 and
+uses the existing `szl_verify_nine.admit` rule. The unrounded geometric mean
+must reach 0.80 and every score must be positive. A score that displays as
+0.8000 can still fall below the threshold. The check scores are model opinions.
+A proposal can contain errors even if the reader assigned full marks.
+
+## Replay
+
+For a scored decision retain only `review["replay"]` and separately preserve
+the matching Khipu receipt. Obtain its payload digest from the retained
+receipt for the same namespace, organ and sequence. Never accept an expected
+digest supplied by the record under test. The in-process DAG does not survive
+a restart. A digest comparison alone establishes neither authorship nor truth.
+
+```python
+result = replay_decision(
+    saved_record, payload_digest=retained_receipt["payload_digest"],
+    checks=CODING_CHECKS,
+)
+```
+
+The record binds the ordered IDs, check-text digest, effective weights, model
+identifiers, post-cap scores, threshold, ceiling and decision. It omits task,
+answer and rubric text. Treat custom identifiers as metadata and keep them
+free of private information. A replay performs no network calls and emits no
+new receipt. Older receipts without a record cannot be reconstructed from
+their digest alone. Unscored outcomes set `replay` to `None`.
+
+The lower-level `second_read` retains its existing diagnostic answer field.
+Use the coding helper for draft selection. Reader parsing now accepts a
+single JSON document with an optional initial reasoning block and code fence.
+The hosted test job runs `tests/test_second_reader.py` with offline voters.
+
+## Design references
+
+- [Anthropic's evaluator workflow](https://www.anthropic.com/research/building-effective-agents)
+  informed the separation of proposal and critique.
+- [OpenAI's engineering account](https://openai.com/index/harness-engineering/)
+  informed the use of machine-checkable regression tests.
+- [Google DeepMind's AlphaEvolve](https://deepmind.google/blog/alphaevolve-a-gemini-powered-coding-agent-for-designing-advanced-algorithms/)
+  illustrates independent evaluation of generated programs.
+- [Ollama structured output support](https://docs.ollama.com/capabilities/structured-outputs)
+  motivates validating the reader response in application code.

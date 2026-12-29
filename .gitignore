@@ -49,3 +49,5 @@ khipu/**/*.ndjson
 .release-controller-peer/
 hf-lyte-release-evidence/
 szl_energy_ledger.jsonl.writer.lock
+# szl_lake_store opens khipu/<organ>/.writer.lock on every read or write; it holds no data.
+khipu/*/.writer.lock

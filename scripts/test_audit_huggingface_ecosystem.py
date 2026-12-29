@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -709,7 +710,7 @@ class HuggingFaceEcosystemAuditTests(unittest.TestCase):
 
     def test_operational_ci_runs_live_and_tracked_artifact_checks(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        for path in (
+        paths = (
             ".github/workflows/huggingface.yml",
             "package.json",
             "docs/ecosystem-stage-matrix.json",
@@ -717,12 +718,22 @@ class HuggingFaceEcosystemAuditTests(unittest.TestCase):
             "docs/huggingface-ecosystem-manifest.schema.json",
             "docs/theorem-runtime-manifest.json",
             "scripts/*.mjs",
-        ):
-            self.assertEqual(
-                workflow.count(f"- '{path}'"),
-                2,
-                f"{path} must trigger both push and pull-request validation",
-            )
+            REVISION_FIXTURE.relative_to(REPO_ROOT).as_posix(),
+        )
+        for event in ("push", "pull_request"):
+            with self.subTest(event=event):
+                section = re.search(
+                    rf"^  {event}:\n((?:    .*\n)+)", workflow, re.MULTILINE
+                )
+                self.assertIsNotNone(section)
+                filters = section.group(1).split("    paths:\n", 1)[1]
+                entries = filters.splitlines()
+                for path in paths:
+                    self.assertEqual(
+                        entries.count(f"      - '{path}'"),
+                        1,
+                        f"{path} must trigger {event} validation exactly once",
+                    )
         self.assertIn("pnpm hf:ecosystem:audit", workflow)
         self.assertIn(
             "python3 scripts/build_ecosystem_stage_matrix.py --check",

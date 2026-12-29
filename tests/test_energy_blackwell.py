@@ -481,6 +481,93 @@ def test_operator_check_refuses_unusable_inputs(peers, monkeypatch, capsys, case
     assert not hasattr(peers, "request") and not peers.chain
 
 
+def _captured(monkeypatch, capsys, raw, expected_exit):
+    import io
+    import sys
+
+    from tools import check_blackwell_operator as check
+
+    with monkeypatch.context() as m:
+        m.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(raw)))
+        m.setattr(op, "_forward_json", lambda *a, **kw: pytest.fail("unexpected network request"))
+        m.setattr(op._Blackwell, "configured", lambda: pytest.fail("unexpected worker lookup"))
+        assert check.main(["--inventory-stdin"]) == expected_exit
+    output = capsys.readouterr()
+    assert not output.err and MODEL not in output.out and "private" not in output.out
+    result = json.loads(output.out)
+    assert result["schema"] == "szl.blackwell-inventory-check/v1"
+    for key in ("execution_authority", "production_ready", "artifact_verified",
+                "inference_requested", "receipt_emitted", "billable"):
+        assert result[key] is False
+    return result
+
+
+@pytest.mark.parametrize("raw", [
+    b"", b"[]", b"{}", b"invalid", b"\xff", b'{"data":42}', b'{"data":[]}',
+    b'{"data":[null]}', b'{"data":[{}]}', b'{"data":[{"id":42}]}',
+    b'{"data":[{"id":"private/other"}]}',
+    b'{"data":[{"id":"private"},{"id":"private"}]}',
+    b'{"data":[{"id":"private","aliases":["other"]}]}',
+    b'{"data":[{"id":"private","id":"private"}]}',
+    b'{"data":[{"id":"private"}],"error":null}',
+    b'{"data":[{"id":"private"}],"value":NaN}', b"[" * 10000,
+    b'{"data":[{"id":"private"}]}'.ljust(65537),
+])
+def test_inventory_refuses_ambiguous_input(monkeypatch, capsys, raw):
+    monkeypatch.setattr(op, "_blackwell_route_check", lambda _: pytest.fail("invalid input routed"))
+    doc = _captured(monkeypatch, capsys, raw, 2)
+    assert doc["result"] == "INVENTORY_INVALID"
+    assert doc["pin"] == doc["observed_route"] == "NOT_CHECKED"
+
+
+@pytest.mark.parametrize("configured,observed,pin,route,expected", [
+    (MODEL, MODEL, "MATCH", "ROUTE_MATCH_ONLY", "INVENTORY_MATCH_ONLY"),
+    ("", MODEL, "MISSING", "ROUTE_MATCH_ONLY", "MODEL_ID_MISSING"),
+    ("invalid/id", MODEL, "INVALID", "ROUTE_MATCH_ONLY", "MODEL_ID_INVALID"),
+    ("private", MODEL, "MISMATCH", "ROUTE_MATCH_ONLY", "MODEL_ID_MISMATCH"),
+    (MODEL, "private", "MISMATCH", "ROUTE_MODEL_MISMATCH", "ROUTE_MODEL_MISMATCH"),
+    ("private", "private", "MATCH", "ROUTE_MODEL_MISMATCH", "ROUTE_MODEL_MISMATCH"),
+    ("", "private", "MISSING", "ROUTE_MODEL_MISMATCH", "ROUTE_MODEL_MISMATCH"),
+])
+def test_inventory_compares_observed_model_independently(
+        monkeypatch, capsys, configured, observed, pin, route, expected):
+    monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", configured)
+    raw = json.dumps({"data": [{"id": observed, "aliases": [observed]}]}).encode()
+    doc = _captured(monkeypatch, capsys, raw.ljust(65536), 0 if expected == "INVENTORY_MATCH_ONLY" else 2)
+    assert (doc["pin"], doc["observed_route"], doc["result"]) == (pin, route, expected)
+    assert os.environ["A11OY_BLACKWELL_MODEL_ID"] == configured
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_inventory_discards_changed_configuration(monkeypatch, capsys, changed):
+    monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", MODEL)
+
+    def route(model):
+        if changed:
+            monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", "other")
+            return "ROUTE_MATCH_ONLY"
+        return "PRIVATE_ROUTE_UNAVAILABLE"
+
+    monkeypatch.setattr(op, "_blackwell_route_check", route)
+    raw = json.dumps({"data": [{"id": MODEL}]}).encode()
+    doc = _captured(monkeypatch, capsys, raw, 2)
+    if changed:
+        assert doc["result"] == "CONFIGURATION_CHANGED"
+        assert doc["observed_route"] == doc["pin"] == "NOT_CHECKED"
+    else:
+        assert doc["result"] == doc["observed_route"] == "PRIVATE_ROUTE_UNAVAILABLE"
+        assert doc["pin"] == "MATCH"
+
+
+@pytest.mark.parametrize("other", ["--configuration", "--probe", "--preflight", "--enrollment-probe", "--model-file"])
+def test_inventory_is_exclusive(other):
+    from tools import check_blackwell_operator as check
+
+    with pytest.raises(SystemExit) as exc:
+        check.main(["--inventory-stdin", other, *(["fixture"] if other == "--model-file" else [])])
+    assert exc.value.code == 2
+
+
 @pytest.mark.parametrize("model,expected", [
     (None, "MODEL_ID_MISSING"), ("private/name", "MODEL_ID_INVALID"),
     ("unlisted-private", "ROUTE_MODEL_MISMATCH"), (MODEL, "ROUTE_MATCH_ONLY"),
@@ -585,6 +672,53 @@ def test_blackwell_config_missing_keys(key, code):
     assert op._blackwell_config_errors(env) == (code,)
 
 
+@pytest.mark.parametrize("model,status,public_code", [
+    (None, "MISSING", "MODEL_ID_MISSING"),
+    ("", "MISSING", "MODEL_ID_MISSING"),
+    ("  ", "INVALID", "MODEL_ID_INVALID"),
+    ("not/a-local-alias", "INVALID", "MODEL_ID_INVALID"),
+])
+@pytest.mark.parametrize("args", [
+    [], ["--probe"], ["--model-file", "unused"],
+    ["--configuration"], ["--preflight"], ["--enrollment-probe"],
+])
+def test_operator_distinguishes_missing_from_malformed(monkeypatch, capsys, model, status, public_code, args):
+    from tools import check_blackwell_operator as check
+
+    monkeypatch.setattr(op, "_forward_json", lambda *a, **kw: pytest.fail("unexpected forward"))
+    monkeypatch.setattr(check, "_check_file", lambda *a, **kw: pytest.fail("unexpected file check"))
+    with patch.dict(os.environ, {}, clear=True):
+        if model is not None:
+            monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", model)
+        assert op._blackwell_route_snapshot()["result"] == public_code
+        assert check.main(args) == 2
+        raw = capsys.readouterr().out
+        doc = json.loads(raw)
+        assert doc["model_id_status"] == status
+        detailed = args in (["--configuration"], ["--preflight"], ["--enrollment-probe"])
+        assert doc["result"] == ("CONFIGURATION_INVALID" if detailed else "MODEL_ID_INVALID")
+        if detailed:
+            assert doc["route_result"] == "MODEL_ID_INVALID"
+            assert "MODEL_ID_INVALID" in doc["configuration_errors"]
+        assert not doc["execution_authority"] and not doc["production_ready"]
+        assert not doc["inference_requested"] and not doc["receipt_emitted"]
+        assert "not/a-local-alias" not in raw
+
+
+def test_route_only_discards_id_status_on_rotation(monkeypatch):
+    from tools import check_blackwell_operator as check
+
+    def rotate(model):
+        monkeypatch.delenv("A11OY_BLACKWELL_MODEL_ID")
+        return "ROUTE_MATCH_ONLY"
+
+    monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", MODEL)
+    monkeypatch.setattr(op, "_blackwell_route_check", rotate)
+    report = check.check()
+    assert report["result"] == "PRIVATE_ROUTE_UNAVAILABLE"
+    assert report["model_id_status"] == report["route"] == "NOT_CHECKED"
+
+
 def test_configuration_cli_reports_all_errors_and_route_independently(monkeypatch, capsys):
     from tools import check_blackwell_operator as check
 
@@ -608,6 +742,7 @@ def test_configuration_cli_reports_all_errors_and_route_independently(monkeypatc
         report = json.loads(raw)
         assert report["result"] == "CONFIGURATION_INVALID"
         assert report["route_result"] == "ROUTE_MODEL_MISMATCH"
+        assert report["model_id_status"] == "VALID_FORMAT"
         assert report["configuration_errors"] == ["DIGEST_INVALID", "GPU_UUID_INVALID", "PORTS_NOT_DISTINCT"]
         assert all(value not in raw for value in ("private-alias", "private-gpu", "65535", "F" * 64))
 
@@ -643,6 +778,7 @@ def test_configuration_change_during_route_prevents_success(monkeypatch):
     assert report["result"] == "CONFIGURATION_CHANGED"
     assert report["route"] == report["route_result"] == "NOT_CHECKED"
     assert report["configuration_errors"] == ["CONFIGURATION_CHANGED"]
+    assert report["model_id_status"] == "NOT_CHECKED"
 
 
 
@@ -744,6 +880,7 @@ def test_enrollment_refuses_configuration_rotation(enrollment, monkeypatch):
     doc = check.check_enrollment()
     assert doc["result"] == "CONFIGURATION_CHANGED"
     assert doc["policy"] == doc["trust"] == doc["meter"] == "NOT_CHECKED"
+    assert doc["model_id_status"] == "NOT_CHECKED"
     assert peers.calls == []
 
 
@@ -1100,3 +1237,96 @@ def test_enrollment_rechecks_route_after_meter(enrollment, monkeypatch):
     doc = check.check_enrollment()
     assert doc["result"] == doc["route_result"] == "ROUTE_CHANGED"
     assert doc["route"] == doc["meter_and_inventory"] == "NOT_CHECKED"
+
+
+@pytest.mark.parametrize("key,value", [
+    ("ENERGY_BLACKWELL_ONLY", "0"), ("BLACKWELL_MODEL_ID", "other-model"),
+    ("BLACKWELL_MODEL_SHA256", "b" * 64), ("BLACKWELL_GPU_UUID", GPU[:-1] + "1"),
+    ("BLACKWELL_FORWARD_PORT", "19000"), ("BLACKWELL_METER_FORWARD_PORT", "19001"),
+])
+def test_worker_rejects_changed_binding_before_contact(peers, monkeypatch, key, value):
+    monkeypatch.setenv("A11OY_" + key, value)
+    daemon = peers.daemon
+    assert not daemon.any_lung_reachable()
+    assert daemon.run_once() == []
+    assert daemon.operator_start()["reason"] == "access_configuration_error"
+    assert not peers.calls and not peers.chain
+
+
+@pytest.mark.parametrize("method,occurrence,posted", [
+    ("check_inventory", 1, False), ("sample", 1, False), ("approved", 1, False),
+    ("generate", 1, True), ("sample", 2, True), ("check_inventory", 2, True),
+])
+def test_worker_rejects_binding_change_during_sweep(peers, monkeypatch, method, occurrence, posted):
+    original = getattr(op._Blackwell, method)
+    calls = 0
+
+    def change_after(*args, **kwargs):
+        nonlocal calls
+        result = original(*args, **kwargs)
+        calls += 1
+        if calls == occurrence:
+            monkeypatch.setenv("A11OY_BLACKWELL_MODEL_SHA256", "b" * 64)
+        return result
+
+    monkeypatch.setattr(op._Blackwell, method, change_after)
+    assert peers.daemon.run_once() == []
+    assert calls == occurrence and hasattr(peers, "request") == posted
+    assert not peers.chain
+    status = peers.daemon.status()
+    assert status["jobs_done"] == 0 and not status["window_fresh"]
+    assert status["work_mode_reason"] == "access_configuration_error"
+    assert "b" * 64 not in json.dumps(status)
+
+
+def test_worker_rechecks_binding_at_start_commit(peers, monkeypatch):
+    original = op._Blackwell.approved
+
+    def change_after(node):
+        result = original(node)
+        monkeypatch.setenv("A11OY_BLACKWELL_MODEL_SHA256", "b" * 64)
+        return result
+
+    monkeypatch.setattr(op._Blackwell, "approved", change_after)
+    result = peers.daemon.operator_start()
+    assert not result["started"] and result["reason"] == "access_configuration_error"
+    assert not peers.daemon.is_running() and not hasattr(peers, "request")
+
+
+def test_worker_preserves_completed_window_on_stop(peers, monkeypatch):
+    original = op._Blackwell.generate
+
+    def stop_after(node):
+        result = original(node)
+        peers.daemon._stop.set()
+        return result
+
+    monkeypatch.setattr(op._Blackwell, "generate", stop_after)
+    assert len(peers.daemon.run_once()) == 1
+    assert peers.chain.measured_window_entries() == 1
+
+
+def test_worker_skips_energy_commit_on_binding_change_in_completion(peers, monkeypatch):
+    def change_on_completion(*args, **kwargs):
+        monkeypatch.setenv("A11OY_BLACKWELL_MODEL_SHA256", "b" * 64)
+        return {}
+
+    monkeypatch.setattr(op, "_govern_turn", change_on_completion)
+    assert peers.daemon.run_once() == []
+    assert hasattr(peers, "request") and not peers.chain
+    assert peers.daemon.status()["jobs_done"] == 0
+
+
+@pytest.mark.parametrize("start", [True, False])
+def test_worker_rechecks_governance_switch_after_policy(peers, monkeypatch, start):
+    def disable_after_policy(node):
+        monkeypatch.setenv("A11OY_GOVERN_COMPUTE", "0")
+        return True
+
+    monkeypatch.setattr(op._Blackwell, "approved", disable_after_policy)
+    if start:
+        assert peers.daemon.operator_start()["reason"] == "governance_denied"
+    else:
+        assert peers.daemon.run_once() == []
+        assert peers.daemon.status()["work_mode_reason"] == "governance_denied"
+    assert not hasattr(peers, "request") and not peers.chain

@@ -45,6 +45,15 @@ from .base_voter import BaseVoter
 OLLAMA_URL_ENV = "A11OY_OLLAMA_URL"
 MAX_RESPONSE_BYTES = 1_000_000
 
+# /api/chat returns a single assistant message. A second result envelope
+# must never be interpreted as a vote, even if its value is empty.
+_CONFLICTING_FIELDS = frozenset({
+    "error", "refusal", "function_call", "tool_request", "tool_requests",
+    "choices", "delta", "response", "text", "output",
+})
+_ROOT_CONFLICTS = _CONFLICTING_FIELDS | {"content", "tool_calls", "images"}
+_MESSAGE_CONFLICTS = _CONFLICTING_FIELDS | {"message"}
+
 
 def ollama_chat_url(raw: str) -> str:
     """Return the ``/api/chat`` URL for an operator-supplied Ollama base URL.
@@ -171,8 +180,11 @@ class OllamaChatVoter(BaseVoter):
         message = body.get("message")
         if not isinstance(message, dict) or message.get("role") != "assistant":
             raise RuntimeError("Ollama did not return an assistant message")
-        if (any(message.get(key) not in (None, []) for key in ("images", "tool_calls"))
-                or body.get("error") is not None):
+        # Ollama can include empty lists and private reasoning alongside the
+        # final text. Only the assistant's content is eligible for aggregation.
+        if (not _ROOT_CONFLICTS.isdisjoint(body)
+                or not _MESSAGE_CONFLICTS.isdisjoint(message)
+                or any(message.get(key) not in (None, []) for key in ("images", "tool_calls"))):
             raise RuntimeError("Ollama did not return a standalone text answer")
         content = message.get("content")
         done_reason = body.get("done_reason")
@@ -189,6 +201,12 @@ class OllamaChatVoter(BaseVoter):
             )
         if done_reason != "stop":
             raise RuntimeError("Ollama did not report a normal stop")
+        # JSON escapes can encode lone surrogates that cannot be serialized
+        # by the downstream UTF-8 response or receipt writer.
+        try:
+            content.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("Ollama answer is not valid UTF-8 text") from None
         return content.strip()
 
     async def _post(self, url: str, payload: Dict[str, Any]) -> bytes:
