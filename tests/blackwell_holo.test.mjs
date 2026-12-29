@@ -19,7 +19,7 @@ const { inspect, specs, utcKey, read: fetchEvidence } = runInNewContext(
   script.slice(0, script.indexOf('new ResizeObserver')) + '\n({ inspect, specs, utcKey, read });',
   {
     document: { getElementById },
-    location: { origin: 'https://example.test' },
+    location: { protocol: 'https:', origin: 'https://example.test' },
     URL,
     fetch(url, options) {
       requests.push({ url, options });
@@ -316,7 +316,7 @@ test('missing configuration, malformed payload and transport failure stay distin
 
 // Drive the shipped handlers with a manually advanced clock. The fetch stub
 // deliberately ignores cancellation so the deadline must stand on its own.
-function deadlineViewer() {
+function deadlineViewer(location = { protocol: 'https:', origin: 'https://example.test' }) {
   let wall = Date.now();
   let elapsed = 0;
   const timers = new Map();
@@ -344,17 +344,17 @@ function deadlineViewer() {
   const context = {
     document: { getElementById: get, createElement: element, createTextNode: (s) => s, addEventListener() {} },
     window: { addEventListener() {} },
-    location: { protocol: 'https:', origin: 'https://example.test' },
+    location,
     ResizeObserver: class { observe() {} },
     devicePixelRatio: 1, AbortController, URL: SnapshotURL, Blob,
     Date: class extends Date { static now() { return wall; } },
     performance: { now: () => elapsed },
     setTimeout(fn, delay) { timers.set(fn, delay); return fn; },
     clearTimeout(fn) { timers.delete(fn); },
-    fetch(url, { signal }) {
+    fetch(url, options) {
       const queue = url.endsWith('/blackwell-route') ? routes : pending;
       return new Promise((resolve) => queue.push({
-        signal,
+        url, options, signal: options.signal,
         finish: (data) => resolve({
           ok: true, url, redirected: false,
           headers: { get: () => 'application/json' },
@@ -373,6 +373,91 @@ function deadlineViewer() {
       active[0][0]();
     },
   };
+}
+
+test('an expired meter reading disables export even before its timer fires', async () => {
+  const h = deadlineViewer();
+  const { m, p } = fixture();
+  const op = m.capabilities[0];
+  op.window_max_age_s = 9;
+  op.window_expires_at = new Date(Date.parse(op.window_observed_at) + 8000).toISOString();
+  h.routes[0].finish(null);
+  h.pending[0].finish(m);
+  h.pending[1].finish(p);
+  await h.loaded;
+  h.get('save').onclick();
+  assert.equal(h.snapshots.length, 1);
+  h.advance(9000);
+  h.get('save').onclick();
+  assert.equal(h.snapshots.length, 1);
+  assert.equal(h.get('save').disabled, true);
+  assert.equal(h.get('poolState').textContent, 'Unknown');
+  assert.match(h.get('notice').textContent, /expired/);
+});
+
+for (const [protocol, origin] of [
+  ['file:', 'null'], ['data:', 'null'], ['https:', 'null'], ['blob:', 'https://example.test'],
+]) {
+  test('offline viewer on ' + protocol + ' ' + origin + ' has no requests, links, or exports', async () => {
+    const h = deadlineViewer({ protocol, origin });
+    assert.equal(h.routes.length + h.pending.length, 0);
+    await h.loaded;
+    await h.get('reload').onclick();
+    h.get('save').onclick();
+    assert.equal(h.routes.length + h.pending.length, 0);
+    assert.equal(h.snapshots.length, 0);
+    for (const id of ['back', 'manifest', 'pool']) assert.equal(h.get(id).href, undefined);
+    assert.equal(h.get('save').disabled, true);
+    assert.equal(h.get('reload').disabled, true);
+    assert.equal(h.get('stamp').textContent, 'Unverified');
+    assert.equal(h.get('routeState').textContent, 'Unverified');
+    assert.equal(h.get('routeState').dataset.match, 'false');
+    assert.doesNotMatch(h.get('routeMsg').textContent, /refresh/i);
+    assert.match(h.get('notice').textContent, /Open this view/);
+  });
+}
+
+for (const origin of ['https://example.test', 'http://localhost:8080']) {
+  test('hosted viewer checks all three sources and clears stale exports on ' + origin, async () => {
+    const h = deadlineViewer(new URL(origin));
+    const { m, p } = fixture();
+    assert.equal(h.get('back').href, origin + '/energy-3d');
+    const requests = [...h.routes, ...h.pending];
+    assert.deepEqual(requests.map((r) => r.url), [
+      origin + '/api/a11oy/v1/energy/operator/blackwell-route',
+      origin + '/api/a11oy/v1/frontier/manifest', origin + '/api/a11oy/v1/compute-pool/v1',
+    ]);
+    for (const { options } of requests) {
+      assert.equal(options.mode, 'same-origin');
+      assert.equal(options.credentials, 'omit');
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.cache, 'no-store');
+      assert.equal(options.referrerPolicy, 'no-referrer');
+    }
+    h.routes[0].finish({ schema: 'szl.blackwell-route/v1', result: 'ROUTE_MATCH_ONLY', checked_at: stamp() });
+    h.pending[0].finish(m);
+    h.pending[1].finish(p);
+    await h.loaded;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(h.get('poolState').textContent, 'Qualified');
+    assert.equal(h.get('routeState').dataset.match, 'true');
+    assert.equal(h.get('save').disabled, false);
+
+    const retry = h.get('reload').onclick();
+    assert.equal(h.get('save').disabled, true);
+    assert.equal(h.get('routeState').dataset.match, 'false');
+    h.routes[1].finish(null);
+    h.pending[2].finish(m);
+    h.pending[3].finish(null);
+    await retry;
+    await new Promise((resolve) => setImmediate(resolve));
+    h.get('save').onclick();
+    assert.equal(h.snapshots.length, 0);
+    assert.equal(h.get('save').disabled, true);
+    assert.equal(h.get('poolState').textContent, 'Unknown');
+    assert.equal(h.get('routeState').textContent, 'Unverified');
+    assert.equal(h.get('reload').disabled, false);
+  });
 }
 
 test('counts keep serving separate and never attribute a peer receipt to Blackwell', async () => {
@@ -526,6 +611,73 @@ test('late configuration and refresh cannot carry an older export into a new req
   assert.equal(current.pool.node, 'Qualified');
   assert.equal(current.pool.serving, 0);
   assert.equal(current.release_authorized, false);
+});
+
+test('clock rollback cannot extend an exported route or a displayed pool', async () => {
+  const { m, p } = fixture();
+  const h = deadlineViewer();
+  h.routes[0].finish({
+    schema: 'szl.blackwell-route/v1', result: 'ROUTE_MATCH_ONLY',
+    checked_at: new Date(Date.parse(m.timestamp_utc) - 20000).toISOString(),
+  });
+  h.pending[0].finish(m);
+  h.pending[1].finish(p);
+  await h.loaded;
+  await new Promise((resolve) => setImmediate(resolve));
+  const save = () => h.get('save').onclick();
+  save();
+  assert.equal(JSON.parse(await h.snapshots[0].text()).route_configuration.result, 'ROUTE_MATCH_ONLY');
+
+  // Hold timer callbacks back as they would be in a suspended tab.
+  h.advance(105000, -5000);
+  save();
+  assert.equal(h.get('routeState').textContent, 'Unverified');
+  const second = JSON.parse(await h.snapshots[1].text());
+  assert.equal(second.route_configuration, null);
+  assert.equal(second.release_authorized, false);
+  assert.equal(second.pool.node, 'Qualified');
+
+  h.advance(16000, 16000);
+  save();
+  assert.equal(h.snapshots.length, 2);
+  assert.equal(h.get('save').disabled, true);
+  assert.equal(h.get('poolState').textContent, 'Unknown');
+  assert.equal(h.get('qualified').textContent, '—');
+});
+
+test('time spent fetching counts against the shortest meter window', async () => {
+  const { m, p } = fixture();
+  const op = m.capabilities[0];
+  op.window_max_age_s = 9;
+  op.window_expires_at = new Date(Date.parse(op.window_observed_at) + 8000).toISOString();
+  const h = deadlineViewer();
+  h.pending[0].finish(m);
+  h.advance(9000, -1000);
+  h.pending[1].finish(p);
+  await h.loaded;
+  assert.match(h.get('notice').textContent, /expired/);
+  assert.equal(h.get('poolState').textContent, 'Unknown');
+  h.get('save').onclick();
+  assert.equal(h.snapshots.length, 0);
+  assert.equal(h.get('save').disabled, true);
+  assert.equal(h.get('reload').disabled, false);
+});
+
+test('sleep followed by a wall correction never restores consumed time', async () => {
+  const { m, p } = fixture();
+  const h = deadlineViewer();
+  h.pending[0].finish(m);
+  h.pending[1].finish(p);
+  await h.loaded;
+  // Some elapsed clocks pause during sleep. The next observation sees the wall jump.
+  h.advance(100, 110000);
+  h.get('save').onclick();
+  assert.equal(h.snapshots.length, 1);
+  h.advance(11000, -100000);
+  h.get('save').onclick();
+  assert.equal(h.snapshots.length, 1);
+  assert.equal(h.get('save').disabled, true);
+  assert.equal(h.get('poolState').textContent, 'Unknown');
 });
 
 test('a separate serving worker does not promote Blackwell or authorize release', () => {

@@ -204,7 +204,14 @@ def _read_regular_file(path: Path, root: Path) -> Optional[bytes]:
                 return None
             if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
                 return None
-            data = os.read(fd, _MAX_RECEIPT_BYTES + 1)
+            # A short regular-file read can still have more bytes on this descriptor.
+            # Keep the original size bound plus one byte to detect unexpected growth.
+            data = bytearray()
+            while len(data) < opened.st_size:
+                chunk = os.read(fd, opened.st_size - len(data) + 1)
+                if not chunk:
+                    return None
+                data.extend(chunk)
             after = os.fstat(fd)
             if len(data) != before.st_size or len(data) > _MAX_RECEIPT_BYTES:
                 return None
@@ -212,7 +219,7 @@ def _read_regular_file(path: Path, root: Path) -> Optional[bytes]:
                 after.st_dev, after.st_ino, after.st_mtime_ns, after.st_size
             ):
                 return None
-            return data
+            return bytes(data)
         finally:
             os.close(fd)
     except (OSError, ValueError):

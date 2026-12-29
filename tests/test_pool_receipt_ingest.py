@@ -252,6 +252,50 @@ def test_older_arrival_cannot_acknowledge_pruned_bytes(client, trust_root, monke
     assert [p.read_bytes() for p in root.iterdir()] == [current]
 
 
+@pytest.mark.parametrize("mode", ["short", "eof", "error", "growth"])
+def test_partial_reads_of_retained_receipts(client, trust_root, monkeypatch, mode):
+    private, _ = trust_root
+    now = datetime.now(timezone.utc)
+    raw = _envelope(private, _payload(now))
+    reads = []
+
+    class PartialReads:
+        # Scope the simulated short reads to the contract, away from the HTTP client.
+        def __getattr__(self, name):
+            return getattr(os, name)
+
+        def read(self, fd, size):
+            offset = os.lseek(fd, 0, os.SEEK_CUR)
+            reads.append((offset, size))
+            if offset and mode == "eof":
+                return b""
+            if offset and mode == "error":
+                raise OSError("interrupted storage")
+            data = os.read(fd, min(size, 97))
+            if mode == "growth" and offset + len(data) == len(raw):
+                return data + b" "
+            return data
+
+    monkeypatch.setattr(contract, "os", PartialReads())
+    response = _post(client, raw)
+    assert len(reads) > 1
+    assert all(0 < size <= len(raw) - offset + 1 for offset, size in reads)
+    pool = {"cached_at": now.isoformat(), "nodes": [{
+        "name": "omen-betterwithage", "kind": "sovereign-gpu", "sovereign": True,
+        "endpoint": "private", "reachable": True,
+    }]}
+    node, = contract.build_compute_pool_contract(pool, now)["nodes"]
+    if mode == "short":
+        digest = hashlib.sha256(raw).hexdigest()
+        assert response.status_code == 202 and response.json()["receipt_sha256"] == digest
+        assert node["state"] == "SERVING" and node["ready"] is True
+        assert node["inference_receipt"]["receipt_sha256"] == digest
+    else:
+        assert response.status_code == 503
+        assert node["state"] == "REACHABLE" and node["ready"] is False
+        assert node["inference_receipt"]["verified"] is False
+
+
 def test_missing_retained_bytes_cannot_be_acknowledged(client, trust_root, monkeypatch):
     private, _ = trust_root
     monkeypatch.setattr(contract, "_read_regular_file", lambda *a: None)
