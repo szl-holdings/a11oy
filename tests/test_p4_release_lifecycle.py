@@ -167,6 +167,15 @@ def test_ready_requires_schema_even_with_configured_auth(client, monkeypatch):
     assert response.headers["cache-control"] == "no-store, private"
 
 
+
+@pytest.mark.parametrize("value", [b"Bearer token-\xff", b"Bearer bad\x00key", b"Bearer "])
+def test_unusable_request_bearer_is_rejected(client, value):
+    response = client.get("/api/a11oy/v1/release-lifecycle/assets",
+                          headers=[(b"authorization", value)])
+    assert response.status_code == 401
+    assert response.json()["error"] == "TENANT_AUTH_INVALID"
+
+
 def auth(token="token-a", key=None):
     headers = {"Authorization": f"Bearer {token}"}
     if key:

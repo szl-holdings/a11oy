@@ -430,6 +430,8 @@ def resolve_tenant(authorization: str | None) -> tuple[str | None, JSONResponse 
     if not authorization or not authorization.startswith("Bearer "):
         return None, _err(401, "TENANT_AUTH_REQUIRED", "bearer token required")
     token = authorization[len("Bearer ") :].strip()
+    if not token.isascii() or not token.isprintable():
+        return None, _err(401, "TENANT_AUTH_INVALID", "bearer token rejected")
     tenant = None
     for known, mapped in tokens.items():
         if hmac.compare_digest(token, known):
