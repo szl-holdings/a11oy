@@ -34,6 +34,14 @@ prompt. This default path performs no HTTP calls. A mismatch stops the check.
 Reconcile the approved release and the actual served model before continuing.
 Do not substitute an eligible alias for different weights.
 
+In `szl.blackwell-operator-check/v1` reports, `model_id_status` distinguishes an
+unset or empty model ID (`MISSING`, equivalent to `MODEL_ID_MISSING` on the
+public route with the same configuration) from an invalid ID. `INVALID` includes whitespace
+and path-shaped values. `VALID_FORMAT` checks syntax only. It cannot establish
+a route match, loaded weights or permission to run. Detected configuration changes
+clear the observation to `NOT_CHECKED`. The v1 route check still reports
+`MODEL_ID_INVALID` for both empty and malformed IDs. The CLI never prints the ID.
+
 For a single offline check of all six activation settings, run
 `python -B -m tools.check_blackwell_operator --configuration`. The command
 reports all local errors in `configuration_errors` and the independent route

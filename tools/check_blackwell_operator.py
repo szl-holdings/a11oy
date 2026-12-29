@@ -91,13 +91,22 @@ def check(*, probe=False, configuration=False, model_file=None):
 
     def finish(code):
         if code == "CONFIGURATION_CHANGED" or changed():
-            result.update(route="NOT_CHECKED", policy="NOT_CHECKED", meter_and_inventory="NOT_CHECKED")
+            result.update(model_id_status="NOT_CHECKED", route="NOT_CHECKED",
+                          policy="NOT_CHECKED", meter_and_inventory="NOT_CHECKED")
             if configuration:
                 result.update(configuration_errors=["CONFIGURATION_CHANGED"], route_result="NOT_CHECKED")
             code = "CONFIGURATION_CHANGED"
         return {**result, "result": code}
 
     model = env["A11OY_BLACKWELL_MODEL_ID"] if env is not None else os.getenv("A11OY_BLACKWELL_MODEL_ID", "")
+    # Keep the v1 result codes while making the empty value distinguishable
+    # from invalid syntax. Never include the supplied identifier in JSON.
+    if not model:
+        result["model_id_status"] = "MISSING"
+    elif operator._valid_blackwell_model(model):
+        result["model_id_status"] = "VALID_FORMAT"
+    else:
+        result["model_id_status"] = "INVALID"
     code = operator._blackwell_route_check(model)
     if changed():
         return finish("CONFIGURATION_CHANGED")
@@ -105,6 +114,7 @@ def check(*, probe=False, configuration=False, model_file=None):
         result["configuration_errors"] = list(operator._blackwell_config_errors(env))
         result["route_result"] = code
     elif os.getenv("A11OY_BLACKWELL_MODEL_ID", "") != model:
+        result["model_id_status"] = "NOT_CHECKED"
         return finish("PRIVATE_ROUTE_UNAVAILABLE")
 
     if code == "ROUTE_MATCH_ONLY":
@@ -236,7 +246,7 @@ def check_enrollment(*, preflight=False):
         if (code == "CONFIGURATION_CHANGED" or _enrollment_inputs() != snapshot
                 or result["result"] == "CONFIGURATION_CHANGED"):
             return {**result, "result": "CONFIGURATION_CHANGED",
-                    "configuration_errors": ["CONFIGURATION_CHANGED"],
+                    "configuration_errors": ["CONFIGURATION_CHANGED"], "model_id_status": "NOT_CHECKED",
                     "route_result": "NOT_CHECKED", "route": "NOT_CHECKED", "trust": "NOT_CHECKED",
                     "policy": "NOT_CHECKED", "meter": "NOT_CHECKED", "inventory": "NOT_CHECKED",
                     "governance_setting": "NOT_CHECKED", "meter_auth": "NOT_CHECKED",
