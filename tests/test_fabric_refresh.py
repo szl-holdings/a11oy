@@ -160,3 +160,99 @@ def test_open_breaker_never_substitutes_public_inventory_for_custom_request(pool
         result = resilience.protected_probe_fabric_pool(**options)
         assert result["status"] == "degraded" and result["breaker_open"]
         assert "source" not in result and "reachable" not in result
+
+
+def test_early_hint_skips_absent_expired_and_rotated_samples(pool, monkeypatch):
+    cache, clock = pool
+    calls = []
+    monkeypatch.setattr(bh, "blackwell_pin", lambda: None)
+
+    def probe(nodes, timeout, retries):
+        calls.append(1)
+        return {"reachable": True}
+
+    monkeypatch.setattr(bh, "_probe_fabric_uncached", probe)
+    bh.refresh_fabric_if_due(None)
+    assert cache.peek() is None and not calls and not cache._inflight
+    bh.probe_fabric_pool()
+    clock.now = 36
+    monkeypatch.setattr(bh, "blackwell_pin", lambda: ("changed", "digest", 1))
+    bh.refresh_fabric_if_due(None)
+    assert len(calls) == 1 and not cache._inflight and not cache._refresh_started
+    clock.now = 45
+    monkeypatch.setattr(bh, "blackwell_pin", lambda: None)
+    bh.refresh_fabric_if_due(None)
+    assert len(calls) == 1 and not cache._inflight and cache.peek() is None
+
+
+@pytest.mark.parametrize("pin", [None, ("fixture", "digest", 1)])
+def test_manifest_cache_hits_refresh_inventory_before_a_cold_deadline(pool, monkeypatch, pin):
+    import szl_frontier_manifest as manifest
+
+    cache, clock = pool
+    key = bh.fabric_cache_key(pin)
+    app = SimpleNamespace(state=SimpleNamespace())
+    started, release = threading.Event(), threading.Event()
+    calls = []
+    monkeypatch.setattr(bh, "blackwell_pin", lambda: pin)
+    monkeypatch.setattr(manifest, "_tile_governance", lambda app: {})
+    monkeypatch.setattr(manifest, "_build_manifest", lambda app: {
+        "capabilities": [], "reachable": bh.probe_fabric_pool()["reachable"]
+    })
+
+    def probe(nodes, timeout, retries):
+        calls.append([n.get("_inventory_pin") for n in nodes])
+        if len(calls) == 2:
+            started.set()
+            assert release.wait(5)
+        return {"reachable": len(calls) == 1}
+
+    monkeypatch.setattr(bh, "_probe_fabric_uncached", probe)
+    # Prime the inventory at t=0, then the 20s manifest at t=29. Without the
+    # hint the next composition at t=50 would have to do a cold fabric sweep.
+    first = bh.probe_fabric_pool()
+    clock.now = 29
+    snapshot = manifest.build_manifest(app)
+    assert snapshot["reachable"] is True
+    clock.now = 36
+    with ThreadPoolExecutor(max_workers=4) as readers:
+        try:
+            batch = [readers.submit(manifest.build_manifest, app) for _ in range(12)]
+            assert started.wait(2)
+            assert all(f.result(timeout=2) is snapshot for f in batch)
+            assert cache.peek(key) is first
+            assert len(calls) == 2 and calls[0] == calls[1]
+            assert calls[1][-1] == pin
+            flight = cache._inflight[key]
+        finally:
+            release.set()
+        assert flight.result(timeout=2)[0] is True
+    clock.now = 50
+    assert manifest.build_manifest(app)["reachable"] is False
+    assert len(calls) == 2
+
+
+def test_refresh_hint_failure_does_not_retry_or_extend_manifest(pool, monkeypatch):
+    import szl_frontier_manifest as manifest
+
+    _, clock = pool
+    app = SimpleNamespace(state=SimpleNamespace())
+    calls = []
+    monkeypatch.setattr(bh, "blackwell_pin", lambda: None)
+    monkeypatch.setattr(manifest, "_tile_governance", lambda app: {})
+
+    def compose(app):
+        calls.append(1)
+        return {"capabilities": [], "sequence": len(calls)}
+
+    def unavailable(pin):
+        raise RuntimeError("no refresh capacity")
+
+    monkeypatch.setattr(manifest, "_build_manifest", compose)
+    monkeypatch.setattr(bh, "refresh_fabric_if_due", unavailable)
+    first = manifest.build_manifest(app)
+    clock.now = 19
+    assert manifest.build_manifest(app) is first
+    clock.now = 20
+    assert manifest.build_manifest(app)["sequence"] == 2
+    assert len(calls) == 2

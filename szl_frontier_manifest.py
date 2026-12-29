@@ -1193,6 +1193,17 @@ def _fabric_window_elapsed(snapshot: dict) -> bool:
     return False
 
 
+def _refresh_cached_inventory(pin) -> None:
+    # A manifest hit skips the compute tile. Let the inventory cache decide
+    # whether its remaining lifetime warrants a single background refresh.
+    # The hint is optional. Normal expiry and every readiness check still apply.
+    try:
+        from szl_backend_hardening import refresh_fabric_if_due
+        refresh_fabric_if_due(pin)
+    except Exception:  # noqa: BLE001
+        return
+
+
 def build_manifest(app=None) -> dict:
     """Cached entrypoint: serve the last real composition for _MANIFEST_TTL seconds.
 
@@ -1206,6 +1217,8 @@ def build_manifest(app=None) -> dict:
             cache = _manifest_cache(app)
             if getattr(cache, "_frontier_pin", None) != pin:
                 continue
+            if cache.peek() is not None:
+                _refresh_cached_inventory(pin)
             snapshot = cache.get_or_compute(compose)
             signer_changed = False
             if app is not None:
