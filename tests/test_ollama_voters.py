@@ -19,6 +19,8 @@ from packages.inference.src.voters import (
     resolve_voters,
 )
 from packages.inference.src.voters.ollama_voter import (
+    OLLAMA_API_KEY_ENV,
+    OLLAMA_CLOUD_CHAT_URL,
     OLLAMA_URL_ENV,
     KimiK31ProVoter,
     Nemotron35SuperVoter,
@@ -49,6 +51,12 @@ def _vote(voter, handler, **kwargs):
     finally:
         voter._transport = None
     return result, seen
+
+
+@pytest.fixture(autouse=True)
+def _no_cloud_key(monkeypatch):
+    """Keep a real OLLAMA_API_KEY out of every test unless one sets its own."""
+    monkeypatch.delenv(OLLAMA_API_KEY_ENV, raising=False)
 
 
 @pytest.fixture
@@ -340,10 +348,11 @@ def test_metadata_is_honest_about_unknowns(monkeypatch):
     monkeypatch.delenv(OLLAMA_URL_ENV, raising=False)
     meta = KimiK31ProVoter().metadata()
     assert meta["status"] == "token_required"
-    assert meta["context_window"] is None
+    assert meta["context_window"] == 1048576
+    assert Nemotron35SuperVoter().metadata()["context_window"] == 262144
     assert meta["bfcl_score"] is None
     assert meta["license"].startswith("UNVERIFIED")
-    assert meta["env_vars"] == [OLLAMA_URL_ENV]
+    assert meta["env_vars"] == [OLLAMA_URL_ENV, OLLAMA_API_KEY_ENV]
 
 
 # -- bounded transport (peer review of #4962) -----------------------------------------
@@ -589,3 +598,113 @@ def test_invalid_unicode_cannot_become_a_vote(endpoint):
     result, _ = _vote(voter, lambda _: httpx.Response(200, content=raw))
     assert result["status"] == "error" and result["text"] is None
     assert "unserializable" not in result["reason"]
+
+
+# -- Ollama Cloud route -------------------------------------------------------------
+
+
+@pytest.fixture
+def cloud_key(monkeypatch):
+    monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "1")
+    monkeypatch.delenv(OLLAMA_URL_ENV, raising=False)
+    monkeypatch.setenv(OLLAMA_API_KEY_ENV, "test-key")
+
+
+def test_api_key_posts_to_ollama_cloud_with_the_plain_model_name(cloud_key):
+    result, seen = _vote(Nemotron35SuperVoter(), lambda r: _reply("nemotron-3.5-super", "ready"))
+    assert result["status"] == "ok", result["reason"]
+    assert result["text"] == "ready"
+    assert len(seen) == 1
+    assert str(seen[0].url) == OLLAMA_CLOUD_CHAT_URL
+    assert seen[0].headers["authorization"] == "Bearer test-key"
+    assert seen[0].headers["accept-encoding"] == "identity"
+    assert json.loads(seen[0].content)["model"] == "nemotron-3.5-super"
+    assert result["provenance"]["env_var_used"] == OLLAMA_API_KEY_ENV
+
+
+def test_key_without_cloud_opt_in_is_refused_and_sends_nothing(monkeypatch):
+    monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
+    monkeypatch.delenv(OLLAMA_URL_ENV, raising=False)
+    monkeypatch.setenv(OLLAMA_API_KEY_ENV, "test-key")
+    voter = KimiK31ProVoter()
+    assert not voter.is_available()
+    assert voter.metadata()["status"] == "blocked"
+    result, seen = _vote(voter, lambda r: _reply("kimi-k3.1-pro", "ready"))
+    assert result["status"] != "ok"
+    assert result["text"] is None
+    assert seen == []
+
+
+def test_operator_url_wins_and_never_receives_the_key(endpoint, monkeypatch):
+    monkeypatch.setenv(OLLAMA_API_KEY_ENV, "test-key")
+    result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro:cloud", "ready"))
+    assert result["status"] == "ok", result["reason"]
+    assert str(seen[0].url) == "http://ollama.test:11434/api/chat"
+    assert "authorization" not in seen[0].headers
+    assert json.loads(seen[0].content)["model"] == "kimi-k3.1-pro:cloud"
+    assert result["provenance"]["env_var_used"] == OLLAMA_URL_ENV
+
+
+@pytest.mark.parametrize(
+    "handler, fragment",
+    [
+        (lambda r: _reply("qwen2.5-coder:32b", "ready"), "qwen2.5-coder:32b"),
+        (lambda r: httpx.Response(401, json={"error": "unauthorized"}), "HTTP 401"),
+        (lambda r: httpx.Response(307, headers={"Location": "http://elsewhere.test/"}), "HTTP 307"),
+        (
+            lambda r: httpx.Response(
+                200,
+                content=b'{"model":"kimi-k3.1-pro","model":"kimi-k3.1-pro","message":{"content":"x"}}',
+            ),
+            "duplicate key",
+        ),
+        (lambda r: _reply("kimi-k3.1-pro", "  "), "no answer text"),
+        (lambda r: _reply("kimi-k3.1-pro", "partial", done_reason="length"), "cut off"),
+        (
+            lambda r: httpx.Response(
+                200,
+                json={"model": "kimi-k3.1-pro",
+                      "message": {"role": "assistant", "content": "partial"}, "done": False},
+            ),
+            "non-final",
+        ),
+    ],
+)
+def test_cloud_route_keeps_every_check(cloud_key, handler, fragment):
+    result, seen = _vote(KimiK31ProVoter(), handler)
+    assert result["status"] == "error"
+    assert result["text"] is None
+    assert fragment in result["reason"]
+    assert "test-key" not in result["reason"]
+    assert len(seen) == 1
+
+
+def test_blank_operator_url_with_a_key_fails_closed_and_records_the_url(cloud_key, monkeypatch):
+    monkeypatch.setenv(OLLAMA_URL_ENV, "   ")
+    result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "ready"))
+    assert result["status"] == "error"
+    assert seen == []
+    assert result["provenance"]["env_var_used"] == OLLAMA_URL_ENV
+    assert "test-key" not in result["reason"]
+
+
+def test_blank_key_alone_is_an_error_and_sends_nothing(cloud_key, monkeypatch):
+    monkeypatch.setenv(OLLAMA_API_KEY_ENV, "   ")
+    result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "ready"))
+    assert result["status"] == "error"
+    assert seen == []
+
+
+def test_direct_call_with_a_key_still_needs_cloud_opt_in(monkeypatch):
+    monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
+    monkeypatch.delenv(OLLAMA_URL_ENV, raising=False)
+    monkeypatch.setenv(OLLAMA_API_KEY_ENV, "test-key")
+    seen = []
+    voter = KimiK31ProVoter()
+    voter._transport = httpx.MockTransport(lambda r: seen.append(r) or _reply("kimi-k3.1-pro", "ready"))
+    try:
+        with pytest.raises(RuntimeError, match="disabled by operator policy"):
+            asyncio.run(voter._call_with_usage("Reply with one word", max_tokens=16))
+    finally:
+        voter._transport = None
+    assert seen == []
