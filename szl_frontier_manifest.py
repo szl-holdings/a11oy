@@ -316,6 +316,40 @@ def _last_energy_probe_failures(status: dict) -> list[str]:
     return sorted(codes)
 
 
+def _window_expiry(status: dict, observed_at: str) -> str | None:
+    """Never extend a meter window by rebuilding or caching the manifest."""
+    age = _non_negative_seconds(status.get("window_age_s"))
+    limit = _non_negative_seconds(status.get("window_max_age_s"))
+    if age is None or limit is None or limit <= 0 or age > limit:
+        return None
+    try:
+        now = datetime.datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+        last = datetime.datetime.fromisoformat(status["last_window_measured_at"].replace("Z", "+00:00"))
+        if last.utcoffset() != datetime.timedelta(0) or last > now:
+            return None
+        deadline = min(last + datetime.timedelta(seconds=limit),
+                       now + datetime.timedelta(seconds=limit - age))
+        return deadline.astimezone(datetime.timezone.utc).isoformat()
+    except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def _expired_energy_window(tile: dict, now: str) -> bool:
+    if tile.get("name") != "Energy operator" or tile.get("label") != MEASURED:
+        return False
+    try:
+        end = datetime.datetime.fromisoformat(tile["window_expires_at"])
+        current = datetime.datetime.fromisoformat(now)
+        return current >= end or current < datetime.datetime.fromisoformat(tile["window_observed_at"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return True
+
+
+def _energy_window_elapsed(snapshot: dict) -> bool:
+    now = _now_iso()
+    return any(_expired_energy_window(tile, now) for tile in snapshot.get("capabilities", []))
+
+
 def _last_energy_dispatch_blocks(status: dict) -> list[str]:
     """Explain pre-dispatch skips without turning past POST failures into evidence."""
     codes = set()
@@ -339,6 +373,7 @@ def _last_energy_dispatch_blocks(status: dict) -> list[str]:
 
 def _tile_energy_operator() -> dict:
     import szl_energy_operator as eo
+    observed_at = _now_iso()
     st = eo.handle_status()
     running = st.get("running") is True
     measured_total = st.get("joules_measured_total")
@@ -391,6 +426,8 @@ def _tile_energy_operator() -> dict:
         measurement_scope=_WINDOW_SCOPE,
         running=running,
         window_measured_jobs=windows,
+        window_observed_at=observed_at,
+        window_expires_at=_window_expiry(st, observed_at) if window_ok else None,
         window_joules_measured_total=(round(window_total, 6)
                                       if window_total is not None else None),
         window_age_s=_non_negative_seconds(st.get("window_age_s")),
@@ -1035,6 +1072,16 @@ def _build_manifest(app=None) -> dict:
                                     "frontier-concept", {}, c_err or "unknown error")
     tiles.append(concept)
 
+    # Composition may itself take longer than the remaining meter window.
+    # Downgrade before calculating both the card and the aggregate.
+    composed_at = _now_iso()
+    for tile in tiles:
+        if _expired_energy_window(tile, composed_at):
+            tile["label"] = UNAVAILABLE
+            evidence = tile["operational_evidence"]
+            evidence["satisfied"] = False
+            evidence["reasons"].append("measured_energy_window_stale")
+
     label_counts: dict[str, int] = {}
     for t in tiles:
         label_counts[t["label"]] = label_counts.get(t["label"], 0) + 1
@@ -1162,7 +1209,7 @@ def _build_manifest(app=None) -> dict:
             },
         },
         "capabilities": tiles,
-        "timestamp_utc": _now_iso(),
+        "timestamp_utc": composed_at,
     }
 
 
@@ -1210,7 +1257,7 @@ def _refresh_cached_inventory(cache, pin) -> None:
 def build_manifest(app=None) -> dict:
     """Cached entrypoint: serve the last real composition for _MANIFEST_TTL seconds.
 
-    Reuse a composition only while its model, digest, forward, receipt windows
+    Reuse a composition only while its model, digest, forward, meter and receipt windows
     and signer observations remain current. If the cache is unavailable,
     compose a fresh manifest."""
     compose = lambda: _build_manifest(app)
@@ -1234,7 +1281,7 @@ def build_manifest(app=None) -> dict:
                 live_identity = (live.get("signer_health") or {}).get("signer_identity") if live else None
                 cached_identity = (cached.get("signer_health") or {}).get("signer_identity")
                 signer_changed = (live_ready, live_identity) != (cached_ready, cached_identity)
-            if signer_changed or _fabric_window_elapsed(snapshot):
+            if signer_changed or _fabric_window_elapsed(snapshot) or _energy_window_elapsed(snapshot):
                 cache.invalidate()
                 snapshot = cache.get_or_compute(compose)
         except Exception:  # noqa: BLE001 — an unavailable cache cannot supply readiness
@@ -1246,6 +1293,8 @@ def build_manifest(app=None) -> dict:
             # receipt. Fail closed here without starting another composition.
             if _fabric_window_elapsed(snapshot):
                 raise RuntimeError("compute evidence outside freshness window")
+            if _energy_window_elapsed(snapshot):
+                raise RuntimeError("energy evidence outside freshness window")
             return snapshot
     raise RuntimeError("compute inventory changed during manifest read")
 

@@ -34,6 +34,18 @@ prompt. This default path performs no HTTP calls. A mismatch stops the check.
 Reconcile the approved release and the actual served model before continuing.
 Do not substitute an eligible alias for different weights.
 
+For a single offline check of all six activation settings, run
+`python -B -m tools.check_blackwell_operator --configuration`. The command
+reports all local errors in `configuration_errors` and the independent route
+comparison in `route_result`. For example, a valid alias can fail the route
+comparison while a missing digest and invalid ports also need correction.
+Exit 0 with `CONFIGURATION_ONLY` means the settings pass the worker's format
+checks and the alias matches the restricted route. If settings differ between
+the two reads, the check returns `CONFIGURATION_CHANGED` and exits 2.
+This mode makes no network requests. It cannot verify weights, the target GPU,
+forward destinations, meter credentials or execution policy. Run it separately
+from `--probe`.
+
 After independently verifying the artifact and both forwards, use
 `python -B -m tools.check_blackwell_operator --probe`. It requires the explicit
 configuration below, runs the full governance decision without emitting a
