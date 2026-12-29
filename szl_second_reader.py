@@ -289,11 +289,12 @@ def _resolve(voter: Any, lookup: Callable[[str], Any]) -> tuple:
 
 
 async def _vote(voter: Any, prompt: str, system: str, max_tokens: int,
-                timeout_s: float) -> dict:
+                timeout_s: float, *, concise: bool = False) -> dict:
+    options = {"think": False} if concise else {}
     try:
         out = await asyncio.wait_for(
             voter.vote(prompt=prompt, system=system, max_tokens=max_tokens,
-                       temperature=0.0),
+                       temperature=0.0, **options),
             timeout=timeout_s)
     except asyncio.TimeoutError:
         return {"status": "unavailable", "text": None, "reason": "TIMEOUT"}
@@ -393,13 +394,16 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
                       dag: Any = None,
                       timeout_s: float = DEFAULT_TIMEOUT_S,
                       max_tokens: int = DEFAULT_PROPOSER_MAX_TOKENS,
-                      reader_max_tokens: int = DEFAULT_READER_MAX_TOKENS) -> dict:
+                      reader_max_tokens: int = DEFAULT_READER_MAX_TOKENS,
+                      concise: bool = False) -> dict:
     """Run one governed propose-then-read pass. Never raises on model failure."""
     frozen = _freeze_checks(checks)
     check_ids = [c["id"] for c in frozen]
     effective_weights = _weights(weights, len(check_ids))
     weight_list = None if weights is None else effective_weights
     tau = _threshold(tau)
+    if type(concise) is not bool:
+        raise ValueError("concise must be a boolean")
     if type(max_tokens) is not int or not 1 <= max_tokens <= MAX_READER_MAX_TOKENS:
         raise ValueError("max_tokens must be an integer in 1..%d" % MAX_READER_MAX_TOKENS)
     if (isinstance(reader_max_tokens, bool) or not isinstance(reader_max_tokens, int)
@@ -498,7 +502,7 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
 
     proposed = await _vote(proposer_obj, prompt,
                            "Answer plainly. Mark anything uncertain.",
-                           max_tokens, timeout_s)
+                           max_tokens, timeout_s, concise=concise)
     result["proposer"] = _voter_summary(proposer_id, proposer_obj, proposed)
     if proposed.get("status") != "ok":
         return finish(szl_verify_nine.UNAVAILABLE, "proposer",
@@ -523,7 +527,8 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     result["answer"] = answer
 
     read = await _vote(reader_obj, reader_prompt,
-                       "Reply with JSON only.", reader_max_tokens, timeout_s)
+                       "Reply with JSON only.", reader_max_tokens, timeout_s,
+                       concise=concise)
     result["reader"] = _voter_summary(reader_id, reader_obj, read)
     if read.get("status") != "ok":
         return finish(szl_verify_nine.UNAVAILABLE, "reader",
@@ -558,7 +563,7 @@ def coding_review_sync(task: str, *, declared: str, weights=None) -> dict:
     prompt = ("Propose a concise implementation and regression tests. "
               "Do not claim to have run them.\n\n" + task)
     out = second_read_sync(prompt, checks=CODING_CHECKS, weights=weights,
-                           declared=declared, max_tokens=2048)
+                           declared=declared, max_tokens=2048, concise=True)
     result = {key: out[key] for key in (
         "advisory", "public_route", "status", "reason", "stage", "receipt", "replay")}
     result["proposal"] = None

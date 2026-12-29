@@ -654,9 +654,22 @@ def test_registered_coding_pair_over_mock_http(monkeypatch):
     assert out["proposal"] == ANSWER and out["status"] == "ADMITTED"
     assert [(m["model"], m["options"]["num_predict"]) for m in sent] == [
         ("kimi-k3.1-pro:cloud", 2048), ("nemotron-3.5-super:cloud", 4096)]
+    assert all(m["think"] is False for m in sent)
     assert ANSWER in sent[1]["messages"][-1]["content"]
     assert list(out["replay"]["scores"].values()) == [0.97] * 4
     assert out["public_route"] == "BLOCKED"
+
+
+def test_concise_is_strict_and_ordinary_votes_keep_provider_default():
+    class Capture(StubVoter):
+        async def vote(self, **kwargs):
+            assert "think" not in kwargs
+            return await super().vote(**kwargs)
+
+    voter = Capture("p", ANSWER)
+    assert asyncio.run(sr._vote(voter, QUESTION, "Answer", 512, 1.0))["status"] == "ok"
+    with pytest.raises(ValueError, match="concise"):
+        _run(concise=1)
 
 
 @pytest.mark.parametrize("field", ["prompt", "answer", "score", "digest"])

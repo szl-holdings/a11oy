@@ -20,7 +20,9 @@ if review["proposal"] is not None:
 ```
 
 This is a single operator call. Kimi gets at most 2,048 generated tokens.
-Nemotron gets at most 4,096, including reasoning. The composed review prompt
+Nemotron gets at most 4,096. The helper requests [Ollama's direct response
+mode](https://docs.ollama.com/api/chat) with `think=false` on both calls.
+A truncated response still fails the review. The composed review prompt
 must fit 4,096 characters. Oversized proposals, missing reviewers, conflicting
 JSON reports and explicit reader error or refusal fields yield no proposal. The helper does not run the code,
 retry, open a route or authorize publication. Public fan-out remains blocked.
