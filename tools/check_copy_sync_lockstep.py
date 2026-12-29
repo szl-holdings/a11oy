@@ -889,7 +889,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # Read-only observation after each configuration batch, including deferred writes.
     ".github/scripts/await_hf_configuration_handover.py": "b243bd1f215387e13cf75ea06da3f2209d45272ab845d9cb8df4631cd00b534e",
     # Zero-write post-cutover release admission, bound to private HEAD and canonical store health.
-    ".github/scripts/admit_hf_fenced_runtime.py": "7936e60da45121f94c2c43f8d30aebcd238b6c31eaf9f571f7110aac0cd538e5",
+    ".github/scripts/admit_hf_fenced_runtime.py": "87d9e7bbd5420b41640f9f7146cc61e3b49fec293ce474400e24ab1cf758467a",
     "scripts/configure_hf_series_a_runtime.py": "dc4d54b31beb794e62e66ec614bd46257353d0ecdf2645e7295655cb2d96f60c",
     "scripts/configure_hf_gdw_runtime.py": "b0eedfdda3cbb9d2e2b728aa84abc116f0e6f8923c7132a337407245d902a5ad",
     # Installed-authority verifier imported by both configure helpers, with
