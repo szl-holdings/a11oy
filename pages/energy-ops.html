@@ -518,7 +518,7 @@ function markLive(ok) {
   var emptyEl = document.getElementById("watts-empty");
   var u = null, lastOffline = null;
 
-  function chartWidth() { return Math.max(320, chartEl.clientWidth || 800); }
+  function chartWidth() { return chartEl.clientWidth || 240; }
 
   function buildChart(offline) {
     if (u) { u.destroy(); u = null; }

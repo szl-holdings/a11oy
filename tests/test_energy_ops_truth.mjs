@@ -378,3 +378,16 @@ console.log('operator polling and dispatch diagnostics passed');
     assert.equal(reads.filter(url => url === api + path).length, 2, path);
   }
 }
+
+// The chart should fit the content box at both phone and desktop widths.
+{
+  const source = page.match(/function chartWidth\(\) \{[^}]+\}/)?.[0];
+  assert.ok(source);
+  const chartEl = { clientWidth: 258 };
+  const width = vm.runInNewContext('(' + source + ')', { chartEl });
+  assert.equal(width(), 258);
+  chartEl.clientWidth = 302;
+  assert.equal(width(), 302);
+  chartEl.clientWidth = 1100;
+  assert.equal(width(), 1100);
+}
