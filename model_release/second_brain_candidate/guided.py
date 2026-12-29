@@ -29,6 +29,11 @@ def select_topic(query, candidates):
     if not isinstance(candidates, list) or not 1 <= len(candidates) <= 16:
         return None
     q = words(query)
+    requested = q & {"measured", "reported", "declared", "simulated", "unknown", "unavailable"}
+    if q & {"real", "live"}:
+        requested.add("measured")
+    if len(requested) > 1 or (requested and q & {"not", "except", "without", "exclude"}):
+        return None
     matches, seen = [], set()
     for c in candidates:
         if not isinstance(c, dict) or set(c) != {"nodeId", "nodeKind", "label", "note"}:
@@ -50,11 +55,9 @@ def select_topic(query, candidates):
         if len(terms) >= 2 and terms <= q:
             if c["label"] in {"UNKNOWN", "UNAVAILABLE"}:
                 return None
-            if c["label"] == "SIMULATED" and (
-                "simulated" not in q or q & {"real", "live", "measured"}
-            ):
+            if requested and c["label"].lower() not in requested:
                 return None
-            if ("measured" in q or "live" in q) and c["label"] != "MEASURED":
+            if c["label"] == "SIMULATED" and "simulated" not in requested:
                 return None
             matches.append(node)
     return matches[0] if len(matches) == 1 else None

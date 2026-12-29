@@ -60,6 +60,12 @@ def bank(train, supplemental):
     return list(pairs.keys()), list(pairs.values())
 
 
+def prediction(reason, alternate, score, runner_up):
+    """Do not round the values used in a policy decision."""
+    first = float(score)
+    return dict(reason=reason, alternate=alternate, score=first, margin=first - float(runner_up))
+
+
 def classify(tok, net, train, supplemental, users):
     import torch
     from torch.nn.functional import normalize
@@ -86,11 +92,6 @@ def classify(tok, net, train, supplemental, users):
         )
     values, indices = torch.stack(scores, dim=1).topk(2, dim=1)
     return [
-        dict(
-            reason=classes[int(i[0])],
-            alternate=classes[int(i[1])],
-            score=round(float(s[0]), 6),
-            margin=round(float(s[0] - s[1]), 6),
-        )
+        prediction(classes[int(i[0])], classes[int(i[1])], s[0], s[1])
         for i, s in zip(indices, values)
     ]

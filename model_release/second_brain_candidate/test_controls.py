@@ -6,7 +6,7 @@ import json
 import unittest
 from .draft import compile_draft
 from .guided import select_topic, route_matches, build
-from .readout import bank
+from .readout import bank, prediction
 
 
 def candidate(topic, identity="01", label="DECLARED"):
@@ -42,6 +42,19 @@ class Routing(unittest.TestCase):
             )
         )
         self.assertIsNone(select_topic("Find the live river catalog handle.", self.offer))
+
+    def test_explicit_labels_are_bidirectional(self):
+        labels = ("DECLARED", "SIMULATED", "MEASURED", "REPORTED")
+        for requested in labels:
+            query = f"Find the {requested.lower()} river catalog handle."
+            for label in labels:
+                row = candidate("rivers-catalog", label=label)
+                self.assertEqual(
+                    select_topic(query, [row]),
+                    row["nodeId"] if label == requested else None,
+                )
+        for label in ("reported or declared", "not declared", "unknown", "unavailable"):
+            self.assertIsNone(select_topic(f"Find the {label} river catalog handle.", self.offer))
 
     def test_unsupported(self):
         for question in (
@@ -185,6 +198,11 @@ class Drafts(unittest.TestCase):
             ("Propose an answer from the offline engine.", "MODEL_UNAVAILABLE"),
         ):
             self.check_refusal(self.context, text, self.pred, code)
+
+    def test_precision_is_preserved_until_after_policy(self):
+        for score, other in ((0.4999998, 0.4), (0.2499998, 0.1)):
+            p = prediction("NONE", "RECEIPT_INVALID", score, other)
+            self.check_refusal(self.context, self.query, p, "UNCERTAINTY_TOO_HIGH")
 
     def test_nontraining_records_are_rejected(self):
         for row in (
