@@ -448,6 +448,77 @@ def _invalid_number(_value):
     raise ValueError("non-finite response")
 
 
+def _valid_blackwell_model(model: str) -> bool:
+    return isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", model) is not None
+
+
+def _valid_blackwell_port(port: str) -> bool:
+    return (isinstance(port, str) and re.fullmatch(r"[1-9][0-9]{3,4}", port) is not None
+            and 1024 <= int(port) <= 65535 and port != "11434")
+
+
+def _blackwell_config() -> dict[str, str]:
+    """Snapshot only the six local settings needed to construct a node."""
+    return {key: os.getenv(key, "") for key in (
+        "A11OY_ENERGY_BLACKWELL_ONLY", "A11OY_BLACKWELL_MODEL_ID",
+        "A11OY_BLACKWELL_MODEL_SHA256", "A11OY_BLACKWELL_GPU_UUID",
+        "A11OY_BLACKWELL_FORWARD_PORT", "A11OY_BLACKWELL_METER_FORWARD_PORT",
+    )}
+
+
+def _blackwell_config_errors(env: dict[str, str]) -> tuple[str, ...]:
+    """Return fixed local validation codes without reporting the supplied values."""
+    errors = []
+    if env.get("A11OY_ENERGY_BLACKWELL_ONLY") != "1":
+        errors.append("MODE_DISABLED")
+    if not _valid_blackwell_model(env.get("A11OY_BLACKWELL_MODEL_ID", "")):
+        errors.append("MODEL_ID_INVALID")
+    if not re.fullmatch(r"[0-9a-f]{64}", env.get("A11OY_BLACKWELL_MODEL_SHA256", "")):
+        errors.append("DIGEST_INVALID")
+    if not re.fullmatch(r"GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+                        env.get("A11OY_BLACKWELL_GPU_UUID", "")):
+        errors.append("GPU_UUID_INVALID")
+    model_port = env.get("A11OY_BLACKWELL_FORWARD_PORT", "")
+    meter_port = env.get("A11OY_BLACKWELL_METER_FORWARD_PORT", "")
+    model_valid = _valid_blackwell_port(model_port)
+    meter_valid = _valid_blackwell_port(meter_port)
+    if not model_valid:
+        errors.append("MODEL_PORT_INVALID")
+    if not meter_valid:
+        errors.append("METER_PORT_INVALID")
+    if model_valid and meter_valid and model_port == meter_port:
+        errors.append("PORTS_NOT_DISTINCT")
+    return tuple(errors)
+
+
+def _blackwell_route_check(model: str) -> str:
+    """Compare a configuration with the restricted catalog. No dispatch or inventory read."""
+    if not _valid_blackwell_model(model):
+        return "MODEL_ID_INVALID"
+    try:
+        from szl_governance_gateway import route
+
+        selection = route(_BLACKWELL_PROMPT, classification="RESTRICTED",
+                          min_tier="T1", task="energy-operator")
+        chosen = selection["chosen"]
+        if (selection["airgap_required"] is not True or selection["sensitivity"]["class"] != "RESTRICTED"
+                or not isinstance(chosen, dict) or chosen.get("zone") != "AIRGAP"
+                or not _valid_blackwell_model(chosen.get("id"))):
+            return "PRIVATE_ROUTE_UNAVAILABLE"
+        return "ROUTE_MATCH_ONLY" if chosen["id"] == model else "ROUTE_MODEL_MISMATCH"
+    except Exception:
+        return "PRIVATE_ROUTE_UNAVAILABLE"
+
+
+def _blackwell_route_snapshot() -> dict:
+    """Expose only the comparison result and time, never identifiers or provider data."""
+    model = os.getenv("A11OY_BLACKWELL_MODEL_ID", "")
+    code = _blackwell_route_check(model) if model else "MODEL_ID_MISSING"
+    if os.getenv("A11OY_BLACKWELL_MODEL_ID", "") != model:
+        code = "PRIVATE_ROUTE_UNAVAILABLE"
+    return {"schema": "szl.blackwell-route/v1", "checked_at": _now_iso(), "result": code}
+
+
 def _forward_json(port: int, path: str, *, body=None, timeout=4.0) -> dict:
     """Dedicated operator-managed loopback forwards. No proxy, redirects or GPU token."""
     headers = {"Accept": "application/json"}
@@ -489,21 +560,14 @@ class _Blackwell:
 
     @classmethod
     def configured(cls):
-        model = os.getenv("A11OY_BLACKWELL_MODEL_ID", "")
-        digest = os.getenv("A11OY_BLACKWELL_MODEL_SHA256", "")
-        uuid = os.getenv("A11OY_BLACKWELL_GPU_UUID", "")
-        ports = [os.getenv(f"A11OY_BLACKWELL_{suffix}FORWARD_PORT", "") for suffix in ("", "METER_")]
+        env = _blackwell_config()
         # Inventory confirms an advertised ID only. The host operator independently
         # verifies the configured artifact digest and the two SSH destinations.
-        if (os.getenv("A11OY_ENERGY_BLACKWELL_ONLY") != "1" or
-                not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", model) or
-                not re.fullmatch(r"[0-9a-f]{64}", digest) or
-                not re.fullmatch(r"GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", uuid) or
-                ports[0] == ports[1] or "11434" in ports or
-                any(not re.fullmatch(r"[1-9][0-9]{3,4}", p) or not 1024 <= int(p) <= 65535
-                    for p in ports)):
+        if _blackwell_config_errors(env):
             return None
-        return cls(int(ports[0]), int(ports[1]), model, uuid)
+        return cls(int(env["A11OY_BLACKWELL_FORWARD_PORT"]),
+                   int(env["A11OY_BLACKWELL_METER_FORWARD_PORT"]),
+                   env["A11OY_BLACKWELL_MODEL_ID"], env["A11OY_BLACKWELL_GPU_UUID"])
 
     def sample(self, timeout=4.0):
         meter = _forward_json(self.meter_port, "/", timeout=timeout)
@@ -516,11 +580,14 @@ class _Blackwell:
             raise ValueError("invalid GPU sample")
         return sample
 
-    def probe(self):
-        rows = _forward_json(self.model_port, "/v1/models").get("data")
-        if (not isinstance(rows, list) or len(rows) != 1 or
-                not isinstance(rows[0], dict) or rows[0].get("id") != self.model):
+    def check_inventory(self):
+        from szl_backend_hardening import blackwell_inventory_matches
+
+        if not blackwell_inventory_matches(_forward_json(self.model_port, "/v1/models"), self.model):
             raise ValueError("inventory mismatch")
+
+    def probe(self):
+        self.check_inventory()
         return self.sample()
 
     def approved(self) -> bool:
@@ -587,8 +654,10 @@ class _Blackwell:
         prompt_tokens = usage.get("prompt_tokens")
         if (not isinstance(msg, dict) or msg.get("role") != "assistant" or
                 not isinstance(msg.get("content"), str) or msg["content"].strip() != "READY" or
+                msg.get("tool_calls") not in (None, []) or msg.get("function_call") is not None or
+                msg.get("refusal") is not None or
                 type(tokens) is not int or not 1 <= tokens <= 64 or
-                type(prompt_tokens) is not int or prompt_tokens <= 0):
+                type(prompt_tokens) is not int or not 1 <= prompt_tokens <= 256):
             raise ValueError("invalid generation evidence")
         return tokens
 
@@ -1061,25 +1130,19 @@ def _anchor_access_headers(url: str) -> dict:
     from urllib.parse import urlsplit
 
     from szl_model_access import (
-        ACCESS_ID_ENV, ACCESS_ORIGIN_ENV, ACCESS_SECRET_ENV,
-        ModelAccessConfigurationError, model_access_headers,
+        ANCHOR_ORIGIN_ENV, ModelAccessConfigurationError,
+        anchor_access_configured, anchor_base, validated_anchor_pair,
     )
-    config = {
-        ACCESS_ORIGIN_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_ORIGIN"),
-        ACCESS_ID_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_CLIENT_ID"),
-        ACCESS_SECRET_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_CLIENT_SECRET"),
-    }
-    if all(v is None for v in config.values()):
+    if not anchor_access_configured(env=os.environ):
         return {}
-    base = (os.environ.get("A11OY_OMEN_BASE_URL")
-            or os.environ.get("A11OY_ENERGY_OMEN_URL") or "").strip().rstrip("/")
+    base = anchor_base(env=os.environ)
     # Match _default_nodes' fallback for classification only. Never authorize
     # credentials from the fallback or from the declared origin alone.
     root = (base or _OMEN_HARDENED_ENDPOINT.strip().rstrip("/")).removesuffix("/v1")
     matches_route = url in (root + "/v1", root + "/v1/chat/completions", root + "/api/embeddings")
     if not base:
         try:
-            declared = urlsplit(config[ACCESS_ORIGIN_ENV] or "")
+            declared = urlsplit(os.environ.get(ANCHOR_ORIGIN_ENV) or "")
             target = urlsplit(url)
             same_origin = (declared.hostname and declared.hostname == target.hostname
                            and declared.scheme == target.scheme == "https"
@@ -1091,14 +1154,7 @@ def _anchor_access_headers(url: str) -> dict:
         return {}
     if not matches_route:
         return {}
-    pair = model_access_headers(root, env=config)
-    if urlsplit(root).path:
-        raise ModelAccessConfigurationError("ENERGY_ACCESS_BASE_INVALID")
-    for header, key in (("CF-Access-Client-Id", ACCESS_ID_ENV),
-                        ("CF-Access-Client-Secret", ACCESS_SECRET_ENV)):
-        if pair[header] == os.environ.get(key):
-            raise ModelAccessConfigurationError("ENERGY_ACCESS_PAIR_REUSED")
-    return pair
+    return validated_anchor_pair(env=os.environ)
 
 
 def _dispatch_http_status(exc: Exception) -> dict[str, int]:
@@ -1259,6 +1315,8 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None, *,
     import urllib.request as _u
     from szl_model_access import ModelAccessConfigurationError
 
+    if catalog is not None:
+        catalog.clear()
     if _metered_inference_origin(base_url):
         _record_probe(base_url, False, "metered_endpoint_excluded")
         return False
@@ -1267,8 +1325,6 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None, *,
         def redirect_request(self, request, fp, code, msg, headers, newurl):
             return None
 
-    if catalog is not None:
-        catalog.clear()
     if timeout is None:
         timeout = _PROBE_TIMEOUT_S
     headers = {"User-Agent": _PROBE_UA}
@@ -1800,13 +1856,19 @@ class OperatorDaemon:
                 if remaining <= 0:
                     raise TimeoutError
                 after = node.sample(timeout=min(remaining, 4.0))
+                # A socket timeout does not bound the complete read and validation.
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
                 if after["exporter_last_seen_ts"] >= end:
                     break
-                if self._stop.wait(0.25):
+                if self._stop.wait(min(0.25, remaining)):
                     return []
             delta = _counter_window_joules(before, after, job_start_ts=start, job_end_ts=end)
             if delta is None:
                 raise ValueError("invalid window")
+            # Recheck after the final counter poll, before recording any success.
+            node.check_inventory()
         except (ValueError, OSError, http.client.HTTPException, ImportError,
                 OverflowError, RecursionError) as exc:
             _record_probe(node.base_url, False, _probe_failure_reason(exc))
@@ -2721,13 +2783,17 @@ def register(app, ns: str = "a11oy") -> dict:
     async def _status():  # noqa: ANN202
         return JSONResponse(op.status())
 
+    def _route_check():
+        return JSONResponse(_blackwell_route_snapshot(), headers={"Cache-Control": "no-store"})
+
     prefixes = [f"/api/{ns}/v1/energy/operator", "/v1/energy/operator"]
     routes: list[str] = []
     for p in prefixes:
         app.add_api_route(f"{p}/start", _start, methods=["POST"], include_in_schema=True)
         app.add_api_route(f"{p}/stop", _stop, methods=["POST"], include_in_schema=True)
         app.add_api_route(f"{p}/status", _status, methods=["GET"], include_in_schema=True)
-        routes.extend([f"{p}/start", f"{p}/stop", f"{p}/status"])
+        app.add_api_route(f"{p}/blackwell-route", _route_check, methods=["GET"], include_in_schema=True)
+        routes.extend([f"{p}/start", f"{p}/stop", f"{p}/status", f"{p}/blackwell-route"])
 
     print(f"[{ns}] szl_energy_operator routes registered "
           f"(press-play operator, {len(routes)} routes)", flush=True)
