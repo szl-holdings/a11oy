@@ -543,12 +543,17 @@ def _forward_json(port: int, path: str, *, body=None, timeout=4.0) -> dict:
         conn.close()
 
 
+class _BlackwellBindingChanged(ValueError):
+    """The worker no longer matches its validated local settings."""
+
+
 @dataclass(frozen=True)
 class _Blackwell:
     model_port: int
     meter_port: int
     model: str
     uuid: str
+    model_sha256: str = field(repr=False)
     name = exporter_node = _BLACKWELL
 
     @property
@@ -564,7 +569,16 @@ class _Blackwell:
             return None
         return cls(int(env["A11OY_BLACKWELL_FORWARD_PORT"]),
                    int(env["A11OY_BLACKWELL_METER_FORWARD_PORT"]),
-                   env["A11OY_BLACKWELL_MODEL_ID"], env["A11OY_BLACKWELL_GPU_UUID"])
+                   env["A11OY_BLACKWELL_MODEL_ID"], env["A11OY_BLACKWELL_GPU_UUID"],
+                   env["A11OY_BLACKWELL_MODEL_SHA256"])
+
+    def is_current(self) -> bool:
+        # Never adopt new settings in an existing worker, even if individually valid.
+        return self == type(self).configured()
+
+    def require_current(self) -> None:
+        if not self.is_current():
+            raise _BlackwellBindingChanged
 
     def sample(self, timeout=4.0):
         meter = _forward_json(self.meter_port, "/", timeout=timeout)
@@ -584,7 +598,9 @@ class _Blackwell:
             raise ValueError("inventory mismatch")
 
     def probe(self):
+        self.require_current()
         self.check_inventory()
+        self.require_current()
         return self.sample()
 
     def approved(self) -> bool:
@@ -1729,7 +1745,7 @@ class OperatorDaemon:
         with self._lock:
             if self._blackwell_only and not operator_request:
                 return {**self.status(), "started": False, "reason": "operator_start_required"}
-            if self._blackwell_only and self._blackwell is None:
+            if self._blackwell_only and (self._blackwell is None or not self._blackwell.is_current()):
                 return {**self.status(), "started": False, "reason": "access_configuration_error"}
             if operator_request:
                 self._operator_hold = False
@@ -1768,9 +1784,11 @@ class OperatorDaemon:
                 return {**self.status(), "started": False, "reason": "retry_cancelled"}
             if generation != self._lifecycle_generation or self._stop.is_set():
                 return {**self.status(), "started": False, "reason": "start_cancelled_by_stop"}
+            if self._blackwell_only and not self._blackwell.is_current():
+                return {**self.status(), "started": False, "reason": "access_configuration_error"}
             if not reachable:
                 return {**self.status(), "started": False, "reason": "no_lung_reachable"}
-            if not approved:
+            if not approved or (self._blackwell_only and not _govern_enabled()):
                 return {**self.status(), "started": False, "reason": "governance_denied"}
             self._started_at = time.time()
             worker = threading.Thread(target=self._run, name="szl-energy-operator", daemon=True)
@@ -1832,10 +1850,13 @@ class OperatorDaemon:
             return False if probe_only else []
         try:
             before = node.probe()
+            node.require_current()
             if probe_only:
                 _record_probe(node.base_url, True, "ok")
                 return True
-            if not node.approved():
+            approved = node.approved()
+            node.require_current()
+            if not approved or not _govern_enabled():
                 with self._lock:
                     self._node_status[node.name] = "DEGRADED"
                     self._work_mode_reason = "governance_denied"
@@ -1849,10 +1870,12 @@ class OperatorDaemon:
             # The exporter samples on its own clock. Allow one or more real polls.
             deadline = time.monotonic() + 6.0
             while True:
+                node.require_current()
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError
                 after = node.sample(timeout=min(remaining, 4.0))
+                node.require_current()
                 # A socket timeout does not bound the complete read and validation.
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -1866,15 +1889,21 @@ class OperatorDaemon:
                 raise ValueError("invalid window")
             # Recheck after the final counter poll, before recording any success.
             node.check_inventory()
+            node.require_current()
+            governance = _govern_turn("generate", _BLACKWELL_PROMPT + "\nREADY", node.model, node.name)
+            node.require_current()
         except (ValueError, OSError, http.client.HTTPException, ImportError,
                 OverflowError, RecursionError) as exc:
-            _record_probe(node.base_url, False, _probe_failure_reason(exc))
+            changed = isinstance(exc, _BlackwellBindingChanged)
+            reason = "access_configuration_error" if changed else _probe_failure_reason(exc)
+            _record_probe(node.base_url, False, reason)
             with self._lock:
+                if changed:
+                    self._work_mode_reason = reason
                 self._node_status[node.name] = "DEGRADED"
                 self._last_power_w = None
             return False if probe_only else []
         _record_probe(node.base_url, True, "ok")
-        governance = _govern_turn("generate", _BLACKWELL_PROMPT + "\nREADY", node.model, node.name)
         rec = self._commit(node.name, node.model, "generate", tokens, end - start,
                            after, delta, exporter_before_sample=before, job_start_ts=start,
                            job_end_ts=end, governance=governance)

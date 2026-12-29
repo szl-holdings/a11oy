@@ -1100,3 +1100,96 @@ def test_enrollment_rechecks_route_after_meter(enrollment, monkeypatch):
     doc = check.check_enrollment()
     assert doc["result"] == doc["route_result"] == "ROUTE_CHANGED"
     assert doc["route"] == doc["meter_and_inventory"] == "NOT_CHECKED"
+
+
+@pytest.mark.parametrize("key,value", [
+    ("ENERGY_BLACKWELL_ONLY", "0"), ("BLACKWELL_MODEL_ID", "other-model"),
+    ("BLACKWELL_MODEL_SHA256", "b" * 64), ("BLACKWELL_GPU_UUID", GPU[:-1] + "1"),
+    ("BLACKWELL_FORWARD_PORT", "19000"), ("BLACKWELL_METER_FORWARD_PORT", "19001"),
+])
+def test_worker_rejects_changed_binding_before_contact(peers, monkeypatch, key, value):
+    monkeypatch.setenv("A11OY_" + key, value)
+    daemon = peers.daemon
+    assert not daemon.any_lung_reachable()
+    assert daemon.run_once() == []
+    assert daemon.operator_start()["reason"] == "access_configuration_error"
+    assert not peers.calls and not peers.chain
+
+
+@pytest.mark.parametrize("method,occurrence,posted", [
+    ("check_inventory", 1, False), ("sample", 1, False), ("approved", 1, False),
+    ("generate", 1, True), ("sample", 2, True), ("check_inventory", 2, True),
+])
+def test_worker_rejects_binding_change_during_sweep(peers, monkeypatch, method, occurrence, posted):
+    original = getattr(op._Blackwell, method)
+    calls = 0
+
+    def change_after(*args, **kwargs):
+        nonlocal calls
+        result = original(*args, **kwargs)
+        calls += 1
+        if calls == occurrence:
+            monkeypatch.setenv("A11OY_BLACKWELL_MODEL_SHA256", "b" * 64)
+        return result
+
+    monkeypatch.setattr(op._Blackwell, method, change_after)
+    assert peers.daemon.run_once() == []
+    assert calls == occurrence and hasattr(peers, "request") == posted
+    assert not peers.chain
+    status = peers.daemon.status()
+    assert status["jobs_done"] == 0 and not status["window_fresh"]
+    assert status["work_mode_reason"] == "access_configuration_error"
+    assert "b" * 64 not in json.dumps(status)
+
+
+def test_worker_rechecks_binding_at_start_commit(peers, monkeypatch):
+    original = op._Blackwell.approved
+
+    def change_after(node):
+        result = original(node)
+        monkeypatch.setenv("A11OY_BLACKWELL_MODEL_SHA256", "b" * 64)
+        return result
+
+    monkeypatch.setattr(op._Blackwell, "approved", change_after)
+    result = peers.daemon.operator_start()
+    assert not result["started"] and result["reason"] == "access_configuration_error"
+    assert not peers.daemon.is_running() and not hasattr(peers, "request")
+
+
+def test_worker_preserves_completed_window_on_stop(peers, monkeypatch):
+    original = op._Blackwell.generate
+
+    def stop_after(node):
+        result = original(node)
+        peers.daemon._stop.set()
+        return result
+
+    monkeypatch.setattr(op._Blackwell, "generate", stop_after)
+    assert len(peers.daemon.run_once()) == 1
+    assert peers.chain.measured_window_entries() == 1
+
+
+def test_worker_skips_energy_commit_on_binding_change_in_completion(peers, monkeypatch):
+    def change_on_completion(*args, **kwargs):
+        monkeypatch.setenv("A11OY_BLACKWELL_MODEL_SHA256", "b" * 64)
+        return {}
+
+    monkeypatch.setattr(op, "_govern_turn", change_on_completion)
+    assert peers.daemon.run_once() == []
+    assert hasattr(peers, "request") and not peers.chain
+    assert peers.daemon.status()["jobs_done"] == 0
+
+
+@pytest.mark.parametrize("start", [True, False])
+def test_worker_rechecks_governance_switch_after_policy(peers, monkeypatch, start):
+    def disable_after_policy(node):
+        monkeypatch.setenv("A11OY_GOVERN_COMPUTE", "0")
+        return True
+
+    monkeypatch.setattr(op._Blackwell, "approved", disable_after_policy)
+    if start:
+        assert peers.daemon.operator_start()["reason"] == "governance_denied"
+    else:
+        assert peers.daemon.run_once() == []
+        assert peers.daemon.status()["work_mode_reason"] == "governance_denied"
+    assert not hasattr(peers, "request") and not peers.chain
