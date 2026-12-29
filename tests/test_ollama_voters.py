@@ -426,3 +426,34 @@ def test_invalid_unicode_cannot_become_a_vote(endpoint):
     result, _ = _vote(voter, lambda _: httpx.Response(200, content=raw))
     assert result["status"] == "error" and result["text"] is None
     assert "unserializable" not in result["reason"]
+
+@pytest.mark.parametrize("voter_cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+@pytest.mark.parametrize("setting", [True, False, None])
+def test_thinking_is_an_explicit_per_call_choice(endpoint, voter_cls, setting):
+    voter = voter_cls()
+    result, requests = _vote(voter, lambda r: _reply(voter.MODEL_ID, "done"), think=setting)
+    assert result["status"] == "ok" and len(requests) == 1
+    payload = json.loads(requests[0].content)
+    if setting is None:
+        assert "think" not in payload
+    else:
+        assert payload["think"] is setting
+    assert payload["options"]["num_predict"] == 256
+    assert payload["stream"] is False
+    _, again = _vote(voter, lambda r: _reply(voter.MODEL_ID, "next"))
+    assert "think" not in json.loads(again[0].content)
+
+
+@pytest.mark.parametrize("bad", [0, 1, "false", [], {}])
+def test_thinking_does_not_coerce_input_or_dispatch(endpoint, bad):
+    voter = KimiK31ProVoter()
+    result, seen = _vote(voter, lambda r: _reply(voter.MODEL_ID, "done"), think=bad)
+    assert result["status"] == "error" and seen == []
+
+
+def test_thinking_off_preserves_truncation_guard(endpoint):
+    voter = KimiK31ProVoter()
+    result, seen = _vote(voter, lambda r: _reply(voter.MODEL_ID, "part", "length"), think=False)
+    assert len(seen) == 1
+    assert result["status"] == "error" and result["text"] is None
+

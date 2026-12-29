@@ -136,6 +136,7 @@ class OllamaChatVoter(BaseVoter):
         system: Optional[str] = None,
         max_tokens: int = 512,
         temperature: float = 0.7,
+        think: Optional[bool] = None,
         **kwargs: Any,
     ) -> str:
         url = ollama_chat_url(os.environ.get(OLLAMA_URL_ENV, ""))
@@ -160,6 +161,13 @@ class OllamaChatVoter(BaseVoter):
             "stream": False,
             "options": {"num_predict": max_tokens, "temperature": float(temperature)},
         }
+
+        # Let bounded operator calls request a direct answer without increasing
+        # num_predict. Omitted means use the model default, as before.
+        if think is not None:
+            if type(think) is not bool:
+                raise ValueError("think must be a boolean or None")
+            payload["think"] = think
 
         try:
             raw = await asyncio.wait_for(self._post(url, payload), timeout=self.TIMEOUT_SECONDS)
