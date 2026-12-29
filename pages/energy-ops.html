@@ -689,64 +689,6 @@ function markLive(ok) {
     });
   }
 
-  // Public route metadata is independent of operator control and meter evidence.
-  var routeLabels = {
-    MODEL_ID_MISSING: "Model ID missing",
-    MODEL_ID_INVALID: "Invalid model ID",
-    ROUTE_MATCH_ONLY: "Catalog match only",
-    ROUTE_MODEL_MISMATCH: "Model mismatch",
-    PRIVATE_ROUTE_UNAVAILABLE: "Private route unavailable",
-    stale: "Check expired",
-    unavailable: "Check unavailable"
-  };
-  var routeRequest = 0;
-  var routeApplied = 0;
-  var routeExpiry = null;
-
-  function routeISO(stamp) {
-    return stamp.slice(0, 19) + "." + (stamp.slice(20, -1) + "000").slice(0, 3) + "Z";
-  }
-
-  function projectRoute(data, nowMs) {
-    if (!data || typeof data !== "object" || Array.isArray(data) ||
-        Object.keys(data).length !== 3 || data.schema !== "szl.blackwell-route/v1" ||
-        typeof data.result !== "string" || !Object.hasOwn(routeLabels, data.result) ||
-        data.result === "stale" || data.result === "unavailable") return "unavailable";
-    // Python emits zero or six fractional digits. Round-trip to reject impossible calendar dates.
-    var stamp = data.checked_at;
-    if (typeof stamp !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3,6})?Z$/.test(stamp)) return "unavailable";
-    var iso = routeISO(stamp);
-    var at = Date.parse(iso);
-    if (!Number.isFinite(at) || new Date(at).toISOString() !== iso || at > nowMs) return "unavailable";
-    return nowMs - at > 120000 ? "stale" : data.result;
-  }
-
-  function showRoute(code, stamp) {
-    var label = document.getElementById("route-label");
-    if (label.textContent !== routeLabels[code]) label.textContent = routeLabels[code];
-    label.className = "chip " + (code === "ROUTE_MATCH_ONLY" ? "route-neutral" : "route-warning");
-    document.getElementById("route-time").textContent = stamp ? stamp.slice(11, 19) + " UTC" : "";
-    document.getElementById("route-help").hidden = !["MODEL_ID_MISSING", "MODEL_ID_INVALID", "ROUTE_MODEL_MISMATCH"].includes(code);
-  }
-
-  function refreshRoute() {
-    var request = ++routeRequest;
-    return poll(API + "/energy/operator/blackwell-route").then(function (data) {
-      if (request < routeApplied) return;
-      routeApplied = request;
-      if (routeExpiry !== null) clearTimeout(routeExpiry);
-      routeExpiry = null;
-      var now = Date.now();
-      var code = projectRoute(data, now);
-      if (code === "unavailable" || code === "stale") return showRoute(code);
-      showRoute(code, data.checked_at);
-      // Expire after missed reads even if a browser never settles the fetch.
-      routeExpiry = setTimeout(function () {
-        showRoute("stale");
-      }, Math.min(20000, 120001 - (now - Date.parse(routeISO(data.checked_at)))));
-    });
-  }
-
   // ---- poll loops ------------------------------------------------------
   function tickLive()   { poll(API + "/energy/live").then(renderLive); }
   function tickMesh()   { poll(API + "/govern/health").then(renderMesh); }
@@ -1147,6 +1089,64 @@ function markLive(ok) {
       }
     }
     return null;
+  }
+
+  // Public route metadata is independent of operator control and meter evidence.
+  var routeLabels = {
+    MODEL_ID_MISSING: "Model ID missing",
+    MODEL_ID_INVALID: "Invalid model ID",
+    ROUTE_MATCH_ONLY: "Catalog match only",
+    ROUTE_MODEL_MISMATCH: "Model mismatch",
+    PRIVATE_ROUTE_UNAVAILABLE: "Private route unavailable",
+    stale: "Check expired",
+    unavailable: "Check unavailable"
+  };
+  var routeRequest = 0;
+  var routeApplied = 0;
+  var routeExpiry = null;
+
+  function routeISO(stamp) {
+    return stamp.slice(0, 19) + "." + (stamp.slice(20, -1) + "000").slice(0, 3) + "Z";
+  }
+
+  function projectRoute(data, nowMs) {
+    if (!data || typeof data !== "object" || Array.isArray(data) ||
+        Object.keys(data).length !== 3 || data.schema !== "szl.blackwell-route/v1" ||
+        typeof data.result !== "string" || !Object.hasOwn(routeLabels, data.result) ||
+        data.result === "stale" || data.result === "unavailable") return "unavailable";
+    // Python emits zero or six fractional digits. Round-trip to reject impossible calendar dates.
+    var stamp = data.checked_at;
+    if (typeof stamp !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3,6})?Z$/.test(stamp)) return "unavailable";
+    var iso = routeISO(stamp);
+    var at = Date.parse(iso);
+    if (!Number.isFinite(at) || new Date(at).toISOString() !== iso || at > nowMs) return "unavailable";
+    return nowMs - at > 120000 ? "stale" : data.result;
+  }
+
+  function showRoute(code, stamp) {
+    var label = document.getElementById("route-label");
+    if (label.textContent !== routeLabels[code]) label.textContent = routeLabels[code];
+    label.className = "chip " + (code === "ROUTE_MATCH_ONLY" ? "route-neutral" : "route-warning");
+    document.getElementById("route-time").textContent = stamp ? stamp.slice(11, 19) + " UTC" : "";
+    document.getElementById("route-help").hidden = !["MODEL_ID_MISSING", "MODEL_ID_INVALID", "ROUTE_MODEL_MISMATCH"].includes(code);
+  }
+
+  function refreshRoute() {
+    var request = ++routeRequest;
+    return poll(API + "/energy/operator/blackwell-route").then(function (data) {
+      if (request < routeApplied) return;
+      routeApplied = request;
+      if (routeExpiry !== null) clearTimeout(routeExpiry);
+      routeExpiry = null;
+      var now = Date.now();
+      var code = projectRoute(data, now);
+      if (code === "unavailable" || code === "stale") return showRoute(code);
+      showRoute(code, data.checked_at);
+      // Expire after missed reads even if a browser never settles the fetch.
+      routeExpiry = setTimeout(function () {
+        showRoute("stale");
+      }, Math.min(20000, 120001 - (now - Date.parse(routeISO(data.checked_at)))));
+    });
   }
 
   // ---- poll loop ---------------------------------------------------------

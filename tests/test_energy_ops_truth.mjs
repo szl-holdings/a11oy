@@ -289,7 +289,7 @@ console.log('operator polling and dispatch diagnostics passed');
 
 // Test the route display with the real page code, including out-of-order reads.
 {
-  const source = page.slice(page.indexOf('  var routeLabels ='), page.indexOf('  // ---- poll loop'));
+  const source = page.slice(page.indexOf('  var routeLabels ='), page.indexOf('  // ---- poll loop ---'));
   assert.match(page, /function tickSlow\(\) \{[^}]*refreshRoute\(\)/);
   const controls = new Map();
   for (const id of ['route-label', 'route-time', 'route-help']) {
@@ -347,4 +347,31 @@ console.log('operator polling and dispatch diagnostics passed');
   assert.equal(expiry.delay, 1);
   expiry.fn();
   assert.equal(label.textContent, 'Check expired');
+}
+
+// Start the complete operator script. Extracting functions alone cannot detect
+// references crossing the page's separate telemetry and operator closures.
+{
+  const script = Array.from(page.matchAll(/<script>([\s\S]*?)<\/script>/g))
+    .find(match => match[1].includes('function tickSlow()'))[1];
+  const reads = [];
+  const intervals = new Map();
+  const api = '/api/a11oy/v1';
+  vm.runInNewContext(script, {
+    API: api, REDUCED: true,
+    document: { getElementById: () => ({ addEventListener() {} }) },
+    setInterval(fn, ms) { intervals.set(ms, fn); },
+    poll(url, opts) {
+      assert.equal(opts, undefined);
+      reads.push(url);
+      return new Promise(() => {});
+    },
+  });
+  assert.deepEqual([...intervals.keys()], [3000, 8000]);
+  intervals.get(3000)();
+  intervals.get(8000)();
+  for (const path of ['/energy/operator/status', '/energy/ledger', '/energy/projection?window=running',
+    '/harvest/posture', '/energy/operator/blackwell-route']) {
+    assert.equal(reads.filter(url => url === api + path).length, 2, path);
+  }
 }
