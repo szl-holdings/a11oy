@@ -20,7 +20,7 @@ The evidence deliberately separates three claims:
    objects are hashed back to both declared revisions, and every serialized
    root/subtree is hashed back to the tree identity named by its commit.
 3. **Current public-head equivalence.** At observed public head
-   `ef4846e52ee8b9a9e4d2014a1339fb14781e54c8`, all 12 inference-bearing Git
+   `271875c2751425ed91a1169cf92dadcd079ef9c1`, all 12 inference-bearing Git
    blobs equal the qualified revision. A complete walk of both hash-bound trees
    proves that the only repository blob delta is the frozen, non-inference
    change set of 30 paths: 28 added card, banner, manifest, estate-marker, and
@@ -67,6 +67,20 @@ The check performs no network access. Negative tests mutate the qualification
 self-digest, digest-domain vectors, raw artifact identity, signature evidence,
 revision commit objects, serialized trees, and inference-bearing Git blobs;
 every mutation must refuse.
+
+## Re-verification on December 29, 2026
+
+The Hub and the Git commit both identify `271875c2751425ed91a1169cf92dadcd079ef9c1`.
+Only `README.md` changed since `ef4846e52ee8b9a9e4d2014a1339fb14781e54c8`.
+The root tree binds that change to blob `acf62b5a2c3ed2a7a185f32153532bf0aeb3e279`.
+The six child tree identities are unchanged. This comparison covers all
+44 paths. The comparison to the original qualified revision still covers
+12 identical inference files and a 30-path metadata delta.
+
+The new reconciliation SHA-256 is
+`cca3ab8cfd30eeb3c12067b8f71acbec3a2bbc0341f50bc6423ee7f40cd437dc`.
+Keep the original qualification receipt and the separate runtime draft
+compatibility requirement in force.
 
 ## Re-verification on December 28, 2026
 
