@@ -1,6 +1,9 @@
 # P4 upgrade from 0002 to 0003
 
-The application applies migrations on startup and on lifecycle requests.
+The web process verifies the migration ledger on startup and before serving
+lifecycle requests. It leaves schema changes to an explicit migration.
+Follow [P4 database deployment](P4_DATABASE_DEPLOYMENT.md) for the separate
+migration role, rehearsal and approval procedure.
 Keep the new image disconnected from the live database during rehearsal.
 
 1. Confirm the target primary and database identity with the database owner.
@@ -21,7 +24,9 @@ Keep the new image disconnected from the live database during rehearsal.
    expiry. The new dispatcher cannot reclaim it. Never bulk replay events
    or mark delivery successful without evidence. Repeat the check while
    writers are still quiescent.
-4. On an isolated copy, verify the reviewed 0003 migration twice, compare
+4. On an isolated copy, use the dedicated migration connection and run
+   `python -m routers.release_lifecycle --migrate` twice. Confirm that only
+   the first run applies the reviewed 0003 migration. Compare
    the original outbox rows, and verify the worker's idempotency behavior.
    A successful source check is a point-in-time observation. It does not
    authorize migration, prove payment, or qualify a model.

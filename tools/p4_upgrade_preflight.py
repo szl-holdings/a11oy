@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Read-only preflight for upgrading a two-migration P4 database to 0003.
 
-Run with a dedicated read-only P4_PREFLIGHT_DSN. This tool does not start the
-application, call its auto-migrating routes, or grant production authorization.
+Run with a dedicated read-only P4_PREFLIGHT_DSN. Web requests only verify the
+migration ledger. Applying changes requires the separate migration command
+and credentials. This check grants no production authorization.
 """
 from __future__ import annotations
 
