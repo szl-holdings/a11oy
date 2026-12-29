@@ -255,6 +255,218 @@ test('missing configuration, malformed payload and transport failure stay distin
   }
 });
 
+// Drive the shipped handlers with a manually advanced clock. The fetch stub
+// deliberately ignores cancellation so the deadline must stand on its own.
+function deadlineViewer() {
+  let wall = Date.now();
+  let elapsed = 0;
+  const timers = new Map();
+  const nodes = new Map();
+  const pending = [];
+  const routes = [];
+  const snapshots = [];
+  const element = () => ({
+    dataset: {},
+    getContext: () => null,
+    getBoundingClientRect: () => ({ width: 0, height: 0 }),
+    classList: { toggle(_key, value) { this.active = value; } },
+    append() {}, replaceChildren() {}, click() {}, querySelectorAll: () => [],
+  });
+  function get(id) {
+    if (!nodes.has(id)) nodes.set(id, element());
+    return nodes.get(id);
+  }
+  class SnapshotURL extends URL {
+    static createObjectURL(blob) {
+      snapshots.push(blob);
+      return 'blob:fixture';
+    }
+  }
+  const context = {
+    document: { getElementById: get, createElement: element, createTextNode: (s) => s, addEventListener() {} },
+    window: { addEventListener() {} },
+    location: { protocol: 'https:', origin: 'https://example.test' },
+    ResizeObserver: class { observe() {} },
+    devicePixelRatio: 1, AbortController, URL: SnapshotURL, Blob,
+    Date: class extends Date { static now() { return wall; } },
+    performance: { now: () => elapsed },
+    setTimeout(fn, delay) { timers.set(fn, delay); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+    fetch(url, { signal }) {
+      const queue = url.endsWith('/blackwell-route') ? routes : pending;
+      return new Promise((resolve) => queue.push({
+        signal,
+        finish: (data) => resolve({
+          ok: true, url, redirected: false,
+          headers: { get: () => 'application/json' },
+          json: async () => data,
+        }),
+      }));
+    },
+  };
+  return {
+    loaded: runInNewContext(script, context, { timeout: 1500 }),
+    get, pending, routes, snapshots,
+    advance(ms, wallMs = ms) { elapsed += ms; wall += wallMs; },
+    deadline(budget = 18000) {
+      const active = [...timers].filter(([, delay]) => delay === budget);
+      assert.equal(active.length, 1);
+      active[0][0]();
+    },
+  };
+}
+
+test('counts keep serving separate and never attribute a peer receipt to Blackwell', async () => {
+  for (const target of ['qualified', 'peer', 'serving']) {
+    const { m, p, n } = fixture();
+    if (target === 'serving') {
+      n.state = 'SERVING';
+      p.counts.serving = 1;
+    } else if (target === 'peer') {
+      p.nodes.push({ ...n, node_id: 'peer', state: 'SERVING' });
+      for (const key of Object.keys(p.counts)) p.counts[key]++;
+    }
+    const h = deadlineViewer();
+    h.pending[0].finish(m);
+    h.pending[1].finish(p);
+    await h.loaded;
+    const node = target === 'serving' ? 'Serving' : 'Qualified';
+    assert.equal(h.get('poolState').textContent, node);
+    assert.equal(h.get('poolState').classList.active, target === 'serving');
+    assert.equal(h.get('qualified').textContent, p.counts.qualified);
+    assert.equal(h.get('serving').textContent, p.counts.serving);
+    h.get('save').onclick();
+    const saved = JSON.parse(await h.snapshots[0].text());
+    assert.equal(saved.pool.node, node);
+    assert.equal(saved.pool.serving, p.counts.serving);
+    assert.equal(saved.release_authorized, false);
+    h.advance(121000);
+    h.get('save').onclick();
+    assert.equal(h.snapshots.length, 1);
+    assert.equal(h.get('serving').textContent, '—');
+    assert.equal(h.get('save').disabled, true);
+  }
+});
+
+test('an uncooperative reader cannot block retry or overwrite the next snapshot', async () => {
+  const h = deadlineViewer();
+  const first = fixture();
+  first.n.state = 'SERVING';
+  first.p.counts.serving = 1;
+  h.advance(18000);
+  h.deadline();
+  await h.loaded;
+  assert.equal(h.pending.length, 2);
+  assert.ok(h.pending.every((r) => r.signal.aborted));
+  assert.match(h.get('notice').textContent, /timed out/);
+  assert.equal(h.get('reload').disabled, false);
+  h.get('save').onclick();
+  assert.equal(h.snapshots.length, 0);
+  const second = fixture();
+  const retry = h.get('reload').onclick();
+  h.pending[2].finish(second.m);
+  h.pending[3].finish(second.p);
+  await retry;
+  h.pending[0].finish(first.m);
+  h.pending[1].finish(first.p);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.get('poolState').textContent, 'Qualified');
+  assert.equal(h.get('serving').textContent, 0);
+  assert.equal(h.get('save').disabled, false);
+});
+
+test('timer delay, wall clock rollback and suspension cannot revive late evidence', async () => {
+  for (const [elapsed, wall] of [[18000, 18000], [18001, -1000], [1000, 18001]]) {
+    const h = deadlineViewer();
+    const { m, p } = fixture();
+    h.pending[0].finish(m);
+    h.advance(elapsed, wall);
+    h.pending[1].finish(p);
+    await h.loaded;
+    assert.match(h.get('notice').textContent, /timed out/);
+    assert.equal(h.get('poolState').textContent, 'Unknown');
+    assert.equal(h.get('save').disabled, true);
+    assert.equal(h.get('reload').disabled, false);
+  }
+});
+
+test('route timeout leaves pool evidence usable but cannot enter a later export', async () => {
+  const h = deadlineViewer();
+  const { m, p } = fixture();
+  assert.equal(h.routes.length, 1);
+  h.advance(4000);
+  h.deadline(4000);
+  h.pending[0].finish(m);
+  h.pending[1].finish(p);
+  await h.loaded;
+  assert.equal(h.routes[0].signal.aborted, true);
+  assert.equal(h.get('routeState').textContent, 'Unverified');
+  h.routes[0].finish({ schema: 'szl.blackwell-route/v1', result: 'ROUTE_MATCH_ONLY', checked_at: stamp() });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.get('routeState').textContent, 'Unverified');
+  assert.equal(h.get('poolState').textContent, 'Qualified');
+  h.get('save').onclick();
+  const saved = JSON.parse(await h.snapshots[0].text());
+  assert.equal(saved.pool.serving, 0);
+  assert.equal(saved.route_configuration, null);
+  assert.equal(saved.release_authorized, false);
+});
+
+test('route configuration can expire independently of a healthy pool', async () => {
+  const h = deadlineViewer();
+  const { m, p } = fixture();
+  h.routes[0].finish({ schema: 'szl.blackwell-route/v1', result: 'ROUTE_MATCH_ONLY', checked_at: stamp(20000) });
+  h.pending[0].finish(m);
+  h.pending[1].finish(p);
+  await h.loaded;
+  await new Promise((resolve) => setImmediate(resolve));
+  h.get('save').onclick();
+  const first = JSON.parse(await h.snapshots[0].text());
+  assert.equal(first.route_configuration.result, 'ROUTE_MATCH_ONLY');
+  assert.equal(first.pool.serving, 0);
+  h.advance(105000);
+  h.get('save').onclick();
+  const second = JSON.parse(await h.snapshots[1].text());
+  assert.equal(h.get('routeState').textContent, 'Unverified');
+  assert.equal(second.route_configuration, null);
+  assert.equal(second.pool.node, 'Qualified');
+  assert.equal(second.release_authorized, false);
+});
+
+test('late configuration and refresh cannot carry an older export into a new request', async () => {
+  const h = deadlineViewer();
+  const { m, p } = fixture();
+  // Resolve both sources before testing the snapshot. Hold the timeout callback
+  // back to check the independent deadline after the route body is parsed.
+  h.advance(4001);
+  h.routes[0].finish({ schema: 'szl.blackwell-route/v1', result: 'ROUTE_MATCH_ONLY', checked_at: stamp() });
+  h.pending[0].finish(m);
+  h.pending[1].finish(p);
+  await h.loaded;
+  await new Promise((resolve) => setImmediate(resolve));
+  h.get('save').onclick();
+  const saved = JSON.parse(await h.snapshots[0].text());
+  assert.equal(saved.route_configuration, null);
+  assert.equal(saved.pool.serving, 0);
+  assert.equal(saved.release_authorized, false);
+  const retry = h.get('reload').onclick();
+  assert.equal(h.get('save').disabled, true);
+  assert.equal(h.get('serving').textContent, '—');
+  h.get('save').onclick();
+  assert.equal(h.snapshots.length, 1);
+  h.routes[1].finish({ schema: 'szl.blackwell-route/v1', result: 'ROUTE_MATCH_ONLY', checked_at: stamp() });
+  h.pending[2].finish(m);
+  h.pending[3].finish(p);
+  await retry;
+  await new Promise((resolve) => setImmediate(resolve));
+  h.get('save').onclick();
+  const current = JSON.parse(await h.snapshots[1].text());
+  assert.equal(current.route_configuration.result, 'ROUTE_MATCH_ONLY');
+  assert.equal(current.pool.node, 'Qualified');
+  assert.equal(current.pool.serving, 0);
+  assert.equal(current.release_authorized, false);
+});
+
 test('a separate serving worker does not promote Blackwell or authorize release', () => {
   const { m, p, n } = fixture();
   p.nodes.push({ ...n, node_id: 'worker-b', state: 'SERVING' });
