@@ -99,7 +99,8 @@ def test_invalid_epoch_is_rejected_before_accessing_storage(field, timestamp):
 def test_valid_normalized_acknowledgement_retains_local_only_semantics(duplicate):
     receipt = {"id": "valid-ack", "organ": " Materials "}
     led = Mock()
-    led.append.return_value = acknowledgement(receipt, "materials", duplicate)
+    led.append.return_value = dict(acknowledgement(receipt, "materials", duplicate),
+                                   receipt_body_hash=store.canonical_hash(receipt))
     with patch.object(ingest, "get_default_ledger", return_value=led), \
          patch.object(ingest, "_mirror_to_dataset", return_value={"state": "queued"}) as mirror:
         result = ingest.record_receipt(receipt)

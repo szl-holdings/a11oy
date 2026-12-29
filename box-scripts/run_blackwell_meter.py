@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 
 # The unit uses isolated Python; only the reviewed release supplies application modules.
 HERE = Path(__file__).resolve().parent
@@ -39,6 +40,32 @@ def configured_exporter():
     return exporter
 
 
+def _counter_window_ready(exporter, gpu):
+    """Require progress on the pinned GPU before startup, without priming the sampler."""
+    previous = None
+    for poll in range(2):
+        if poll:
+            time.sleep(exporter.SAMPLE_EVERY_S)
+        rows, counters = exporter._read_gpu_sample(gpu)
+        if len(rows) != 1 or len(counters) != 1:
+            return False
+        index, uuid, _, power = rows[0]
+        counter = counters.get(index, {})
+        stamp = counter.get("ts")
+        energy = exporter._finite_nonnegative(counter.get("mj"))
+        now = time.time()
+        if (uuid != gpu or counter.get("uuid") != gpu or energy is None or
+                exporter._finite_nonnegative(power) is None or
+                not exporter._fresh_observation(stamp, now)):
+            return False
+        if previous is not None:
+            old_index, old_stamp, old_energy = previous
+            return (index == old_index and exporter._fresh_observation(old_stamp, now)
+                    and stamp > old_stamp and energy > old_energy)
+        previous = index, stamp, energy
+    return False
+
+
 def main(*, check=False):
     try:
         gpu, verifier = read_config(Path(os.environ["CREDENTIALS_DIRECTORY"]))
@@ -47,9 +74,8 @@ def main(*, check=False):
         return os.EX_CONFIG
 
     exporter = configured_exporter()
-    rows, _ = exporter._read_gpu_sample(gpu)
-    if not rows:
-        print("Blackwell meter blocked: pinned GPU power and NVML counter unavailable.", file=sys.stderr)
+    if not _counter_window_ready(exporter, gpu):
+        print("Blackwell meter blocked: no fresh advancing counter on the pinned GPU.", file=sys.stderr)
         return os.EX_TEMPFAIL
     if check:
         print("Blackwell meter preflight passed. No listener started.")

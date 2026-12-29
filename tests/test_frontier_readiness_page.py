@@ -337,3 +337,24 @@ def test_complete_served_module_is_valid_javascript():
         text=True, encoding="utf-8", capture_output=True, timeout=15, check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_operator_card_explains_skips_separately_from_transport_failures(monkeypatch):
+    ready, card = _energy_operator_card(
+        monkeypatch, running=False, node_status={}, window_measured_jobs=0,
+        lung_probe={
+            "private-host": {"reachable": False, "reason": "metered_endpoint_excluded"},
+            "second": {"reachable": False, "reason": "dns_failure"},
+            "third": {"reachable": False, "reason": "redirect_refused"},
+        },
+        catalog_blocks=[{"node": "private-host", "kind": "embed", "reason": "model_not_advertised"},
+                        {"kind": "generate", "reason": "catalog_unavailable"}],
+    )
+    assert ready is False
+    assert "The worker skipped the metered endpoint before connecting." in card
+    assert "The catalog did not list the configured embedding model." in card
+    assert "The worker could not verify the catalog for generation." in card
+    assert "could not resolve the host name" in card and "refused a redirect" in card
+    assert "<code>last_energy_metered_endpoint_excluded</code>" in card
+    assert "private-host" not in card
+    assert 'data-readiness-state="READY"' not in card

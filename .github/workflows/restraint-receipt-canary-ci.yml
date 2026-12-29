@@ -12,6 +12,8 @@ on:
       - tests/test_restraint_receipt_canary.py
       - tools/execution_acceptance.py
       - docs/restraint-receipt-canary.md
+      - szl_operator_auth.py
+      - szl_restraint.py
   push:
     branches: [main]
     paths:
@@ -21,6 +23,8 @@ on:
       - tests/test_restraint_receipt_canary.py
       - tools/execution_acceptance.py
       - docs/restraint-receipt-canary.md
+      - szl_operator_auth.py
+      - szl_restraint.py
 
 permissions:
   contents: read

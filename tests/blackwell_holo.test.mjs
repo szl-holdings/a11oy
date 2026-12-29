@@ -111,6 +111,7 @@ function openViewer(location) {
   const replies = [];
   const element = () => ({
     getContext: () => null,
+    dataset: {},
     getBoundingClientRect: () => ({ width: 0, height: 0 }),
     classList: { toggle() {} },
     append() {},
@@ -158,16 +159,20 @@ for (const [protocol, origin] of [
     assert.equal(get('save').disabled, true);
     assert.equal(get('reload').disabled, true);
     assert.equal(get('stamp').textContent, 'Unverified');
+    assert.equal(get('routeState').textContent, 'Unverified');
+    assert.equal(get('routeState').dataset.match, 'false');
+    assert.doesNotMatch(get('routeMsg').textContent, /refresh/i);
     assert.match(get('notice').textContent, /Open this view/);
   });
 }
 
 for (const origin of ['https://example.test', 'http://localhost:8080']) {
-  test('hosted viewer reads two same-origin sources and clears stale exports on ' + origin, async () => {
+  test('hosted viewer reads three same-origin sources and clears stale exports on ' + origin, async () => {
     const { loaded, calls, get, replies } = openViewer({ origin, protocol: new URL(origin).protocol });
     const { m, p } = fixture();
     assert.equal(get('back').href, origin + '/energy-3d');
     assert.deepEqual(calls.map((c) => c.url), [
+      origin + '/api/a11oy/v1/energy/operator/blackwell-route',
       origin + '/api/a11oy/v1/frontier/manifest', origin + '/api/a11oy/v1/compute-pool/v1',
     ]);
     for (const { options } of calls) {
@@ -177,20 +182,25 @@ for (const origin of ['https://example.test', 'http://localhost:8080']) {
       assert.equal(options.cache, 'no-store');
       assert.equal(options.referrerPolicy, 'no-referrer');
     }
+    replies.shift()({ schema: 'szl.blackwell-route/v1', result: 'ROUTE_MATCH_ONLY', checked_at: stamp() });
     replies.shift()(m);
     replies.shift()(p);
     await loaded;
     assert.equal(get('node').textContent, 'Qualified');
+    assert.equal(get('routeState').dataset.match, 'true');
     assert.equal(get('save').disabled, false);
 
     const next = get('reload').onclick();
     assert.equal(get('save').disabled, true);
     assert.equal(get('node').textContent, '—');
+    assert.equal(get('routeState').dataset.match, 'false');
+    replies.shift()(null);
     replies.shift()(m);
     replies.shift()(null);
     await next;
     assert.equal(get('save').disabled, true);
     assert.equal(get('poolState').textContent, 'Unknown');
+    assert.equal(get('routeState').textContent, 'Unverified');
     assert.equal(get('reload').disabled, false);
   });
 }
@@ -259,3 +269,88 @@ for (const [name, mutate] of Object.entries({
     assert.throws(() => inspect(data.m, data.p), /Unverified response/);
   });
 }
+
+// Use an independent DOM and fake timer queue, leaving the existing viewer tests unchanged.
+function routePanel(fetch) {
+  const nodes = new Map();
+  const document = {
+    getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, { getContext: () => null, dataset: {} });
+      return nodes.get(id);
+    },
+  };
+  let now = Date.now();
+  const api = runInNewContext(
+    script.slice(0, script.indexOf('new ResizeObserver')) +
+      '\n({ refreshRoute, snapshot, validateRoute, expireRoute });',
+    {
+      document, location: { origin: 'https://example.test', protocol: 'https:' }, fetch, URL,
+      AbortController, setTimeout: () => 1, clearTimeout() {},
+      Date: class extends Date { static now() { return now; } },
+    },
+    { timeout: 1500 },
+  );
+  return { ...api, nodes, advance(ms) { now += ms; } };
+}
+const routeResponse = (url, result, checked_at = stamp()) => ({
+  url, ok: true, redirected: false, headers: { get: () => 'application/json' },
+  json: () => ({ schema: 'szl.blackwell-route/v1', result, checked_at, model: 'omit-private-id' }),
+});
+
+test('Space route selection stays distinct from pool and never grants release authority', async () => {
+  const { m, p } = fixture();
+  const data = inspect(m, p);
+  const panel = routePanel((url, options) => {
+    assert.equal(url, 'https://example.test/api/a11oy/v1/energy/operator/blackwell-route');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.cache, 'no-store');
+    return routeResponse(url, 'ROUTE_MATCH_ONLY');
+  });
+  await panel.refreshRoute();
+  const exported = panel.snapshot(data);
+  assert.equal(exported.route_configuration.result, 'ROUTE_MATCH_ONLY');
+  assert.equal(exported.release_authorized, false);
+  assert.ok(!JSON.stringify(exported).includes('omit-private-id'));
+  assert.equal(panel.snapshot({ ...data, pool_at: stamp(65000) }).route_configuration, null);
+  panel.advance(121000);
+  panel.expireRoute();
+  assert.equal(panel.nodes.get('routeState').textContent, 'Unverified');
+  assert.equal(panel.snapshot(data).route_configuration, null);
+});
+
+test('old route response cannot overwrite a newer mismatch', async () => {
+  let resolve;
+  const panel = routePanel((url) => {
+    if (!resolve) return new Promise((done) => { resolve = () => done(routeResponse(url, 'ROUTE_MATCH_ONLY')); });
+    return routeResponse(url, 'ROUTE_MODEL_MISMATCH');
+  });
+  const older = panel.refreshRoute();
+  await panel.refreshRoute();
+  resolve();
+  await older;
+  assert.equal(panel.nodes.get('routeState').textContent, 'Model mismatch');
+});
+
+test('missing configuration, malformed payload and transport failure stay distinct', async () => {
+  let send = (url) => routeResponse(url, 'MODEL_ID_MISSING');
+  const panel = routePanel((url) => send(url));
+  await panel.refreshRoute();
+  assert.equal(panel.nodes.get('routeState').textContent, 'Not configured');
+  const { m, p } = fixture();
+  const data = inspect(m, p);
+  for (send of [
+    (url) => routeResponse(url, 'unknown value'),
+    (url) => routeResponse(url, 'ROUTE_MATCH_ONLY', stamp(121000)),
+    (url) => routeResponse(url, 'ROUTE_MATCH_ONLY', stamp(-60000)),
+    (url) => ({ ...routeResponse(url, 'ROUTE_MATCH_ONLY'), redirected: true }),
+    () => routeResponse('https://other.test', 'ROUTE_MATCH_ONLY'),
+    () => { throw Error('unavailable'); },
+  ]) {
+    await panel.refreshRoute();
+    assert.equal(panel.nodes.get('routeState').textContent, 'Unverified');
+    const result = panel.snapshot(data);
+    assert.equal(result.route_configuration, null);
+    assert.equal(result.pool.node, 'Qualified');
+  }
+});
