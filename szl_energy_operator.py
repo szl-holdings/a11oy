@@ -452,11 +452,6 @@ def _valid_blackwell_model(model: str) -> bool:
     return isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", model) is not None
 
 
-def _valid_blackwell_port(port: str) -> bool:
-    return (isinstance(port, str) and re.fullmatch(r"[1-9][0-9]{3,4}", port) is not None
-            and 1024 <= int(port) <= 65535 and port != "11434")
-
-
 def _blackwell_config() -> dict[str, str]:
     """Snapshot only the six local settings needed to construct a node."""
     return {key: os.getenv(key, "") for key in (
@@ -468,6 +463,8 @@ def _blackwell_config() -> dict[str, str]:
 
 def _blackwell_config_errors(env: dict[str, str]) -> tuple[str, ...]:
     """Return fixed local validation codes without reporting the supplied values."""
+    from szl_backend_hardening import valid_blackwell_forward
+
     errors = []
     if env.get("A11OY_ENERGY_BLACKWELL_ONLY") != "1":
         errors.append("MODE_DISABLED")
@@ -480,8 +477,8 @@ def _blackwell_config_errors(env: dict[str, str]) -> tuple[str, ...]:
         errors.append("GPU_UUID_INVALID")
     model_port = env.get("A11OY_BLACKWELL_FORWARD_PORT", "")
     meter_port = env.get("A11OY_BLACKWELL_METER_FORWARD_PORT", "")
-    model_valid = _valid_blackwell_port(model_port)
-    meter_valid = _valid_blackwell_port(meter_port)
+    model_valid = valid_blackwell_forward(model_port)
+    meter_valid = valid_blackwell_forward(meter_port)
     if not model_valid:
         errors.append("MODEL_PORT_INVALID")
     if not meter_valid:
