@@ -699,18 +699,25 @@ def _tile_compute_fabric() -> dict:
     # credited only from a verified compute-pool/v1 receipt bound to a reachable
     # node and a named model; nothing here can prove GPU ownership.
     import szl_backend_hardening as bh
+    from szl_compute_pool_contract import _iso, _transport_current
+
     pool = bh.probe_fabric_pool()
     nodes = pool.get("nodes", []) or []
-    reachable_n = sum(1 for n in nodes if n.get("reachable") is True)
-    gpu_reachable = sum(1 for n in nodes
+    transport_current = _transport_current(
+        _iso(pool.get("cached_at")), datetime.datetime.now(datetime.timezone.utc)
+    )
+    # Retain the configured inventory, but expired probes cannot measure reachability.
+    current_nodes = nodes if transport_current else []
+    reachable_n = sum(1 for n in current_nodes if n.get("reachable") is True)
+    gpu_reachable = sum(1 for n in current_nodes
                         if n.get("reachable") is True and "gpu" in str(n.get("kind", "")))
     # Rented capacity is excluded from the sovereign count whatever its flags say.
     sovereign_gpus = [
-        n for n in nodes if n.get("reachable") is True and n.get("sovereign") is True
+        n for n in current_nodes if n.get("reachable") is True and n.get("sovereign") is True
         and n.get("rented", False) is False and n.get("kind") in ("gpu", "sovereign-gpu")
     ]
     sovereign_gpu_reachable = len(sovereign_gpus)
-    rented_gpu_reachable = sum(1 for n in nodes
+    rented_gpu_reachable = sum(1 for n in current_nodes
                                if n.get("reachable") is True and n.get("rented") is True)
     # The pool contract keeps the first row per ID. Never join its receipt to
     # another row with the same name, even if both transports are reachable.
@@ -720,7 +727,7 @@ def _tile_compute_fabric() -> dict:
             for key in node_ids)
         and len(set(node_ids)) == len(node_ids)
     )
-    inference_evidence = _fabric_inference_evidence(pool) if identities_valid else []
+    inference_evidence = _fabric_inference_evidence(pool) if transport_current and identities_valid else []
     inference_verified = bool(inference_evidence)
     # Keep valid rental inference visible, but a different machine's receipt
     # cannot qualify the configured sovereign GPU.
@@ -736,7 +743,7 @@ def _tile_compute_fabric() -> dict:
         "sovereign_gpu_nodes_reachable": sovereign_gpu_reachable,
     }
     reported_counts = pool.get("counts") or {}
-    counts_consistent = isinstance(reported_counts, dict) and all(
+    counts_consistent = transport_current and isinstance(reported_counts, dict) and all(
         type(reported_counts.get(key)) is int and reported_counts[key] == value
         for key, value in expected_counts.items()
     )
@@ -757,6 +764,8 @@ def _tile_compute_fabric() -> dict:
         head = "OK" if whole else "DEGRADED"
         status = (f"{head} ({reachable_n}/{total} nodes transport reachable, "
                   f"{sovereign_gpu_reachable} configured sovereign GPU; {inference_note})")
+    elif not transport_current:
+        status = "UNAVAILABLE (no current transport observation)"
     else:
         # Empty fabric is UNAVAILABLE, not a live IDLE of 0. The probe count is
         # real; do not invent node numbers or stamp LIVE on an empty pool.
@@ -796,6 +805,7 @@ def _tile_compute_fabric() -> dict:
             "satisfied": counts_consistent and sovereign_inference_verified,
             "reasons": [
                 reason for failed, reason in (
+                    (not transport_current, "fabric_transport_observation_not_current"),
                     (not identities_valid, "fabric_node_identity_ambiguous"),
                     (sovereign_gpu_reachable < 1, "no_sovereign_gpu_reachable"),
                     (sovereign_gpu_reachable > 0 and not sovereign_inference_verified,
@@ -1221,19 +1231,24 @@ def _fabric_window_elapsed(snapshot: dict) -> bool:
     snapshot so the card, explanation and aggregate change together.
     """
     for tile in snapshot.get("capabilities", []):
-        if tile.get("category") != "compute" or not tile.get("inference_verified"):
+        if tile.get("category") != "compute":
+            continue
+        # Once downgraded, a card with no reachability or receipt must be cacheable.
+        if not tile.get("nodes_reachable") and not tile.get("inference_verified"):
             continue
         from szl_compute_pool_contract import (
             _freshness_seconds, _iso, _RECEIPT_FUTURE_SKEW_S, _transport_current,
         )
 
-        rows = tile.get("inference_evidence")
-        if not isinstance(rows, list) or not rows:
-            return True
         now = datetime.datetime.now(datetime.timezone.utc)
         provenance = tile.get("provenance")
         probe = _iso(provenance.get("cached_at")) if isinstance(provenance, dict) else None
         if not _transport_current(probe, now):
+            return True
+        if not tile.get("inference_verified"):
+            continue
+        rows = tile.get("inference_evidence")
+        if not isinstance(rows, list) or not rows:
             return True
         max_age = _freshness_seconds()
         for row in rows:
