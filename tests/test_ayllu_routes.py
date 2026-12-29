@@ -232,8 +232,8 @@ const api = path => path;
 let reply;
 const j = async () => reply;
 (async () => {
-  assert.ok(profileDetail({observation:'TAG_ONLY',tag:'a<b',release_state:'NOT_PROMOTED'})
-    .includes('a&lt;b \u00b7 Tag observed, weights unverified<br>not promoted'));
+  assert.equal(profileDetail({observation:'TAG_ONLY',tag:'a<b',release_state:'NOT_PROMOTED'}),
+    'a&lt;b | Tag observed, weights unverified<br>not promoted');
   assert.ok(profileDetail({observation:'DENIED'}).includes('access denied'));
   assert.ok(profileDetail({observation:'MISSING'}).includes('Exact tag missing'));
   assert.equal(profileDetail(null),'No profile evidence');

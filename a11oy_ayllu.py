@@ -1124,7 +1124,7 @@ function profileDetail(check){
     status==='UNAVAILABLE'?'Catalog unavailable':
     status==='MALFORMED'?'Invalid catalog response':'Tag unverified';
   const release=String(check.release_state||'RELEASE_UNKNOWN').replaceAll('_',' ').toLowerCase();
-  return esc(check.tag||'No declared tag')+' · '+label+'<br>'+esc(release);
+  return esc(check.tag||'No declared tag')+' | '+label+'<br>'+esc(release);
 }
 async function loadRoster(){
   const {ok,status,data}=await j(api('roster'));
