@@ -46,6 +46,19 @@ VOTER_INPUT_SCHEMA: Dict[str, Any] = {
     },
 }
 
+# Per-counter bound in szl_spend_admission. Keep the voter package standalone.
+MAX_USAGE_TOKENS = 10_000_000
+
+
+def token_usage(input_tokens: Any, output_tokens: Any) -> Optional[Dict[str, int]]:
+    """A complete pair of provider counters or unknown. Never estimate missing usage."""
+    if (type(input_tokens) is not int or type(output_tokens) is not int
+            or not 0 <= input_tokens <= MAX_USAGE_TOKENS
+            or not 0 <= output_tokens <= MAX_USAGE_TOKENS):
+        return None
+    return {"input_tokens": input_tokens, "output_tokens": output_tokens}
+
+
 VOTER_OUTPUT_SCHEMA: Dict[str, Any] = {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
@@ -57,6 +70,15 @@ VOTER_OUTPUT_SCHEMA: Dict[str, Any] = {
         "text": {"type": ["string", "null"]},
         "reason": {"type": ["string", "null"]},
         "latency_ms": {"type": ["number", "null"]},
+        "usage": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["input_tokens", "output_tokens"],
+            "properties": {
+                key: {"type": "integer", "minimum": 0, "maximum": MAX_USAGE_TOKENS}
+                for key in ("input_tokens", "output_tokens")
+            },
+        },
         "provenance": {
             "type": "object",
             "additionalProperties": False,
@@ -109,6 +131,10 @@ class BaseVoter(abc.ABC):
         """
         ...
 
+    async def _call_with_usage(self, **kwargs: Any) -> tuple[str, Optional[Dict[str, int]]]:
+        """Keep the text-only contract for providers without usage data."""
+        return await self._call(**kwargs), None
+
     async def vote(
         self,
         prompt: str,
@@ -149,7 +175,7 @@ class BaseVoter(abc.ABC):
 
         t0 = time.monotonic()
         try:
-            text = await self._call(
+            text, usage = await self._call_with_usage(
                 prompt=prompt,
                 system=system,
                 max_tokens=max_tokens,
@@ -160,6 +186,7 @@ class BaseVoter(abc.ABC):
                 "voter_id": self.VOTER_ID,
                 "status": "ok",
                 "text": text,
+                **({"usage": usage} if usage is not None else {}),
                 "reason": None,
                 "latency_ms": round((time.monotonic() - t0) * 1000, 1),
                 "provenance": provenance,

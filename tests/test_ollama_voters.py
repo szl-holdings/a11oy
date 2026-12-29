@@ -57,6 +57,69 @@ def endpoint(monkeypatch):
     monkeypatch.setenv(OLLAMA_URL_ENV, "http://ollama.test:11434")
 
 
+def test_ollama_usage_bounds_match_spend_contract():
+    import szl_spend_admission
+    from packages.inference.src.voters.base_voter import MAX_USAGE_TOKENS
+
+    assert MAX_USAGE_TOKENS == szl_spend_admission.MAX_TOKENS
+
+
+@pytest.mark.parametrize("key", ["prompt_eval_count", "eval_count"])
+@pytest.mark.parametrize("value", [None, True, False, 1.0, "1", -1, 10_000_001, [], {}])
+def test_invalid_ollama_usage_is_unknown(endpoint, key, value):
+    body = _reply("nemotron-3.5-super", "valid text").json()
+    body.update(prompt_eval_count=30, eval_count=5)
+    body[key] = value
+    result, _ = _vote(Nemotron35SuperVoter(), lambda _: httpx.Response(200, json=body))
+    assert result["status"] == "ok" and result["text"] == "valid text"
+    assert "usage" not in result
+
+
+@pytest.mark.parametrize("counts", [{}, {"eval_count": 5}, {"prompt_eval_count": 2}])
+def test_partial_usage_stays_unknown(endpoint, counts):
+    body = _reply("kimi-k3.1-pro", "ok").json()
+    result, _ = _vote(KimiK31ProVoter(), lambda _: httpx.Response(200, json={**body, **counts}))
+    assert result["status"] == "ok" and "usage" not in result
+
+
+def test_concurrent_usage_belongs_to_its_own_response(endpoint):
+    import jsonschema
+    from packages.inference.src.voters import VOTER_OUTPUT_SCHEMA
+
+    voter = KimiK31ProVoter()
+
+    async def exercise():
+        both_started = asyncio.Event()
+
+        async def respond(request):
+            name = json.loads(request.content)["messages"][-1]["content"]
+            if name == "first":
+                await asyncio.wait_for(both_started.wait(), timeout=2)
+                counts = (0, 10_000_000)
+            else:
+                both_started.set()
+                counts = (71, 9)
+            body = _reply("kimi-k3.1-pro", name).json()
+            body.update(prompt_eval_count=counts[0], eval_count=counts[1])
+            return httpx.Response(200, json=body)
+
+        voter._transport = httpx.MockTransport(respond)
+        return await asyncio.gather(voter.vote("first"), voter.vote("second"))
+
+    first, second = asyncio.run(exercise())
+    assert first["text"] == "first" and second["text"] == "second"
+    assert first["usage"] == {"input_tokens": 0, "output_tokens": 10_000_000}
+    assert second["usage"] == {"input_tokens": 71, "output_tokens": 9}
+    for result in (first, second):
+        jsonschema.validate(result, VOTER_OUTPUT_SCHEMA)
+
+    # Same instance, no carryover into failed or unmetered requests.
+    failed, _ = _vote(voter, lambda _: httpx.Response(503))
+    assert failed["status"] == "error" and "usage" not in failed
+    unmetered, _ = _vote(voter, lambda _: _reply("kimi-k3.1-pro", "ok"))
+    assert unmetered["status"] == "ok" and "usage" not in unmetered
+
+
 def test_unavailable_without_endpoint(monkeypatch):
     monkeypatch.delenv(OLLAMA_URL_ENV, raising=False)
     result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "ready"))
@@ -64,6 +127,19 @@ def test_unavailable_without_endpoint(monkeypatch):
     assert result["text"] is None
     assert "token_not_present" in result["reason"]
     assert seen == []
+
+
+@pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+def test_bounded_answer_request_preserves_caps_and_rejects_exhaustion(endpoint, cls):
+    voter = cls()
+    result, calls = _vote(voter, lambda _: _reply(voter.MODEL_ID, "", "length"))
+    assert len(calls) == 1
+    body = json.loads(calls[0].content)
+    assert body["think"] is False
+    assert body["stream"] is False
+    assert body["options"]["num_predict"] == 256
+    assert result["status"] == "error"
+    assert result["text"] is None
 
 
 def test_kimi_vote_requests_cloud_model_and_returns_answer(endpoint):
