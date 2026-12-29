@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - Dispatch-only keyless signer for Hugging Face receipt files (no signature minted yet)
+- `.github/workflows/sign-hf-receipt.yml` signs one file per manual dispatch on `main`. The
+  dispatch names an `SZLHOLDINGS` repository, a full 40-character revision, a path and the
+  expected sha256. `scripts/sign_hf_receipt.py` refuses any mismatch, then signs a canonical
+  subject naming that location, the file hash and the workflow, using GitHub OIDC with a
+  Fulcio certificate and a Rekor entry. It re-verifies the signature and the exact signed
+  subject, then appends the envelope to `governance-receipts` under `attestations/hf-receipts/`.
+- A signature attests only that this workflow fetched those bytes from that revision, not that
+  the file's contents are true. SLSA stays L1. Outside CI the signer refuses and writes no
+  placeholder. `rekor-recheck.yml` does not yet re-check `attestations/hf-receipts/`. Files in
+  private repositories cannot be fetched because the workflow uses no secrets.
+- Pull requests touching the signer run its 44 tests only; nothing is signed from a PR.
+
 ### Fixed - second reader refuses proposer answers that carry leaked reasoning
 - A live second read on 2026-12-28 (forever-home Ollama, `kimi-k3.1-pro:cloud`, with
   `think=false`) returned Kimi's chain of thought inside the answer, wrapped in
