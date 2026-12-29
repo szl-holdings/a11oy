@@ -481,6 +481,93 @@ def test_operator_check_refuses_unusable_inputs(peers, monkeypatch, capsys, case
     assert not hasattr(peers, "request") and not peers.chain
 
 
+def _captured(monkeypatch, capsys, raw, expected_exit):
+    import io
+    import sys
+
+    from tools import check_blackwell_operator as check
+
+    with monkeypatch.context() as m:
+        m.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(raw)))
+        m.setattr(op, "_forward_json", lambda *a, **kw: pytest.fail("unexpected network request"))
+        m.setattr(op._Blackwell, "configured", lambda: pytest.fail("unexpected worker lookup"))
+        assert check.main(["--inventory-stdin"]) == expected_exit
+    output = capsys.readouterr()
+    assert not output.err and MODEL not in output.out and "private" not in output.out
+    result = json.loads(output.out)
+    assert result["schema"] == "szl.blackwell-inventory-check/v1"
+    for key in ("execution_authority", "production_ready", "artifact_verified",
+                "inference_requested", "receipt_emitted", "billable"):
+        assert result[key] is False
+    return result
+
+
+@pytest.mark.parametrize("raw", [
+    b"", b"[]", b"{}", b"invalid", b"\xff", b'{"data":42}', b'{"data":[]}',
+    b'{"data":[null]}', b'{"data":[{}]}', b'{"data":[{"id":42}]}',
+    b'{"data":[{"id":"private/other"}]}',
+    b'{"data":[{"id":"private"},{"id":"private"}]}',
+    b'{"data":[{"id":"private","aliases":["other"]}]}',
+    b'{"data":[{"id":"private","id":"private"}]}',
+    b'{"data":[{"id":"private"}],"error":null}',
+    b'{"data":[{"id":"private"}],"value":NaN}', b"[" * 10000,
+    b'{"data":[{"id":"private"}]}'.ljust(65537),
+])
+def test_inventory_refuses_ambiguous_input(monkeypatch, capsys, raw):
+    monkeypatch.setattr(op, "_blackwell_route_check", lambda _: pytest.fail("invalid input routed"))
+    doc = _captured(monkeypatch, capsys, raw, 2)
+    assert doc["result"] == "INVENTORY_INVALID"
+    assert doc["pin"] == doc["observed_route"] == "NOT_CHECKED"
+
+
+@pytest.mark.parametrize("configured,observed,pin,route,expected", [
+    (MODEL, MODEL, "MATCH", "ROUTE_MATCH_ONLY", "INVENTORY_MATCH_ONLY"),
+    ("", MODEL, "MISSING", "ROUTE_MATCH_ONLY", "MODEL_ID_MISSING"),
+    ("invalid/id", MODEL, "INVALID", "ROUTE_MATCH_ONLY", "MODEL_ID_INVALID"),
+    ("private", MODEL, "MISMATCH", "ROUTE_MATCH_ONLY", "MODEL_ID_MISMATCH"),
+    (MODEL, "private", "MISMATCH", "ROUTE_MODEL_MISMATCH", "ROUTE_MODEL_MISMATCH"),
+    ("private", "private", "MATCH", "ROUTE_MODEL_MISMATCH", "ROUTE_MODEL_MISMATCH"),
+    ("", "private", "MISSING", "ROUTE_MODEL_MISMATCH", "ROUTE_MODEL_MISMATCH"),
+])
+def test_inventory_compares_observed_model_independently(
+        monkeypatch, capsys, configured, observed, pin, route, expected):
+    monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", configured)
+    raw = json.dumps({"data": [{"id": observed, "aliases": [observed]}]}).encode()
+    doc = _captured(monkeypatch, capsys, raw.ljust(65536), 0 if expected == "INVENTORY_MATCH_ONLY" else 2)
+    assert (doc["pin"], doc["observed_route"], doc["result"]) == (pin, route, expected)
+    assert os.environ["A11OY_BLACKWELL_MODEL_ID"] == configured
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_inventory_discards_changed_configuration(monkeypatch, capsys, changed):
+    monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", MODEL)
+
+    def route(model):
+        if changed:
+            monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", "other")
+            return "ROUTE_MATCH_ONLY"
+        return "PRIVATE_ROUTE_UNAVAILABLE"
+
+    monkeypatch.setattr(op, "_blackwell_route_check", route)
+    raw = json.dumps({"data": [{"id": MODEL}]}).encode()
+    doc = _captured(monkeypatch, capsys, raw, 2)
+    if changed:
+        assert doc["result"] == "CONFIGURATION_CHANGED"
+        assert doc["observed_route"] == doc["pin"] == "NOT_CHECKED"
+    else:
+        assert doc["result"] == doc["observed_route"] == "PRIVATE_ROUTE_UNAVAILABLE"
+        assert doc["pin"] == "MATCH"
+
+
+@pytest.mark.parametrize("other", ["--configuration", "--probe", "--preflight", "--enrollment-probe", "--model-file"])
+def test_inventory_is_exclusive(other):
+    from tools import check_blackwell_operator as check
+
+    with pytest.raises(SystemExit) as exc:
+        check.main(["--inventory-stdin", other, *(["fixture"] if other == "--model-file" else [])])
+    assert exc.value.code == 2
+
+
 @pytest.mark.parametrize("model,expected", [
     (None, "MODEL_ID_MISSING"), ("private/name", "MODEL_ID_INVALID"),
     ("unlisted-private", "ROUTE_MODEL_MISMATCH"), (MODEL, "ROUTE_MATCH_ONLY"),

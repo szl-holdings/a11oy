@@ -9,6 +9,7 @@ import json
 import os
 import re
 import stat
+import sys
 import time
 
 import szl_energy_operator as operator
@@ -302,9 +303,59 @@ def check_enrollment(*, preflight=False):
     return finish("ENROLLMENT_PROBE_ONLY")
 
 
+def check_inventory(stream):
+    """Compare captured model names offline. Never configure a node from observed input."""
+    from szl_backend_hardening import blackwell_inventory_matches, parse_pool_json
+
+    result = {
+        "schema": "szl.blackwell-inventory-check/v1", "mode": "inventory_stdin",
+        "pin": "NOT_CHECKED", "observed_route": "NOT_CHECKED",
+        "artifact_verified": False, "execution_authority": False, "production_ready": False,
+        "inference_requested": False, "receipt_emitted": False, "billable": False,
+    }
+    env = operator._blackwell_config()
+
+    def finish(code, pin="NOT_CHECKED", route="NOT_CHECKED"):
+        if operator._blackwell_config() != env:
+            return {**result, "result": "CONFIGURATION_CHANGED"}
+        return {**result, "result": code, "pin": pin, "observed_route": route}
+
+    try:
+        raw = stream.read(65537)
+        if not raw or len(raw) > 65536:
+            return finish("INVENTORY_INVALID")
+        doc = parse_pool_json(raw)
+    except (OSError, ValueError, RecursionError):
+        return finish("INVENTORY_INVALID")
+
+    rows = doc.get("data") if isinstance(doc, dict) else None
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        return finish("INVENTORY_INVALID")
+    observed = rows[0].get("id")
+    if (not operator._valid_blackwell_model(observed)
+            or not blackwell_inventory_matches(doc, observed)):
+        return finish("INVENTORY_INVALID")
+
+    configured = env["A11OY_BLACKWELL_MODEL_ID"]
+    if not configured:
+        pin = "MISSING"
+    elif not operator._valid_blackwell_model(configured):
+        pin = "INVALID"
+    else:
+        pin = "MATCH" if configured == observed else "MISMATCH"
+    route = operator._blackwell_route_check(observed)
+    if route != "ROUTE_MATCH_ONLY":
+        return finish(route, pin, route)
+    if pin != "MATCH":
+        return finish("MODEL_ID_" + pin, pin, route)
+    return finish("INVENTORY_MATCH_ONLY", pin, route)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--inventory-stdin", action="store_true",
+                       help="Compare a captured /v1/models response with the local pin and route offline.")
     modes.add_argument("--configuration", action="store_true",
                        help="Check local configuration and route together without contacting either forward.")
     modes.add_argument("--probe", action="store_true",
@@ -316,11 +367,15 @@ def main(argv=None):
     modes.add_argument("--model-file", metavar="PATH",
                        help="Compare one local file with the configured SHA-256 without probing.")
     args = parser.parse_args(argv)
-    result = (check_enrollment(preflight=args.preflight) if args.preflight or args.enrollment_probe
-              else check(probe=args.probe, configuration=args.configuration, model_file=args.model_file))
+    if args.inventory_stdin:
+        result = check_inventory(sys.stdin.buffer)
+    elif args.preflight or args.enrollment_probe:
+        result = check_enrollment(preflight=args.preflight)
+    else:
+        result = check(probe=args.probe, configuration=args.configuration, model_file=args.model_file)
     print(json.dumps(result, sort_keys=True))
     passed = {"ROUTE_MATCH_ONLY", "CONFIGURATION_ONLY", "PROBE_ONLY", "ENROLLMENT_PROBE_ONLY",
-              "FILE_DIGEST_MATCH_ONLY", "PREFLIGHT_ONLY"}
+              "FILE_DIGEST_MATCH_ONLY", "PREFLIGHT_ONLY", "INVENTORY_MATCH_ONLY"}
     return 0 if result["result"] in passed else 2
 
 
