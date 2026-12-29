@@ -71,6 +71,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             ".github/scripts/read_execution_pins.py",
             ".github/scripts/advance_execution_pins.py",
             ".github/scripts/collect_execution_readiness.py",
+            ".github/scripts/stage_execution_evidence.sh",
             ".github/scripts/admit_execution_handoff.py",
             "scripts/estate_repair_dispatch.py",
             ".github/scripts/materialize_execution_authority_pins.py",
@@ -192,6 +193,20 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
         self.assertFalse(self.strict_contract(self.reviewed_workflow,
                                              deploy_helpers=changed))
         self.assertTrue(self.strict_contract(self.reviewed_workflow))
+
+    def test_combined_upload_requires_the_reviewed_staging_helper(self) -> None:
+        helper = ".github/scripts/stage_execution_evidence.sh"
+        self.assertIn(helper, self.deploy_helpers)
+        self.assertTrue(self.strict_contract(self.reviewed_workflow))
+        for missing in (True, False):
+            with self.subTest(missing=missing):
+                changed = dict(self.deploy_helpers)
+                if missing:
+                    del changed[helper]
+                else:
+                    changed[helper] += b"\n# changed staging policy\n"
+                self.assertFalse(self.strict_contract(self.reviewed_workflow,
+                                                      deploy_helpers=changed))
 
     def test_reviewed_workflow_is_recognized(self) -> None:
         self.assertTrue(self.strict_contract(self.reviewed_workflow))
@@ -398,6 +413,12 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             ("scripts/hf_exact_main_ownership.py", "scripts/unreviewed_ownership.py"),
             ("      publish: ${{ steps.window.outputs.open == 'true' && steps.owner.outputs.publish == 'true' }}",
              "      publish: ${{ steps.owner.outputs.publish == 'true' }}"),
+            # Only the public build identity read can retry, once on curl timeout.
+            ("for attempt in 1 2; do", "for attempt in 1 2 3; do"),
+            ('[ "$rc" -ne 28 ]', '[ "$rc" -ne 22 ]'),
+            ('[ "$status" = \'200\' ]', '[ "$status" != \'500\' ]'),
+            ('--max-filesize 262144', '--max-filesize 0'),
+            ('window-build-info-$attempt.json', 'window-build-info.json'),
             # The deploy window cannot be forced open.
             ("if [ \"${STAGE:-}\" = 'PAUSED' ] ||", "if true ||"),
             # Convergence cannot run before main is admitted or with the window shut.

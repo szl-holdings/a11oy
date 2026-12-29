@@ -446,6 +446,124 @@ def test_new_failure_erases_previous_green_and_snapshot_does_no_work(combined):
     assert reader.snapshot(now=fake.now)["reason"] == "READINESS_RUN_UNQUALIFIED"
 
 
+@pytest.mark.parametrize("status,stage", [(429, "GITHUB_READ"), (503, "ARTIFACT_DOWNLOAD")])
+def test_reader_obeys_provider_hold_without_serving_old_evidence(monkeypatch, status, stage):
+    clock = [10.0]
+    monkeypatch.setattr(subject.time, "monotonic", lambda: clock[0])
+    requests = []
+    clients = []
+
+    def respond(request):
+        requests.append(str(request.url))
+        return httpx.Response(status, headers={"Retry-After": "901"})
+
+    def transport(token, stop):
+        client = httpx.Client(transport=httpx.MockTransport(respond))
+        clients.append(client)
+        return subject.Transport(token, stop, client=client, clock=lambda: clock[0])
+
+    def fetch(client, *args, **kwargs):
+        clock[0] += 2  # Anchor the hold to the response, after the request.
+        client._read("https://example.test/resource", {}, 100,
+                     artifact_object=stage == "ARTIFACT_DOWNLOAD")
+
+    reader = subject.Reader(environ=dict(ENV), transport_factory=transport, fetch=fetch)
+    reader.state = {"verdict": {"old": True}, "evidence": {"old": True}}
+    reader.refresh()
+    reason = stage + ("_RATE_LIMITED" if status == 429 else "_UPSTREAM_UNAVAILABLE")
+    assert reader.snapshot() == {"verdict": None, "reason": reason, "evidence": None}
+    clock[0] = 912.99
+    reader.refresh()
+    assert len(clients) == len(requests) == 1
+    assert clients[0].is_closed
+    clock[0] = 913.0
+    reader.refresh()
+    assert len(clients) == len(requests) == 2
+    assert all(client.is_closed for client in clients)
+
+
+@pytest.mark.parametrize("delay", [60.0, 901.0, float("9" * 128)])
+def test_worker_wait_preserves_cadence_and_handles_large_provider_delay(monkeypatch, delay):
+    monkeypatch.setattr(subject.time, "monotonic", lambda: 20.0)
+    reader = subject.Reader(environ=dict(ENV), transport_factory=lambda *_: None)
+    fetches = []
+
+    def fail(*args, **kwargs):
+        fetches.append(True)
+        raise subject.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=delay)
+
+    reader.fetch = fail
+    waits = []
+
+    def record_wait(value):
+        waits.append(value)
+        if delay <= threading.TIMEOUT_MAX or len(waits) == 2:
+            reader.stop_event.set()
+        return reader.stop_event.is_set()
+
+    monkeypatch.setattr(reader.stop_event, "wait", record_wait)
+    reader._loop()
+    assert len(fetches) == 1
+    if delay > threading.TIMEOUT_MAX:
+        assert len(waits) == 2
+        assert all(reader.interval < wait <= threading.TIMEOUT_MAX for wait in waits)
+    else:
+        assert waits == [max(reader.interval, delay)]
+
+
+def test_concurrent_refreshes_share_the_first_provider_hold():
+    callers = threading.Barrier(3, timeout=5)
+    fetches = []
+
+    def fail(*args, **kwargs):
+        fetches.append(True)
+        raise subject.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=901)
+
+    reader = subject.Reader(environ=dict(ENV), transport_factory=lambda *_: None, fetch=fail)
+
+    def refresh():
+        callers.wait()
+        reader.refresh()
+
+    workers = [threading.Thread(target=refresh) for _ in range(2)]
+    for worker in workers:
+        worker.start()
+    callers.wait()
+    for worker in workers:
+        worker.join(timeout=5)
+        assert not worker.is_alive()
+    assert fetches == [True]
+    assert reader.snapshot()["reason"] == "GITHUB_READ_RATE_LIMITED"
+
+
+def test_stopping_and_restarting_worker_preserves_provider_hold(monkeypatch):
+    checked = threading.Event()
+    fetches = []
+
+    def fail(*args, **kwargs):
+        fetches.append(True)
+        raise subject.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=901)
+
+    reader = subject.Reader(environ=dict(ENV), transport_factory=lambda *_: None, fetch=fail)
+    original_refresh = reader.refresh
+
+    def observe_refresh():
+        original_refresh()
+        checked.set()
+
+    monkeypatch.setattr(reader, "refresh", observe_refresh)
+    for _ in range(2):
+        checked.clear()
+        assert reader.start()
+        try:
+            assert checked.wait(timeout=5)
+        finally:
+            reader.stop()
+        assert reader.thread is None
+    assert fetches == [True]
+    assert reader.snapshot()["reason"] == "READER_STOPPED"
+
+
 def test_source_change_during_fetch_and_serve_expiry(combined):
     env = dict(ENV); fake = FakeTransport(combined); good = observe(fake)
     def change(*a, **k): env["SZL_GIT_SHA"] = "b" * 40; return good
@@ -506,6 +624,49 @@ def test_hosted_route_independently_rejects_stale_cached_verdict(monkeypatch, co
     response = client.get("/api/a11oy/v1/readiness/tab-matrix?view=summary").json()
     assert response["available"] is False
     assert response["probe_verdict_available"] is False
+
+
+def test_manual_refresh_cannot_publish_across_worker_restart():
+    """An old response arriving after restart belongs to the stopped lifecycle."""
+    from types import SimpleNamespace
+
+    entered, release = threading.Event(), threading.Event()
+    restarted, finish = threading.Event(), threading.Event()
+    payload, _, _ = fixture()
+    old = {"verdict": payload, "source": SOURCE, "evidence": None}
+    calls = []
+
+    def fetch(*args, **kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            entered.set()
+            assert release.wait(5)
+            return old
+        restarted.set()
+        assert finish.wait(5)
+        raise subject.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=600)
+
+    reader = subject.Reader(environ=dict(ENV), fetch=fetch,
+                            transport_factory=lambda *_: SimpleNamespace(close=lambda: None))
+    previous = threading.Thread(target=reader.refresh)
+    previous.start()
+    try:
+        assert entered.wait(3)
+        reader.stop()
+        assert reader.start()
+        release.set()
+        assert restarted.wait(3)
+        previous.join(timeout=3)
+        assert not previous.is_alive()
+        assert reader.snapshot(now=subject.timestamp(CHECKED)) == {
+            "verdict": None, "reason": "NOT_OBSERVED", "evidence": None}
+    finally:
+        release.set()
+        finish.set()
+        previous.join(timeout=5)
+        reader.stop()
+    assert reader.thread is None
+    assert len(calls) == 2
 
 
 def test_lifecycle_single_worker_stop_restart_and_fresh_identity():
@@ -643,3 +804,71 @@ def test_rate_limit_preserves_only_numeric_wait_instructions(headers, expected):
 def test_malformed_retry_hints_use_minimum_secondary_limit_wait(field, value):
     headers = httpx.Headers({field: value, "x-ratelimit-remaining": "0"})
     assert subject.provider_retry_delay(headers, 1000) == 60
+
+
+def completion_run(fake):
+    pin = subject.COMPLETION_PUBLISHER
+    ref = {"path": subject.PUBLISHER_PATH + "@" + pin, "sha": pin}
+    fake.run.update(event="workflow_run", workflow_id=288177871, referenced_workflows=[ref])
+    for job_id, name in enumerate((subject.SOURCE_ADMISSION, subject.ADMISSION_JOB), start=10):
+        fake.jobs.append({**fake.passive_job, "id": job_id, "head_branch": "main", "name": name})
+        fake.jobs_count += 1
+
+
+def test_completion_requires_exact_admission_and_full_evidence(combined):
+    fake = FakeTransport(combined)
+    completion_run(fake)
+    assert observe(fake)["evidence"]["signatures_verified"] is True
+    fake.job["conclusion"] = "failure"
+    with pytest.raises(subject.EvidenceBlocked, match="READINESS_JOB_UNQUALIFIED"):
+        observe(fake)
+
+
+@pytest.mark.parametrize("change", [
+    {"run_id": 8}, {"run_attempt": 3}, {"head_sha": "b" * 40},
+    {"id": 10}, {"id": True}, {"run_id": 7.0}, {"run_attempt": 2.0}, {"head_branch": "topic"},
+    {"status": "in_progress"}, {"conclusion": "skipped"}, {"name": "unrelated"},
+])
+def test_completion_rejects_mismatched_admission(combined, change):
+    fake = FakeTransport(combined)
+    completion_run(fake)
+    fake.jobs[-1].update(change)
+    with pytest.raises(subject.EvidenceBlocked, match="COMPLETION_ADMISSION"):
+        observe(fake)
+
+
+@pytest.mark.parametrize("case", ["missing", "duplicate", "wrong_pin", "wrong_path", "ambiguous_job"])
+def test_completion_rejects_unbound_publisher(combined, case):
+    fake = FakeTransport(combined)
+    completion_run(fake)
+    refs = fake.run["referenced_workflows"]
+    if case == "missing":
+        refs.clear()
+    elif case == "duplicate":
+        refs.append(refs[0])
+    elif case == "wrong_pin":
+        refs[0]["sha"] = "e" * 40
+    elif case == "wrong_path":
+        refs[0]["path"] = "foreign@" + subject.COMPLETION_PUBLISHER
+    else:
+        fake.jobs.append(fake.jobs[-1])
+        fake.jobs_count += 1
+    with pytest.raises(subject.EvidenceBlocked, match="UNQUALIFIED|COMPLETION_ADMISSION"):
+        observe(fake)
+
+
+@pytest.mark.parametrize("change", [{"workflow_id": 1}, {"workflow_id": 288177871.0},
+                                    {"status": "completed", "conclusion": "failure"}])
+def test_completion_event_rejects_foreign_or_unsuccessful_workflow(combined, change):
+    fake = FakeTransport(combined)
+    completion_run(fake)
+    fake.run.update(change)
+    assert not subject.publisher_event(fake.run)
+
+
+def test_completion_needs_both_admissions_in_same_attempt(combined):
+    fake = FakeTransport(combined)
+    completion_run(fake)
+    fake.jobs[-2]["run_attempt"] = 1
+    with pytest.raises(subject.EvidenceBlocked, match="COMPLETION_ADMISSION"):
+        observe(fake)

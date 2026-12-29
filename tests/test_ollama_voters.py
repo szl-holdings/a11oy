@@ -1,0 +1,428 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# (c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173
+"""Offline tests for the Ollama-served ensemble voters (Kimi K3.1 Pro, Nemotron 3.5 Super).
+
+A fake Ollama server (httpx.MockTransport) stands in for the network. The voters
+must vote only with real answer text from the model they asked for, and report
+every other outcome as unavailable or error.
+"""
+import asyncio
+import json
+
+import httpx
+import pytest
+
+from packages.inference.src.voters import (
+    SOVEREIGN_VOTER_ID,
+    get_voter,
+    resolve_voters,
+)
+from packages.inference.src.voters.ollama_voter import (
+    OLLAMA_URL_ENV,
+    KimiK31ProVoter,
+    Nemotron35SuperVoter,
+    ollama_chat_url,
+)
+
+
+def _reply(model, content, done_reason="stop", status=200):
+    body = {
+        "model": model,
+        "message": {"role": "assistant", "content": content, "thinking": "private reasoning"},
+        "done": True,
+        "done_reason": done_reason,
+    }
+    return httpx.Response(status, json=body)
+
+
+def _vote(voter, handler, **kwargs):
+    seen = []
+
+    def record(request):
+        seen.append(request)
+        return handler(request)
+
+    voter._transport = httpx.MockTransport(record)
+    try:
+        result = asyncio.run(voter.vote("Reply with one word", max_tokens=256, **kwargs))
+    finally:
+        voter._transport = None
+    return result, seen
+
+
+@pytest.fixture
+def endpoint(monkeypatch):
+    monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "1")
+    monkeypatch.setenv(OLLAMA_URL_ENV, "http://ollama.test:11434")
+
+
+def test_unavailable_without_endpoint(monkeypatch):
+    monkeypatch.delenv(OLLAMA_URL_ENV, raising=False)
+    result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "ready"))
+    assert result["status"] == "unavailable"
+    assert result["text"] is None
+    assert "token_not_present" in result["reason"]
+    assert seen == []
+
+
+def test_kimi_vote_requests_cloud_model_and_returns_answer(endpoint):
+    result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "  ready \n"))
+    assert result["status"] == "ok"
+    assert result["text"] == "ready"
+    assert len(seen) == 1
+    request = seen[0]
+    assert request.method == "POST"
+    assert str(request.url) == "http://ollama.test:11434/api/chat"
+    payload = json.loads(request.content)
+    assert payload["model"] == "kimi-k3.1-pro:cloud"
+    assert payload["stream"] is False
+    assert payload["messages"][-1] == {"role": "user", "content": "Reply with one word"}
+    assert payload["options"]["num_predict"] == 256
+    assert result["provenance"]["env_var_used"] == OLLAMA_URL_ENV
+
+
+def test_nemotron_vote_accepts_exact_cloud_name(endpoint):
+    result, seen = _vote(Nemotron35SuperVoter(), lambda r: _reply("nemotron-3.5-super:cloud", "ready"))
+    assert result["status"] == "ok"
+    assert result["text"] == "ready"
+    assert json.loads(seen[0].content)["model"] == "nemotron-3.5-super:cloud"
+
+
+def test_system_prompt_is_sent_first(endpoint):
+    result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "ok"), system="Be terse.")
+    assert result["status"] == "ok"
+    messages = json.loads(seen[0].content)["messages"]
+    assert messages[0] == {"role": "system", "content": "Be terse."}
+
+
+def test_empty_answer_is_an_error_not_a_vote(endpoint):
+    result, _ = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "", done_reason="length"))
+    assert result["status"] == "error"
+    assert result["text"] is None
+    assert "no answer text" in result["reason"]
+    assert "'length'" in result["reason"]
+
+
+def test_reply_from_another_model_is_rejected(endpoint):
+    result, _ = _vote(KimiK31ProVoter(), lambda r: _reply("qwen2.5-coder:32b", "ready"))
+    assert result["status"] == "error"
+    assert "qwen2.5-coder:32b" in result["reason"]
+
+
+def test_non_200_is_an_error(endpoint):
+    result, _ = _vote(KimiK31ProVoter(), lambda r: httpx.Response(502, text="bad gateway"))
+    assert result["status"] == "error"
+    assert "HTTP 502" in result["reason"]
+
+
+def test_redirect_is_not_followed(endpoint):
+    def redirect(request):
+        return httpx.Response(307, headers={"Location": "http://elsewhere.test/api/chat"})
+
+    result, seen = _vote(KimiK31ProVoter(), redirect)
+    assert result["status"] == "error"
+    assert "HTTP 307" in result["reason"]
+    assert len(seen) == 1
+
+
+def test_duplicate_json_keys_are_rejected(endpoint):
+    raw = (
+        b'{"model":"qwen2.5-coder:32b","model":"kimi-k3.1-pro",'
+        b'"message":{"role":"assistant","content":"ready"},"done":true}'
+    )
+    result, _ = _vote(KimiK31ProVoter(), lambda r: httpx.Response(200, content=raw))
+    assert result["status"] == "error"
+    assert "duplicate key" in result["reason"]
+
+
+def test_oversized_reply_is_rejected(endpoint):
+    huge = b'{"model":"kimi-k3.1-pro","message":{"content":"' + b"x" * 1_000_001 + b'"}}'
+    result, _ = _vote(KimiK31ProVoter(), lambda r: httpx.Response(200, content=huge))
+    assert result["status"] == "error"
+    assert "size bound" in result["reason"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "ftp://ollama.test:11434",
+        "http://user:secret@ollama.test:11434",
+        "http://ollama.test:11434/?q=1",
+        "http://ollama.test:11434/#frag",
+        "not a url",
+    ],
+)
+def test_bad_endpoint_is_an_error_and_sends_nothing(monkeypatch, bad, endpoint):
+    monkeypatch.setenv(OLLAMA_URL_ENV, bad)
+    result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "ready"))
+    assert result["status"] == "error"
+    assert seen == []
+    assert "secret" not in result["reason"]
+
+
+def test_chat_url_keeps_a_path_prefix():
+    assert ollama_chat_url("https://home.example.ts.net/ollama/") == "https://home.example.ts.net/ollama/api/chat"
+    assert ollama_chat_url("http://ollama.test:11434") == "http://ollama.test:11434/api/chat"
+
+
+def test_registry_resolves_both_after_the_sovereign_floor():
+    assert isinstance(get_voter("kimi-k3.1-pro"), KimiK31ProVoter)
+    assert isinstance(get_voter("nemotron-3.5-super"), Nemotron35SuperVoter)
+    ids = [v.VOTER_ID for v in resolve_voters(["kimi-k3.1-pro", "nemotron-3.5-super"])]
+    assert ids == [SOVEREIGN_VOTER_ID, "kimi-k3.1-pro", "nemotron-3.5-super"]
+
+
+def test_metadata_is_honest_about_unknowns(monkeypatch):
+    monkeypatch.delenv(OLLAMA_URL_ENV, raising=False)
+    meta = KimiK31ProVoter().metadata()
+    assert meta["status"] == "token_required"
+    assert meta["context_window"] is None
+    assert meta["bfcl_score"] is None
+    assert meta["license"].startswith("UNVERIFIED")
+    assert meta["env_vars"] == [OLLAMA_URL_ENV]
+
+
+# -- bounded transport (peer review of #4962) -----------------------------------------
+
+
+def _stream(chunks, *, sleep=0.0, headers=None, read=None):
+    async def body():
+        for chunk in chunks:
+            if read is not None:
+                read.append(len(chunk))
+            if sleep:
+                await asyncio.sleep(sleep)
+            yield chunk
+
+    return httpx.Response(200, headers=headers or {}, content=body())
+
+
+def _ready_body():
+    return json.dumps({"model": "kimi-k3.1-pro", "message": {"role": "assistant", "content": "ready"},
+                       "done": True, "done_reason": "stop"}).encode()
+
+
+def test_reply_is_bounded_while_it_streams(endpoint):
+    read = []
+    result, _ = _vote(KimiK31ProVoter(), lambda r: _stream([b"x" * 65536] * 400, read=read))
+    assert result["status"] == "error"
+    assert "size bound" in result["reason"]
+    assert len(read) <= 17  # stops just past 1,000,000 bytes instead of reading 26 MB
+
+
+def test_declared_oversize_is_refused_before_reading(endpoint):
+    read = []
+    result, _ = _vote(KimiK31ProVoter(),
+                      lambda r: _stream([b"x" * 65536] * 4, headers={"Content-Length": "5000000"}, read=read))
+    assert result["status"] == "error"
+    assert "size bound" in result["reason"]
+    assert read == []
+
+
+def test_compressed_reply_is_refused(endpoint):
+    import gzip
+
+    result, seen = _vote(KimiK31ProVoter(), lambda r: httpx.Response(
+        200, headers={"Content-Encoding": "gzip"}, content=gzip.compress(_ready_body())))
+    assert result["status"] == "error"
+    assert "encoded" in result["reason"]
+    assert seen[0].headers["Accept-Encoding"] == "identity"
+
+
+def test_truncated_reply_is_not_a_vote(endpoint):
+    result, _ = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "The answer is", done_reason="length"))
+    assert result["status"] == "error"
+    assert result["text"] is None
+    assert "cut off" in result["reason"]
+
+
+def test_error_reasons_cap_upstream_text(endpoint):
+    result, _ = _vote(KimiK31ProVoter(), lambda r: _reply("m" * 5000, "ready"))
+    assert result["status"] == "error"
+    assert len(result["reason"]) < 300
+
+
+def test_slow_reply_hits_the_total_deadline(endpoint, monkeypatch):
+    monkeypatch.setattr(KimiK31ProVoter, "TIMEOUT_SECONDS", 0.2)
+    body = _ready_body()
+    pieces = [body[i:i + 8] for i in range(0, len(body), 8)]
+    result, _ = _vote(KimiK31ProVoter(), lambda r: _stream(pieces, sleep=0.05))
+    assert result["status"] == "error"
+    assert result["reason"].startswith("TimeoutError")
+
+
+def test_chat_url_is_not_doubled():
+    assert ollama_chat_url("http://ollama.test:11434/api/chat") == "http://ollama.test:11434/api/chat"
+    assert ollama_chat_url("http://ollama.test:11434/proxy/api/chat/") == "http://ollama.test:11434/proxy/api/chat"
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["http://169.254.169.254", "http://[fe80::1]:11434", "http://0.0.0.0:11434",
+     "http://[::ffff:169.254.169.254]:11434", "http://224.0.0.1:11434"],
+)
+def test_link_local_and_unspecified_endpoints_are_refused(monkeypatch, address, endpoint):
+    monkeypatch.setenv(OLLAMA_URL_ENV, address)
+    result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "ready"))
+    assert result["status"] == "error"
+    assert seen == []
+
+
+def test_proxy_environment_is_not_used(monkeypatch, endpoint):
+    import http.server
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            body = _ready_body()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv(OLLAMA_URL_ENV, f"http://127.0.0.1:{server.server_port}")
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+            monkeypatch.setenv(name, "http://127.0.0.1:9")
+        for name in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        result = asyncio.run(KimiK31ProVoter().vote("Reply with one word", max_tokens=256))
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert result["status"] == "ok", result["reason"]
+    assert result["text"] == "ready"
+
+
+@pytest.mark.parametrize("done", [False, None, "true", 1])
+def test_non_final_reply_is_not_a_vote(endpoint, done):
+    body = {"model": "kimi-k3.1-pro:cloud", "message": {"role": "assistant", "content": "partial answer"}}
+    if done is not None:
+        body["done"] = done
+    result, _ = _vote(KimiK31ProVoter(), lambda r: httpx.Response(200, json=body))
+    assert result["status"] == "error"
+    assert result["text"] is None
+    assert "non-final" in result["reason"]
+
+
+@pytest.mark.parametrize("role", [None, "system", "user", "tool"])
+@pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+def test_refuse_non_assistant_text(endpoint, role, cls):
+    voter = cls()
+    body = _reply(voter.MODEL_ID, "ready").json()
+    body["message"]["role"] = role
+    result, seen = _vote(voter, lambda _: httpx.Response(200, json=body))
+    assert len(seen) == 1
+    assert result["status"] == "error" and result["text"] is None
+
+
+@pytest.mark.parametrize("reason", [None, "", "cancelled", "error", "tool_calls"])
+def test_require_normal_text_stop(endpoint, reason):
+    result, _ = _vote(KimiK31ProVoter(), lambda _: _reply("kimi-k3.1-pro", "ready", reason))
+    assert result["status"] == "error" and result["text"] is None
+
+
+@pytest.mark.parametrize("options", [
+    {"max_tokens": x} for x in (-1, 0, True, 1.5, "2", 8193, 32768)
+] + [
+    {"temperature": x} for x in (False, -0.1, 2.1, "1", float("nan"), float("inf"))
+] + [{"prompt": ""}, {"prompt": "x" * 4097}, {"system": "x" * 1025}])
+def test_limits_checked_before_transport(endpoint, options):
+    voter = Nemotron35SuperVoter()
+    calls = []
+    voter._transport = httpx.MockTransport(lambda r: calls.append(r) or _reply(voter.MODEL_ID, "ready"))
+    result = asyncio.run(voter.vote(**{"prompt": "hello", **options}))
+    assert not calls
+    assert result["status"] == "error" and result["text"] is None
+
+
+def test_endpoint_alone_never_authorizes_cloud_calls(endpoint, monkeypatch):
+    monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
+    result, seen = _vote(KimiK31ProVoter(), lambda _: _reply("kimi-k3.1-pro", "ready"))
+    assert not seen
+    assert result["status"] == "unavailable"
+    assert KimiK31ProVoter().metadata()["status"] == "blocked"
+
+
+@pytest.mark.parametrize("field", ["tool_calls", "error"])
+def test_mixed_result_is_refused(endpoint, field):
+    body = _reply("kimi-k3.1-pro", "ready").json()
+    if field == "tool_calls":
+        body["message"][field] = [{"function": {"name": "unused"}}]
+    else:
+        body[field] = "unexpected error"
+    result, _ = _vote(KimiK31ProVoter(), lambda _: httpx.Response(200, json=body))
+    assert result["status"] == "error" and result["text"] is None
+
+
+@pytest.mark.parametrize("limit", [1, 8192])
+def test_exact_token_boundaries_are_preserved(endpoint, limit):
+    voter = KimiK31ProVoter()
+    calls = []
+    voter._transport = httpx.MockTransport(lambda r: calls.append(r) or _reply(voter.MODEL_ID, "ok"))
+    result = asyncio.run(voter.vote("hello", max_tokens=limit))
+    assert result["status"] == "ok"
+    assert json.loads(calls[0].content)["options"]["num_predict"] == limit
+
+@pytest.mark.parametrize("key,value", [
+    ("tool_calls", False), ("tool_calls", {}), ("tool_calls", ""),
+    ("images", ["non-text"]), ("images", 0),
+])
+def test_reject_malformed_or_non_text_fields(endpoint, key, value):
+    body = _reply("kimi-k3.1-pro", "ready").json()
+    body["message"][key] = value
+    result, _ = _vote(KimiK31ProVoter(), lambda _: httpx.Response(200, json=body))
+    assert result["status"] == "error" and result["text"] is None
+
+
+@pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+@pytest.mark.parametrize("where,field,value", [
+    ("root", "error", None), ("root", "refusal", ""),
+    ("root", "tool_calls", []), ("root", "function_call", None),
+    ("root", "choices", []), ("root", "delta", {}),
+    ("root", "response", "other answer"), ("root", "content", "another answer"),
+    ("root", "text", ""), ("root", "images", ["image"]),
+    ("message", "error", "provider detail"), ("message", "refusal", "declined"),
+    ("message", "function_call", {}), ("message", "choices", []),
+    ("message", "response", "another answer"), ("message", "delta", False),
+    ("message", "text", "alternative"), ("message", "message", {}),
+])
+def test_reject_competing_answers_at_either_level(endpoint, cls, where, field, value):
+    voter = cls()
+    data = _reply(voter.MODEL_ID, "ready").json()
+    target = data if where == "root" else data["message"]
+    target[field] = value
+    result, seen = _vote(voter, lambda _: httpx.Response(200, json=data))
+    assert len(seen) == 1
+    assert result["status"] == "error" and result["text"] is None
+    assert "provider detail" not in result["reason"]
+
+
+@pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+@pytest.mark.parametrize("empty", [None, []])
+def test_reasoning_and_empty_optional_lists_keep_only_the_answer(endpoint, cls, empty):
+    voter = cls()
+    data = _reply(voter.MODEL_ID.removesuffix(":cloud"), "  café ☕  ").json()
+    data.update(eval_count=8, total_duration=321)
+    data["message"].update(images=empty, tool_calls=empty)
+    result, _ = _vote(voter, lambda _: httpx.Response(200, json=data))
+    assert result["status"] == "ok" and result["text"] == "café ☕"
+    assert "private reasoning" not in json.dumps(result)
+
+
+def test_invalid_unicode_cannot_become_a_vote(endpoint):
+    voter = KimiK31ProVoter()
+    data = _reply(voter.MODEL_ID, "ok").json()
+    data["message"]["content"] = "unserializable \ud800"
+    raw = json.dumps(data).encode()
+    result, _ = _vote(voter, lambda _: httpx.Response(200, content=raw))
+    assert result["status"] == "error" and result["text"] is None
+    assert "unserializable" not in result["reason"]

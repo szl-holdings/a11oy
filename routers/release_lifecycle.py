@@ -28,8 +28,9 @@ select another tenant by header.
 
 PostgreSQL schema p4_release is additive and separate from the platform
 Drizzle journal (database lane) and from memory_covenant tables.
-Boot applies pending migrations whose recorded checksums still match, then
-verifies the applied version set. Drift fails closed.
+Boot and request checks verify the applied version set without writing.
+Migrations run only through the explicit migration command with a separate DSN.
+Missing versions and checksum drift fail closed.
 
 SPDX-License-Identifier: Apache-2.0
 """
@@ -39,6 +40,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import uuid
@@ -51,7 +53,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "p4_release_migrations"
-EXPECTED_VERSIONS = ("0001_release_lifecycle", "0002_queued_run_state")
+EXPECTED_VERSIONS = ("0001_release_lifecycle", "0002_queued_run_state", "0003_outbox_dispatch_and_governed_proof")
 UI_PATH = Path(__file__).resolve().parent.parent / "pages" / "release-lifecycle.html"
 
 LifecycleName = Literal[
@@ -178,6 +180,8 @@ class ExecutionProofBody(Strict):
     artifact_sha256: str
     evidence_class: Literal["SYNTHETIC_FIXTURE", "REAL_EXECUTION"]
     proof_sha256: str
+    # Required for REAL_EXECUTION: a custodian-signed governed execution export.
+    governed_export: dict[str, Any] | None = None
 
     @field_validator("artifact_sha256", "proof_sha256")
     @classmethod
@@ -306,10 +310,69 @@ def connect(dsn: str):
     return psycopg.connect(dsn)
 
 
-def apply_and_verify(dsn: str) -> SchemaStatus:
-    """Apply pending known migrations, then verify versions and checksums."""
+def _schema_verdict(expected, rows) -> SchemaStatus:
+    applied = {row[0]: row[1] for row in rows}
+    expected_map = {version: digest for version, _path, digest in expected}
+    unknown = sorted(set(applied) - set(expected_map))
+    drift = [version for version, digest in expected_map.items()
+             if version in applied and applied[version] != digest]
+    missing = [version for version in EXPECTED_VERSIONS if version not in applied]
+    if unknown:
+        state, detail = "SCHEMA_UNKNOWN_VERSION", "applied migration is not in the expected set: " + ",".join(unknown)
+    elif drift:
+        state, detail = "SCHEMA_CHECKSUM_DRIFT", "checksum drift for " + ",".join(drift)
+    elif missing:
+        state, detail = "SCHEMA_MISMATCH", "pending migrations require the explicit migration command"
+    else:
+        state, detail = "SCHEMA_CURRENT", "applied versions and checksums match"
+    return SchemaStatus(ok=state == "SCHEMA_CURRENT", state=state,
+                        expected_versions=list(EXPECTED_VERSIONS),
+                        applied_versions=sorted(applied), detail=detail)
+
+
+def verify_schema(dsn: str) -> SchemaStatus:
+    """Verify the ledger in a read-only transaction; never apply migrations."""
     expected = migration_files()
     with connect(dsn) as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        if conn.execute("SELECT to_regclass('p4_release.schema_migrations')").fetchone()[0] is None:
+            return SchemaStatus(
+                ok=False, state="SCHEMA_MISSING",
+                expected_versions=list(EXPECTED_VERSIONS), applied_versions=[],
+                detail="run the explicit migration command before serving P4",
+            )
+        rows = conn.execute(
+            "SELECT version, checksum_sha256 FROM p4_release.schema_migrations ORDER BY version"
+        ).fetchall()
+    return _schema_verdict(expected, rows)
+
+
+def apply_and_verify(dsn: str, *, lock_timeout_ms: int = 30_000,
+                     statement_timeout_ms: int = 120_000) -> SchemaStatus:
+    """Explicit migrator: serialize the complete transaction, then verify."""
+    if lock_timeout_ms <= 0 or statement_timeout_ms <= 0:
+        raise ValueError("migration timeouts must be positive")
+    expected = migration_files()
+    with connect(dsn) as conn:
+        conn.execute("SELECT set_config('lock_timeout', %s, true)", (str(lock_timeout_ms) + "ms",))
+        conn.execute("SELECT set_config('statement_timeout', %s, true)", (str(statement_timeout_ms) + "ms",))
+        # One transaction-scoped P4 migration lease per database, before any DDL.
+        conn.execute("SELECT pg_advisory_xact_lock(%s::bigint)", (0x50345F4D494752,))
+        if conn.execute("SELECT to_regclass('p4_release.schema_migrations')").fetchone()[0] is not None:
+            rows = conn.execute(
+                "SELECT version, checksum_sha256 FROM p4_release.schema_migrations ORDER BY version"
+            ).fetchall()
+            status = _schema_verdict(expected, rows)
+            if status.state in ("SCHEMA_UNKNOWN_VERSION", "SCHEMA_CHECKSUM_DRIFT"):
+                return status
+            applied_versions = {row[0] for row in rows}
+            if applied_versions != set(EXPECTED_VERSIONS[:len(applied_versions)]):
+                return SchemaStatus(
+                    ok=False, state="SCHEMA_NONCONTIGUOUS",
+                    expected_versions=list(EXPECTED_VERSIONS),
+                    applied_versions=sorted(applied_versions),
+                    detail="migration history has gaps; reconcile it before upgrading",
+                )
         conn.execute("CREATE SCHEMA IF NOT EXISTS p4_release")
         conn.execute(
             """CREATE TABLE IF NOT EXISTS p4_release.schema_migrations (
@@ -321,56 +384,21 @@ def apply_and_verify(dsn: str) -> SchemaStatus:
         rows = conn.execute(
             "SELECT version, checksum_sha256 FROM p4_release.schema_migrations"
         ).fetchall()
-        applied = {r[0]: r[1] for r in rows}
-        expected_map = {v: digest for v, _p, digest in expected}
-        unknown = sorted(set(applied) - set(expected_map))
-        if unknown:
-            return SchemaStatus(
-                ok=False,
-                state="SCHEMA_UNKNOWN_VERSION",
-                expected_versions=list(EXPECTED_VERSIONS),
-                applied_versions=sorted(applied),
-                detail="applied migration is not in the expected set: " + ",".join(unknown),
-            )
+        applied = {row[0]: row[1] for row in rows}
         for version, path, digest in expected:
-            if version in applied and applied[version] != digest:
-                return SchemaStatus(
-                    ok=False,
-                    state="SCHEMA_CHECKSUM_DRIFT",
-                    expected_versions=list(EXPECTED_VERSIONS),
-                    applied_versions=sorted(applied),
-                    detail=f"checksum drift for {version}",
-                )
             if version not in applied:
                 conn.execute(path.read_text())
                 conn.execute(
                     """INSERT INTO p4_release.schema_migrations (version, checksum_sha256)
-                       VALUES (%s, %s)
-                       ON CONFLICT (version) DO NOTHING""",
-                    (version, digest),
+                       VALUES (%s, %s)""", (version, digest),
                 )
         rows = conn.execute(
             "SELECT version, checksum_sha256 FROM p4_release.schema_migrations ORDER BY version"
         ).fetchall()
-        applied = {r[0]: r[1] for r in rows}
-        missing = [v for v in EXPECTED_VERSIONS if v not in applied]
-        drift = [v for v, _p, digest in expected if applied.get(v) not in (None, digest)]
-        if missing or drift or set(applied) != set(EXPECTED_VERSIONS):
-            return SchemaStatus(
-                ok=False,
-                state="SCHEMA_MISMATCH",
-                expected_versions=list(EXPECTED_VERSIONS),
-                applied_versions=sorted(applied),
-                detail="migration version verification failed",
-            )
-        conn.commit()
-    return SchemaStatus(
-        ok=True,
-        state="SCHEMA_CURRENT",
-        expected_versions=list(EXPECTED_VERSIONS),
-        applied_versions=list(EXPECTED_VERSIONS),
-        detail="applied versions and checksums match",
-    )
+        status = _schema_verdict(expected, rows)
+        if not status.ok:
+            raise RuntimeError("P4 migration verification failed")
+    return status
 
 
 def tenant_tokens() -> dict[str, str]:
@@ -379,14 +407,26 @@ def tenant_tokens() -> dict[str, str]:
         return {}
     try:
         data = json.loads(raw)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return {}
     if not isinstance(data, dict):
         return {}
     out = {}
     for token, tenant in data.items():
-        if isinstance(token, str) and isinstance(tenant, str) and token and tenant:
-            out[token] = tenant
+        if not isinstance(token, str) or not isinstance(tenant, str) or not token or not tenant:
+            continue
+        # Bearer extraction strips edges; compare_digest accepts ASCII strings.
+        # Reject unusable keys before they can mask a valid credential or raise.
+        if token != token.strip() or not token.isascii() or not token.isprintable():
+            continue
+        # PostgreSQL UTF8 text cannot contain NUL or unpaired Unicode surrogates.
+        if "\x00" in tenant:
+            continue
+        try:
+            tenant.encode("utf-8")
+        except UnicodeEncodeError:
+            continue
+        out[token] = tenant
     return out
 
 
@@ -396,7 +436,13 @@ def resolve_tenant(authorization: str | None) -> tuple[str | None, JSONResponse 
         return None, _err(503, "TENANT_AUTH_UNCONFIGURED", "tenant token map is not configured")
     if not authorization or not authorization.startswith("Bearer "):
         return None, _err(401, "TENANT_AUTH_REQUIRED", "bearer token required")
-    token = authorization[len("Bearer ") :].strip()
+    raw_token = authorization[len("Bearer ") :]
+    if not raw_token.isascii() or not raw_token.isprintable():
+        return None, _err(401, "TENANT_AUTH_INVALID", "bearer token rejected")
+    # Preserve the existing ASCII-space normalization only after validation.
+    token = raw_token.strip(" ")
+    if not token:
+        return None, _err(401, "TENANT_AUTH_INVALID", "bearer token rejected")
     tenant = None
     for known, mapped in tokens.items():
         if hmac.compare_digest(token, known):
@@ -412,8 +458,103 @@ def _err(status: int, code: str, detail: str, **extra: Any) -> JSONResponse:
     return JSONResponse(body, status_code=status)
 
 
+def _gpu_unit_test_mode() -> bool:
+    """GPU override is allowed only while pytest is executing a unit test.
+
+    Production mode never honors the override. Runtime never honors it when
+    A11OY_P4_PRODUCTION is omitted or set to 0.
+    """
+    if (os.environ.get("A11OY_P4_PRODUCTION") or "").strip().lower() in {"1", "true", "yes"}:
+        return False
+    return bool(os.environ.get("PYTEST_CURRENT_TEST"))
+
+
 def _gpu_available() -> bool:
-    return os.environ.get("A11OY_P4_GPU_AVAILABLE", "0") == "1"
+    """Probe forever-home live. Runtime never honors A11OY_P4_GPU_AVAILABLE.
+
+    The override is accepted only in pytest/unit-test mode. Omitting
+    A11OY_P4_PRODUCTION or setting it to 0 does not enable the override.
+    Otherwise A11OY_P4_GPU_PROBE_URL is read with GET, redirects disabled,
+    and a bounded timeout. Unconfigured, disallowed origin, unreachable,
+    redirect, non-200, malformed, or a body that does not say
+    gpu_available=true is unavailable.
+    """
+    if _gpu_unit_test_mode():
+        override = os.environ.get("A11OY_P4_GPU_AVAILABLE")
+        if override is not None and override != "":
+            return override == "1"
+    return _probe_forever_home_gpu()
+
+
+def _probe_origin_allowed(url: str) -> bool:
+    """Allow forever-home, its pinned Tailscale address, and local test loopback."""
+    from urllib.parse import urlparse
+
+    try:
+        parsed = urlparse(url)
+        if parsed.port == 0:
+            return False
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"} or "@" in parsed.netloc:
+        return False
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    return host in {
+        "localhost",
+        "127.0.0.1",
+        "forever-home",
+        "forever-home.tail0b9937.ts.net",
+        "100.113.110.60",
+    }
+
+
+def _probe_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate GPU probe field")
+        obj[key] = value
+    return obj
+
+
+def _invalid_number(value):
+    raise ValueError("non-finite GPU probe value")
+
+
+def _probe_forever_home_gpu() -> bool:
+    url = (os.environ.get("A11OY_P4_GPU_PROBE_URL") or "").strip()
+    if not _probe_origin_allowed(url):
+        return False
+    try:
+        timeout = float(os.environ.get("A11OY_P4_GPU_PROBE_TIMEOUT", "2"))
+    except ValueError:
+        return False
+    if not math.isfinite(timeout) or timeout <= 0:
+        return False
+    timeout = min(max(timeout, 0.1), 10.0)
+    headers = {"Accept": "application/json"}
+    token = os.environ.get("A11OY_P4_GPU_PROBE_TOKEN", "")
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    try:
+        import httpx
+    except ImportError:
+        return False
+    try:
+        headers["Accept-Encoding"] = "identity"
+        with httpx.stream("GET", url, headers=headers, timeout=timeout,
+                          follow_redirects=False, trust_env=False) as resp:
+            if resp.status_code != 200 or resp.headers.get("content-encoding", "identity").lower() != "identity":
+                return False
+            raw = bytearray()
+            for chunk in resp.iter_raw(chunk_size=8192):
+                if len(raw) + len(chunk) > 65536:
+                    return False
+                raw.extend(chunk)
+        body = json.loads(raw, object_pairs_hook=_probe_object, parse_constant=_invalid_number)
+    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, OSError, ValueError, RecursionError):
+        return False
+    return isinstance(body, dict) and body.get("gpu_available") is True
 
 
 def _quota_defaults() -> tuple[int, int, int]:
@@ -514,7 +655,10 @@ def project(row: dict[str, Any]) -> AssetView:
     else:
         authorized = ("NOT_AUTHORIZED", "neutral", "execution is not authorized")
 
-    proof_real = row["execution_evidence_class"] == "REAL_EXECUTION"
+    proof_real = (
+        row["execution_evidence_class"] == "REAL_EXECUTION"
+        and bool(row.get("governed_export_sha256"))
+    )
     proof_matches = (
         row["execution_proof_revision"] == current_rev
         and row["execution_proof_sha256"] == current_sha
@@ -563,7 +707,8 @@ _ASSET_COLS = """tenant_id, asset_id, kind, source_revision, artifact_sha256,
     evaluated_state, evaluated_revision, evaluated_sha256, evaluation_evidence_class,
     execution_authorized, authorization_revision, authorization_key_id,
     authorization_expires_at, authorization_revoked, execution_proof_revision,
-    execution_proof_sha256, execution_evidence_class, verified, verified_revision,
+    execution_proof_sha256, execution_evidence_class, governed_export_sha256,
+    governed_export_key_id, governed_export_json, verified, verified_revision,
     verified_sha256, rolled_back, rollback_from_revision, rollback_to_revision"""
 
 
@@ -628,6 +773,27 @@ def _idem_store(conn, tenant: str, key: str, request_sha: str, status: int, payl
     )
 
 
+def _governed_proof_still_valid(row: dict[str, Any]) -> bool:
+    """Re-verify the stored governed export at verification time (key revocation, drift)."""
+    stored = row.get("governed_export_json")
+    if not stored or not row.get("governed_export_sha256"):
+        return False
+    if isinstance(stored, str):
+        try:
+            stored = json.loads(stored)
+        except ValueError:
+            return False
+    from routers import p4_governed_proof
+
+    try:
+        checked = p4_governed_proof.verify_governed_export(
+            stored, tenant_id=row["tenant_id"], source_revision=row["source_revision"]
+        )
+    except p4_governed_proof.ProofRejected:
+        return False
+    return checked["export_sha256"] == row["governed_export_sha256"]
+
+
 def _view_payload(view: AssetView) -> dict:
     return json.loads(view.model_dump_json())
 
@@ -646,7 +812,7 @@ def register(app: FastAPI) -> dict[str, Any]:
                 detail="A11OY_P4_DATABASE_URL is not set",
             )
         try:
-            return apply_and_verify(dsn)
+            return verify_schema(dsn)
         except Exception as exc:
             return SchemaStatus(
                 ok=False,
@@ -724,17 +890,23 @@ def register(app: FastAPI) -> dict[str, Any]:
     @app.get("/api/a11oy/v1/release-lifecycle/ready")
     async def lifecycle_ready():
         status = schema_status()
+        auth_configured = bool(tenant_tokens())
+        ready = status.ok and auth_configured
         return JSONResponse(
             {
-                "ok": status.ok,
+                "ok": ready,
                 "schema": status.model_dump(),
+                "auth": {
+                    "state": "TENANT_AUTH_CONFIGURED" if auth_configured else "TENANT_AUTH_UNCONFIGURED",
+                },
                 "gpu_available": _gpu_available(),
                 "states": list(LIFECYCLE_ORDER),
                 "scientific_status": "UNKNOWN",
                 "revenue_status": "UNKNOWN",
                 "money": MoneyStages().model_dump(),
             },
-            status_code=200 if status.ok else 503,
+            status_code=200 if ready else 503,
+            headers={"Cache-Control": "no-store, private"},
         )
 
     @app.get("/api/a11oy/v1/release-lifecycle/assets")
@@ -1088,12 +1260,43 @@ def register(app: FastAPI) -> dict[str, Any]:
                 return bad
             if body.source_revision != row["source_revision"] or body.artifact_sha256 != row["artifact_sha256"]:
                 return 409, {"ok": False, "error": "REVISION_MISMATCH", "detail": "execution proof must bind the current revision and digest"}
+            governed_sha = None
+            governed_key = None
+            governed_json = None
+            if body.evidence_class == "REAL_EXECUTION":
+                from routers import p4_governed_proof
+
+                try:
+                    checked = p4_governed_proof.verify_governed_export(
+                        body.governed_export, tenant_id=tenant, source_revision=row["source_revision"]
+                    )
+                except p4_governed_proof.ProofRejected as exc:
+                    return 409, {
+                        "ok": False,
+                        "error": "GOVERNED_EXECUTION_PROOF_REQUIRED",
+                        "reason": exc.code,
+                        "detail": "REAL_EXECUTION requires a live szl.governed-operator-export/v1 with separate custodian and runtime keys",
+                    }
+                governed_sha = checked["export_sha256"]
+                governed_key = checked["key_id"]
+                governed_json = json.dumps(body.governed_export, sort_keys=True)
             conn.execute(
                 """UPDATE p4_release.assets
                    SET execution_proof_revision = %s, execution_proof_sha256 = %s,
-                       execution_evidence_class = %s, verified = false, updated_at = now()
+                       execution_evidence_class = %s, governed_export_sha256 = %s,
+                       governed_export_key_id = %s, governed_export_json = %s::jsonb,
+                       verified = false, updated_at = now()
                    WHERE tenant_id = %s AND asset_id = %s""",
-                (body.source_revision, body.artifact_sha256, body.evidence_class, tenant, asset_id),
+                (
+                    body.source_revision,
+                    body.artifact_sha256,
+                    body.evidence_class,
+                    governed_sha,
+                    governed_key,
+                    governed_json,
+                    tenant,
+                    asset_id,
+                ),
             )
             _enqueue(conn, tenant, asset_id, "EXECUTION_PROOF", key, {"evidence_class": body.evidence_class})
             return 200, {"ok": True, "asset": _view_payload(project(_load_asset(conn, tenant, asset_id)))}
@@ -1136,6 +1339,8 @@ def register(app: FastAPI) -> dict[str, Any]:
                 reasons.append("NOT_AUTHORIZED")
             if row["execution_evidence_class"] != "REAL_EXECUTION":
                 reasons.append("REAL_EXECUTION_PROOF_REQUIRED")
+            elif not _governed_proof_still_valid(row):
+                reasons.append("GOVERNED_EXECUTION_PROOF_REQUIRED")
             if row["execution_proof_revision"] != row["source_revision"] or row["execution_proof_sha256"] != row["artifact_sha256"]:
                 reasons.append("EXECUTION_PROOF_NOT_BOUND")
             if row["rolled_back"]:
@@ -1342,3 +1547,32 @@ def create_app() -> FastAPI:
     app = FastAPI(title="a11oy P4 release lifecycle", version="p4")
     register(app)
     return app
+
+
+def migration_main(argv=None) -> int:
+    """Run only when explicitly invoked; never reuse the runtime credential."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Apply P4 migrations with the dedicated migration credential")
+    parser.add_argument("--migrate", action="store_true", required=True)
+    parser.add_argument("--lock-timeout-ms", type=int, default=30_000)
+    parser.add_argument("--statement-timeout-ms", type=int, default=120_000)
+    args = parser.parse_args(argv)
+    dsn = os.environ.get("A11OY_P4_MIGRATION_DATABASE_URL")
+    if not dsn:
+        print(json.dumps({"ok": False, "state": "MIGRATION_DB_UNCONFIGURED"}))
+        return 2
+    try:
+        status = apply_and_verify(
+            dsn, lock_timeout_ms=args.lock_timeout_ms,
+            statement_timeout_ms=args.statement_timeout_ms,
+        )
+    except Exception as exc:
+        print(json.dumps({"ok": False, "state": "MIGRATION_FAILED", "error": type(exc).__name__}))
+        return 1
+    print(json.dumps(status.model_dump()))
+    return 0 if status.ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(migration_main())

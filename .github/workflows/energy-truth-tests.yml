@@ -46,8 +46,11 @@ jobs:
           tests/test_meter_shared_payload_history.py
           tests/test_energy_projection_truth.py
           tests/test_omen_joule_exporter_access.py
+          tests/test_blackwell_meter_service.py
           tests/test_omen_joule_exporter_liveness.py
           tests/test_synthetic_energy_contract.py
+          tests/test_energy_blackwell.py
+          tests/test_energy_ledger_private.py
           tests/test_energy_autostart_readyz.py
       - name: Reject false energy claims in public surfaces
         run: node --test tests/test_showcase_null_truth.mjs tests/test_fabric_energy_truth.mjs tests/test_energy_ops_truth.mjs
