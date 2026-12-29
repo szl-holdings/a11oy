@@ -10,9 +10,10 @@ credentials, write Space secrets, apply migrations, restart apps, or modify asse
 
 The collector uses GET only on the fixed canonical HTTPS Space, in order:
 `/api/build-info`, lifecycle `/ready`, authenticated `/assets`, build info again.
+The initial reported revision and readiness are checked before the asset request.
 Only the asset-list request receives a bearer. Redirects are refused, each request
 has an eight-second timeout or the remaining observation budget, response bodies
-are capped at 1 MiB, and the 30-second budget is checked between requests.
+are capped at 1 MiB, declared content lengths must be valid and complete, and the 30-second budget is checked between requests.
 There are no retries. A stalled transport still requires the caller's process-level
 timeout; the observation budget is not a hard operating-system deadline.
 

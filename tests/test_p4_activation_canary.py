@@ -1,5 +1,6 @@
 """Deterministic P4 observation and credential-confinement regressions."""
 import copy
+from email.message import Message
 import json
 import urllib.request
 
@@ -29,7 +30,7 @@ def check(report, status="HOLD"):
     assert report["production_ready"] is False
     assert report["execution_authority"] is False
     assert report["same_process_binding"] == "NOT_ESTABLISHED"
-    encoded = json.dumps(report)
+    encoded = json.dumps(report, ensure_ascii=False)
     assert TENANT not in encoded and TOKEN not in encoded
     assert canary.ORIGIN not in encoded and "assets" not in report
     return report
@@ -189,3 +190,82 @@ def test_unapproved_path_and_token_scope_never_connect():
     for path, token in [("/other", None), (canary.BUILD, TOKEN), (canary.READY, TOKEN)]:
         with pytest.raises(ValueError):
             canary._fetch(path, token, 1)
+
+
+@pytest.mark.parametrize("which", ["build", "ready"])
+def test_failed_public_prerequisite_never_sends_bearer(which):
+    values = payloads()
+    if which == "build":
+        values[0]["build"]["revision"] = "b" * 40
+    else:
+        values[1]["auth"]["state"] = "TENANT_AUTH_UNCONFIGURED"
+    iterator = iter(values)
+    calls = []
+    def fetch(path, token, timeout):
+        calls.append((path, token))
+        return 200, next(iterator)
+    check(canary.collect(SHA, TENANT, TOKEN, fetch=fetch))
+    assert len(calls) == (1 if which == "build" else 2)
+    assert all(token is None for _, token in calls)
+
+
+class Response:
+    status = 200
+    def __init__(self, lengths=(), body=b"{}", transfer=None):
+        self.headers = Message()
+        for length in lengths:
+            self.headers["Content-Length"] = length
+        if transfer:
+            self.headers["Transfer-Encoding"] = transfer
+        self.body = body
+        self.read_sizes = []
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+    def read(self, size):
+        self.read_sizes.append(size)
+        return self.body
+
+
+def install_response(monkeypatch, response):
+    calls = []
+    class Opener:
+        def open(self, request, timeout):
+            calls.append((request, timeout))
+            return response
+    def build(handler):
+        assert isinstance(handler, canary.NoRedirect)
+        return Opener()
+    monkeypatch.setattr(canary.urllib.request, "build_opener", build)
+    return calls
+
+
+@pytest.mark.parametrize("lengths,transfer", [
+    (("3",), None), (("1",), None), (("not-a-length",), None),
+    (("-1",), None), (("2", "2"), None), (("2",), "chunked"),
+    ((str(canary.MAX_BYTES + 1),), None),
+])
+def test_incomplete_oversized_or_ambiguous_response_is_refused(monkeypatch, lengths, transfer):
+    response = Response(lengths, transfer=transfer)
+    install_response(monkeypatch, response)
+    with pytest.raises(ValueError):
+        canary._fetch(canary.BUILD, None, 1)
+
+
+@pytest.mark.parametrize("lengths", [(), ("2",)])
+def test_fetch_uses_fixed_origin_get_body_cap_and_auth_scope(monkeypatch, lengths):
+    response = Response(lengths)
+    calls = install_response(monkeypatch, response)
+    assert canary._fetch(canary.ASSETS, TOKEN, 1) == (200, {})
+    request, timeout = calls[0]
+    assert request.full_url == canary.ORIGIN + canary.ASSETS
+    assert request.get_method() == "GET" and timeout == 1
+    assert request.get_header("Authorization") == "Bearer " + TOKEN
+    assert response.read_sizes == [canary.MAX_BYTES + 1]
+
+
+def test_public_fetch_has_no_authorization(monkeypatch):
+    calls = install_response(monkeypatch, Response())
+    canary._fetch(canary.BUILD, None, 1)
+    assert calls[0][0].get_header("Authorization") is None

@@ -49,34 +49,46 @@ def _tenant(value):
         return False
 
 
+def _check_build(payload, expected_source):
+    if type(payload) is not dict or type(payload.get("build")) is not dict:
+        return "BUILD_INVALID"
+    revision = payload["build"].get("revision")
+    if not _source(revision):
+        return "BUILD_INVALID"
+    if revision != expected_source:
+        return "SOURCE_REVISION_MISMATCH"
+    return None
+
+
+def _check_ready(ready):
+    if type(ready) is not dict or ready.get("ok") is not True:
+        return "READY_INVALID"
+    schema = ready.get("schema")
+    if (type(schema) is not dict or schema.get("ok") is not True
+            or schema.get("state") != "SCHEMA_CURRENT"):
+        return "SCHEMA_INVALID"
+    for field in ("expected_versions", "applied_versions"):
+        if type(schema.get(field)) is not list or schema[field] != VERSIONS:
+            return "MIGRATION_VERSION_MISMATCH"
+    auth = ready.get("auth")
+    if type(auth) is not dict or auth.get("state") != "TENANT_AUTH_CONFIGURED":
+        return "AUTH_INVALID"
+    return None
+
+
 def assess(build_before, ready, assets, build_after, expected_source, expected_tenant):
     """Grade supplied observations. Extra public fields are allowed."""
     if not _source(expected_source):
         return result("EXPECTED_SOURCE_INVALID")
     if not _tenant(expected_tenant):
         return result("EXPECTED_TENANT_INVALID")
-    revisions = []
     for payload in (build_before, build_after):
-        if type(payload) is not dict or type(payload.get("build")) is not dict:
-            return result("BUILD_INVALID")
-        revision = payload["build"].get("revision")
-        if not _source(revision):
-            return result("BUILD_INVALID")
-        revisions.append(revision)
-    if revisions != [expected_source, expected_source]:
-        return result("SOURCE_REVISION_MISMATCH")
-    if type(ready) is not dict or ready.get("ok") is not True:
-        return result("READY_INVALID")
-    schema = ready.get("schema")
-    if (type(schema) is not dict or schema.get("ok") is not True
-            or schema.get("state") != "SCHEMA_CURRENT"):
-        return result("SCHEMA_INVALID")
-    for field in ("expected_versions", "applied_versions"):
-        if type(schema.get(field)) is not list or schema[field] != VERSIONS:
-            return result("MIGRATION_VERSION_MISMATCH")
-    auth = ready.get("auth")
-    if type(auth) is not dict or auth.get("state") != "TENANT_AUTH_CONFIGURED":
-        return result("AUTH_INVALID")
+        reason = _check_build(payload, expected_source)
+        if reason:
+            return result(reason)
+    reason = _check_ready(ready)
+    if reason:
+        return result(reason)
     if type(assets) is not dict or assets.get("ok") is not True:
         return result("ASSETS_INVALID")
     if type(assets.get("tenant_id")) is not str or assets["tenant_id"] != expected_tenant:
@@ -129,7 +141,20 @@ def _fetch(path, token, timeout):
     opener = urllib.request.build_opener(NoRedirect())
     with opener.open(request, timeout=timeout) as response:
         status = response.status
+        lengths = response.headers.get_all("Content-Length", [])
+        if len(lengths) > 1 or (lengths and response.headers.get("Transfer-Encoding")):
+            raise ValueError("AMBIGUOUS_CONTENT_LENGTH")
+        declared = None
+        if lengths:
+            value = lengths[0].strip()
+            if not re.fullmatch(r"[0-9]+", value):
+                raise ValueError("INVALID_CONTENT_LENGTH")
+            declared = int(value)
+            if declared > MAX_BYTES:
+                raise ValueError("BODY_TOO_LARGE")
         body = response.read(MAX_BYTES + 1)
+        if declared is not None and len(body) != declared:
+            raise ValueError("INCOMPLETE_BODY")
     return status, decode_json(body)
 
 
@@ -154,6 +179,10 @@ def collect(expected_source, expected_tenant, token, *, fetch=None, clock=time.m
                 return result("OBSERVATION_TIMEOUT")
             if type(status) is not int or status != 200:
                 return result("HTTP_STATUS")
+            reason = (_check_build(payload, expected_source) if path == BUILD
+                      else _check_ready(payload) if path == READY else None)
+            if reason:
+                return result(reason)
             observations.append(payload)
         return assess(*observations, expected_source, expected_tenant)
     except Exception:
