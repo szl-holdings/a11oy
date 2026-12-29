@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - runtime source identity recovery diagnostics
+- Source identity snapshots now include a `recovery` object describing the startup
+  worker state, attempts started, and the remaining admitted retry delay. This
+  additive field distinguishes a rate-limit wait from exhausted or terminal
+  recovery. Readers that validate exact field sets should accept the new object.
+  Verification, fixed retry bounds, and execution authority remain unchanged.
+
 ### Fixed - second reader sends only PUBLIC and INTERNAL text to a model
 - `szl_second_reader` gated text with the Colang flows and the codename scan
   but never classified its sensitivity, so a SECRET or RESTRICTED prompt
