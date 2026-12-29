@@ -82,6 +82,91 @@ def client(db, monkeypatch):
         yield c
 
 
+
+# Readiness must describe both an available schema and usable authentication.
+@pytest.mark.parametrize("raw", [
+    None, "", "{not-json", "null", "[]", "{}", '"not-a-map"', "42",
+    json.dumps({"": "tenant-a"}),
+    json.dumps({"token-a": ""}),
+    json.dumps({"token-a": 17}),
+    json.dumps({"   ": "tenant-a"}),
+    json.dumps({" token-a": "tenant-a"}),
+    json.dumps({"token-a ": "tenant-a"}),
+    json.dumps({"tökén": "tenant-a"}),
+    json.dumps({"bad\u0000key": "tenant-a"}),
+    json.dumps({"bad\tkey": "tenant-a"}),
+])
+def test_ready_refuses_unusable_tenant_auth(client, monkeypatch, raw):
+    if raw is None:
+        monkeypatch.delenv("A11OY_P4_TENANT_TOKENS", raising=False)
+    else:
+        monkeypatch.setenv("A11OY_P4_TENANT_TOKENS", raw)
+    response = client.get("/api/a11oy/v1/release-lifecycle/ready")
+    assert response.status_code == 503
+    assert response.json()["ok"] is False
+    assert response.json()["schema"]["ok"] is True
+    assert response.json()["auth"] == {"state": "TENANT_AUTH_UNCONFIGURED"}
+    assert response.headers["cache-control"] == "no-store, private"
+    # Schema observability and unauthenticated service availability stay distinct.
+    assert client.get("/api/a11oy/v1/release-lifecycle/schema").status_code == 200
+    assets = client.get("/api/a11oy/v1/release-lifecycle/assets",
+                        headers={"Authorization": "Bearer token-a"})
+    assert assets.status_code == 503
+    assert assets.json()["error"] == "TENANT_AUTH_UNCONFIGURED"
+
+
+def test_ready_preserves_valid_bearer_and_unicode_tenant(client, monkeypatch):
+    token, tenant = "valid-token", "org-ñ"
+    monkeypatch.setenv("A11OY_P4_TENANT_TOKENS", json.dumps({
+        "tökén": "unusable-unicode-key",
+        " bad": "unusable-whitespace-key",
+        "bad\u0000key": "unusable-control-key",
+        token: tenant,
+    }))
+    from routers.release_lifecycle import tenant_tokens
+    assert tenant_tokens() == {token: tenant}
+    response = client.get("/api/a11oy/v1/release-lifecycle/ready")
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
+    assert response.json()["auth"] == {"state": "TENANT_AUTH_CONFIGURED"}
+    assert response.headers["cache-control"] == "no-store, private"
+    # The public readiness projection contains no identifiers, values or counts.
+    for value in (token, tenant, "tökén", "unusable-unicode-key",
+                  "unusable-whitespace-key", "unusable-control-key"):
+        assert value not in response.text
+    assets = client.get("/api/a11oy/v1/release-lifecycle/assets",
+                        headers={"Authorization": "Bearer " + token})
+    assert assets.status_code == 200
+    assert assets.json()["tenant_id"] == tenant
+    assert client.get("/api/a11oy/v1/release-lifecycle/assets",
+                      headers={"Authorization": "Bearer rejected"}).status_code == 401
+
+
+def test_ready_rechecks_removed_configuration(client, monkeypatch):
+    assert client.get("/api/a11oy/v1/release-lifecycle/ready").status_code == 200
+    monkeypatch.setenv("A11OY_P4_TENANT_TOKENS", "{not valid json")
+    response = client.get("/api/a11oy/v1/release-lifecycle/ready")
+    assert response.status_code == 503
+    assert response.json()["ok"] is False
+    assert response.json()["schema"]["ok"] is True
+    assert response.json()["auth"] == {"state": "TENANT_AUTH_UNCONFIGURED"}
+    assert response.headers["cache-control"] == "no-store, private"
+
+
+def test_ready_requires_schema_even_with_configured_auth(client, monkeypatch):
+    import routers.release_lifecycle as lifecycle
+    monkeypatch.setattr(lifecycle, "verify_schema", lambda _dsn: lifecycle.SchemaStatus(
+        ok=False, state="DB_UNAVAILABLE", expected_versions=list(lifecycle.EXPECTED_VERSIONS),
+        applied_versions=[], detail="test database unavailable",
+    ))
+    response = client.get("/api/a11oy/v1/release-lifecycle/ready")
+    assert response.status_code == 503
+    assert response.json()["ok"] is False
+    assert response.json()["schema"]["ok"] is False
+    assert response.json()["auth"] == {"state": "TENANT_AUTH_CONFIGURED"}
+    assert response.headers["cache-control"] == "no-store, private"
+
+
 def auth(token="token-a", key=None):
     headers = {"Authorization": f"Bearer {token}"}
     if key:

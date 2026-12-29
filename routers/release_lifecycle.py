@@ -413,8 +413,13 @@ def tenant_tokens() -> dict[str, str]:
         return {}
     out = {}
     for token, tenant in data.items():
-        if isinstance(token, str) and isinstance(tenant, str) and token and tenant:
-            out[token] = tenant
+        if not isinstance(token, str) or not isinstance(tenant, str) or not token or not tenant:
+            continue
+        # Bearer extraction strips edges; compare_digest accepts ASCII strings.
+        # Reject unusable keys before they can mask a valid credential or raise.
+        if token != token.strip() or not token.isascii() or not token.isprintable():
+            continue
+        out[token] = tenant
     return out
 
 
@@ -872,17 +877,23 @@ def register(app: FastAPI) -> dict[str, Any]:
     @app.get("/api/a11oy/v1/release-lifecycle/ready")
     async def lifecycle_ready():
         status = schema_status()
+        auth_configured = bool(tenant_tokens())
+        ready = status.ok and auth_configured
         return JSONResponse(
             {
-                "ok": status.ok,
+                "ok": ready,
                 "schema": status.model_dump(),
+                "auth": {
+                    "state": "TENANT_AUTH_CONFIGURED" if auth_configured else "TENANT_AUTH_UNCONFIGURED",
+                },
                 "gpu_available": _gpu_available(),
                 "states": list(LIFECYCLE_ORDER),
                 "scientific_status": "UNKNOWN",
                 "revenue_status": "UNKNOWN",
                 "money": MoneyStages().model_dump(),
             },
-            status_code=200 if status.ok else 503,
+            status_code=200 if ready else 503,
+            headers={"Cache-Control": "no-store, private"},
         )
 
     @app.get("/api/a11oy/v1/release-lifecycle/assets")
