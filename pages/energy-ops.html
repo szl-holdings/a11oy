@@ -164,6 +164,13 @@
   .node .nm { font-family:var(--mono); font-weight:700; }
   .node .st { font-size:12px; color:var(--dim); margin-top:4px; }
   .node.computing{ border-color:#1d4d39; box-shadow:0 0 0 1px #143a2a inset; }
+  .route-check { margin-top:14px; padding-top:12px; border-top:1px solid var(--line);
+    font:13px/1.55 var(--sans); color:var(--dim); overflow-wrap:anywhere; }
+  .route-check > div:first-child { display:flex; align-items:center; gap:6px 10px; flex-wrap:wrap; margin-bottom:4px; }
+  .route-check strong { color:var(--ink); }
+  .route-check code, #route-time { font:12px var(--mono); }
+  .route-neutral { color:var(--blue); }
+  .route-warning, .route-check code { color:var(--amber); }
   .dispatch-note { color:var(--amber); font-size:12px; line-height:1.45; margin-top:5px; overflow-wrap:anywhere; }
   .node.degraded { border-color:#5a2222; }
 
@@ -205,7 +212,7 @@
   </div>
   <div class="topright">
     <div class="mesh-pill" id="mesh-pill">mesh <b id="mesh-up" class="up">…</b>/<span id="mesh-total">…</span> live</div>
-    <div class="conn" id="conn">link <b id="conn-state">…</b> · <span id="conn-ts">—</span></div>
+    <div class="conn" id="conn">telemetry link <b id="conn-state">…</b> · <span id="conn-ts">—</span></div>
     <span class="chip chip-sample" id="global-chip">SAMPLE</span>
   </div>
 </header>
@@ -289,7 +296,16 @@
       <div class="playstate">
         <div><span class="rdot" id="run-dot"></span><span id="run-text">querying operator…</span></div>
         <div id="run-detail" style="margin-top:6px;color:var(--dim)">—</div>
+        <div id="probe-detail" role="status" class="dispatch-note"></div>
       </div>
+    </div>
+    <div class="route-check">
+      <div><strong>Blackwell route</strong>
+        <span class="chip route-neutral" id="route-label" role="status">Checking…</span>
+        <span id="route-time"></span>
+      </div>
+      <div>This checks the private catalog. GPU execution requires a separate receipt.</div>
+      <div id="route-help" hidden>Check the operator configuration with <code>python -B -m tools.check_blackwell_operator --configuration</code></div>
     </div>
   </section>
 
@@ -410,7 +426,11 @@ function shortTime(t) { if (!t) return "—"; try { return new Date(t).toLocaleT
 
 function poll(url, opts) {
   opts = opts || {};
+  var read = (opts.method || "GET") === "GET";
+  var bounded = read && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function";
   return fetch(url, { method: opts.method || "GET",
+                      cache: read ? "no-store" : undefined,
+                      signal: bounded ? AbortSignal.timeout(12000) : undefined,
                       headers: opts.body ? {"content-type":"application/json"} : undefined,
                       body: opts.body })
     .then(function (r) {
@@ -420,15 +440,28 @@ function poll(url, opts) {
     .catch(function () { return { __error: true, status: 0 }; });
 }
 
-/* connection banner (any live endpoint flips it green) */
-var anyLive = false;
+/* Link to the telemetry API only. Expire after two missed 8-second polls,
+   even if no pending request ever returns. */
+var linkExpiry = null;
 function markLive(ok) {
-  anyLive = anyLive || ok;
+  var state = document.getElementById("conn-state");
   var conn = document.getElementById("conn");
-  var st = document.getElementById("conn-state");
-  if (ok) { conn.classList.remove("degraded"); st.textContent = "LIVE"; }
-  else if (!anyLive) { conn.classList.add("degraded"); st.textContent = "NO-LIVE-DATA"; }
-  document.getElementById("conn-ts").textContent = new Date().toLocaleTimeString();
+  var ts = document.getElementById("conn-ts");
+  function expire() {
+    linkExpiry = null;
+    state.textContent = "NO-LIVE-DATA";
+    conn.classList.add("degraded");
+    ts.textContent = "—";
+  }
+  if (ok) {
+    state.textContent = "LIVE";
+    conn.classList.remove("degraded");
+    ts.textContent = new Date().toLocaleTimeString();
+    if (linkExpiry !== null) clearTimeout(linkExpiry);
+    linkExpiry = setTimeout(expire, 16000);
+  } else if (linkExpiry === null) {
+    expire();
+  }
 }
 </script>
 
@@ -485,7 +518,7 @@ function markLive(ok) {
   var emptyEl = document.getElementById("watts-empty");
   var u = null, lastOffline = null;
 
-  function chartWidth() { return Math.max(320, chartEl.clientWidth || 800); }
+  function chartWidth() { return chartEl.clientWidth || 240; }
 
   function buildChart(offline) {
     if (u) { u.destroy(); u = null; }
@@ -710,10 +743,29 @@ function markLive(ok) {
   var playBtn = document.getElementById("play");
   var busy = false;
 
+  // The loop, a successful transport probe and an inference are distinct.
+  // Summarize only configured nodes and never treat exclusions as failures.
+  function probeSummary(status, names) {
+    var counts = { reached: 0, failed: 0, excluded: 0, unknown: 0 };
+    names.forEach(function (name) {
+      var row = status.lung_probe && status.lung_probe[name];
+      if (row && row.reason === "metered_endpoint_excluded") counts.excluded++;
+      else if (row && row.reachable === true && row.reason === "ok") counts.reached++;
+      else if (row && row.reachable === false) counts.failed++;
+      else counts.unknown++;
+    });
+    if (!names.length || counts.unknown === names.length) return "Probe results unavailable";
+    return "Last probes · " + counts.reached + " reached · " + counts.failed + " failed" +
+      (counts.excluded ? " · " + counts.excluded + " excluded" : "") +
+      (counts.unknown ? " · " + counts.unknown + " unknown" : "");
+  }
+
   function renderRun(status) {
     var dot = document.getElementById("run-dot");
     var txt = document.getElementById("run-text");
     var det = document.getElementById("run-detail");
+    var probes = document.getElementById("probe-detail");
+    probes.textContent = "";
     if (isErr(status) || status.ok === false ||
         (typeof status.running !== "boolean" &&
          ![status.state, status.status].some(function (value) { return value === "running" || value === "stopped"; }))) {
@@ -743,6 +795,8 @@ function markLive(ok) {
       ? Object.keys(status.node_status)
       : (status.nodes_computing || []).concat(status.nodes_standby || [], status.nodes_degraded || []);
     var n = nodeNames.length;
+    probes.textContent = status.stub_mode === true ? "Sample mode · no live inference verified"
+      : probeSummary(status, nodeNames);
     var computing = (status.nodes_computing || []).length;
     var jobsField = status.jobs_running != null ? status.jobs_running
       : (status.active_jobs != null ? status.active_jobs : null);
@@ -793,9 +847,20 @@ function markLive(ok) {
   function nodeNotes(status, name) {
     var notes = [];
     var probe = status.lung_probe && status.lung_probe[name];
-    if (probe && probe.reason === "metered_endpoint_excluded") notes.push("Metered endpoint excluded");
-    if (probe && probe.reason === "dns_failure") notes.push("Name lookup failed");
-    if (probe && probe.reason === "redirect_refused") notes.push("Redirect refused");
+    switch (probe && probe.reason) {
+      case "metered_endpoint_excluded": notes.push("Metered endpoint excluded"); break;
+      case "dns_failure": notes.push("Name lookup failed"); break;
+      case "redirect_refused": notes.push("Redirect refused · check the access policy"); break;
+      case "auth_refused": notes.push("Authorization refused · check access and origin credentials"); break;
+      case "access_configuration_error": notes.push("Access configuration invalid · check preflight"); break;
+      case "timeout": notes.push("Probe timed out"); break;
+      case "connection_refused": notes.push("Connection refused"); break;
+      case "tls_error": notes.push("TLS connection failed"); break;
+      case "network_error": notes.push("Network request failed"); break;
+      case "http_error": notes.push("HTTP probe failed"); break;
+      case "not_probed": notes.push("No probe recorded"); break;
+      default: if (probe && probe.reachable === false) notes.push("Probe failed");
+    }
     ["generate", "embed"].forEach(function (kind) {
       var label = kind === "generate" ? "Generation" : "Embedding";
       function matches(row) { return row && row.node === name && row.kind === kind; }
@@ -1026,9 +1091,67 @@ function markLive(ok) {
     return null;
   }
 
+  // Public route metadata is independent of operator control and meter evidence.
+  var routeLabels = {
+    MODEL_ID_MISSING: "Model ID missing",
+    MODEL_ID_INVALID: "Invalid model ID",
+    ROUTE_MATCH_ONLY: "Catalog match only",
+    ROUTE_MODEL_MISMATCH: "Model mismatch",
+    PRIVATE_ROUTE_UNAVAILABLE: "Private route unavailable",
+    stale: "Check expired",
+    unavailable: "Check unavailable"
+  };
+  var routeRequest = 0;
+  var routeApplied = 0;
+  var routeExpiry = null;
+
+  function routeISO(stamp) {
+    return stamp.slice(0, 19) + "." + (stamp.slice(20, -1) + "000").slice(0, 3) + "Z";
+  }
+
+  function projectRoute(data, nowMs) {
+    if (!data || typeof data !== "object" || Array.isArray(data) ||
+        Object.keys(data).length !== 3 || data.schema !== "szl.blackwell-route/v1" ||
+        typeof data.result !== "string" || !Object.hasOwn(routeLabels, data.result) ||
+        data.result === "stale" || data.result === "unavailable") return "unavailable";
+    // Python emits zero or six fractional digits. Round-trip to reject impossible calendar dates.
+    var stamp = data.checked_at;
+    if (typeof stamp !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3,6})?Z$/.test(stamp)) return "unavailable";
+    var iso = routeISO(stamp);
+    var at = Date.parse(iso);
+    if (!Number.isFinite(at) || new Date(at).toISOString() !== iso || at > nowMs) return "unavailable";
+    return nowMs - at > 120000 ? "stale" : data.result;
+  }
+
+  function showRoute(code, stamp) {
+    var label = document.getElementById("route-label");
+    if (label.textContent !== routeLabels[code]) label.textContent = routeLabels[code];
+    label.className = "chip " + (code === "ROUTE_MATCH_ONLY" ? "route-neutral" : "route-warning");
+    document.getElementById("route-time").textContent = stamp ? stamp.slice(11, 19) + " UTC" : "";
+    document.getElementById("route-help").hidden = !["MODEL_ID_MISSING", "MODEL_ID_INVALID", "ROUTE_MODEL_MISMATCH"].includes(code);
+  }
+
+  function refreshRoute() {
+    var request = ++routeRequest;
+    return poll(API + "/energy/operator/blackwell-route").then(function (data) {
+      if (request < routeApplied) return;
+      routeApplied = request;
+      if (routeExpiry !== null) clearTimeout(routeExpiry);
+      routeExpiry = null;
+      var now = Date.now();
+      var code = projectRoute(data, now);
+      if (code === "unavailable" || code === "stale") return showRoute(code);
+      showRoute(code, data.checked_at);
+      // Expire after missed reads even if a browser never settles the fetch.
+      routeExpiry = setTimeout(function () {
+        showRoute("stale");
+      }, Math.min(20000, 120001 - (now - Date.parse(routeISO(data.checked_at)))));
+    });
+  }
+
   // ---- poll loop ---------------------------------------------------------
   function tickFast() { refreshStatus(); refreshLedger(); }
-  function tickSlow() { refreshProjection(); refreshGrid(); }
+  function tickSlow() { refreshProjection(); refreshGrid(); refreshRoute(); }
   tickFast(); tickSlow();
   setInterval(tickFast, 3000);
   setInterval(tickSlow, 8000);

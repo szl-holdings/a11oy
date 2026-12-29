@@ -33,7 +33,7 @@ async def _amaru_frontier_doctrine(request: Request):
         "role": "cortex / RAG + reasoning engine",
         "section_889_vendors": _S889,
         "banned_claims": ["Iron Bank positive", "FedRAMP", "CMMC", "SWFT", "Mission Owner"],
-        "proof_corpus": "https://huggingface.co/SZLHOLDINGS/lean-kernel",
+        "proof_corpus": "https://github.com/szl-holdings/lutar-lean/tree/c7c0ba17c2eaec60ad38ea9172b4a0d9ca0b582f",
         "ts": _NOW(),
     })
 
@@ -65,7 +65,7 @@ async def _amaru_frontier_brain_cited(request: Request):
     # Cited-source DSSE receipt (provenance envelope — no LLM call needed for demo)
     sources = [
         {"id": "lutar_lean_kernel", "type": "proof_corpus",
-         "uri": "https://huggingface.co/SZLHOLDINGS/lean-kernel",
+         "uri": "https://github.com/szl-holdings/lutar-lean/tree/c7c0ba17c2eaec60ad38ea9172b4a0d9ca0b582f",
          "commitment": "c7c0ba17", "license": "Apache-2.0",
          "citation": "Lutar et al., 2026. SZL Doctrine v11 Formal Kernel."},
         {"id": "amaru_brain_v2", "type": "rag_index",

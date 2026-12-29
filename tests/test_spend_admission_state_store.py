@@ -328,7 +328,9 @@ def test_epoch_regression_is_unavailable(tmp_path, world):
 
 def resolution(world, monkeypatch, env):
     led = sa.open_default({**priced_env(world), **env})
+    boot = led.observe_epoch()
     d = reserve(led, "op-00000001")
+    assert (boot.status, boot.reason) == (d.status, d.reason)
     return d.status, d.reason, led.status()["reason"]
 
 

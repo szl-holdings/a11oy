@@ -24,7 +24,8 @@ SCOPE = "LOCAL_SOURCE_PRESENTATION_ONLY_NO_OPERATIONAL_RUNTIME"
 ROUTES = ("/command-centre", "/a11oy/atelier")
 HEALTH_PATHS = ("/api/a11oy/v1/atelier/health", "/api/a11oy/v1/atelier/local/health",
                 "/api/a11oy/v1/atelier/cpu-lab/health")
-API_PATHS = ("/api/build-info", *HEALTH_PATHS, *(
+SOURCE_PATH = "/api/a11oy/v1/series-a/status"
+API_PATHS = ("/api/build-info", SOURCE_PATH, *HEALTH_PATHS, *(
     "/api/a11oy/v1/command-centre/" + name for name in ("manifest", "inventory", "study")))
 ASSET_PATHS = tuple("/command-centre/" + name for name in (
     "app.js", "style.css", "szl/szl-design-system.css", "szl/szl-console.css"))
@@ -118,6 +119,13 @@ def fixture_server(revision):
                                  "state": "LOCAL_PRESENTATION_FIXTURE"},
                                 headers={"Cache-Control": "no-store"})
 
+        def source_status():
+            # This presentation fixture has no runtime observer or execution authority.
+            return JSONResponse({"schema": "szl.series-a-status/v1", "state": "UNAVAILABLE",
+                                 "source_revision": revision, "scope": SCOPE},
+                                headers={"Cache-Control": "no-store"})
+
+        app.add_api_route(SOURCE_PATH, source_status, methods=["GET"])
         for path in HEALTH_PATHS:
             app.add_api_route(path, health, methods=["GET"])
         app.add_api_route("/api/build-info", build, methods=["GET"])
@@ -289,6 +297,8 @@ def observe(browser, fixture, route, width, javascript, output):
                         "fixture readiness label changed")
                 require("LOCAL_PRESENTATION_FIXTURE" in page.locator("#" + prefix + "-detail").inner_text(),
                         "fixture limit missing")
+            expect(page.locator("#source-state")).to_have_text(
+                re.compile(r"^Declared by this process .*not independently verified$"))
             for path in API_PATHS:
                 require(sum(urlsplit(item["url"]).path == path for item in requests) == 2,
                         "initial load and explicit refresh did not each read " + path)

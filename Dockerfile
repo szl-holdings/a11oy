@@ -255,7 +255,7 @@ COPY pages/ ./pages/
 # Post-deploy verdicts are injected separately through a bounded Space variable;
 # they are never baked into a self-referential source commit.
 COPY tools/readiness-harness/tabs.json ./tools/readiness-harness/tabs.json
-COPY tools/__init__.py tools/execution_acceptance.py ./tools/
+COPY tools/__init__.py tools/execution_acceptance.py tools/check_blackwell_operator.py ./tools/
 
 # ADDITIVE (Live 3D Wires / PURIQ Doctrine v12, Yachay): explicit per-file COPY.
 # … (full rationale: docs/DOCKERFILE_NOTES.md §18)

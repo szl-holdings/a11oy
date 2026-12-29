@@ -664,6 +664,9 @@ class SpendLedger:
         request = (payload_digest, provider, max_input_tokens, max_output_tokens)
 
         def operation(connection: sqlite3.Connection, now_ms: int) -> Decision:
+            # The operator may have engaged the stop while we waited for the writer lock.
+            if kill_file_engaged(policy.kill_file):
+                raise _Refused(_refused("KILL_FILE_ENGAGED", operation_id))
             hold = self._hold(connection)
             if hold is not None:
                 raise _Refused(_refused("SPEND_HELD", operation_id, detail={"hold_reason": hold[1]}))
@@ -845,6 +848,8 @@ class SpendLedger:
         """Record this writer's epoch (and a HOLD if it calls for one). Meant to run at boot."""
         if self._connections.epoch() is None:
             s = self.status()
+            if not s["available"]:
+                return Decision(UNAVAILABLE, s["reason"])
             return Decision(RECORDED, detail={"epoch": None, "claim": None, "held": s["held"],
                                               "hold_reason": s["hold_reason"]})
 

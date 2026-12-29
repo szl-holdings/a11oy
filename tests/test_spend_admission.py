@@ -291,6 +291,37 @@ def test_kill_file_refuses_new_reservations(db, tmp_path, clock, unsigned):
     assert reserve(led, op="op-00000003").reason == "KILL_FILE_ENGAGED" and not db.exists()
 
 
+@pytest.mark.parametrize("op", ["op-00000001", "op-00000002"], ids=["replay", "new"])
+def test_stop_during_writer_wait(db, tmp_path, clock, unsigned, monkeypatch, op):
+    kill = tmp_path / ".spend-KILL"
+    led = make_ledger(db, make_policy(str(kill)), clock)
+    assert reserve(led).admitted
+    before = events(db)
+    reserved = led.status()["reserved_usd"]
+    observe = led._observe_epoch
+
+    def engage(connection, now_ms):
+        # Deterministically engage after BEGIN IMMEDIATE, before the decision.
+        assert connection.in_transaction
+        observe(connection, now_ms)
+        kill.touch()
+
+    monkeypatch.setattr(led, "_observe_epoch", engage)
+    result = reserve(led, op=op)
+    assert (result.status, result.reason) == ("REFUSED", "KILL_FILE_ENGAGED")
+    assert not result.admitted and not result.replayed and result.receipt is None
+    assert events(db) == before
+    assert led.status()["reserved_usd"] == reserved
+
+
+def test_observe_epoch_on_local_file_is_read_only(ledger, db):
+    assert reserve(ledger).admitted
+    before = events(db)
+    boot = ledger.observe_epoch()
+    assert boot.status == "RECORDED" and boot.detail["epoch"] is None
+    assert not boot.detail["held"] and events(db) == before
+
+
 def test_replay_returns_the_same_reservation(ledger, db):
     first, again = reserve(ledger), reserve(ledger)
     assert (again.status, again.replayed, again.reserved_usd) == ("ADMITTED", True, "0.001450")
@@ -434,6 +465,8 @@ def test_corrupt_database_is_unavailable(db, no_kill, clock, unsigned):
     assert (d.status, d.reason) == ("UNAVAILABLE", "SPEND_LEDGER_DB_ERROR")
     s = led.status()
     assert (s["available"], s["reason"]) == (False, "SPEND_LEDGER_DB_ERROR")
+    boot = led.observe_epoch()
+    assert (boot.status, boot.reason) == ("UNAVAILABLE", s["reason"])
     assert led.verify()["chain_intact"] is False
     assert hashlib.sha256(db.read_bytes()).hexdigest() == before
 

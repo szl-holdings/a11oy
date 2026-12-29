@@ -132,8 +132,12 @@ def test_oac_page_is_bounded_accessible_and_has_no_execution_path():
         "1c33503830a12c5661fc3ee8cd0a4b3a75451c25",
     ):
         assert identity in source
-    assert "The default demo above remains the separate v1 experience." in source
-    assert "https://szlholdings-oac-system-health-lab.hf.space/#v2-panel" in source
+    assert "The interactive lab requires authorized access." in source
+    assert "The v1 demonstration and opt-in v2 panel are separate experiences." in source
+    assert "https://a11oy.net/oac/" in source
+    assert "https://huggingface.co/SZLHOLDINGS/oac-ops-health-v2/tree/" in source
+    assert "oac-system-health-lab" not in source.casefold()
+    assert "Open existing mutable demo" not in source
     assert "https://github.com/szl-holdings/szl-forge/actions/runs/37728965604" in source
     assert "https://a11oy.net/oac/#v2" in source
     assert "unsigned artifact receipt" in source
