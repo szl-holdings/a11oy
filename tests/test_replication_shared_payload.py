@@ -25,6 +25,12 @@ MODEL = ".github/shared-source-payloads/model-companion-boundary-20261117-v1.jso
 ENGINE = "a11oy_code_engine.py"
 COMPANION_TEST = "tests/test_model_companion_boundary.py"
 ACTIVE = ".github/shared-source-payload-manifest.json"
+VENDOR_HISTORY = ".github/shared-source-payloads/vendor-source-history-20261225-v1.json"
+VENDOR_HISTORY_SHA256 = "0a329644b96800fe4628e33ed304263ac0444ea24b4b6c21c4591de7a33bea37"
+GENERATION_FILES = {
+    "szl_governed_infer.py": "b856f7dcca5408f076a79f51a1193b85ef1204de6b0bc94aed9a196b50ac4d44",
+    "szl_provider_http.py": "cc0fa0a2a29052bbd86751bee82278c354aa4be79625cc7b012c3f559a712be9",
+}
 STRICT_KEYID = ".github/shared-source-payloads/dsse-strict-keyid-20261214-v1.json"
 
 PREVIOUS_ACTIVE = ".github/shared-source-payloads/dsse-strict-keyid-20261214-v1-active-7a3857207ea9.json"
@@ -278,7 +284,9 @@ def _assert_current_shared_payload(root):
     # inherited entries. Archived sources are explicit dependencies of the new
     # payload; they never replace the current CLI's behavioral tests.
     previous = manifest
-    manifest = json.loads((root / ACTIVE).read_bytes())
+    vendor_raw = (root / VENDOR_HISTORY).read_bytes()
+    assert hashlib.sha256(vendor_raw).hexdigest() == VENDOR_HISTORY_SHA256
+    manifest = json.loads(vendor_raw)
     assert manifest["schema"] == previous["schema"]
     assert manifest["payload_id"] == "vendor-source-history-20261225-v1"
     assert set(manifest["files"]) == set(previous["files"]) | {
@@ -292,6 +300,16 @@ def _assert_current_shared_payload(root):
     for relative, (fixture, digest) in VENDOR_SOURCE_FIXTURES.items():
         assert manifest["files"][fixture] == digest
         _retained_vendor_bytes(root, relative, digest)
+    # Preserve the full vendor lineage when admitting the shared provider boundary.
+    previous = manifest
+    manifest = json.loads((root / ACTIVE).read_bytes())
+    assert manifest["schema"] == previous["schema"]
+    assert manifest["payload_id"] == "sovereign-completion-20261229-v1"
+    assert set(manifest["files"]) == set(previous["files"]) | {VENDOR_HISTORY, *GENERATION_FILES}
+    assert manifest["files"][VENDOR_HISTORY] == VENDOR_HISTORY_SHA256
+    for relative, expected in {**previous["files"], **GENERATION_FILES}.items():
+        if relative != "tests/test_replication_shared_payload.py":
+            assert manifest["files"][relative] == expected
     # Verify all current bytes; predecessor receipts above stay immutable.
     for relative, expected in manifest["files"].items():
         assert hashlib.sha256((root / relative).read_bytes()).hexdigest() == expected
@@ -322,6 +340,7 @@ def test_current_shared_payload_manifest_matches_current_peer():
     "missing_previous_active_entry", "previous_active_generation",
     "script_fixture_bytes_and_digest", "test_fixture_bytes_and_digest",
     "missing_script_fixture_entry", "missing_test_fixture_entry",
+    "vendor_rollback", "vendor_rewrite", "grounded_rewrite", "transport_rewrite",
 ])
 def test_current_payload_rejects_tampering(tmp_path, change):
     manifest = json.loads((ROOT / ACTIVE).read_bytes())
@@ -349,6 +368,15 @@ def test_current_payload_rejects_tampering(tmp_path, change):
             source = tmp_path / fixture
             source.write_bytes(source.read_bytes() + b"\n")
             manifest["files"][fixture] = hashlib.sha256(source.read_bytes()).hexdigest()
+    elif change == "vendor_rollback":
+        manifest["payload_id"] = "vendor-source-history-20261225-v1"
+    elif change in {"vendor_rewrite", "grounded_rewrite", "transport_rewrite"}:
+        relative = {"vendor_rewrite": VENDOR_HISTORY,
+                    "grounded_rewrite": "szl_governed_infer.py",
+                    "transport_rewrite": "szl_provider_http.py"}[change]
+        source = tmp_path / relative
+        source.write_bytes(source.read_bytes() + b"\n")
+        manifest["files"][relative] = hashlib.sha256(source.read_bytes()).hexdigest()
     elif change in {"source", "source_and_digest"}:
         source = tmp_path / "szl_operator_auth.py"
         source.write_bytes(source.read_bytes() + b"\n")
