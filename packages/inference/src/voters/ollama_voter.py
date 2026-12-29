@@ -136,14 +136,16 @@ class OllamaChatVoter(BaseVoter):
         # activate this voter, so name the opt-in whenever it is not satisfied.
         if os.environ.get(ALLOW_CLOUD_ENV) == "1":
             return super().unavailable_reason()
-        if super().is_available():
+        route_env = self._active_env_var()
+        if route_env is not None:
             return (
                 f'cloud_opt_in_absent — {ALLOW_CLOUD_ENV} is not "1"; '
-                f"{OLLAMA_URL_ENV} alone grants no cloud budget, so no request was sent."
+                f"{route_env} alone grants no cloud budget, so no request was sent."
             )
         return (
             f"token_not_present — none of {self.ENV_VARS} found in runtime env, "
-            f'and {ALLOW_CLOUD_ENV} is not "1"; set both to activate this voter.'
+            f'and {ALLOW_CLOUD_ENV} is not "1"; set one of those and set '
+            f'{ALLOW_CLOUD_ENV}="1" to activate this voter.'
         )
 
     def metadata(self) -> Dict[str, Any]:

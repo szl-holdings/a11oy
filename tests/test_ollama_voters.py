@@ -156,8 +156,29 @@ def test_endpoint_without_opt_in_names_the_opt_in(monkeypatch, cls, opt_in):
     assert result["status"] == "unavailable" and result["text"] is None
     assert result["reason"].startswith("cloud_opt_in_absent")
     assert "A11OY_OLLAMA_ALLOW_CLOUD" in result["reason"]
+    assert OLLAMA_URL_ENV in result["reason"]
     assert "token_not_present" not in result["reason"]
     assert "127.0.0.1" not in result["reason"]
+    assert "sentinel" not in result["reason"]
+
+
+@pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+@pytest.mark.parametrize("opt_in", [None, "0"])
+def test_key_without_opt_in_names_the_key_not_the_url(monkeypatch, cls, opt_in):
+    monkeypatch.delenv(OLLAMA_URL_ENV, raising=False)
+    monkeypatch.setenv(OLLAMA_API_KEY_ENV, "key-value-sentinel")
+    if opt_in is None:
+        monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
+    else:
+        monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", opt_in)
+    voter = cls()
+    result, seen = _vote(voter, lambda _: _reply(voter.MODEL_ID, "ready"))
+    assert seen == []
+    assert result["status"] == "unavailable" and result["text"] is None
+    assert result["reason"].startswith("cloud_opt_in_absent")
+    assert "A11OY_OLLAMA_ALLOW_CLOUD" in result["reason"]
+    assert OLLAMA_API_KEY_ENV in result["reason"]
+    assert OLLAMA_URL_ENV not in result["reason"]
     assert "sentinel" not in result["reason"]
 
 
@@ -175,12 +196,14 @@ def test_missing_endpoint_and_opt_in_names_both(monkeypatch, cls, opt_in):
     assert result["status"] == "unavailable" and result["text"] is None
     assert result["reason"].startswith("token_not_present")
     assert OLLAMA_URL_ENV in result["reason"]
+    assert OLLAMA_API_KEY_ENV in result["reason"]
     assert "A11OY_OLLAMA_ALLOW_CLOUD" in result["reason"]
+    assert "set both" not in result["reason"]
     assert "sentinel" not in result["reason"]
 
 
 @pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
-def test_missing_endpoint_with_opt_in_names_only_the_url(monkeypatch, cls):
+def test_missing_route_with_opt_in_omits_the_opt_in(monkeypatch, cls):
     monkeypatch.delenv(OLLAMA_URL_ENV, raising=False)
     monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "1")
     voter = cls()
@@ -188,7 +211,7 @@ def test_missing_endpoint_with_opt_in_names_only_the_url(monkeypatch, cls):
     assert seen == []
     assert result["status"] == "unavailable"
     assert result["reason"].startswith("token_not_present")
-    assert OLLAMA_URL_ENV in result["reason"]
+    assert OLLAMA_URL_ENV in result["reason"] and OLLAMA_API_KEY_ENV in result["reason"]
     assert "A11OY_OLLAMA_ALLOW_CLOUD" not in result["reason"]
 
 

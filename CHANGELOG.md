@@ -58,10 +58,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `kimi-k3.1-pro` and `nemotron-3.5-super` were unavailable for the right
   reason but reported `token_not_present — none of ['A11OY_OLLAMA_URL'] found`,
   so `szl_second_reader` showed that text in `result["proposer"]["reason"]`.
-  They now report `cloud_opt_in_absent` and name `A11OY_OLLAMA_ALLOW_CLOUD`.
-  With neither set, the `token_not_present` reason names both variables
-  instead of only the URL; with only the opt-in set it names only the URL.
-  `BaseVoter` gains an overridable `unavailable_reason()` whose default is the
+  They now report `cloud_opt_in_absent`, naming `A11OY_OLLAMA_ALLOW_CLOUD` and
+  whichever route variable is set (`A11OY_OLLAMA_URL` or `OLLAMA_API_KEY`).
+  With no route variable and no opt-in, the `token_not_present` reason names
+  the route variables and the opt-in; with only the opt-in set it names only
+  the route variables, as before. `BaseVoter` gains an overridable `unavailable_reason()` whose default is the
   old text. Reasons name variables, never their values. The voters stay
   unavailable and send no request; the public agent route remains BLOCKED.
 
