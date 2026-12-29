@@ -164,6 +164,16 @@ restart, so keep it set while isolating a broken forward.
 
 ## Dispatch policy
 
+A worker keeps its original mode, model ID, artifact digest, GPU UUID and both
+forward ports. It rechecks these settings during startup, before dispatch,
+during meter polling and before recording a job. An observed mismatch blocks
+the next step and reports `access_configuration_error`. A request already sent
+may still consume energy. The worker discards that window if it detects a
+change before recording it. These checks cannot detect a change reverted
+between reads or verify the artifact behind a forward. Stop the worker before
+changing settings, verify the host and forwards, then recreate the worker and
+repeat the operator check before explicit activation.
+
 Both manual start and every inference require governance. The operator evaluates
 the fixed prompt through the read-only governed turn with a RESTRICTED floor.
 The gateway must select the configured model by its exact ID in the AIRGAP zone.
