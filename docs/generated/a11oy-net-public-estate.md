@@ -13,5 +13,5 @@ Measured Hub inventory is observational and is not the governed keep-list. Inven
 | PRISM Counsel | `szl-holdings/a11oy` | `SZLHOLDINGS/counsel` | `PUBLIC_SOURCE_EVIDENCE` |
 | PURIQ Finance | `szl-holdings/puriq-live` | `SZLHOLDINGS/finance` | `PUBLIC_SOURCE_EVIDENCE` |
 
-Contract alignment SHA-256: `e7ecd3ccbbc779272b763422220aa24415fa2fa9fb1b85edffc4338f3caccc66`.
+Contract alignment SHA-256: `5d7d4e8c54c638655a9ff8054a075b48414ee14ac2ece64263d5778bfa9253af`.
 <!-- END SZL PUBLIC ESTATE — GENERATED -->
