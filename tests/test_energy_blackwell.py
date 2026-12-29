@@ -276,6 +276,60 @@ def test_wait_for_first_actual_post_poll(peers, monkeypatch):
     assert len(samples) == 3 and job["window_joules_measured"] == 2.5
 
 
+@pytest.mark.parametrize("elapsed,accepted", [(5.999, True), (6.0, False), (6.001, False)])
+def test_post_poll_must_return_before_deadline(peers, monkeypatch, elapsed, accepted):
+    original = op._Blackwell.sample
+    clock = SimpleNamespace(now=0.0)
+    # Keep real wall timestamps and isolate the deadline clock from the loopback servers.
+    monkeypatch.setattr(op, "time", SimpleNamespace(time=time.time, monotonic=lambda: clock.now))
+
+    def timed_sample(node, **kwargs):
+        sample = original(node, **kwargs)
+        if hasattr(peers, "request"):
+            clock.now = elapsed
+        return sample
+
+    monkeypatch.setattr(op._Blackwell, "sample", timed_sample)
+    jobs = peers.daemon.run_once()
+    assert clock.now == elapsed
+    if accepted:
+        job, = jobs
+        assert job["governance"]["receipt_id"] and len(peers.chain) == 1
+    else:
+        assert jobs == [] and not peers.chain
+        assert peers.daemon.status()["jobs_done"] == 0
+        assert peers.daemon.status()["nodes_degraded"] == ["Sovereign GPU 4"]
+        assert op._probe_outcome(peers.daemon._blackwell.base_url)["reason"] == "timeout"
+
+
+def test_post_poll_retry_wait_uses_only_remaining_budget(peers, monkeypatch):
+    original = op._Blackwell.sample
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(op, "time", SimpleNamespace(time=time.time, monotonic=lambda: clock.now))
+    samples, waits = [], []
+
+    def cached_sample(node, **kwargs):
+        if not samples:
+            samples.append(original(node, **kwargs))
+        else:
+            assert len(samples) == 1, "unexpected poll after budget exhaustion"
+            clock.now = 5.875
+            samples.append(samples[0])
+        return samples[-1]
+
+    def wait(delay):
+        waits.append(delay)
+        clock.now += delay
+        return False
+
+    monkeypatch.setattr(op._Blackwell, "sample", cached_sample)
+    monkeypatch.setattr(peers.daemon._stop, "wait", wait)
+    assert peers.daemon.run_once() == []
+    assert waits == [0.125] and len(samples) == 2
+    assert not peers.chain and peers.daemon.status()["jobs_done"] == 0
+    assert op._probe_outcome(peers.daemon._blackwell.base_url)["reason"] == "timeout"
+
+
 def test_private_mode_cannot_redirect_a_selftest_or_explicit_nodes(peers, tmp_path):
     node = op.NodeCfg("fixture", "http://127.0.0.1:1/v1", "fake", "fake", "fixture")
     for explicit in ([], [node]):
