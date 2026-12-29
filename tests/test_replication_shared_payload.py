@@ -28,8 +28,8 @@ ACTIVE = ".github/shared-source-payload-manifest.json"
 VENDOR_HISTORY = ".github/shared-source-payloads/vendor-source-history-20261225-v1.json"
 VENDOR_HISTORY_SHA256 = "0a329644b96800fe4628e33ed304263ac0444ea24b4b6c21c4591de7a33bea37"
 GENERATION_FILES = {
-    "szl_governed_infer.py": "b856f7dcca5408f076a79f51a1193b85ef1204de6b0bc94aed9a196b50ac4d44",
-    "szl_provider_http.py": "cc0fa0a2a29052bbd86751bee82278c354aa4be79625cc7b012c3f559a712be9",
+    "szl_governed_infer.py": "5ff651603b78f378a2e88c68690bc80d8cd1dc88013a522c1a89c196847d6174",
+    "szl_provider_http.py": "d04300e39dc5d540b2463fcd8ad5aa8ceadac9c902da9ec1f890e552745302b2",
 }
 STRICT_KEYID = ".github/shared-source-payloads/dsse-strict-keyid-20261214-v1.json"
 

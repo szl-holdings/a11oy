@@ -390,6 +390,7 @@ def _request_once(
         remaining = _remaining(deadline)
         if remaining <= 0:
             return None, None, "TIMEOUT"
+        request_started = False
         connection: http.client.HTTPConnection | None = None
         response: http.client.HTTPResponse | None = None
         guard: _SocketDeadline | None = None
@@ -418,6 +419,8 @@ def _request_once(
             guard.refresh_timeout()
             hop_headers = dict(headers)
             hop_headers["Host"] = target.host_header
+            # request() can raise after a partial send. Mark it before entry.
+            request_started = True
             connection.request(
                 method,
                 target.request_target,
@@ -445,7 +448,7 @@ def _request_once(
             connection.close()
         # A lost POST acknowledgement leaves the remote outcome unknown. Trying
         # another resolved address could duplicate the inference or other effect.
-        if method == "POST":
+        if method == "POST" and request_started:
             break
     return None, None, last_error
 
@@ -639,7 +642,7 @@ def http_json(
                 return None, status_error
 
             content_length = response.getheader("Content-Length")
-            if content_length:
+            if content_length is not None:
                 try:
                     parsed_length = int(content_length)
                     if parsed_length < 0:
@@ -651,6 +654,10 @@ def http_json(
             raw, read_error = _read_response_bounded(response, guard, max_response_bytes)
             if read_error or raw is None:
                 return None, read_error or "NETWORK_FAILURE"
+            # read1() can return EOF without raising IncompleteRead. Even a
+            # parseable JSON prefix is unusable if the HTTP body is incomplete.
+            if content_length is not None and len(raw) != parsed_length:
+                return None, "INCOMPLETE_RESPONSE"
             try:
                 document = json.loads(raw.decode("utf-8"))
                 guard.check()
@@ -683,5 +690,6 @@ __all__ = [
     "MAX_RESPONSE_BYTES",
     "MAX_TIMEOUT_S",
     "cancellable_call",
+    "completed_generation_text",
     "http_json",
 ]

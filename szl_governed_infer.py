@@ -184,7 +184,7 @@ def _sovereign_answer(query, ground_nodes):
         payload, error = http_json(
             f"{url}/api/generate", method="POST", body=body,
             headers={"Content-Type": "application/json"}, timeout=30.0,
-            max_response_bytes=1_048_576, max_redirects=0, allow_private=True)
+            max_response_bytes=1_048_576, max_redirects=0, success_status=200, allow_private=True)
         text = (completed_generation_text(payload, native=True, model=model)
                 if error is None else None)
         if text is None:

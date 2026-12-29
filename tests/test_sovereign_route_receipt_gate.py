@@ -289,12 +289,12 @@ def test_grounded_inference_requires_complete_native_text(monkeypatch, reply, va
     calls = []
 
     def send(url, **kwargs):
-        calls.append((url, kwargs["method"], kwargs["max_redirects"]))
+        calls.append((url, kwargs["method"], kwargs["max_redirects"], kwargs["success_status"]))
         return reply, None
 
     monkeypatch.setattr(transport, "http_json", send)
     answer = governed._sovereign_answer("query", [])
-    assert calls == [(base + "/api/generate", "POST", 0)]
+    assert calls == [(base + "/api/generate", "POST", 0, 200)]
     assert answer["available"] is valid
     assert answer["text"] == ("complete" if valid else None)
     assert answer["tokens"] == (5 if valid else 0)
@@ -306,13 +306,13 @@ def test_registry_never_follows_generation_redirects(monkeypatch):
     calls = []
 
     def send(url, **kwargs):
-        calls.append((kwargs["method"], kwargs["max_redirects"]))
+        calls.append((kwargs["method"], kwargs["max_redirects"], kwargs["success_status"]))
         return None, "REDIRECT_LIMIT_EXCEEDED"
 
     monkeypatch.setattr(registry, "_bounded_http_json", send)
     result = registry.sovereign_generate(
         "test", base="https://generation.example.invalid",
         model=registry._SOVEREIGN_MODEL_TAG, api_style="ollama /api")
-    assert calls == [("POST", 0)]
+    assert calls == [("POST", 0, 200)]
     assert result["generated"] is result["live"] is False
     assert result["text"] is None

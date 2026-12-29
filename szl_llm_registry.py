@@ -686,7 +686,7 @@ def _http_json(url: str, *, method: str = "GET", body: bytes | None = None,
     return _bounded_http_json(
         url, method=method, body=body, headers=headers, timeout=timeout,
         max_response_bytes=1_048_576, max_redirects=0 if method == "POST" else 2,
-        allow_private=True)
+        success_status=200 if method == "POST" else None, allow_private=True)
 
 
 def sovereign_probe(base: str = "", timeout: float | None = None) -> dict[str, Any]:
