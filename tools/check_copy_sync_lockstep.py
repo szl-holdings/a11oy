@@ -909,7 +909,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     "tools/readiness-harness/canonical_unavailable.mjs": "ca50ca28195281bccdc3cfae09831eabdacff2028946ebaf0c403776cb905e24",
     "tools/readiness-harness/tabs.json": "612c58b45c69811305c96b1b23fa010a842a1a1b960fc83bcaf82bc589484c0a",
     # Read-only terminal verifier used by the exact relock job.
-    ".github/scripts/verify_canonical_a11oy.py": "f0ee97c255cd671e915dec6766e63113f72dccba4d3d70fc2ece6888eff927aa",
+    ".github/scripts/verify_canonical_a11oy.py": "61f6d991d9b400d2470401e95c3fe71a30e7f2b9900f2736e301776c1f431c9f",
     # LAP119 execution-pin-refresh lane: fresh-read pin helpers.
     # 2026-12-10 pin-contract fix: the Space publish is derived (never the
     # GitHub SHA), so pin advance proves the source via build_revision and
