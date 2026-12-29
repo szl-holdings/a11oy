@@ -1019,6 +1019,42 @@ def _probe_fabric_uncached(
     }
 
 
+def _inventory_producer(pin, timeout, retries) -> Callable[[], Dict[str, Any]]:
+    """Build the same pinned sweep for foreground and early refresh callers."""
+    def produce() -> Dict[str, Any]:
+        rented, rejected = rented_gpu_nodes()
+        inventory = DEFAULT_FABRIC_NODES + rented
+        if pin:
+            inventory.append({
+                "name": BLACKWELL_ID, "kind": "sovereign-gpu", "sovereign": True,
+                "endpoint": "private forward", "_inventory_pin": pin,
+            })
+        payload = _probe_fabric_uncached(inventory, timeout, retries)
+        payload["rented_gpu_config"] = {
+            "env": RENTED_GPU_NODES_ENV, "accepted": len(rented), "rejected": rejected}
+        return payload
+
+    return produce
+
+
+def _refresh_lead(timeout: float, retries: int) -> float:
+    return timeout * (retries + 1) + 3.0
+
+
+def refresh_fabric_if_due(pin: Optional[Tuple[str, str, int]]) -> None:
+    """Give cached manifest readers a chance to start a single early sweep.
+
+    A missing, expired or rotated sample must still take the foreground path.
+    This hint never returns evidence or waits for a producer.
+    """
+    if pin == blackwell_pin():
+        _FABRIC_CACHE.refresh_default_if_due(
+            _inventory_producer(pin, DEFAULT_PROBE_TIMEOUT, DEFAULT_PROBE_RETRIES),
+            lead=_refresh_lead(DEFAULT_PROBE_TIMEOUT, DEFAULT_PROBE_RETRIES),
+            key=fabric_cache_key(pin),
+        )
+
+
 def probe_fabric_pool(
     nodes: Optional[Iterable[Dict[str, Any]]] = None,
     timeout: float = DEFAULT_PROBE_TIMEOUT,
@@ -1053,24 +1089,16 @@ def probe_fabric_pool(
     if force:
         use_cache.invalidate(key)
 
-    def _produce() -> Dict[str, Any]:
-        if use_nodes is not None:
+    if use_nodes is None:
+        _produce = _inventory_producer(pin, timeout, retries)
+    else:
+        def _produce() -> Dict[str, Any]:
             return _probe_fabric_uncached(use_nodes, timeout, retries)
-        rented, rejected = rented_gpu_nodes()
-        inventory = DEFAULT_FABRIC_NODES + rented
-        if pin:
-            inventory.append({
-                "name": BLACKWELL_ID, "kind": "sovereign-gpu", "sovereign": True,
-                "endpoint": "private forward", "_inventory_pin": pin,
-            })
-        payload = _probe_fabric_uncached(inventory, timeout, retries)
-        payload["rented_gpu_config"] = {
-            "env": RENTED_GPU_NODES_ENV, "accepted": len(rented), "rejected": rejected}
-        return payload
+
     if use_cache is _FABRIC_CACHE and not force:
         # A full retry can take seven seconds. Keep single-flight refresh
         # and hard expiry separate for each model, digest and forward.
-        use_cache.refresh_default_if_due(_produce, lead=timeout * (retries + 1) + 3.0, key=key)
+        use_cache.refresh_default_if_due(_produce, lead=_refresh_lead(timeout, retries), key=key)
     if ttl is not None:
         # A private caller must not extend the lifetime of the default inventory.
         return use_cache.get_or_compute(_produce, key=key, ttl=float(ttl))
