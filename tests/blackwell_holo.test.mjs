@@ -15,8 +15,8 @@ const getElementById = (id) => {
 };
 let request;
 const requests = [];
-const { inspect, specs, read: fetchEvidence } = runInNewContext(
-  script.slice(0, script.indexOf('new ResizeObserver')) + '\n({ inspect, specs, read });',
+const { inspect, specs, utcKey, read: fetchEvidence } = runInNewContext(
+  script.slice(0, script.indexOf('new ResizeObserver')) + '\n({ inspect, specs, utcKey, read });',
   {
     document: { getElementById },
     location: { origin: 'https://example.test' },
@@ -313,4 +313,101 @@ test('a new snapshot cannot extend the receipt deadline', () => {
   assert.equal(Date.parse(inspect(m, p).expires_at), Date.parse(p.generated_at) + 10000);
   r.observed_at = new Date(Date.parse(p.generated_at) - 300000).toISOString();
   assert.throws(() => inspect(m, p), /Unverified response/);
+});
+
+function joined() {
+  const data = fixture();
+  const { m, r, n } = data;
+  const tile = m.capabilities.find((c) => c.name === 'Sovereign compute fabric');
+  const row = {
+    node: n.node_id, model_id: r.model_id, observed_at: r.observed_at, receipt_sha256: r.receipt_sha256,
+  };
+  Object.assign(tile, {
+    category: 'compute', sovereign_inference_verified: true, inference_verified: true, inference_verified_nodes: 1, inference_evidence: [row],
+  });
+  return { ...data, tile, row };
+}
+
+test('the same receipt distinguishes a qualified probe from a serving observation', () => {
+  const { m, p, n, r } = joined();
+  const first = inspect(m, p);
+  assert.equal(first.pool.receipt_match, 'qualified');
+  n.state = 'SERVING';
+  p.counts.serving = 1;
+  const live = inspect(m, p);
+  assert.equal(live.pool.receipt_match, 'serving');
+  assert.equal(live.release_authorized, false);
+  for (const secret of [r.model_id, r.receipt_sha256, r.model_digest_sha256, n.node_id])
+    assert.ok(!JSON.stringify(live).includes(secret));
+});
+
+test('a pool receipt by itself has no matching manifest observation', () => {
+  const { m, p } = fixture();
+  const result = inspect(m, p);
+  assert.equal(result.pool.receipt_match, 'unconfirmed');
+  assert.equal(result.pool.node, 'Qualified');
+});
+
+test('a different healthy GPU does not qualify an absent Blackwell', () => {
+  const { m, p, n, row } = joined();
+  row.node = n.node_id = 'other-gpu';
+  const data = inspect(m, p);
+  assert.equal(data.pool.node, 'Absent');
+  assert.equal(data.pool.receipt_match, 'none');
+  assert.equal(data.pool.qualified, 1);
+});
+
+test('same UTC instant in two precision formats matches without losing microseconds', () => {
+  const { m, p, row, r } = joined();
+  row.observed_at = r.observed_at.replace('Z', '000+00:00');
+  assert.equal(inspect(m, p).pool.receipt_match, 'qualified');
+  row.observed_at = r.observed_at.replace('Z', '001+00:00');
+  assert.equal(inspect(m, p).pool.receipt_match, 'unconfirmed');
+});
+
+for (const [name, change] of Object.entries({
+  'different node': ({ row }) => row.node = 'peer',
+  'node case collision': ({ tile, row }) => {
+    tile.inference_verified_nodes = 2;
+    tile.inference_evidence.push({ ...row, node: row.node.toUpperCase() });
+  },
+  'duplicate evidence': ({ tile, row }) => {
+    tile.inference_verified_nodes = 2;
+    tile.inference_evidence.push({ ...row });
+  },
+  'mismatched model': ({ row }) => row.model_id = 'other',
+  'different receipt': ({ row }) => row.receipt_sha256 = 'd'.repeat(64),
+  'missing observed time': ({ row }) => delete row.observed_at,
+  'wrong count': ({ tile }) => tile.inference_verified_nodes = 2,
+  'unverified inference': ({ tile }) => tile.inference_verified = false,
+  'sovereign evidence missing': ({ tile }) => delete tile.sovereign_inference_verified,
+  'missing evidence': ({ tile }) => delete tile.inference_evidence,
+  'blocked fabric': ({ tile }) => {
+    Object.assign(tile.operational_readiness, { ready: false, state: 'NOT_READY', reasons: ['down'] });
+  },
+  'missing category': ({ tile }) => delete tile.category,
+  'unrelated compute category': ({ m }) => m.capabilities.push({ name: 'Unrelated', category: 'compute' }),
+})) {
+  test('no receipt match for ' + name, () => {
+    const data = joined();
+    change(data);
+    const result = inspect(data.m, data.p);
+    assert.equal(result.pool.receipt_match, 'unconfirmed');
+    assert.equal(result.release_authorized, false);
+  });
+}
+
+// Normalization uses the same page script as inspect, including submillisecond precision.
+test('UTC receipt keys preserve microseconds and reject invalid calendar values', () => {
+  for (const [value, expected] of [
+    ['2023-10-27T10:30:00Z', '2023-10-27T10:30:00.000000Z'],
+    ['2023-10-27T10:30:00.123456+00:00', '2023-10-27T10:30:00.123456Z'],
+    ['2023-02-29T12:00:00Z', null],
+    ['2023-10-27T10:30:00.1234567Z', null],
+    ['2023-10-27T10:30:00Z ', null],
+    ['2023-13-01T00:00:00Z', null],
+    ['2023-10-27T25:00:00Z', null],
+    ['0096-02-29T10:30:00.1Z', '0096-02-29T10:30:00.100000Z'],
+    ['2024-02-29T10:30:00.000001Z', '2024-02-29T10:30:00.000001Z'],
+  ]) assert.equal(utcKey(value), expected);
 });

@@ -114,10 +114,11 @@ def _assert_browser_accepts(browser_validator, explanation):
 
 
 @pytest.mark.parametrize("read_s,change,ready", [
-    (30, None, True), (30.001, None, False), (-30, None, True), (-30.001, None, False),
+    (29.999999, None, True), (30, None, False), (30.000001, None, False),
+    (-30, None, True), (-30.000001, None, False),
     (29, "same", True), (29, "model", False), (29, "digest", False),
     (29, "missing", False), (29, "disabled", False), (29, "port", False),
-    (29, "mid_read", False),
+    (29, "mid_read", False), (-30, "probe_clock_rollback", True),
 ])
 def test_cached_fabric_tracks_pool_receipt_window(
     monkeypatch, tmp_path, browser_validator, read_s, change, ready,
@@ -179,7 +180,12 @@ def test_cached_fabric_tracks_pool_receipt_window(
         # The simulated transport answers only through the original forward.
         if bh.blackwell_pin() is None or bh.blackwell_pin()[2] != 19765:
             return {"nodes": [], "counts": {}}
-        return fabric
+        if change == "probe_clock_rollback":
+            # This sweep follows the clock. A rollback must force recomposition.
+            monkeypatch.setattr(bh, "_now_iso", lambda: Clock.now(timezone.utc).isoformat())
+            return bh.TTLCache(ttl=15).get_or_compute(lambda: fabric)
+        # Keep the transport timestamp fixed across GETs and clock changes.
+        return {**fabric, "cached_at": start.isoformat()}
 
     monkeypatch.setattr(bh, "probe_fabric_pool", inventory)
     monkeypatch.setattr(manifest, "_TILE_SPECS", [
@@ -263,7 +269,12 @@ def test_cached_fabric_tracks_pool_receipt_window(
         assert second["summary"]["operational_readiness"]["ready"] is ready
         assert card["ownership_verified"] is False
         assert card["inference_evidence"] == ([evidence] if ready else [])
-        if ready:
+        if change == "probe_clock_rollback":
+            # The receipt is still valid at -30s. The original sweep at +29s
+            # is now 59s in the future and cannot support a cached result.
+            assert first["cached_at"] != second["cached_at"]
+            assert card["provenance"]["cached_at"] == Clock.now(timezone.utc).isoformat()
+        elif ready:
             assert first["cached_at"] == second["cached_at"]
         elif change in {"disabled", "missing", "port", "mid_read"}:
             assert "no_sovereign_gpu_reachable" in explanation["reasons"]
@@ -285,13 +296,15 @@ def test_cached_fabric_checks_every_receipt(monkeypatch, second, elapsed):
                 if isinstance(second, int) else second)
     evidence = [{"observed_at": now.isoformat()}, {"observed_at": observed}]
     cached = {"capabilities": [{"category": "compute", "inference_verified": True,
+                                "provenance": {"cached_at": now.isoformat()},
                                 "inference_evidence": evidence}]}
     assert manifest._fabric_window_elapsed(cached) is elapsed
 
 
 @pytest.mark.parametrize("path", ["rebuild", "fallback", "pin_read"])
 @pytest.mark.parametrize("age_us,valid", [
-    (30_000_000, True), (30_000_001, False), (-30_000_000, True), (-30_000_001, False),
+    (29_999_999, True), (30_000_000, False), (30_000_001, False),
+    (-30_000_000, True), (-30_000_001, False),
 ])
 def test_receipts_at_manifest_return(monkeypatch, path, age_us, valid):
     """The last credited row must still qualify when the manifest leaves the handler."""
@@ -318,6 +331,7 @@ def test_receipts_at_manifest_return(monkeypatch, path, age_us, valid):
             clock[0] += timedelta(microseconds=delta)
         evidence = [{"observed_at": clock[0].isoformat()}, {"observed_at": observed.isoformat()}]
         return {"ok": True, "capabilities": [{"category": "compute", "inference_verified": True,
+                                             "provenance": {"cached_at": observed.isoformat()},
                                              "inference_evidence": evidence}]}
 
     def pin():
@@ -343,6 +357,28 @@ def test_receipts_at_manifest_return(monkeypatch, path, age_us, valid):
     else:
         assert "capabilities" not in result and "summary" not in result
         assert "compute evidence outside" in result["error"]
+
+
+@pytest.mark.parametrize("age_us,valid", [
+    (119_999_999, True), (120_000_000, False), (120_000_001, False),
+    (-30_000_000, True), (-30_000_001, False), (None, False), ("bad", False),
+])
+def test_transport_deadline_independent_of_receipt(monkeypatch, age_us, valid):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    clock = SimpleNamespace(now=lambda tz: now.astimezone(tz))
+    monkeypatch.setattr(manifest, "datetime", SimpleNamespace(datetime=clock, timezone=timezone))
+    stamp = ((now - timedelta(microseconds=age_us)).isoformat()
+             if isinstance(age_us, int) else age_us)
+    tile = {
+        "category": "compute", "inference_verified": True,
+        "provenance": {"cached_at": stamp},
+        "inference_evidence": [{"observed_at": now.isoformat()}],
+    }
+    cached = {"capabilities": [tile], "cached_at": now.isoformat()}
+    assert manifest._fabric_window_elapsed(cached) is (not valid)
 
 
 def test_inflight_manifest_cannot_republish_a_previous_binding(monkeypatch):

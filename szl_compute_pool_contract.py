@@ -152,6 +152,13 @@ def _iso(value: object) -> Optional[datetime]:
         return None
 
 
+def observation_is_current(observed: Optional[datetime], now: datetime, max_age_s: int) -> bool:
+    """Both the pool and cached manifest use an exclusive expiry and inclusive future skew."""
+    return observed is not None and (
+        -_RECEIPT_FUTURE_SKEW_S <= (now - observed).total_seconds() < max_age_s
+    )
+
+
 def _freshness_seconds() -> int:
     try:
         value = int(os.environ.get("A11OY_POOL_RECEIPT_MAX_AGE_S", "300"))
@@ -485,8 +492,7 @@ def _receipt_summary(receipt: Optional[Dict[str, Any]], now: datetime, max_age_s
             reason="no cryptographically verified bounded inference receipt",
         )
     observed = _iso(receipt["observed_at"])
-    age = (now - observed).total_seconds() if observed else float("inf")
-    fresh = -_RECEIPT_FUTURE_SKEW_S <= age < max_age_s
+    fresh = observation_is_current(observed, now, max_age_s)
     return ReceiptSummary(
         evidence_class=EvidenceClass.MEASURED,
         verified=True,
@@ -505,9 +511,7 @@ def build_compute_pool_contract(pool: Optional[Dict[str, Any]] = None, now: Opti
     generated = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     max_age = _freshness_seconds()
     observed = _iso(pool.get("cached_at")) if isinstance(pool, dict) else None
-    probe_current = observed is not None and (
-        -_RECEIPT_FUTURE_SKEW_S <= (generated - observed).total_seconds() < _PROBE_MAX_AGE_S
-    )
+    probe_current = observation_is_current(observed, generated, _PROBE_MAX_AGE_S)
     receipts = _verified_receipts(generated)
     nodes: List[PoolNode] = []
     seen_node_ids: set[str] = set()
