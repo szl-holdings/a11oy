@@ -310,7 +310,7 @@ h1{font-size:24px;margin:.2em 0;letter-spacing:.3px}
 .amber{background:rgba(210,153,34,.15);color:var(--amber)}
 .airgap{background:rgba(31,111,235,.18);color:#79b8ff}
 .cloud{background:rgba(217,180,106,.15);color:var(--gold)}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px 0}
+.card{min-width:0;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px 0}
 .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
 label{font-size:13px;color:var(--muted);display:block;margin-bottom:4px}
 input,select,textarea{width:100%;background:#0d141c;border:1px solid var(--line);
@@ -318,6 +318,11 @@ color:var(--ink);border-radius:8px;padding:9px 10px;font:inherit}
 textarea{min-height:70px;resize:vertical}
 button{background:var(--gold);color:#1a1205;border:0;border-radius:8px;padding:10px 18px;
 font-weight:700;cursor:pointer}button:hover{filter:brightness(1.08)}
+.catalog-scroll{max-width:100%;overflow-x:auto}
+.catalog-scroll table{min-width:660px}
+#task{margin-bottom:12px}
+#video-note{color:var(--muted);margin:0 0 12px}
+button:disabled{cursor:wait;opacity:.7}
 table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}
 th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
 th{color:var(--muted);font-weight:600}
@@ -341,7 +346,7 @@ and evolved into a sensitivity-first governance gateway. 0&nbsp;CDN — air-gap 
 <label for="task">Task</label>
 <select id="task"><option value="reason">Reasoning</option>
 <option value="cosmos-video">Cosmos video (private catalog check)</option></select>
-<p id="video-note" hidden>Checks the model catalog only. No prompt, video or GPU request is sent.</p>
+<p id="video-note" hidden>Checks the model catalog only. Your prompt stays in the browser. This check records a routing decision without starting a GPU job.</p>
 <label for="q">Query / task description</label>
 <textarea id="q" placeholder="e.g. Summarize the maritime targeting brief for the patrol sector…"></textarea>
 <div class="row" style="margin-top:10px">
@@ -366,8 +371,8 @@ and evolved into a sensitivity-first governance gateway. 0&nbsp;CDN — air-gap 
 <h3 style="margin:0">Model catalog</h3>
 <span class="pill green" id="zonecount">loading…</span>
 </div>
-<table id="cat"><thead><tr><th>Model</th><th>Zone</th><th>Tier</th><th>License</th>
-<th>Weights</th><th>Ctx</th><th>Note</th></tr></thead><tbody></tbody></table>
+<div class="catalog-scroll" tabindex="0" role="region" aria-label="Model catalog"><table id="cat"><thead><tr><th>Model</th><th>Zone</th><th>Tier</th><th>License</th>
+<th>Weights</th><th>Ctx</th><th>Note</th></tr></thead><tbody></tbody></table></div>
 </div>
 
 <div class="card">
