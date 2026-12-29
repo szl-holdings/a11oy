@@ -297,17 +297,26 @@ class GovernedRevisionPreflightTests(unittest.TestCase):
         self.assertNotIn('state',self.report)
 
     def test_governed_or_gated_revision_change_requires_source_review(self):
-        governed=self.tracked(governed=True); gated=self.tracked(governed=True,gated=True)
-        for (plural,item_id),field,value in (
-            (governed,'sha','f'*40),
-            (governed,'lastModified','2026-11-03T18:00:00.000Z'),
-            (gated,'sha','f'*40),
-        ):
-            with self.subTest(item_id=item_id,field=field):
-                candidate=copy.deepcopy(self.manifest); report={}
+        governed=self.tracked(governed=True)
+        # An inventory without gated rows must still exercise all three checks.
+        # Set the flag only in a disposable copy of a governed baseline.
+        gated_baseline=copy.deepcopy(self.manifest)
+        self.row(gated_baseline,*governed)['gated']=True
+        cases=[
+            (self.manifest,governed,'sha','f'*40),
+            (self.manifest,governed,'lastModified','2026-11-03T18:00:00.000Z'),
+            (gated_baseline,governed,'sha','f'*40),
+        ]
+        for kind,items in self.manifest['inventory'].items():
+            for item in items:
+                if item.get('gated'):
+                    cases.append((self.manifest,(kind,item['id']),'sha','f'*40))
+        for baseline,(plural,item_id),field,value in cases:
+            with self.subTest(item_id=item_id,field=field,gated=self.row(baseline,plural,item_id).get('gated')):
+                candidate=copy.deepcopy(baseline); report={}
                 self.row(candidate,plural,item_id)[field]=value
                 with self.assertRaisesRegex(M.PreparationError,'governed Hugging Face revision changed'):
-                    M.validate_governed_revision_candidate(self.manifest,candidate,report)
+                    M.validate_governed_revision_candidate(baseline,candidate,report)
                 self.assertEqual(report['state'],'SOURCE_REVIEW_REQUIRED')
                 self.assertEqual(report['governedRevisions']['state'],'SOURCE_REVIEW_REQUIRED')
                 [change]=report['governedRevisions']['changed']

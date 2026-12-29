@@ -5650,20 +5650,39 @@ def _frontier_liveness_signal() -> dict:
         # By-design-never-satisfiable capabilities are reported separately by the
         # manifest (#3654). They are neither live nor blocked, so the partition check
         # below must count them too; a malformed report fails closed.
-        nrv = readiness.get("not_runtime_verifiable") or []
-        nrv_valid = isinstance(nrv, list) and all(
-            isinstance(row, dict) and isinstance(row.get("name"), str)
-            and bool(row["name"].strip()) for row in nrv)
-        degraded = [row["name"] for row in blocked]
-        # The manifest distinguishes readable sources from operating capabilities.
-        # A stopped operator or MODELED tile can be reachable without being live.
-        # Missing/inconsistent readiness evidence must never become an ok rollup.
+        nrv = readiness["not_runtime_verifiable"]
+        cards = manifest["capabilities"]
         if (type(total) is not int or total < 0
-                or not isinstance(live, list) or not isinstance(blocked, list)
-                or not nrv_valid
+                or not all(isinstance(rows, list) for rows in (live, blocked, nrv, cards))
+                or len(cards) != total or total != len(live) + len(blocked) + len(nrv)):
+            raise ValueError("frontier partition counts are inconsistent")
+
+        # Counts alone allow a duplicate to hide a missing capability. Compare
+        # the three groups with the decisions from this same composition, without
+        # probing sources again or depending on the order in which cards appear.
+        expected = {}
+        for card in cards:
+            name = card["name"]
+            decision = card["operational_readiness"]
+            ready = decision["ready"]
+            evidence = card.get("operational_evidence")
+            exempt = isinstance(evidence, dict) and evidence.get("runtime_satisfiable") is False
+            if (not isinstance(name, str) or not name.strip() or name in expected
+                    or type(ready) is not bool or (exempt and ready)
+                    or decision["state"] != ("READY" if ready else "NOT_READY")):
+                raise ValueError("frontier capability evidence is inconsistent")
+            expected[name] = "reported" if exempt else ("ready" if ready else "blocked")
+
+        degraded = [row["name"] for row in blocked]
+        reported = [row["name"] for row in nrv]
+        if (any(expected.get(name) != "ready" for name in live)
+                or any(expected.get(name) != "blocked" for name in degraded)
+                or any(expected.get(name) != "reported" for name in reported)
+                or len(set(live + degraded + reported)) != total
+                or any(row.get("ready") is not False for row in blocked)
                 or type(readiness["ready"]) is not bool
-                or total != len(live) + len(blocked) + len(nrv)
-                or readiness["ready"] != (bool(total) and not blocked)):
+                or readiness["state"] != ("READY" if readiness["ready"] else "NOT_READY")
+                or readiness["ready"] != (bool(live) and not blocked)):
             raise ValueError("frontier operational readiness evidence is inconsistent")
         degraded_n = len(blocked)
         live_n = len(live)
@@ -5742,12 +5761,11 @@ async def healthz() -> JSONResponse:
     # QHAPAQ 2026-08-28: this rollup.signer is the only health JSON that may
     # stamp DSSE-LIVE (pure status of the actual a11oy runtime key). Other /healthz
     # bodies must stay ABSENT/UNAVAILABLE — never copy this stamp.
-    dep, _frontier, _sovereign, _brain = await health_probe_snapshot(
+    dep, _frontier, _sovereign, _brain, _storage = await health_probe_snapshot(
         app, _healthz_dep_ping, _frontier_liveness_signal,
-        _sovereign_health_signal, _brain_health_signal,
+        _sovereign_health_signal, _brain_health_signal, storage=_ledger_storage_signal,
     )
     _ca = dep.get("checked_at")
-    _storage = _ledger_storage_signal()
     _signer = _signer_availability_signal()
     _preflight = _preflight_signal()
     # Source/image identity is diagnostic evidence, never an attestation.  The
@@ -17069,6 +17087,14 @@ except Exception as _rl_e:
     import sys as _rl_sys, traceback as _rl_tb
     print(f"[a11oy] a11oy Code run-loop FAILED (non-fatal): {_rl_e!r}", file=_rl_sys.stderr)
     _rl_tb.print_exc(file=_rl_sys.stderr)
+
+# Stateless Willay declarations are separate from the governed action loop.
+try:
+    import a11oy_willay_static_adapter as _willay_static
+    _willay_static.register(app)
+except Exception:
+    import sys as _willay_stderr
+    print("[a11oy] Willay declaration route unavailable", file=_willay_stderr.stderr)
 # ============================================================================
 # END: a11oy CODE — a11oy
 # ============================================================================

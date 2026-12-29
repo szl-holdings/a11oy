@@ -83,6 +83,7 @@ def test_blocked_probe_does_not_stall_unrelated_async_request(monkeypatch, lane)
 
         monkeypatch.setattr(urllib.request, "build_opener", lambda *args: Opener())
         op = SimpleNamespace(nodes=[SimpleNamespace(base_url="http://127.0.0.1:9/v1")],
+                             _blackwell_only=False,
                              is_running=lambda: False,
                              status=lambda: {"running": False, "lifecycle_state": "STOPPED"})
         op.any_lung_reachable = MethodType(operator.OperatorDaemon.any_lung_reachable, op)

@@ -265,6 +265,66 @@ def test_split_probe_is_unsigned_and_bound_to_local_listener(tmp_path, monkeypat
     assert calls.count("/props") == calls.count("/v1/models") == 4
 
 
+@pytest.mark.parametrize("case", [
+    "valid", "pin", "missing", "extra", "conflicting_total", "changed", "metadata_error",
+    "inventory_error", "rotation", "alternate", "relative_path", "unrelated",
+])
+def test_inventory_only_never_chats_or_issues_a_receipt(tmp_path, monkeypatch, capsys, case):
+    first, second = paths = [tmp_path / f"sample-{i:05d}-of-00002.gguf" for i in (1, 2)]
+    manifest = hashlib.sha256()
+    for p in paths:
+        data = p.name.encode()
+        p.write_bytes(data)
+        manifest.update(f"{hashlib.sha256(data).hexdigest()}  {p.name}\n".encode())
+    if case == "missing":
+        second.unlink()
+    if case in {"extra", "unrelated", "conflicting_total"}:
+        name = {"extra": "sample-00003-of-00002.gguf", "unrelated": "other-00001-of-00002.gguf",
+                "conflicting_total": "sample-00001-of-00003.gguf"}[case]
+        (tmp_path / name).write_bytes(b"other")
+    if case == "changed":
+        second.write_bytes(b"changed")
+
+    calls = []
+
+    def listener(port, path, body=None):
+        assert port == 19313 and path in {"/v1/models", "/props"} and body is None
+        calls.append(path)
+        if path == "/v1/models":
+            tag = "new" if case == "rotation" and len(calls) > 2 else MODEL
+            row = {"id": tag, "aliases": ["other"] if case == "alternate" else [tag]}
+            result = {"data": [row]}
+            if case == "inventory_error":
+                result["error"] = "private error"
+        else:
+            result = {"model_alias": MODEL, "model_path": str(first)}
+            if case == "metadata_error":
+                result["error"] = "private error"
+        return json.dumps(result).encode()
+
+    monkeypatch.setattr(minter, "_local_json", listener)
+    for name in ("_read_secret", "mint_once", "_http_json", "probe_split_model", "_probe_body"):
+        monkeypatch.setattr(minter, name, lambda *a, **kw: pytest.fail("unexpected side effect"))
+    monkeypatch.setattr(minter.sys, "argv", [
+        "mint_pool_receipt.py", "check-split-inventory", "--port", "19313",
+        "--first", first.name if case == "relative_path" else str(first),
+        "--model", MODEL, "--expected", "a" * 64 if case == "pin" else manifest.hexdigest(),
+    ])
+    rc = minter.main()
+    out, err = capsys.readouterr()
+    if case not in {"valid", "unrelated"}:
+        assert rc == 1 and not out and err == "split inventory check failed\n"
+        if case == "rotation":
+            assert calls == ["/v1/models", "/props", "/v1/models"]
+        return
+    assert rc == 0 and not err and calls == ["/v1/models", "/props"] * 2
+    assert json.loads(out) == {
+        "manifest_sha256": manifest.hexdigest(), "inventory_matched": True,
+        "inference_requested": False, "inference_verified": False, "signed": False,
+        "serving": False, "production_authorized": False,
+    }
+
+
 @pytest.mark.parametrize("status,mime,size", [
     (200, "application/json", 65536), (200, "application/json", 65537),
     (302, "application/json", 5), (200, "text/html", 5), (200, "application/json", 0),

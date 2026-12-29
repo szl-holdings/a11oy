@@ -196,17 +196,31 @@ def bracket(client, context, *, hf_token=None):
             "PROCESS_IDENTITY_MISMATCH")
     storage = fetch_json(client, ORIGIN + "/api/a11oy/v1/storage/status")
     try:
-        _relock().validate_state_store_status(storage)
+        relock = _relock()
+        relock.validate_state_store_status(storage)
     except Exception:
         raise CollectionBlocked("FENCED_STORAGE_UNAVAILABLE") from None
     try:
-        response = _relock().requests.Response()
+        response = relock.requests.Response()
         response.status_code = 200
         response.url = ORIGIN + "/api/a11oy/v1/series-a/status"
         response.headers["content-type"] = "application/json"
         response._content = gate.acceptance.canonical(series)
-        _relock().validate_route("series_a_status", response, context.source_revision, "SZL_GIT_SHA", ORIGIN,
-                                 series_a_database="/tmp/a11oy-state/series-a/control-plane-v2.sqlite3")
+        relock.validate_route("series_a_status", response, context.source_revision, "SZL_GIT_SHA", ORIGIN,
+                              series_a_database="/tmp/a11oy-state/series-a/control-plane-v2.sqlite3")
+    except relock.SeriesAEstateError:
+        # Never include provider text in a receipt. Only an exact single
+        # failure after the validator checked persistence gets a specific code.
+        code = "SERIES_A_ESTATE_UNAVAILABLE"
+        failures = series.get("critical_failures")
+        if (series.get("state") == "BLOCKED" and type(failures) is list
+                and len(failures) == 1 and type(failures[0]) is str):
+            code = {
+                "github_inventory_unavailable": "SERIES_A_GITHUB_INVENTORY_UNAVAILABLE",
+                "huggingface_inventory_unavailable": "SERIES_A_HF_INVENTORY_UNAVAILABLE",
+                "canonical_a11oy_singleton_failed": "SERIES_A_SINGLETON_FAILED",
+            }.get(failures[0], code)
+        raise CollectionBlocked(code) from None
     except Exception:
         raise CollectionBlocked("SERIES_A_PERSISTENCE_UNAVAILABLE") from None
     persisted = series.get("storage")
@@ -231,7 +245,23 @@ def validate_current_export(export, context, *, now=None):
                            "INVALID_COMPLETED_EXPORT")
     require(export["schema"] == "szl.execution-observation-export/v1", "EXPORT_SCHEMA_MISMATCH")
     require(export["archive_only"] is False, "CURRENT_BOOT_EXPORT_REQUIRED")
-    # Wrapper claims are not used to grant evidence, storage or authority.
+    # Match the governed operator's native export contract before stripping
+    # the wrapper. Only the independent checks below can establish evidence.
+    require(export["publication_eligible"] is False and export["execution_authorized"] is False
+            and export["passive_probe_modified"] is False, "NATIVE_EXPORT_CLAIMS_INVALID")
+    require(type(export["storage_acknowledgment"]) is dict, "INVALID_COMPLETED_EXPORT")
+    # Inspect the entire decoded JSON tree, including nested observations and
+    # acknowledgment metadata. Never treat any such flag as authorization.
+    pending = [export]
+    while pending:
+        item = pending.pop()
+        if type(item) is dict:
+            for field in ("execution_authorized", "publication_eligible"):
+                if field in item:
+                    require(item[field] is False, "NATIVE_EXPORT_CLAIMS_INVALID")
+            pending.extend(item.values())
+        elif type(item) is list:
+            pending.extend(item)
     bundle = export["bundle"]
     require(len(gate.acceptance.canonical(bundle)) <= 1024 * 1024, "ARTIFACT_MEMBER_SIZE_INVALID")
     coverage = gate.validate_execution(bundle, context, source=context.source_revision, now=now)

@@ -57,7 +57,7 @@ from typing import Any
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 
-from szl_provider_http import http_json as _bounded_http_json
+from szl_provider_http import completed_generation_text, http_json as _bounded_http_json
 from szl_operator_auth import operator_refusal
 from szl_model_access import (ModelAccessConfigurationError,
                               model_access_catalog_request, model_access_configured)
@@ -679,12 +679,14 @@ def _http_json(url: str, *, method: str = "GET", body: bytes | None = None,
         headers["Content-Type"] = "application/json"
     # Optional bearer for a bearer-protected gateway (LiteLLM). Secret never logged.
     headers.update(_sovereign_auth_header())
+    # Never resend a generation body on redirect.
     # Private/local targets are permitted only because this is the explicit
     # operator-controlled sovereign path. Metadata/link-local targets remain
     # denied; DNS and redirects are revalidated and the body/time are bounded.
     return _bounded_http_json(
         url, method=method, body=body, headers=headers, timeout=timeout,
-        max_response_bytes=1_048_576, max_redirects=2, allow_private=True)
+        max_response_bytes=1_048_576, max_redirects=0 if method == "POST" else 2,
+        success_status=200 if method == "POST" else None, allow_private=True)
 
 
 def sovereign_probe(base: str = "", timeout: float | None = None) -> dict[str, Any]:
@@ -788,13 +790,12 @@ def sovereign_probe(base: str = "", timeout: float | None = None) -> dict[str, A
 
 
 def sovereign_generate(prompt: str, base: str = "", model: str = "",
-                       timeout: float | None = None) -> dict[str, Any]:
-    """Run a REAL chat/generate against the local node when it is live; else HONEST
-    STUB. Returns {wired, live, text, model, api_style, base_url, note, raw?}.
+                       timeout: float | None = None, *,
+                       api_style: str | None = None) -> dict[str, Any]:
+    """Use the catalog dialect for a single non-streaming generation attempt.
 
-    wired/live are True ONLY when SZL_LOCAL_LLM_URL is present AND the node answered
-    live on THIS request. We NEVER fabricate text or a wired flag. Tries ollama
-    native /api/generate first, then OpenAI-compatible /v1/chat/completions.
+    A timeout or malformed reply can follow real compute. Do not submit the
+    prompt again on a second endpoint or label an unverified answer live.
     """
     base = (base or _sovereign_base())
     if model_access_configured():
@@ -806,10 +807,11 @@ def sovereign_generate(prompt: str, base: str = "", model: str = "",
                 "note": "Protected model execution requires the bounded code-engine client."}
     requested_model = (model or _sovereign_model_slug()).strip()
     resolution = None
-    if not model:
+    if not model or api_style is None:
         probe = sovereign_probe(base, timeout=min(
             _SOVEREIGN_PROBE_TIMEOUT_S,
             _SOVEREIGN_GEN_TIMEOUT_S if timeout is None else float(timeout)))
+        api_style = probe.get("api_style")
         resolution = _reconcile_sovereign_model(
             probe.get("models", []), requested=requested_model)
         model = resolution.get("selected_model") or ""
@@ -831,42 +833,32 @@ def sovereign_generate(prompt: str, base: str = "", model: str = "",
         res["note"] = ("Sovereign endpoint may be reachable, but no executable model "
                        "tag reconciled against its served model list; generation denied.")
         return res
-    b = _ollama_root(base)
-    # 1) ollama native /api/generate
-    gen_url = b + "/api/generate"
-    body = json.dumps({"model": model, "prompt": prompt, "stream": False}).encode("utf-8")
-    doc, err = _http_json(gen_url, method="POST", body=body, timeout=to)
-    if isinstance(doc, dict) and isinstance(doc.get("response"), str):
-        res.update({"wired": True, "live": True, "generated": True,
-                    "text": doc["response"],
-                    "api_style": "ollama /api/generate",
-                    "note": "REAL local generation (ollama /api/generate) THIS request."})
-        for k in ("eval_count", "prompt_eval_count", "total_duration"):
-            if k in doc:
-                res.setdefault("raw", {})[k] = doc[k]
+    if api_style not in ("ollama /api", "openai /v1"):
+        res["note"] = "Generation denied because the catalog dialect is unknown."
         return res
-    # 2) OpenAI-compatible /v1/chat/completions
-    chat_url = b + "/v1/chat/completions"
-    body2 = json.dumps({"model": model,
-                        "messages": [{"role": "user", "content": prompt}],
-                        "stream": False}).encode("utf-8")
-    doc2, err2 = _http_json(chat_url, method="POST", body=body2, timeout=to)
-    if isinstance(doc2, dict):
-        try:
-            txt = doc2["choices"][0]["message"]["content"]
-        except Exception:  # noqa: BLE001 — malformed => honest stub
-            txt = None
-        if isinstance(txt, str):
-            res.update({"wired": True, "live": True, "generated": True,
-                        "text": txt,
-                        "api_style": "openai /v1/chat/completions",
-                        "note": "REAL local generation (OpenAI-compatible /v1) THIS request."})
-            if isinstance(doc2.get("usage"), dict):
-                res["raw"] = {"usage": doc2["usage"]}
-            return res
-    res["note"] = ("Sovereign node NOT reachable this request — honest UNAVAILABLE "
-                   "(never fabricate a response). Tier selection + Λ-receipt still "
-                   "REAL. Errors: %s / %s" % (err or "", err2 or ""))
+    native = api_style == "ollama /api"
+    path = "/api/generate" if native else "/v1/chat/completions"
+    payload: dict[str, Any] = {"model": model, "stream": False}
+    if native:
+        payload["prompt"] = prompt
+    else:
+        payload["messages"] = [{"role": "user", "content": prompt}]
+    res["generation_attempted"] = True
+    doc, err = _http_json(_ollama_root(base) + path, method="POST",
+                          body=json.dumps(payload).encode("utf-8"), timeout=to)
+    text = completed_generation_text(doc, native=native, model=model) if err is None else None
+    if text is None:
+        res["note"] = "No complete answer verified. Generation was not retried."
+        return res
+    res.update({"wired": True, "live": True, "generated": True, "text": text,
+                "api_style": ("ollama " if native else "openai ") + path,
+                "note": "Complete local answer received this request."})
+    if native:
+        for key in ("eval_count", "prompt_eval_count", "total_duration"):
+            if key in doc:
+                res.setdefault("raw", {})[key] = doc[key]
+    elif isinstance(doc.get("usage"), dict):
+        res["raw"] = {"usage": doc["usage"]}
     return res
 
 
@@ -1061,10 +1053,12 @@ def sovereign_mesh_generate(prompt: str, timeout: float | None = None,
                        % (base, resolution.get("selection_basis")))
         return res
     gen = sovereign_generate(prompt, base=base,
-                             model=resolution["selected_model"], timeout=timeout)
+                             model=resolution["selected_model"], timeout=timeout,
+                             api_style=sel.get("api_style"))
     res.update({
         "wired": bool(gen.get("wired")), "live": bool(gen.get("live")),
         "generated": bool(gen.get("generated")),
+        "generation_attempted": bool(gen.get("generation_attempted")),
         "text": gen.get("text"), "model": gen.get("model"),
         "api_style": gen.get("api_style"), "base_url": base,
         "role": sel.get("role"), "node_index": sel.get("index"),
@@ -1729,6 +1723,10 @@ def register(app: FastAPI) -> dict:
                 response_text = ("[UNAVAILABLE] Provider generated text, but its "
                                  "durable inference receipt did not verify. "
                                  "Output withheld; no operational claim.")
+            elif gen.get("generation_attempted"):
+                sov_reason += "generation attempted, but no complete answer verified."
+                response_text = ("[UNAVAILABLE] No complete provider answer verified. "
+                                 "No inference receipt issued or retry attempted.")
             elif _mesh_reachable:
                 sov_reason += ("node %s reachable but did not generate live — honest "
                                "UNAVAILABLE (never fabricate)." % gen.get("base_url"))
@@ -1783,14 +1781,16 @@ def register(app: FastAPI) -> dict:
                 "doctrine": DOCTRINE, "kernel_commit": _KERNEL,
                 "conjecture_note": "Λ = Conjecture 1 — NOT a theorem. CAUCHY_ND sorry open.",
             }
-            _receipt_failed_after_generation = _generated and not _state["operational"]
-            if _receipt_failed_after_generation:
-                # A failed replay may carry arbitrary backend/ledger diagnostics.
-                # Keep the fact that compute happened, but never release its text,
+            _withhold_output = (bool(_generated or gen.get("generation_attempted"))
+                                and not _state["operational"])
+            if _withhold_output:
+                # A failed generation or replay may carry private diagnostics.
+                # Retain verified generation status without releasing its text,
                 # raw provider body, private endpoint, or unverified receipt data.
                 _generation_receipt = {
                     "ok": False, "inference_receipted": False,
-                    "reason": "durable inference receipt unavailable",
+                    "reason": ("durable inference receipt unavailable" if _generated
+                               else "no complete provider answer verified"),
                 }
                 sov_receipt = {k: sov_receipt[k] for k in (
                     "schema", "ts", "hub", "lambda", "lambda_floor",
@@ -1804,7 +1804,7 @@ def register(app: FastAPI) -> dict:
                     "configured": _state["configured"],
                     "reachable": _state["reachable"],
                     "model_ready": _state["model_ready"],
-                    "generated": True,
+                    "generated": _generated,
                     "inference_receipted": False,
                     "operational": False,
                     "wired": False,
@@ -1814,7 +1814,7 @@ def register(app: FastAPI) -> dict:
                 }
                 _local_response = {
                     "live": bool(gen.get("live")),
-                    "generated": True,
+                    "generated": _generated,
                     "model_ready": bool(gen.get("model_ready")),
                 }
                 _mesh_response = {k: matrix.get(k) for k in (
@@ -1827,7 +1827,7 @@ def register(app: FastAPI) -> dict:
                                    if k in gen}
                 _mesh_response = matrix
             _forum_append(
-                {**sov_receipt, "prompt_preview": ("" if _receipt_failed_after_generation
+                {**sov_receipt, "prompt_preview": ("" if _withhold_output
                                                  else prompt[:80] if prompt else ""),
                  "source": "a11oy"},
                 routing_decision=True,
@@ -1853,7 +1853,7 @@ def register(app: FastAPI) -> dict:
             }
             return JSONResponse(
                 _sov_resp,
-                status_code=503 if _receipt_failed_after_generation else 200)
+                status_code=503 if _withhold_output else 200)
         # else: NO sovereign node reachable AND no explicit/offline intent — fall
         # THROUGH to the free/paid tier selection below (honest, no fabrication).
 
