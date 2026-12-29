@@ -63,8 +63,15 @@ An authorized owner can run the following preflight with read access to the
 three credential files on the host. Set `CREDENTIALS_DIRECTORY` to the
 root-owned `/etc/szl/blackwell-meter` directory for this direct check.
 The normal systemd launch supplies its own private credential directory. The preflight checks
-authentication configuration, matches the approved GPU between NVIDIA and NVML,
-and exits before binding a socket.
+authentication configuration and takes two readings one sampling interval apart.
+Both must match the approved GPU and index, with fresh power and NVML readings
+and a strictly increasing timestamp and energy counter. A failed counter check returns
+75. The preflight exits before binding a socket.
+
+The service applies the same checks before it listens. These two readings are
+discarded. The running exporter still needs its own two fresh observations.
+A passing preflight establishes host counter availability only. It provides no
+proof of client enrollment, route eligibility or energy attributable to a job.
 
 ```sh
 /usr/bin/python3 -I -S -B /opt/szl/blackwell-meter/current/box-scripts/run_blackwell_meter.py --check

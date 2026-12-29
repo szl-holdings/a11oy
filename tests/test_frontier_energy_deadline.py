@@ -84,3 +84,33 @@ def test_invalid_deadline_cannot_be_credited(field, invalid, clock):
     status = sys.modules["szl_energy_operator"].handle_status()
     status[field] = invalid
     assert manifest._window_expiry(status, clock.now.isoformat()) is None
+
+
+def test_window_expiry_absolute_time_bound():
+    last_measured = datetime(2024, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+    observed_at = last_measured + timedelta(seconds=30)
+    status = {
+        "last_window_measured_at": last_measured.isoformat(),
+        "window_max_age_s": 60,
+        "window_age_s": 10,
+    }
+    result = manifest._window_expiry(status, observed_at.isoformat())
+    expected = last_measured + timedelta(seconds=60)
+    assert datetime.fromisoformat(result) == expected
+
+    observed_at = last_measured + timedelta(seconds=50)
+    status["window_age_s"] = 5
+    result = manifest._window_expiry(status, observed_at.isoformat())
+    assert datetime.fromisoformat(result) == expected
+
+
+def test_meter_deadline_crossed_during_final_pin_read_fails_closed(clock, monkeypatch):
+    # A slow final inventory read can outlast a previously fresh window.
+    def read_pin():
+        if clock.calls:
+            clock.now = clock.start + timedelta(seconds=1)
+        return None
+
+    monkeypatch.setattr(manifest, "_manifest_pin", read_pin)
+    with pytest.raises(RuntimeError, match="energy evidence outside freshness window"):
+        manifest.build_manifest()
