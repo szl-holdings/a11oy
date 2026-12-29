@@ -16,7 +16,7 @@ import szl_dsse
 
 def _pool(reachable: bool = True) -> dict:
     return {
-        "cached_at": "2026-07-16T20:00:00Z",
+        "cached_at": datetime.now(timezone.utc).isoformat(),
         "nodes": [{
             "name": "local-test", "kind": "sovereign-gpu", "sovereign": True,
             "endpoint": "sovereign node - private tailnet", "reachable": reachable,
@@ -78,7 +78,7 @@ def test_reachability_alone_is_never_ready(monkeypatch):
     monkeypatch.delenv("A11OY_COMPUTE_POOL_RECEIPT_DIR", raising=False)
     monkeypatch.delenv("A11OY_POOL_RECEIPT_PUBLIC_KEY_PEM", raising=False)
     monkeypatch.delenv("A11OY_POOL_RECEIPT_PUBLIC_KEY_SHA256", raising=False)
-    result = contract.build_compute_pool_contract(_pool(), datetime(2026, 7, 16, 20, 0, tzinfo=timezone.utc))
+    result = contract.build_compute_pool_contract(_pool())
     assert result["nodes"][0]["state"] == "REACHABLE"
     assert result["nodes"][0]["ready"] is False
     assert result["counts"]["ready"] == 0
@@ -193,7 +193,7 @@ _KEY_B = "a11oy-pool-attester-node-b-v1"
 
 
 def _two_node_pool() -> dict:
-    return {"nodes": [
+    return {"cached_at": datetime.now(timezone.utc).isoformat(), "nodes": [
         {"name": name, "kind": "sovereign-gpu", "sovereign": True, "endpoint": "redacted", "reachable": True}
         for name in ("node-a", "node-b")
     ]}
@@ -527,6 +527,23 @@ def test_blackwell_refuses_invalid_forward_port(home_pin, monkeypatch, port):
     assert home_pin.blackwell_pin() is None
 
 
+@pytest.mark.parametrize("port,meter,accepted", [
+    ("11434", "", False), ("19765", "19765", False), ("19765", "", True),
+    ("1024", "65535", True), ("65535", "1024", True), ("65536", "", False),
+    ("01024", "", False), ("19765\n", "", False), ("\uff11\uff10\uff12\uff14", "", False),
+])
+def test_private_forward_agreement(home_pin, monkeypatch, port, meter, accepted):
+    bh = home_pin
+    monkeypatch.setenv(bh.BLACKWELL_PORT_ENV, port)
+    monkeypatch.setenv("A11OY_BLACKWELL_METER_FORWARD_PORT", meter)
+    pin = bh.blackwell_pin()
+    assert (pin is not None) is accepted
+    if accepted:
+        assert pin[2] == int(port)
+    else:
+        assert bh.fabric_cache_key(pin) == "_"
+
+
 @pytest.mark.parametrize("change", [
     "ok", "invalid_json", "error", "empty", "wrong_model", "no_choices",
     "truncated", "wrong_role", "wrong_reply", "no_usage", "over_input",
@@ -702,3 +719,80 @@ def test_digest_must_be_a_string(field):
     payload = _payload(datetime.now(timezone.utc))
     payload[field] = int("1" * 64)
     assert not contract._valid_receipt_payload(payload)
+
+
+@pytest.mark.parametrize("reachable", [True, False])
+@pytest.mark.parametrize(
+    "cached_at",
+    [
+        None,
+        "",
+        "not-a-timestamp",
+        "2024-01-01T00:00:00",
+        "0001-01-01T00:00:00+01:00",
+        "stale",
+        "future",
+    ],
+)
+def test_stale_transport_probe_invalidates_reachability(
+    tmp_path, monkeypatch, reachable, cached_at
+):
+    now = datetime.now(timezone.utc)
+    pool = _pool(reachable=reachable)
+    if cached_at == "stale":
+        pool["cached_at"] = (now - timedelta(seconds=120)).isoformat()
+    elif cached_at == "future":
+        pool["cached_at"] = (now + timedelta(seconds=31)).isoformat()
+    elif cached_at is None:
+        pool.pop("cached_at", None)
+    else:
+        pool["cached_at"] = cached_at
+
+    payload = _payload(now, serving=True)
+    _write_signed(tmp_path, monkeypatch, payload)
+    result = contract.build_compute_pool_contract(pool, now)
+
+    node, = result["nodes"]
+    assert node["inference_receipt"]["fresh"] is True
+    assert node["reachability"]["value"] is None
+    assert node["reachability"]["evidence_class"] == "UNKNOWN"
+    assert node["state"] == "CONFIGURED"
+    assert node["ready"] is False
+    assert all(
+        result["counts"][key] == 0
+        for key in ("reachable", "discovered", "qualified", "serving", "ready")
+    )
+
+
+@pytest.mark.parametrize("age", [-30, 0, 119.999])
+def test_probe_deadline_does_not_extend_receipt(tmp_path, monkeypatch, age):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setenv("A11OY_POOL_RECEIPT_MAX_AGE_S", "60")
+    pool = _pool()
+    pool["cached_at"] = (now - timedelta(seconds=age)).isoformat()
+    _write_signed(tmp_path, monkeypatch, _payload(now - timedelta(seconds=60, microseconds=1), serving=True))
+    node, = contract.build_compute_pool_contract(pool, now)["nodes"]
+    assert node["reachability"]["value"] is True
+    assert node["inference_receipt"]["fresh"] is False
+    assert node["state"] == "DISCOVERED" and node["ready"] is False
+
+
+def test_pool_http_never_renews_old_probe(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    now = datetime.now(timezone.utc)
+    _write_signed(tmp_path, monkeypatch, _payload(now, serving=True))
+    pool = _pool()
+    monkeypatch.setattr(contract.szl_backend_hardening, "probe_fabric_pool", lambda: pool)
+    app = FastAPI()
+    contract.register(app)
+    with TestClient(app) as client:
+        route = "/api/a11oy/v1/compute-pool/v1"
+        assert client.get(route).json()["counts"]["serving"] == 1
+        pool["cached_at"] = (now - timedelta(minutes=3)).isoformat()
+        response = client.get(route)
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        result = response.json()
+        assert result["counts"]["serving"] == result["counts"]["ready"] == 0
+        assert result["nodes"][0]["reachability"]["value"] is None

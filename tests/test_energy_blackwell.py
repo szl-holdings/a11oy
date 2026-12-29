@@ -476,7 +476,7 @@ def test_operator_check_refuses_unusable_inputs(peers, monkeypatch, capsys, case
     assert result["result"] == expected
     assert result["execution_authority"] is False and result["production_ready"] is False
     assert "unlisted-model" not in raw and "127.0.0.1" not in raw
-    assert len(peers.calls) == int(case in {"meter_key", "gpu", "inventory"})
+    assert len(peers.calls) == int(case in {"gpu", "inventory"})
     assert all(method == "GET" for method, _, _ in peers.calls)
     assert not hasattr(peers, "request") and not peers.chain
 
@@ -813,3 +813,290 @@ def test_missing_enrollment_and_conflicting_cli_options(monkeypatch, capsys):
             with pytest.raises(SystemExit) as exc:
                 check.main(["--enrollment-probe", option])
             assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("expected,measured,status", [
+    ("a" * 64, "a" * 64, "MATCH"),
+    ("a" * 64, "b" * 64, "MISMATCH"),
+    ("a" * 63, "a" * 63, "INVALID_EXPECTED"),
+    ("a" * 64, "a" * 64 + "\n", "INVALID_MEASURED"),
+    ("a" * 64, 123, "INVALID_MEASURED"),
+    ("a" * 64, "\uff11" * 64, "INVALID_MEASURED"),
+    ("A" * 64, "a" * 64, "INVALID_EXPECTED"),
+    (None, "a" * 64, "INVALID_EXPECTED"),
+])
+def test_pin_comparison_requires_complete_digests(expected, measured, status):
+    from tools import check_blackwell_operator as check
+
+    assert check._compare_digest(expected, measured) == status
+
+
+@pytest.mark.parametrize("fault,expected", [
+    ("ok", "FILE_DIGEST_MATCH_ONLY"), ("different", "FILE_DIGEST_MISMATCH"),
+    ("missing", "FILE_UNAVAILABLE"), ("empty", "FILE_UNAVAILABLE"),
+    ("directory", "FILE_UNAVAILABLE"), ("invalid", "DIGEST_INVALID"),
+    ("route", "ROUTE_MODEL_MISMATCH"), ("rotated", "CONFIGURATION_CHANGED"),
+    ("replaced", "FILE_CHANGED"), ("growing", "FILE_CHANGED"),
+])
+def test_model_file_is_local_stable_and_redacted(tmp_path, monkeypatch, capsys, fault, expected):
+    import hashlib
+    from tools import check_blackwell_operator as check
+
+    path = tmp_path / "private-artifact.gguf"
+    data = b"fixture" * 200000
+    path.write_bytes(data)
+    digest = hashlib.sha256(data).hexdigest()
+    env = {"A11OY_BLACKWELL_MODEL_ID": MODEL, "A11OY_BLACKWELL_MODEL_SHA256": digest}
+    if fault == "different":
+        path.write_bytes(b"other")
+    if fault == "invalid":
+        env["A11OY_BLACKWELL_MODEL_SHA256"] = digest + " "
+    if fault == "missing":
+        path = tmp_path / "not-present"
+    if fault == "directory":
+        path = tmp_path
+    if fault == "empty":
+        path.write_bytes(b"")
+    if fault == "route":
+        env["A11OY_BLACKWELL_MODEL_ID"] = "another-model"
+    if fault in {"replaced", "growing", "rotated"}:
+        real = check._hash_bytes
+
+        def rotate(stream, size):
+            value = real(stream, size)
+            if fault == "rotated":
+                os.environ["A11OY_BLACKWELL_MODEL_SHA256"] = "b" * 64
+            elif fault == "replaced":
+                alias = tmp_path / "different-inode"
+                alias.write_bytes(data)
+                alias.replace(path)
+            else:
+                with path.open("ab") as target:
+                    target.write(b"+")
+            return value
+
+        monkeypatch.setattr(check, "_hash_bytes", rotate)
+    monkeypatch.setattr(op, "_forward_json", lambda *a, **kw: pytest.fail("unexpected HTTP call"))
+    monkeypatch.setattr(op._Blackwell, "configured", lambda: pytest.fail("unexpected probe"))
+    with patch.dict(os.environ, env, clear=True):
+        assert check.main(["--model-file", str(path)]) == (0 if fault == "ok" else 2)
+    out = capsys.readouterr()
+    report = json.loads(out.out)
+    assert report["result"] == expected
+    assert report["mode"] == "model_file"
+    assert report["policy"] == report["meter_and_inventory"] == "NOT_CHECKED"
+    assert all(report[key] is False for key in (
+        "artifact_verified", "production_ready", "execution_authority", "billable",
+        "inference_requested", "receipt_emitted"))
+    assert not out.err
+    assert all(secret not in out.out for secret in (digest, str(tmp_path), path.name, MODEL, "another-model"))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX special files")
+@pytest.mark.parametrize("kind", ["fifo", "symlink"])
+def test_model_file_refuses_special_paths(tmp_path, kind):
+    from tools import check_blackwell_operator as check
+
+    path = tmp_path / "linked"
+    if kind == "fifo":
+        os.mkfifo(path)
+    else:
+        target = tmp_path / "target"
+        target.write_bytes(b"fixture")
+        path.symlink_to(target)
+    with patch.dict(os.environ, _local_settings(), clear=True):
+        assert check.check(model_file=path)["result"] == "FILE_UNAVAILABLE"
+
+
+def test_model_file_modes_cannot_be_combined(tmp_path):
+    from tools import check_blackwell_operator as check
+
+    for flag in ("--probe", "--configuration", "--enrollment-probe"):
+        with pytest.raises(SystemExit) as error:
+            check.main([flag, "--model-file", str(tmp_path)])
+        assert error.value.code == 2
+    with pytest.raises(ValueError):
+        check.check(model_file=tmp_path, probe=True)
+
+
+@pytest.mark.parametrize("phase", ["policy", "inventory", "meter"])
+@pytest.mark.parametrize("setting", [
+    "A11OY_BLACKWELL_FORWARD_PORT", op.GOVERN_COMPUTE_ENV, "SZL_METER_HMAC_TARGETS",
+])
+def test_probe_reports_a_changed_binding(peers, monkeypatch, phase, setting):
+    from tools import check_blackwell_operator as check
+
+    calls = []
+
+    def observe(name):
+        calls.append(name)
+        if phase == name:
+            monkeypatch.setenv(setting, "changed")
+        return True
+
+    monkeypatch.setattr(op._Blackwell, "approved", lambda self: observe("policy"))
+    monkeypatch.setattr(op._Blackwell, "check_inventory", lambda self: observe("inventory"))
+    monkeypatch.setattr(op._Blackwell, "sample", lambda self: observe("meter"))
+    report = check.check(probe=True)
+    order = ["policy", "inventory", "meter"]
+    assert calls == order[:order.index(phase) + 1]
+    assert report["result"] == "CONFIGURATION_CHANGED"
+    assert report["route"] == report["policy"] == report["meter_and_inventory"] == "NOT_CHECKED"
+
+
+@pytest.mark.parametrize("configuration,dedicated,enabled,bound,expected", [
+    ("CONFIGURATION_INVALID", False, False, False, "CONFIGURATION_INVALID"),
+    ("ROUTE_MODEL_MISMATCH", True, True, True, "ROUTE_MODEL_MISMATCH"),
+    ("CONFIGURATION_ONLY", False, False, False, "DEDICATED_ROOT_UNAVAILABLE"),
+    ("CONFIGURATION_ONLY", True, False, False, "GOVERNANCE_DENIED"),
+    ("CONFIGURATION_ONLY", True, True, False, "METER_AUTH_CONFIGURATION_INVALID"),
+    ("CONFIGURATION_ONLY", 1, True, True, "DEDICATED_ROOT_UNAVAILABLE"),
+    ("CONFIGURATION_ONLY", True, "1", True, "GOVERNANCE_DENIED"),
+    ("CONFIGURATION_ONLY", True, True, 1, "METER_AUTH_CONFIGURATION_INVALID"),
+    ("CONFIGURATION_ONLY", True, True, None, "METER_AUTH_CONFIGURATION_INVALID"),
+    ("CONFIGURATION_ONLY", True, True, True, "PREFLIGHT_ONLY"),
+])
+def test_preflight_result(configuration, dedicated, enabled, bound, expected):
+    from tools import check_blackwell_operator as check
+
+    assert check._preflight_result(configuration, dedicated, enabled, bound) == expected
+
+
+def test_preflight_offline_and_redacted(enrollment, monkeypatch, capsys):
+    import szl_meter_access as auth
+    from tools import check_blackwell_operator as check
+
+    peers, root = enrollment
+    original = auth.meter_request_headers
+    captured = []
+
+    def sign(url):
+        headers = original(url)
+        captured.append((url, headers))
+        return headers
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("offline check called the policy or a forward")
+
+    monkeypatch.setattr(auth, "meter_request_headers", sign)
+    monkeypatch.setattr(op._Blackwell, "approved", forbidden)
+    monkeypatch.setattr(op, "_forward_json", forbidden)
+    assert check.main(["--preflight"]) == 0
+    raw = capsys.readouterr()
+    doc = json.loads(raw.out)
+    assert doc["result"] == "PREFLIGHT_ONLY" and doc["mode"] == "preflight"
+    assert doc["governance_setting"] == "ENABLED" and doc["trust"] == "DEDICATED_ROOT"
+    assert doc["meter_auth"] == "CONFIGURED_LOCALLY"
+    assert doc["policy"] == doc["inventory"] == doc["meter"] == doc["meter_and_inventory"] == "NOT_CHECKED"
+    assert all(doc[k] is False for k in ("artifact_verified", "inference_requested", "receipt_emitted",
+                                         "production_ready", "billable", "execution_authority"))
+    origin, entry = next(iter(json.loads(os.environ["SZL_METER_HMAC_TARGETS"]).items()))
+    assert len(captured) == 1 and captured[0][0] == origin + "/"
+    assert not raw.err and not peers.calls and not peers.chain
+    assert all(v not in raw.out for v in (origin, MODEL, GPU, root["keyid"], root["sha256"],
+                                           entry["key_hex"], "BEGIN PUBLIC KEY", "never-send",
+                                           *captured[0][1].values()))
+
+
+def test_preflight_accumulates_independent_errors(enrollment, monkeypatch, capsys):
+    from tools import check_blackwell_operator as check
+
+    monkeypatch.delenv("A11OY_BLACKWELL_MODEL_SHA256")
+    monkeypatch.delenv("A11OY_POOL_RECEIPT_TRUST_ROOTS")
+    monkeypatch.delenv("SZL_METER_HMAC_TARGETS")
+    monkeypatch.setenv(op.GOVERN_COMPUTE_ENV, "off")
+    assert check.main(["--preflight"]) == 2
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["result"] == "CONFIGURATION_INVALID"
+    assert doc["configuration_errors"] == ["DIGEST_INVALID"] and doc["route_result"] == "ROUTE_MATCH_ONLY"
+    assert doc["trust"] == "DEDICATED_ROOT_UNAVAILABLE" and doc["governance_setting"] == "DISABLED"
+    assert doc["meter_auth"] == "INVALID" and not enrollment[0].calls
+
+
+@pytest.mark.parametrize("mode", ["--preflight", "--probe", "--enrollment-probe"])
+@pytest.mark.parametrize("case", ["missing", "wrong-audience", "duplicate", "broken-signer", "invalid-header"])
+def test_invalid_meter_stops_before_inventory(enrollment, monkeypatch, capsys, mode, case):
+    import szl_meter_access as auth
+    from tools import check_blackwell_operator as check
+
+    def fail_signing(url):
+        raise RuntimeError("sensitive signer error")
+
+    origin, entry = next(iter(json.loads(os.environ["SZL_METER_HMAC_TARGETS"]).items()))
+    if case == "missing":
+        monkeypatch.delenv("SZL_METER_HMAC_TARGETS")
+    elif case == "wrong-audience":
+        monkeypatch.setenv("SZL_METER_HMAC_TARGETS", json.dumps({"http://127.0.0.1:1": entry}))
+    elif case == "duplicate":
+        pair = json.dumps(origin) + ":" + json.dumps(entry)
+        monkeypatch.setenv("SZL_METER_HMAC_TARGETS", "{" + pair + "," + pair + "}")
+    elif case == "invalid-header":
+        monkeypatch.setattr(auth, "meter_request_headers", lambda url: {"X-SZL-Meter-Signature": True})
+    else:
+        monkeypatch.setattr(auth, "meter_request_headers", fail_signing)
+    monkeypatch.setattr(op, "_forward_json", lambda *a, **kw: pytest.fail("unexpected network"))
+    assert check.main([mode]) == 2
+    raw = capsys.readouterr()
+    assert json.loads(raw.out)["result"] == "METER_AUTH_CONFIGURATION_INVALID"
+    assert not raw.err and not enrollment[0].calls
+    assert all(v not in raw.out for v in (origin, entry["key_hex"], "sensitive signer error"))
+
+
+@pytest.mark.parametrize("mode", ["--preflight", "--probe", "--enrollment-probe"])
+def test_changed_signer_clears_observations(enrollment, monkeypatch, capsys, mode):
+    import szl_meter_access as auth
+    from tools import check_blackwell_operator as check
+
+    sign = auth.meter_request_headers
+
+    def rotate(url):
+        headers = sign(url)
+        monkeypatch.delenv("SZL_METER_HMAC_TARGETS")
+        return headers
+
+    monkeypatch.setattr(auth, "meter_request_headers", rotate)
+    assert check.main([mode]) == 2
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["result"] == "CONFIGURATION_CHANGED" and not enrollment[0].calls
+    for field in ("route", "policy", "inventory", "meter", "trust", "meter_auth", "governance_setting"):
+        assert doc.get(field, "NOT_CHECKED") == "NOT_CHECKED"
+
+
+@pytest.mark.parametrize("other", ["--probe", "--configuration", "--enrollment-probe", "--model-file"])
+def test_preflight_is_exclusive(other):
+    from tools import check_blackwell_operator as check
+
+    with pytest.raises(SystemExit) as exc:
+        check.main(["--preflight", other, *(["fixture"] if other == "--model-file" else [])])
+    assert exc.value.code == 2
+
+
+def test_probe_rechecks_route_after_meter(peers, monkeypatch):
+    from tools import check_blackwell_operator as check
+
+    outcomes = iter(["ROUTE_MATCH_ONLY", "ROUTE_MODEL_MISMATCH"])
+    monkeypatch.setattr(op, "_blackwell_route_check", lambda model: next(outcomes))
+    report = check.check(probe=True)
+    assert report["result"] == "ROUTE_CHANGED"
+    assert report["route"] == report["meter_and_inventory"] == "NOT_CHECKED"
+
+
+@pytest.mark.parametrize("port", ["", "11434", "1024"])
+def test_preflight_skips_invalid_or_shared_meter_port(monkeypatch, port):
+    from tools import check_blackwell_operator as check
+
+    monkeypatch.setattr(check, "_meter_binding", lambda port: pytest.fail("wrong port"))
+    with patch.dict(os.environ, _local_settings(), clear=True):
+        os.environ["A11OY_BLACKWELL_METER_FORWARD_PORT"] = port
+        doc = check.check_enrollment(preflight=True)
+    assert doc["result"] == "CONFIGURATION_INVALID" and doc["meter_auth"] == "NOT_CHECKED"
+
+
+def test_enrollment_rechecks_route_after_meter(enrollment, monkeypatch):
+    from tools import check_blackwell_operator as check
+
+    outcomes = iter(["ROUTE_MATCH_ONLY", "ROUTE_MODEL_MISMATCH"])
+    monkeypatch.setattr(op, "_blackwell_route_check", lambda model: next(outcomes))
+    doc = check.check_enrollment()
+    assert doc["result"] == doc["route_result"] == "ROUTE_CHANGED"
+    assert doc["route"] == doc["meter_and_inventory"] == "NOT_CHECKED"

@@ -768,6 +768,52 @@ def _mint_council_chain(contract: Dict[str, Any], ns: str = "a11oy",
         }
 
 
+def _profile_state(row: Any) -> str:
+    """Classify one profile. Tag presence never promotes an artifact."""
+    if not isinstance(row, dict):
+        return "UNKNOWN"
+    expected = row.get("expected_model")
+    if not isinstance(expected, str) or not expected.strip():
+        return "UNKNOWN"
+    state = row.get("catalog_state")
+    if state in ("MODEL_CATALOG_UNAUTHORIZED", "MODEL_CATALOG_MALFORMED",
+                 "MODEL_CATALOG_UNAVAILABLE"):
+        return state
+    if state != "MODEL_CATALOG_OBSERVED":
+        return "UNKNOWN"
+    if expected != expected.strip():
+        return "CONFIG_MISMATCH"
+    if (row.get("available") is True and row.get("served_model") == expected
+            and row.get("state") == "EXACT_TAG_OBSERVED_ARTIFACT_UNBOUND"):
+        return "TAG_ONLY"
+    if (row.get("available") is False and row.get("served_model") is None
+            and row.get("state") == "MODEL_TAG_MISSING"):
+        return "MISSING"
+    return "INCONSISTENT"
+
+
+def _profile_checks(family: dict, evidence: dict) -> dict:
+    """Project the same snapshot onto all declared profiles, even on denied requests."""
+    runtime = family.get("runtime_profile_status")
+    rows = runtime.get("profiles") if isinstance(runtime, dict) else None
+    checks = {}
+    for binding in family["personas"]:
+        name = binding["primary_profile"]
+        if name in checks:
+            continue
+        row = rows.get(name) if isinstance(rows, dict) else None
+        tag = row.get("expected_model") if isinstance(row, dict) else None
+        state = evidence["catalog"]
+        if state in ("OBSERVED", "EMPTY"):
+            state = _profile_state(row)
+        checks[name] = {
+            "tag": tag if isinstance(tag, str) and tag and tag == tag.strip() else None,
+            "observation": state,
+            "release_state": binding["profile_state"],
+        }
+    return checks
+
+
 def _roster_evidence(backend: dict[str, Any]) -> dict[str, Any]:
     """Summarize this request's snapshot. A tag cannot identify a served turn."""
     mode = backend.get("mode")
@@ -804,19 +850,10 @@ def _roster_evidence(backend: dict[str, Any]) -> dict[str, Any]:
         return result
     matches = []
     for profile in profiles.values():
-        if not isinstance(profile, dict) or profile.get("catalog_state") != state:
-            return result
-        tag = profile.get("expected_model")
-        if not isinstance(tag, str) or not tag or tag != tag.strip():
-            return result
-        if profile.get("available") is True:
-            if (profile.get("state") != "EXACT_TAG_OBSERVED_ARTIFACT_UNBOUND"
-                    or profile.get("served_model") != tag):
-                return result
-            matches.append(tag)
-        elif (profile.get("available") is not False
-              or profile.get("state") != "MODEL_TAG_MISSING"
-              or profile.get("served_model") is not None):
+        observation = _profile_state(profile)
+        if observation == "TAG_ONLY":
+            matches.append(profile["expected_model"])
+        elif observation != "MISSING":
             return result
     if len(set(matches)) > count:
         return result
@@ -967,6 +1004,8 @@ section[id]{scroll-margin-top:72px}
 
 <section class="card" id="sec-roster">
   <h2>Roster</h2>
+  <p class="small">Forge profiles show the requested tag and its release status.
+  A tag match alone cannot verify the model weights.</p>
   <table id="roster"><thead><tr><th>Persona</th><th>Quechua</th><th>Archetype</th>
   <th>a11oy domain</th><th>Forge intent</th><th>Autonomy</th><th>Knowledge</th></tr></thead><tbody></tbody></table>
   <div class="src" style="margin-top:6px">"Instilled ✓" = the shared, cited Wave-13 leaders
@@ -1076,6 +1115,17 @@ function showRosterEvidence(evidence){
   const status=document.getElementById('catalog-status');
   status.textContent=catalog+'. Model identity requires a turn receipt.';
 }
+function profileDetail(check){
+  if(!check) return 'No profile evidence';
+  const status=check.observation;
+  const label=status==='TAG_ONLY'?'Tag observed, weights unverified':
+    status==='MISSING'?'Exact tag missing':
+    status==='DENIED'?'Catalog access denied':
+    status==='UNAVAILABLE'?'Catalog unavailable':
+    status==='MALFORMED'?'Invalid catalog response':'Tag unverified';
+  const release=String(check.release_state||'RELEASE_UNKNOWN').replaceAll('_',' ').toLowerCase();
+  return esc(check.tag||'No declared tag')+' | '+label+'<br>'+esc(release);
+}
 async function loadRoster(){
   const {ok,status,data}=await j(api('roster'));
   if(!ok||!data||!Array.isArray(data.personas)){
@@ -1101,7 +1151,8 @@ async function loadRoster(){
     const mb=p.model_binding||{};
     rows.push(`<tr><td>${chip(p.name)} <b>${esc(p.name)}</b></td><td>${esc(p.quechua)}</td>`
       +`<td>${esc(p.archetype)}</td><td>${esc(p.domain)}</td>`
-      +`<td>${esc(mb.primary_profile||'UNBOUND')}</td>`
+      +`<td>${esc(mb.primary_profile||'UNBOUND')}<br><span class="small">`
+      +profileDetail((data.profile_checks||{})[mb.primary_profile])+'</span></td>'
       +`<td>${esc(p.autonomy_level)}</td><td class="src">${kn}</td></tr>`);
   });
   document.querySelector('#roster tbody').innerHTML=rows.join('');
@@ -1526,16 +1577,28 @@ def register(app, ns: str = "a11oy") -> str:
         except Exception:
             return False
 
+    # Never run blocking catalog I/O on the ASGI event loop. Limit concurrency
+    # per registration, keep observations request-local and propagate cancellation.
+    observation_slots = asyncio.Semaphore(2)
+
+    async def _observe(fn, *args, **kwargs):
+        from szl_provider_http import cancellable_call
+
+        async with observation_slots:
+            return await cancellable_call(fn, *args, **kwargs)
+
     async def _roster(request: "Request") -> "JSONResponse":
-        backend = _backend.backend_status()
+        backend = await _observe(_backend.backend_status)
         evidence = _roster_evidence(backend)
         if backend.get("mode") == "live":
             backend = {
                 **backend,
                 "note": "Router configured. Check the receipt for each turn's reported model.",
             }
+        family = family_binding(namespace=ns, backend_status=backend)
         return JSONResponse({
             "roster_evidence": evidence,
+            "profile_checks": _profile_checks(family, evidence),
             "count": len(ROSTER),
             "namespace": ns,
             "personas": [
@@ -1543,7 +1606,7 @@ def register(app, ns: str = "a11oy") -> str:
                 for p in ROSTER
             ],
             "backend": backend,
-            "model_family": family_binding(namespace=ns, backend_status=backend),
+            "model_family": family,
             "law": "a11oy bounded-autonomy (fail-closed Λ-gate); the tribe's unbounded "
                    "'always execute' mandate is NOT adopted",
             "provenance": "ingested from the AlloyScape tribe design; see ayllu/INGEST.md",
@@ -1552,12 +1615,12 @@ def register(app, ns: str = "a11oy") -> str:
 
     async def _model_binding(request: "Request") -> "JSONResponse":
         return JSONResponse(family_binding(
-            namespace=ns, backend_status=_backend.backend_status()))
+            namespace=ns, backend_status=await _observe(_backend.backend_status)))
 
     async def _second_brain(request: "Request") -> "JSONResponse":
         try:
             import a11oy_org_rag as _org_rag
-            rag = _org_rag.status()
+            rag = await _observe(_org_rag.status)
         except Exception as exc:
             rag = {
                 "built": False,
@@ -1566,7 +1629,7 @@ def register(app, ns: str = "a11oy") -> str:
             }
         return JSONResponse(second_brain_binding(
             namespace=ns,
-            backend_status=_backend.backend_status(),
+            backend_status=await _observe(_backend.backend_status),
             rag_status=rag,
             signer_ready=_runtime_signer_ready(request),
         ))
@@ -1574,7 +1637,7 @@ def register(app, ns: str = "a11oy") -> str:
     async def _council_manifest(request: "Request") -> "JSONResponse":
         storage = getattr(request.app.state, "ayllu_council_khipu_storage",
                           council_storage)
-        return JSONResponse(council_manifest(ns, storage))
+        return JSONResponse(await _observe(council_manifest, ns, storage))
 
     async def _ask(request: "Request") -> "JSONResponse":
         ok, retry = _ASK_BUCKET.check()
@@ -1739,7 +1802,7 @@ def register(app, ns: str = "a11oy") -> str:
         council_id = str(uuid.uuid4())
         signer = _runtime_signer(request)
         nemo_route = _nemo_council_route(prompt, sign_fn=signer)
-        contract = _build_council_contract(prompt, result, nemo_route, ns=ns)
+        contract = await _observe(_build_council_contract, prompt, result, nemo_route, ns=ns)
         store = getattr(request.app.state, "ayllu_council_khipu", council_store)
         storage = getattr(request.app.state, "ayllu_council_khipu_storage",
                           council_storage)
