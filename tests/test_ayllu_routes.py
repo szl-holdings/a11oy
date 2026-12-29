@@ -54,6 +54,220 @@ def test_roster_returns_200_not_query_param_422():
     assert "mode" in d["backend"]
 
 
+def _catalog_profile(tag, matched):
+    return {
+        "catalog_state": "MODEL_CATALOG_OBSERVED",
+        "expected_model": tag,
+        "served_model": tag if matched else None,
+        "available": matched,
+        "state": "EXACT_TAG_OBSERVED_ARTIFACT_UNBOUND" if matched else "MODEL_TAG_MISSING",
+    }
+
+
+@pytest.mark.parametrize("denial", [401, 403])
+@pytest.mark.parametrize("state", ["MODEL_CATALOG_UNAUTHORIZED", "MODEL_CATALOG_OBSERVED"])
+def test_roster_denial_overrides_credentials_and_stale_matches(monkeypatch, denial, state):
+    snapshot = {
+        "mode": "live", "mode_scope": "GENERIC_ROUTER", "has_credential": True,
+        "note": "real model answers",
+        "forge_profiles": {
+            "catalog_state": state,
+            "catalog_denial_http_status": denial,
+            "profiles": {"alpha": _catalog_profile("model", True)},
+            "served_model_count": 1,
+        },
+    }
+    calls = []
+
+    def status():
+        calls.append(1)
+        return snapshot
+
+    # register() reads the mode for its startup message. Keep that read offline
+    # and count only the observations made by the HTTP request itself.
+    monkeypatch.setattr(ayllu_backend, "backend_status", lambda: {"mode": "stub"})
+    client = _client()
+    monkeypatch.setattr(ayllu_backend, "backend_status", status)
+    response = client.get("/api/a11oy/v1/ayllu/roster")
+    assert response.status_code == 200
+    body = response.json()
+    assert calls == [1]
+    assert body["backend"]["mode"] == "live"
+    assert body["backend"]["mode_scope"] == "GENERIC_ROUTER"
+    assert body["model_family"]["runtime_backend"] == body["backend"]
+    assert "real model answers" not in response.text
+    assert snapshot["note"] == "real model answers"
+    assert body["roster_evidence"] == {
+        "router": "CONFIGURED", "catalog": "DENIED",
+        "denial_http_status": denial, "turn": "NOT_OBSERVED",
+    }
+
+
+@pytest.mark.parametrize(("runtime", "catalog"), [
+    (None, "UNKNOWN"),
+    ([], "UNKNOWN"),
+    ({"catalog_state": "MODEL_CATALOG_UNAUTHORIZED"}, "DENIED"),
+    ({"catalog_state": "MODEL_CATALOG_UNAVAILABLE"}, "UNAVAILABLE"),
+    ({"catalog_state": "MODEL_CATALOG_MALFORMED"}, "MALFORMED"),
+    ({"catalog_state": "MODEL_CATALOG_OBSERVED", "served_model_count": 1}, "UNKNOWN"),
+])
+def test_roster_missing_catalog_never_reports_a_match(runtime, catalog):
+    evidence = a11oy_ayllu._roster_evidence({"mode": "stub", "forge_profiles": runtime})
+    assert evidence == {"router": "STUB", "catalog": catalog, "turn": "NOT_OBSERVED"}
+
+
+@pytest.mark.parametrize(("count", "first", "second", "catalog", "matches"), [
+    (0, False, False, "EMPTY", 0),
+    (1, False, False, "OBSERVED", 0),
+    (1, True, False, "OBSERVED", 1),
+    (2, True, True, "OBSERVED", 2),
+    (1, True, True, "UNKNOWN", None),
+    (True, True, False, "UNKNOWN", None),
+])
+def test_roster_tag_counts_never_attest_a_turn(count, first, second, catalog, matches):
+    runtime = {
+        "served_model_count": count,
+        "profiles": {"a": _catalog_profile("first", first),
+                     "b": _catalog_profile("second", second)},
+        "catalog_state": "MODEL_CATALOG_OBSERVED",
+    }
+    result = a11oy_ayllu._roster_evidence({"mode": "live", "forge_profiles": runtime})
+    assert result["catalog"] == catalog
+    assert result.get("matched_profiles") == matches
+    assert result.get("reported_profiles") == (2 if matches is not None else None)
+    assert result["turn"] == "NOT_OBSERVED"
+
+
+@pytest.mark.parametrize("override", [
+    {"served_model": "first-q4-test"}, {"available": 1}, {"state": "LIVE"},
+    {"catalog_state": "MODEL_CATALOG_UNAUTHORIZED"}, {"expected_model": ""},
+])
+def test_roster_rejects_inconsistent_profile(override):
+    runtime = {
+        "catalog_state": "MODEL_CATALOG_OBSERVED", "served_model_count": 1,
+        "profiles": {"a": {**_catalog_profile("first", True), **override}},
+    }
+    result = a11oy_ayllu._roster_evidence({"forge_profiles": runtime})
+    assert result == {"router": "UNKNOWN", "catalog": "UNKNOWN", "turn": "NOT_OBSERVED"}
+
+
+def test_roster_profiles_remain_independent_from_shared_tags(monkeypatch):
+    profiles = {
+        "ReceiptAgent-v1": _catalog_profile("receipt", True),
+        "BrainNavigator-v1": _catalog_profile("brain", False),
+        "Operator-v1": _catalog_profile("shared", True),
+        "Sentinel-v1": _catalog_profile("shared", True),
+        "Anatomy-v1": _catalog_profile("shared", True),
+    }
+    runtime = {"catalog_state": "MODEL_CATALOG_OBSERVED",
+               "profiles": profiles, "served_model_count": 2}
+    monkeypatch.setattr(ayllu_backend, "backend_status",
+                        lambda: {"mode": "live", "forge_profiles": runtime})
+    client = _client()
+    body = client.get("/api/a11oy/v1/ayllu/roster").json()
+    checks = body["profile_checks"]
+    assert checks.keys() == profiles.keys()
+    assert body["roster_evidence"]["matched_profiles"] == 4
+    assert checks["BrainNavigator-v1"]["observation"] == "MISSING"
+    assert checks["ReceiptAgent-v1"]["observation"] == "TAG_ONLY"
+    assert len({checks[name]["release_state"] for name in
+                ("Operator-v1", "Sentinel-v1", "Anatomy-v1")}) == 3
+    runtime["catalog_denial_http_status"] = 403
+    denied = client.get("/api/a11oy/v1/ayllu/roster").json()["profile_checks"]
+    assert all(item["observation"] == "DENIED" for item in denied.values())
+    runtime.pop("catalog_denial_http_status")
+    profiles.pop("Sentinel-v1")
+    partial = client.get("/api/a11oy/v1/ayllu/roster").json()["profile_checks"]
+    assert partial["Sentinel-v1"]["observation"] == "UNKNOWN"
+    assert partial["Sentinel-v1"]["tag"] is None
+
+
+def test_catalog_reads_do_not_block_the_request_loop(monkeypatch):
+    import threading
+
+    monkeypatch.setattr(ayllu_backend, "backend_status", lambda: {"mode": "stub"})
+    app = FastAPI()
+    a11oy_ayllu.register(app, ns="a11oy")
+    loop_threads, probe_threads = [], []
+
+    @app.middleware("http")
+    async def record_loop(request, call_next):
+        loop_threads.append(threading.get_ident())
+        return await call_next(request)
+
+    def status():
+        probe_threads.append(threading.get_ident())
+        return {"mode": "stub"}
+
+    monkeypatch.setattr(ayllu_backend, "backend_status", status)
+    with TestClient(app) as client:
+        for route in ("roster", "model-binding", "council/manifest"):
+            response = client.get("/api/a11oy/v1/ayllu/" + route)
+            assert response.status_code == 200
+    assert len(loop_threads) == len(probe_threads) == 3
+    assert set(loop_threads).isdisjoint(probe_threads)
+
+
+def test_roster_page_renders_evidence_without_promoting_router_mode():
+    import shutil
+    import subprocess
+
+    page = a11oy_ayllu._page_html("a11oy")
+    start = page.index("function esc(s)")
+    script = page[start:page.index("document.getElementById('askbtn').onclick", start)]
+    assert 'id="catalog-status"' in page
+    assert "showRosterEvidence(data.roster_evidence)" in script
+    assert "mode.toUpperCase()" not in script
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node required for the browser script regression")
+    harness = r"""
+const assert = require('node:assert/strict');
+const elements = {};
+const document = {
+  getElementById(id) { return elements[id] ??= {}; },
+  querySelector() { return {}; }
+};
+const api = path => path;
+let reply;
+const j = async () => reply;
+(async () => {
+  assert.equal(profileDetail({observation:'TAG_ONLY',tag:'a<b',release_state:'NOT_PROMOTED'}),
+    'a&lt;b | Tag observed, weights unverified<br>not promoted');
+  assert.ok(profileDetail({observation:'DENIED'}).includes('access denied'));
+  assert.ok(profileDetail({observation:'MISSING'}).includes('Exact tag missing'));
+  assert.equal(profileDetail(null),'No profile evidence');
+  for (const [evidence, expected] of [
+    [{catalog:'DENIED', denial_http_status:401}, 'Catalog access denied (HTTP 401)'],
+    [{catalog:'DENIED', denial_http_status:403}, 'Catalog access denied (HTTP 403)'],
+    [{catalog:'EMPTY'}, 'Empty catalog'],
+    [{catalog:'MALFORMED'}, 'Invalid catalog response'],
+    [{catalog:'UNAVAILABLE'}, 'Catalog unavailable'],
+    [{catalog:'OBSERVED',matched_profiles:1,reported_profiles:2}, '1 of 2'],
+    [{catalog:'OBSERVED',matched_profiles:3,reported_profiles:2}, 'Catalog status unknown'],
+    [{catalog:'LIVE'}, 'Catalog status unknown']
+  ]) {
+    reply={ok:true,data:{count:0,personas:[],backend:{mode:'live'},
+                         roster_evidence:{router:'CONFIGURED',...evidence}}};
+    await loadRoster();
+    assert.equal(elements.badge.textContent, 'ROUTER CONFIGURED');
+    assert.ok(elements['catalog-status'].textContent.includes(expected));
+    assert.ok(elements['catalog-status'].textContent.includes('turn receipt'));
+  }
+  delete reply.data.roster_evidence;
+  await loadRoster();
+  assert.equal(elements.badge.textContent, 'UNKNOWN');
+  reply={ok:true,data:null};
+  await loadRoster();
+  assert.equal(elements.badge.textContent, 'UNAVAILABLE');
+  reply={ok:false,status:503};
+  await loadRoster();
+  assert.equal(elements['catalog-status'].textContent, 'Roster unavailable (503).');
+})().catch(error=>{console.error(error); process.exitCode=1;});
+"""
+    subprocess.run([node, "-"], input=script + harness, text=True, check=True, timeout=10)
+
+
 def test_second_brain_route_exposes_compound_runtime_boundary(monkeypatch):
     monkeypatch.setattr(
         a11oy_ayllu._backend,

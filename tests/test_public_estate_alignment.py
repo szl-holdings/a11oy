@@ -100,7 +100,6 @@ class PublicEstateAlignmentTests(unittest.TestCase):
                 "SZLHOLDINGS/measured-honesty-census",
                 "SZLHOLDINGS/newton-trust-upgrade",
                 "SZLHOLDINGS/nexus",
-                "SZLHOLDINGS/oac-system-health-lab",
                 "SZLHOLDINGS/prove-it",
                 "SZLHOLDINGS/puriq-markets",
                 "SZLHOLDINGS/README",

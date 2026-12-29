@@ -12,7 +12,7 @@ is not an independently pretrained foundation model and must not be marketed as 
 
 | Profile | Product surface | Weight status | Primary job |
 |---|---|---|---|
-| ReceiptAgent | A11oy governance | `receiptagent:latest` observed locally; signed local turn verified; release-artifact digest conflict; not promoted | Evidence-bound drafts and abstentions carried by an external signed runtime receipt; the model is not the signer |
+| ReceiptAgent | A11oy governance | The original candidate passed a bounded CPU evaluation. The 12 inference files match the [reviewed revision](../model_release/receipt-agent/reconciliation/README.md). Hosted serving and promotion remain unverified. | Evidence-bound drafts and abstentions carried by an external signed runtime receipt; the model is not the signer |
 | BrainNavigator | Brain / Khipu | `khipu:latest` observed locally. A signed local turn and byte replay of the original tensors are recorded. GGUF and production identity are unverified. Promotion is blocked. | Graph retrieval, contradiction, and evidence paths |
 | Operator | a-11-oy.com / a11oy.net | Planned adapter; `szl1:latest` is a shared fallback only | Governed API and tool routing |
 | Sentinel | Killinchu + Immune | Planned adapter; `szl1:latest` is a shared fallback only | Defensive triage and proposal-only remediation |

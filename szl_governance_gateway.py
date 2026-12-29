@@ -105,10 +105,28 @@ def classify(text: str, declared: str | None = None) -> dict[str, Any]:
 _TIER_ORDER = {"T0": 0, "T1": 1, "T2": 2, "T3": 3, "T4": 4, "T5": 5, "T6": 6}
 
 
+_COSMOS_TASK = "cosmos-video"
+_COSMOS_ID = "nvidia/Cosmos3-Nano"
+_COSMOS_REVISION = "45666784803b3a7ad577e0def405f9afcc3bddb2"
+
+
+def _video_candidate(model: dict[str, Any]) -> bool:
+    # Identity is necessary, never sufficient for runtime admission.
+    return (model.get("id") == _COSMOS_ID and model.get("revision") == _COSMOS_REVISION
+            and model.get("task") == _COSMOS_TASK and model.get("zone") == "AIRGAP"
+            and model.get("license") == "GREEN" and model.get("tier") in _TIER_ORDER
+            and type(model.get("ctx")) is int and model["ctx"] > 0)
+
+
 def route(query: str, *, classification: str | None = None,
           min_tier: str = "T1", task: str = "reason") -> dict[str, Any]:
     """Decide a route. Returns the full, auditable decision dict (no receipt yet)."""
+    video = task.strip().casefold() == _COSMOS_TASK if isinstance(task, str) else False
     cls = classify(query, classification)
+    if video:
+        task = _COSMOS_TASK
+        if cls["rank"] < _SENS_RANK["RESTRICTED"]:
+            cls = classify(query, "RESTRICTED")
     airgap_required = cls["rank"] >= _AIRGAP_FLOOR
     min_rank = _TIER_ORDER.get(min_tier.upper(), 1)
 
@@ -116,6 +134,11 @@ def route(query: str, *, classification: str | None = None,
     rejected: list[dict[str, Any]] = []
     for m in CATALOG:
         reasons = []
+        if video:
+            if not _video_candidate(m) or min_tier.upper() not in _TIER_ORDER:
+                reasons.append("cosmos-video-profile-required")
+        elif m.get("task") == _COSMOS_TASK or m["id"] == _COSMOS_ID:
+            reasons.append("video-only")
         if airgap_required and m["zone"] != "AIRGAP":
             reasons.append("cloud-egress-forbidden@sensitivity")
         if _TIER_ORDER.get(m["tier"], 0) < min_rank:
@@ -131,8 +154,9 @@ def route(query: str, *, classification: str | None = None,
         lic = {"GREEN": 0, "AMBER": 1, "RED": 2}.get(m["license"], 3)
         return (lic, _TIER_ORDER.get(m["tier"], 9), -m["ctx"])
 
-    eligible.sort(key=_score)
-    chosen = eligible[0] if eligible else None
+    if not video:
+        eligible.sort(key=_score)
+    chosen = eligible[0] if eligible and (not video or len(eligible) == 1) else None
 
     decision = {
         "task": task,
@@ -145,6 +169,13 @@ def route(query: str, *, classification: str | None = None,
         "policy": "sensitivity-first → license(GREEN) → smallest-tier → max-ctx",
         "honest": None if chosen else "no eligible model — raise tier ceiling or add an AIRGAP model",
     }
+    if video:
+        decision["policy"] = "private Cosmos video catalog check"
+        decision["execution_authorized"] = False
+        decision["honest"] = (
+            "Catalog match only. Runtime checks and operator approvals are still required."
+            if chosen else "No unique eligible Cosmos video revision. Generation is locked."
+        )
     return decision
 
 
@@ -160,6 +191,9 @@ def _emit_receipt(decision: dict[str, Any]) -> dict[str, Any]:
             "zone": (decision["chosen"] or {}).get("zone"),
             "min_tier": decision["min_tier"],
         }
+        if decision["task"] == _COSMOS_TASK:
+            payload.update(task=_COSMOS_TASK, revision=(decision["chosen"] or {}).get("revision"),
+                           execution_authorized=False)
         return dag.emit("route", payload)
     except Exception as e:  # honest: receipt unavailable, never faked
         return {"error": f"receipt-unavailable: {e}", "chain_verified": False}
@@ -276,7 +310,7 @@ h1{font-size:24px;margin:.2em 0;letter-spacing:.3px}
 .amber{background:rgba(210,153,34,.15);color:var(--amber)}
 .airgap{background:rgba(31,111,235,.18);color:#79b8ff}
 .cloud{background:rgba(217,180,106,.15);color:var(--gold)}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px 0}
+.card{min-width:0;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px 0}
 .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
 label{font-size:13px;color:var(--muted);display:block;margin-bottom:4px}
 input,select,textarea{width:100%;background:#0d141c;border:1px solid var(--line);
@@ -284,6 +318,11 @@ color:var(--ink);border-radius:8px;padding:9px 10px;font:inherit}
 textarea{min-height:70px;resize:vertical}
 button{background:var(--gold);color:#1a1205;border:0;border-radius:8px;padding:10px 18px;
 font-weight:700;cursor:pointer}button:hover{filter:brightness(1.08)}
+.catalog-scroll{max-width:100%;overflow-x:auto}
+.catalog-scroll table{min-width:660px}
+#task{margin-bottom:12px}
+#video-note{color:var(--muted);margin:0 0 12px}
+button:disabled{cursor:wait;opacity:.7}
 table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}
 th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
 th{color:var(--muted);font-weight:600}
@@ -304,7 +343,11 @@ and evolved into a sensitivity-first governance gateway. 0&nbsp;CDN — air-gap 
 <div class="grid2">
 <div class="card">
 <h3 style="margin-top:0">Route a request</h3>
-<label>Query / task description</label>
+<label for="task">Task</label>
+<select id="task"><option value="reason">Reasoning</option>
+<option value="cosmos-video">Cosmos video (private catalog check)</option></select>
+<p id="video-note" hidden>Checks the model catalog only. Your prompt stays in the browser. This check records a routing decision without starting a GPU job.</p>
+<label for="q">Query / task description</label>
 <textarea id="q" placeholder="e.g. Summarize the maritime targeting brief for the patrol sector…"></textarea>
 <div class="row" style="margin-top:10px">
 <div style="flex:1;min-width:140px"><label>Declared classification (floor)</label>
@@ -328,8 +371,8 @@ and evolved into a sensitivity-first governance gateway. 0&nbsp;CDN — air-gap 
 <h3 style="margin:0">Model catalog</h3>
 <span class="pill green" id="zonecount">loading…</span>
 </div>
-<table id="cat"><thead><tr><th>Model</th><th>Zone</th><th>Tier</th><th>License</th>
-<th>Weights</th><th>Ctx</th><th>Note</th></tr></thead><tbody></tbody></table>
+<div class="catalog-scroll" tabindex="0" role="region" aria-label="Model catalog"><table id="cat"><thead><tr><th>Model</th><th>Zone</th><th>Tier</th><th>License</th>
+<th>Weights</th><th>Ctx</th><th>Note</th></tr></thead><tbody></tbody></table></div>
 </div>
 
 <div class="card">
@@ -372,21 +415,40 @@ async function loadCat(){
   });
   $('#zonecount').textContent=d.airgap_models+' air-gap · '+d.cloud_models+' cloud · floor '+d.airgap_floor;
 }
+function setTask(){
+  const video=$('#task').value==='cosmos-video';
+  $('#q').disabled=video;
+  $('#video-note').hidden=!video;
+  $('#go').textContent=video?'Check video route':'Route & sign';
+  $('#out').textContent='Select a route to see the decision.';
+}
+$('#task').addEventListener('change',setTask);
+setTask();
 $('#go').addEventListener('click',async()=>{
   $('#out').textContent='routing…';
-  const body={query:$('#q').value,classification:$('#cls').value||null,min_tier:$('#mt').value,task:'reason'};
+  const task=$('#task').value;
+  const body={query:task==='cosmos-video'?'':$('#q').value,
+    classification:$('#cls').value||null,min_tier:$('#mt').value,task};
+  $('#go').disabled=true;
+  $('#task').disabled=true;
   try{
     const r=await fetch('/api/a11oy/v1/governance/route',{method:'POST',
       headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const d=await r.json();
+    if(!r.ok)throw Error('Route unavailable');
     const dec=d.decision;const ch=dec.chosen;
+    if(task==='cosmos-video' && (dec.task!==task || dec.execution_authorized!==false || !dec.honest))
+      throw Error('Video catalog check unavailable');
     let head='SENSITIVITY: '+dec.sensitivity.class+'  ('+dec.sensitivity.signals.join(', ')+')\\n';
     head+='AIR-GAP REQUIRED: '+dec.airgap_required+'\\n';
     head+='CHOSEN: '+(ch?ch.id+'  ['+ch.zone+' · '+ch.tier+' · '+ch.license+']':'(none — '+dec.honest+')')+'\\n';
-    head+='RECEIPT: seq#'+(d.receipt.seq!==undefined?d.receipt.seq:'?')+'  digest '+(d.receipt.digest||'n/a').slice(0,16)+'…\\n\\n';
+    if(task==='cosmos-video' && ch)head+=dec.honest+'\\n';
+    if(d.receipt.error)head+='Receipt unavailable.\\n';
+    else head+='RECEIPT: seq#'+(d.receipt.seq!==undefined?d.receipt.seq:'?')+'  digest '+(d.receipt.digest||'n/a').slice(0,16)+'…\\n\\n';
     $('#out').textContent=head+JSON.stringify(d,null,2);
     loadRec();
   }catch(e){$('#out').textContent='error: '+e;}
+  finally{$('#go').disabled=false;$('#task').disabled=false;}
 });
 async function loadRec(){
   try{

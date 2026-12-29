@@ -1,0 +1,1403 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Blackwell | A11oy Energy</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #071017;
+        color: #e7f2f6;
+        font:
+          15px/1.5 'Segoe UI',
+          Arial,
+          sans-serif;
+        --edge: #233542;
+        --soft: #9db4c1;
+        --gold: #ffc17a;
+        --cyan: #68e2eb;
+        --green: #81eab5;
+      }
+      main {
+        max-width: 1370px;
+        margin: auto;
+        padding: 22px 4vw 42px;
+      }
+      .bar,
+      .line,
+      .controls,
+      .row,
+      .brand {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 13px;
+      }
+      .brand {
+        justify-content: start;
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.09em;
+      }
+      .brand svg {
+        width: 32px;
+        height: 32px;
+      }
+      .bar {
+        border-bottom: 1px solid var(--edge);
+        padding-bottom: 17px;
+      }
+      .micro,
+      button,
+      .stamp {
+        font:
+          12px/1.38 Consolas,
+          monospace;
+        letter-spacing: 0.04em;
+      }
+      .micro {
+        text-transform: uppercase;
+        letter-spacing: 0.12em;
+        color: var(--soft);
+      }
+      .line {
+        margin: 26px 0 21px;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(30px, 4vw, 52px);
+        line-height: 1.12;
+        letter-spacing: -0.045em;
+        font-weight: 540;
+      }
+      h2 {
+        font-size: 21px;
+        letter-spacing: -0.02em;
+        font-weight: 540;
+      }
+      h3 {
+        font-size: 17px;
+        font-weight: 550;
+      }
+      p {
+        font-size: 14px;
+        color: #acc1ce;
+      }
+      .line p {
+        margin-top: 7px;
+      }
+      .stamp {
+        color: var(--soft);
+      }
+      .pill {
+        color: var(--gold);
+        font:
+          600 12px/1.6 Consolas,
+          monospace;
+        letter-spacing: 0.055em;
+        background: #32271e;
+        border: 1px solid #63442c;
+        border-radius: 4px;
+        padding: 5px 11px;
+        white-space: nowrap;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1.65fr) minmax(330px, 1fr);
+        gap: 18px;
+      }
+      .surface {
+        border: 1px solid var(--edge);
+        border-radius: 14px;
+        overflow: hidden;
+        background: #0c1923;
+      }
+      .view {
+        display: flex;
+        flex-direction: column;
+        position: relative;
+        min-height: 440px;
+        background: radial-gradient(ellipse at 48% 46%, #143442 0, #0a1d28 48%, #0a141e 83%);
+      }
+      .view .row,
+      .panel .row {
+        padding: 18px 20px;
+      }
+      .controls {
+        gap: 6px;
+      }
+      button,
+      .open {
+        border: 1px solid #344955;
+        background: #0e202b;
+        color: #d1e5eb;
+        border-radius: 6px;
+        padding: 8px 12px;
+        cursor: pointer;
+        text-decoration: none;
+      }
+      button:hover,
+      .open:hover {
+        border-color: var(--cyan);
+      }
+      button:focus-visible,
+      a:focus-visible,
+      canvas:focus-visible {
+        outline: 2px solid var(--cyan);
+        outline-offset: -3px;
+      }
+      .scene {
+        flex: 1;
+        min-height: 350px;
+        position: relative;
+      }
+      canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+        position: absolute;
+        touch-action: none;
+        cursor: grab;
+      }
+      canvas:active {
+        cursor: grabbing;
+      }
+      .hint {
+        display: flex;
+        justify-content: space-between;
+        padding: 14px 20px;
+        color: var(--soft);
+        font:
+          12px Consolas,
+          monospace;
+      }
+      .panel .row {
+        border-bottom: 1px solid var(--edge);
+      }
+      .gate {
+        display: flex;
+        align-items: center;
+        text-align: left;
+        width: 100%;
+        border: 0;
+        border-bottom: 1px solid var(--edge);
+        border-left: 3px solid transparent;
+        gap: 14px;
+        padding: 14px 17px;
+        border-radius: 0;
+        background: transparent;
+        min-height: 63px;
+        letter-spacing: 0;
+        font:
+          15px 'Segoe UI',
+          sans-serif;
+        color: #c5d8e1;
+      }
+      .gate:hover {
+        background: #122531;
+        border-bottom-color: var(--edge);
+      }
+      .gate[aria-pressed='true'] {
+        background: #152c38;
+        border-left-color: var(--cyan);
+        color: white;
+      }
+      .gate .num {
+        font:
+          12px Consolas,
+          monospace;
+        color: var(--soft);
+      }
+      .gate b {
+        font:
+          11px Consolas,
+          monospace;
+        margin-left: auto;
+        color: var(--gold);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      .gate b.good {
+        color: var(--green);
+      }
+      .detail {
+        padding: 18px 20px 20px;
+        min-height: 160px;
+      }
+      .detail p {
+        margin: 6px 0 10px;
+      }
+      .detail .micro {
+        color: var(--cyan);
+        font-size: 11px;
+      }
+      .detail .observation {
+        border-left: 2px solid var(--cyan);
+        padding: 3px 10px;
+        color: #d0e4ed;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+      }
+      .detail #need {
+        color: #dee9ef;
+      }
+      .host {
+        margin-top: 18px;
+        padding: 20px;
+      }
+      .host .row {
+        flex-wrap: wrap;
+      }
+      .host h2 {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .ok {
+        color: var(--green);
+        font:
+          12px Consolas,
+          monospace;
+        letter-spacing: 0.09em;
+      }
+      .metrics {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        margin: 19px 0 13px;
+      }
+      .metric {
+        border-left: 1px solid var(--edge);
+        padding-left: 20px;
+      }
+      .metric:first-child {
+        border: 0;
+        padding: 0;
+      }
+      .metric strong {
+        display: block;
+        font:
+          500 clamp(23px, 2.4vw, 32px) 'Segoe UI',
+          sans-serif;
+        letter-spacing: -0.03em;
+        margin: 2px 0;
+        color: #e5f8fa;
+      }
+      .metric small {
+        color: var(--soft);
+        font-size: 13px;
+      }
+      .foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin: 18px 0 0;
+      }
+      .foot a {
+        color: var(--cyan);
+        font-size: 13px;
+        text-underline-offset: 4px;
+      }
+      #notice {
+        max-width: 680px;
+        color: var(--soft);
+        font-size: 13px;
+      }
+      #note {
+        font-size: 12px;
+        color: var(--soft);
+        margin-top: 7px;
+      }
+      #reload {
+        color: var(--cyan);
+      }
+      .sep {
+        color: #4a6879;
+      }
+      @media (max-width: 950px) {
+        .layout {
+          grid-template-columns: 1fr;
+        }
+        .view {
+          min-height: 450px;
+        }
+        .metrics {
+          grid-template-columns: 1fr 1fr;
+          row-gap: 18px;
+        }
+        .metric:nth-child(odd) {
+          border: 0;
+          padding: 0;
+        }
+        .detail {
+          min-height: 0;
+        }
+      }
+      @media (max-width: 570px) {
+        main {
+          padding: 15px 12px 28px;
+        }
+        .line {
+          align-items: start;
+          flex-direction: column;
+        }
+        .bar .stamp,
+        .brand span,
+        .hint span:last-child {
+          display: none;
+        }
+        .view {
+          min-height: 345px;
+        }
+        .scene {
+          min-height: 270px;
+        }
+        .row,
+        .view .row,
+        .panel .row,
+        .detail {
+          padding: 13px;
+        }
+        .host {
+          padding: 14px;
+        }
+        .host .row {
+          padding: 0;
+        }
+        .micro {
+          font-size: 10px;
+        }
+        .hint {
+          justify-content: center;
+        }
+        .metric {
+          padding-left: 10px;
+        }
+        .gate {
+          min-height: 53px;
+          padding: 13px 12px;
+        }
+        .metric strong {
+          font-size: 22px;
+        }
+        .controls button {
+          font-size: 11px;
+          padding: 7px;
+        }
+        .bar {
+          gap: 6px;
+        }
+        .stamp {
+          font-size: 11px;
+        }
+        .brand {
+          gap: 8px;
+          font-size: 12px;
+        }
+        .host p {
+          font-size: 13px;
+        }
+      }
+      #back {
+        color: var(--cyan);
+        text-underline-offset: 4px;
+      }
+      .host .row {
+        flex-wrap: wrap;
+      }
+      #node {
+        color: var(--cyan);
+      }
+      #poolState {
+        color: var(--gold);
+      }
+      #poolState.ok {
+        color: var(--green);
+      }
+      .route-check {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 6px 18px;
+        margin-top: 16px;
+        padding-top: 16px;
+        border-top: 1px solid var(--edge);
+      }
+      .route-check h3 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .route-check .stamp {
+        color: var(--gold);
+        white-space: normal;
+      }
+      .route-check [data-match="true"] {
+        color: var(--cyan);
+      }
+      .route-check p {
+        grid-column: 1 / -1;
+        margin: 0;
+      }
+      .route-check small {
+        color: var(--soft);
+        grid-column: 1 / -1;
+      }
+      @media (max-width: 550px) {
+        .route-check {
+          grid-template-columns: 1fr;
+        }
+      }
+      #poolMsg {
+        max-width: 95ch;
+      }
+      .metric {
+        min-width: 0;
+      }
+      .metric strong {
+        overflow-wrap: anywhere;
+      }
+      .foot .controls {
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      .surface.host h2 {
+        flex-wrap: wrap;
+      }
+      button:disabled {
+        cursor: wait;
+      }
+      @media (max-width: 390px) {
+        .gate {
+          gap: 7px;
+          font-size: 14px;
+        }
+        .metric strong {
+          font-size: 19px;
+        }
+        .panel .row {
+          flex-wrap: wrap;
+        }
+        .row {
+          gap: 6px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header class="bar">
+        <div class="brand">
+          <svg viewBox="0 0 32 32" fill="none" stroke="#68e2eb" stroke-width="1.6">
+            <path d="M16 2 30 10 16 18 2 10Z M2 16 16 24 30 16 M2 22 16 30 30 22" /></svg
+          ><a id="back">A11oy <span> / Energy 3D</span></a>
+        </div>
+        <div class="controls">
+          <span class="stamp" id="stamp">Waiting for data</span><button id="reload">Refresh Space ↻</button>
+        </div>
+      </header>
+      <div class="line">
+        <div>
+          <h1>Blackwell</h1>
+          <p>A11oy &nbsp; / &nbsp; Compute pool and evidence</p>
+        </div>
+        <span class="pill" id="flag">Unverified</span>
+      </div>
+      <section class="layout">
+        <div class="surface view">
+          <div class="row">
+            <div class="micro">01 &nbsp; / &nbsp; Evidence map</div>
+            <div class="controls">
+              <button id="spin">Rotate</button><button id="reset">Reset view</button>
+            </div>
+          </div>
+          <div class="scene">
+            <canvas
+              id="scene"
+              tabindex="0"
+              role="img"
+              aria-label="Rotatable Blackwell chip and five numbered production checks. Select a check below or press keys 1 through 5."
+            ></canvas>
+          </div>
+          <div class="hint">
+            <span>Drag to orbit &nbsp;·&nbsp; Select a node</span
+            ><span>Logical view &nbsp; / &nbsp; 3D</span>
+          </div>
+        </div>
+        <div class="surface panel">
+          <div class="row">
+            <h2>Space checks</h2>
+            <span class="stamp" id="count">Awaiting checks</span>
+          </div>
+          <div id="gates"></div>
+          <div class="detail" aria-live="polite">
+            <h3 id="title"></h3>
+            <p id="why"></p>
+            <p class="observation" id="reading"></p>
+            <div class="micro">Required evidence</div>
+            <p id="need"></p>
+          </div>
+        </div>
+      </section>
+      <section class="surface host" aria-labelledby="poolHeading">
+        <div class="row">
+          <h2 id="poolHeading">Blackwell <span id="node">—</span></h2>
+          <span class="stamp" id="poolState" role="status">Unknown</span>
+        </div>
+        <p id="poolMsg" role="status">Waiting for the Space to report its pool.</p>
+        <div class="metrics" role="group" aria-label="Cumulative pool counts">
+          <div class="metric">
+            <div class="micro">Declared</div>
+            <strong id="declared">—</strong><small>All nodes</small>
+          </div>
+          <div class="metric">
+            <div class="micro">Configured</div>
+            <strong id="configured">—</strong><small>Routes set up</small>
+          </div>
+          <div class="metric">
+            <div class="micro">Reachable</div>
+            <strong id="reachable">—</strong><small>Probe passed</small>
+          </div>
+          <div class="metric">
+            <div class="micro">Discovered</div>
+            <strong id="discovered">—</strong><small>Verified receipts</small>
+          </div>
+          <div class="metric">
+            <div class="micro">Qualified</div>
+            <strong id="qualified">—</strong><small>Fresh successes</small>
+          </div>
+          <div class="metric">
+            <div class="micro">Serving</div>
+            <strong id="serving">—</strong><small>Serving receipts</small>
+          </div>
+        </div>
+        <p>Counts include later stages. Serving counts nodes with a recent serving-path receipt.
+          This view relies on Space verification. <span id="coverage">Probe coverage unknown.</span></p>
+        <div class="route-check" aria-live="polite" aria-atomic="true">
+          <h3>Restricted model route</h3>
+          <span class="stamp" id="routeState">Unchecked</span>
+          <p id="routeMsg">Waiting for the Space configuration.</p>
+          <small id="routeTime">Configuration only</small>
+        </div>
+      </section>
+      <footer class="foot">
+        <div>
+          <div id="notice" role="status">Waiting for the Space.</div>
+          <div id="note">
+            Checks cover the Space as a whole. They cannot establish which GPU handled a request or
+            authorize a release.
+          </div>
+        </div>
+        <div class="controls">
+          <a target="_blank" rel="noopener noreferrer" id="manifest">Manifest ↗</a
+          ><a target="_blank" rel="noopener noreferrer" id="pool">Compute pool ↗</a
+          ><button id="save">Export snapshot</button>
+        </div>
+      </footer>
+    </main>
+    <script>
+      'use strict';
+
+      const by = (id) => document.getElementById(id),
+        canvas = by('scene'),
+        ctx = canvas.getContext('2d');
+      const specs = [
+        [
+          'Energy operator',
+          'Energy operator',
+          'No GPU answered the latest sweep.',
+          'An authenticated meter must bracket a governed model request on the same GPU.',
+        ],
+        [
+          'Energy provenance chain',
+          'Energy chain',
+          'The serving process has no entries in its energy chain.',
+          'The Space must verify its chain and a measured window linked to a completed job.',
+        ],
+        [
+          'Sovereign compute fabric',
+          'Compute fabric',
+          'No sovereign GPU has a verified inference receipt.',
+          'The enrolled node must return a fresh receipt bound to the exact served model and its digest.',
+        ],
+        [
+          'Governance / restraint',
+          'Governance',
+          'The runtime has no verified receipt signature.',
+          'A healthy runtime signer must sign a real governed action. The current process must verify it.',
+        ],
+        [
+          'Composite inference-provenance receipt',
+          'Composite receipt',
+          'No signed composite receipt has been observed in the serving process.',
+          'One governed action must link the model, policy verdict and energy evidence in a verified signed receipt.',
+        ],
+      ];
+      let state = [],
+        selected = 0,
+        observation = null,
+        poolNow,
+        expiration,
+        angle = -0.54,
+        tilt = 0.64,
+        spin = false,
+        hold = null,
+        hot = [],
+        moving = 0;
+      function select(i) {
+        selected = i;
+        by('gates')
+          .querySelectorAll('button')
+          .forEach((b, n) => b.setAttribute('aria-pressed', n === i ? 'true' : 'false'));
+        by('title').textContent = specs[i][1];
+        by('why').textContent = state[i].explanation;
+        by('reading').textContent = state[i].reading || 'Waiting for current observations.';
+        by('need').textContent = specs[i][3];
+        draw();
+      }
+      function render() {
+        let ready = state.filter((x) => x.ready === true).length,
+          unknown = state.filter((x) => x.ready === null).length;
+        by('count').textContent = unknown ? 'Unverified' : ready + ' / 5 passed';
+        by('flag').textContent =
+          'Space' +
+          ' · ' +
+          (unknown ? 'Unverified' : ready === 5 ? '5 checks passed' : 5 - ready + ' blocked');
+        by('gates').replaceChildren();
+        state.forEach((s, i) => {
+          const b = document.createElement('button'),
+            n = document.createElement('span'),
+            v = document.createElement('b');
+          b.className = 'gate';
+          n.className = 'num';
+          n.textContent = '0' + (i + 1);
+          v.textContent = s.ready === true ? 'Passed' : s.ready === false ? 'Blocked' : 'Unknown';
+          if (s.ready === true) v.className = 'good';
+          b.append(n, document.createTextNode(specs[i][1]), v);
+          b.onclick = () => select(i);
+          by('gates').append(b);
+        });
+        select(selected);
+      }
+      function draw() {
+        const box = canvas.getBoundingClientRect(),
+          w = box.width,
+          h = box.height,
+          d = Math.min(devicePixelRatio || 1, 2);
+        if (!ctx || !w || !h) return;
+        if (canvas.width !== Math.round(w * d) || canvas.height !== Math.round(h * d)) {
+          canvas.width = Math.round(w * d);
+          canvas.height = Math.round(h * d);
+        }
+        ctx.setTransform(d, 0, 0, d, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        const scale = Math.min(w / 660, h / 414),
+          ox = w / 2,
+          oy = h * 0.52,
+          S = Math.sin(angle),
+          C = Math.cos(angle),
+          T = Math.sin(tilt),
+          U = Math.cos(tilt);
+        function P(x, y, z) {
+          let X = x * C - z * S,
+            Z = x * S + z * C,
+            k = (scale * 1150) / (1150 - Z * U - y * T);
+          return [ox + k * X, oy + k * (Z * T - y * U)];
+        }
+        function line(points, c, th = 1, fill) {
+          ctx.beginPath();
+          points.forEach((p, i) => (i ? ctx.lineTo(...p) : ctx.moveTo(...p)));
+          if (fill) {
+            ctx.closePath();
+            ctx.fillStyle = fill;
+            ctx.fill();
+          }
+          ctx.strokeStyle = c;
+          ctx.lineWidth = th;
+          ctx.stroke();
+        }
+        const ring = (r, y, c) =>
+          line(
+            Array.from({ length: 101 }, (_, i) =>
+              P(r * Math.cos((i * Math.PI) / 50), y, r * Math.sin((i * Math.PI) / 50)),
+            ),
+            c,
+          );
+        for (let a = -420; a <= 420; a += 30) {
+          line([P(-470, -53, a), P(470, -53, a)], '#3e7f9027');
+          line([P(a, -53, -470), P(a, -53, 470)], '#3e7f9027');
+        }
+        for (let r of [141, 179, 196, 253, 260]) ring(r, -41, '#3d87985c');
+        for (let i = 0; i < 120; i++) {
+          let a = (i * Math.PI) / 60;
+          line(
+            [
+              P(254 * Math.cos(a), -41, 254 * Math.sin(a)),
+              P((i % 5 ? 258 : 265) * Math.cos(a), -41, (i % 5 ? 258 : 265) * Math.sin(a)),
+            ],
+            i % 5 ? '#5498a267' : '#85c3c998',
+          );
+        }
+        hot = [];
+        for (let i = 0; i < 5; i++) {
+          let a = (i * 2 * Math.PI) / 5 - 1.57,
+            xx = Math.cos(a),
+            zz = Math.sin(a),
+            col = state[i].ready === true ? '#81eab5' : state[i].ready === false ? '#ffc17a' : '#96aebb';
+          let x = xx * 246,
+            z = zz * 246,
+            y = -15 - 14 * Math.cos(i * 1.4),
+            pt = P(x, y, z);
+          ctx.setLineDash(state[i].ready === true ? [] : [4, 4]);
+          line(
+            [P(0, -25, 0), P(xx * 205, -25, zz * 205), P(x, -25, z), pt],
+            i === selected ? col : col + '69',
+            i === selected ? 2 : 1,
+          );
+          ctx.setLineDash([]);
+          hot.push({ pt, col, i });
+        }
+        function plate(rx, rz, y, t, face, edge) {
+          const corners = [
+              [-rx, -rz],
+              [rx, -rz],
+              [rx, rz],
+              [-rx, rz],
+            ],
+            pts = (h) => corners.map(([x, z]) => P(x, h, z)),
+            top = pts(y),
+            bottom = pts(y - t);
+          for (let i = 0; i < 4; i++) {
+            let j = (i + 1) % 4;
+            if ((i === 0 && C < 0) || (i === 1 && S > 0) || (i === 2 && C > 0) || (i === 3 && S < 0))
+              line([bottom[i], bottom[j], top[j], top[i]], edge, 1, '#0e3040');
+          }
+          line([...top, top[0]], edge, 1.1, face);
+        }
+        plate(128, 95, -23, 16, '#0e2735', '#438391');
+        plate(126, 93, -17, 5, '#123546', '#67b4c2');
+        for (let i = -116; i <= 116; i += 8)
+          for (let z of [-1, 1])
+            line([P(i, -16, z * 92), P(i, -16, z * 77), P(i * 0.86, -16, z * 65)], '#5bacbf90', 1);
+        for (let i = -75; i <= 75; i += 6)
+          for (let x of [-1, 1])
+            line([P(x * 124, -16, i), P(x * 108, -16, i), P(x * 95, -16, i * 0.8)], '#6bc5cc85', 1);
+        plate(96, 68, 0, 9, '#0c3543', '#58c6d5');
+        for (let x of [-1, 1])
+          for (let i = -2; i <= 2; i++) {
+            let a = i * 22,
+              b = x * 80;
+            line(
+              [P(b - 10, 2, a - 8), P(b + 10, 2, a - 8), P(b + 10, 2, a + 8), P(b - 10, 2, a + 8)],
+              '#79c5c7',
+              0.75,
+              '#235c69',
+            );
+          }
+        ctx.shadowColor = '#00ccef';
+        ctx.shadowBlur = 15;
+        plate(64, 51, 16, 8, '#13566a', '#69e3ed');
+        ctx.shadowBlur = 0;
+        for (let x = -55; x < 55; x += 14)
+          for (let z = -43; z < 43; z += 15)
+            line(
+              [P(x, 17, z), P(x + 11, 17, z), P(x + 11, 17, z + 11), P(x, 17, z + 11)],
+              '#6ff7ff70',
+              0.55,
+              '#358998',
+            );
+        for (let i = 0; i < 5; i++) ring(62 - i * 6, 22 + i * 8, '#60daff3a');
+        let p = P(0, 77, 0);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = 'bold ' + Math.max(11, 14 * scale) + 'px monospace';
+        ctx.fillStyle = '#c6fbff';
+        ctx.shadowColor = '#03cef0';
+        ctx.shadowBlur = 10;
+        ctx.fillText('BLACKWELL', p[0], p[1]);
+        ctx.shadowBlur = 0;
+        for (let {
+          pt: [x, y],
+          col,
+          i,
+        } of hot) {
+          const r = Math.max(14, 16 * scale);
+          y = Math.max(r + 6, Math.min(h - r - 6, y));
+          hot[i].pt[1] = y;
+          if (i === selected) {
+            ctx.shadowBlur = 12;
+            ctx.shadowColor = col;
+            ctx.beginPath();
+            ctx.arc(x, y, r + 5, 0, 7);
+            ctx.strokeStyle = col;
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+          }
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, 7);
+          ctx.fillStyle = i === selected ? col : '#14202a';
+          ctx.fill();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.font = 'bold ' + Math.max(12, Math.round(r * 0.83)) + 'px monospace';
+          ctx.fillStyle = i === selected ? '#0a1922' : col;
+          ctx.fillText('0' + (i + 1), x, y + 0.6);
+        }
+      }
+      function turn() {
+        if (!spin) return;
+        angle += 0.004;
+        draw();
+        moving = requestAnimationFrame(turn);
+      }
+      function stop() {
+        spin = false;
+        cancelAnimationFrame(moving);
+        by('spin').textContent = 'Rotate';
+      }
+      by('spin').onclick = () => {
+        if (spin) stop();
+        else {
+          spin = true;
+          by('spin').textContent = 'Pause';
+          turn();
+        }
+      };
+      by('reset').onclick = () => {
+        stop();
+        angle = -0.54;
+        tilt = 0.64;
+        draw();
+      };
+      canvas.onpointerdown = (e) => {
+        stop();
+        hold = [e.clientX, e.clientY, angle, tilt];
+        canvas.setPointerCapture(e.pointerId);
+      };
+      canvas.onpointermove = (e) => {
+        if (!hold) return;
+        angle = hold[2] + (e.clientX - hold[0]) * 0.009;
+        tilt = Math.max(0.48, Math.min(0.76, hold[3] + (e.clientY - hold[1]) * 0.004));
+        draw();
+      };
+      canvas.onpointerup = (e) => {
+        if (!hold) return;
+        let box = canvas.getBoundingClientRect();
+        if (Math.hypot(e.clientX - hold[0], e.clientY - hold[1]) < 6) {
+          let q = hot.find(
+            (h) => Math.hypot(e.clientX - box.left - h.pt[0], e.clientY - box.top - h.pt[1]) < 26,
+          );
+          if (q) select(q.i);
+        }
+        hold = null;
+      };
+      canvas.onpointercancel = () => (hold = null);
+      canvas.onkeydown = (e) => {
+        if (/^[1-5]$/.test(e.key)) select(Number(e.key) - 1);
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          stop();
+          angle += e.key === 'ArrowRight' ? 0.15 : -0.15;
+          draw();
+        }
+      };
+      // Keep pool membership separate from the five Space-wide checks.
+      const origin = location.origin;
+      const hosted =
+        (location.protocol === 'https:' || location.protocol === 'http:') && origin !== 'null';
+      if (hosted) {
+        by('back').href = origin + '/energy-3d';
+        by('manifest').href = origin + '/api/a11oy/v1/frontier/manifest';
+        by('pool').href = origin + '/api/a11oy/v1/compute-pool/v1';
+      }
+      const freshness = 120000;
+      const levels = ['DECLARED', 'CONFIGURED', 'REACHABLE', 'DISCOVERED', 'QUALIFIED', 'SERVING'];
+      const reasons = [
+        'no_gpu_reachable',
+        'no_chain_entries',
+        'sovereign_gpu_inference_not_verified',
+        'cryptographic_signature_not_verified',
+        'artifact_not_minted',
+      ];
+      function requireValue(valid) {
+        if (!valid) throw Error('Unverified response');
+      }
+      function instant(value) {
+        requireValue(
+          typeof value === 'string' &&
+            /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(value),
+        );
+        const t = Date.parse(value);
+        requireValue(
+          Number.isFinite(t) &&
+            new Date(t).toISOString().slice(0, 19) === value.slice(0, 19) &&
+            t <= Date.now() + 30000,
+        );
+        return t;
+      }
+      function describeEvidence(i, tile) {
+        const count = (v) => Number.isSafeInteger(v) && v >= 0 ? v.toLocaleString('en-US') : '—';
+        const quantity = (v, one, many = one + 's') => count(v) + ' ' + (v === 1 ? one : many);
+        const yesNo = (v) => v === true ? 'Verified' : v === false ? 'Unverified' : 'Unknown';
+        if (i === 0) {
+          const status = tile.running === true ? 'Running' : tile.running === false ? 'Stopped' : 'Unknown';
+          return status + ' · ' + quantity(tile.jobs_done, 'job') + ' · ' + quantity(tile.window_measured_jobs, 'metered window') +
+            '. Whole-GPU readings do not establish per-request cost.';
+        }
+        if (i === 1) return quantity(tile.measured_entries, 'measured entry', 'measured entries') + ' · ' +
+          quantity(tile.length, 'total entry', 'total entries') + '. Chain integrity does not establish authorship.';
+        if (i === 2) return quantity(tile.sovereign_gpu_reachable, 'sovereign GPU') + ' reached · ' +
+          quantity(tile.inference_verified_nodes, 'node') + ' with verified inference across the pool.';
+        if (i === 3) return yesNo(tile.signature_verified) + ' runtime signature';
+        return quantity(tile.chain_length, 'chain entry', 'chain entries') + ' · ' + yesNo(tile.signature_verified) + ' signature';
+      }
+
+      function energyDeadline(m) {
+        const tile = m.capabilities.find((v) => v?.name === 'Energy operator');
+        if (tile.operational_readiness.ready !== true) return Infinity;
+        requireValue(tile.running === true && tile.measurement_scope === 'BOUNDED_METER_WINDOW');
+        requireValue(tile.label === 'MEASURED' && Number.isSafeInteger(tile.window_measured_jobs) &&
+          tile.window_measured_jobs > 0 && Number.isFinite(tile.window_joules_measured_total) &&
+          tile.window_joules_measured_total > 0 && Number.isSafeInteger(tile.gpu_nodes_reachable) &&
+          tile.gpu_nodes_reachable > 0);
+        const last = instant(tile.last_window_measured_at);
+        const sample = instant(tile.window_observed_at);
+        const declared = Date.parse(tile.window_expires_at);
+        const age = tile.window_age_s, limit = tile.window_max_age_s;
+        requireValue(typeof tile.window_expires_at === 'string' &&
+          /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(tile.window_expires_at));
+        requireValue(Number.isFinite(declared) && new Date(declared).toISOString().slice(0, 19) ===
+          tile.window_expires_at.slice(0, 19) && Number.isFinite(limit) && limit > 0 &&
+          Number.isFinite(age) && age >= 0 && age < limit && last <= sample && sample <= instant(m.timestamp_utc));
+        return Math.min(declared, last + limit * 1000, sample + (limit - age) * 1000);
+      }
+
+      function checks(m) {
+        requireValue(
+          m.ok === true &&
+            m.service === 'a11oy.frontier.manifest' &&
+            m.endpoint === 'frontier/manifest' &&
+            Array.isArray(m.capabilities),
+        );
+        return specs.map(([name, label, detail], i) => {
+          const hits = m.capabilities.filter((c) => c?.name === name),
+            x = hits[0]?.operational_readiness;
+          requireValue(
+            hits.length === 1 &&
+              typeof x?.ready === 'boolean' &&
+              x.state === (x.ready ? 'READY' : 'NOT_READY'),
+          );
+          requireValue(Array.isArray(x.reasons) && x.reasons.every((v) => typeof v === 'string'));
+          if (x.ready)
+            requireValue(
+              !x.reasons.length &&
+                x.source_reachable === true &&
+                hits[0].operational_evidence?.satisfied === true,
+            );
+          const explanation = x.ready
+            ? 'The Space reports this check passed.'
+            : x.reasons.includes(reasons[i])
+              ? detail
+              : 'The Space reports this check blocked.';
+          return { name, ready: x.ready, explanation, reading: describeEvidence(i, hits[0]) };
+        });
+      }
+      // Preserve UTC microseconds for equality. Date.parse alone truncates them.
+      function utcKey(value) {
+        if (typeof value !== 'string') return null;
+        const m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?(?:Z|\+00:00)$/.exec(value);
+        if (!m) return null;
+        const ms = Date.parse(value);
+        if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 19) !== m[1]) return null;
+        return m[1] + '.' + (m[2] || '').padEnd(6, '0') + 'Z';
+      }
+      function receiptMatch(m, blackwell) {
+        if (!blackwell?.ready) return 'none';
+        const compute = m.capabilities.filter((c) => c?.category === 'compute');
+        const tile = compute[0];
+        if (
+          compute.length !== 1 ||
+          tile.name !== 'Sovereign compute fabric' ||
+          tile.operational_readiness?.ready !== true ||
+          tile.inference_verified !== true ||
+          tile.sovereign_inference_verified !== true ||
+          !Array.isArray(tile.inference_evidence) ||
+          tile.inference_evidence.length !== tile.inference_verified_nodes
+        ) return 'unconfirmed';
+        const ids = new Set();
+        let match = false;
+        for (const row of tile.inference_evidence) {
+          const id = row?.node;
+          if (typeof id !== 'string' || !id || id !== id.trim() || ids.has(id.toLowerCase()))
+            return 'unconfirmed';
+          ids.add(id.toLowerCase());
+          if (id !== blackwell.node_id) continue;
+          const receipt = blackwell.inference_receipt;
+          const observed = utcKey(row.observed_at);
+          match =
+            row.model_id === receipt.model_id &&
+            row.receipt_sha256 === receipt.receipt_sha256 &&
+            observed !== null &&
+            observed === utcKey(receipt.observed_at) &&
+            instant(receipt.observed_at) <= instant(m.timestamp_utc) + 30000;
+        }
+        if (!match) return 'unconfirmed';
+        return blackwell.state === 'SERVING' ? 'serving' : 'qualified';
+      }
+      function inspect(m, p) {
+        const mt = instant(m.timestamp_utc),
+          pt = instant(p.generated_at);
+        requireValue(Math.abs(mt - pt) <= 30000);
+        let end = Math.min(mt, pt) + freshness;
+        const age = p.receipt_freshness_seconds;
+        requireValue(
+          p.schema_version === 'szl.compute-pool/v1' &&
+            p.source_surface === 'szl_backend_hardening.probe_fabric_pool' &&
+            Array.isArray(p.nodes),
+        );
+        requireValue(Number.isInteger(age) && age >= 30 && age <= 3600);
+        const names = new Set(),
+          totals = levels.map(() => 0);
+        let node = 'Absent', blackwell = null,
+          unknown = 0,
+          reason = 'absent';
+        for (const n of p.nodes) {
+          const id = n.node_id,
+            level = levels.indexOf(n.state);
+          requireValue(
+            typeof id === 'string' &&
+              id.trim() === id &&
+              id.length > 0 &&
+              id.length <= 128 &&
+              !names.has(id.toLowerCase()) &&
+              level >= 0,
+          );
+          names.add(id.toLowerCase());
+          requireValue(n.configuration.value === (level >= 1) && n.ready === (level >= 4));
+          // A public endpoint may respond even when no model credentials are configured.
+          requireValue([true, false, null].includes(n.reachability.value));
+          requireValue((n.configuration.value && n.reachability.value === true) === (level >= 2));
+          if (level >= 1 && n.reachability.value === null) unknown++;
+          if (level >= 1 && n.reachability.value !== null) {
+            requireValue(n.reachability.evidence_class === 'MEASURED');
+            const probe = instant(n.reachability.observed_at);
+            requireValue(probe <= pt + 30000);
+            end = Math.min(end, probe + freshness);
+          }
+          const r = n.inference_receipt;
+          if (level === 2) requireValue(r?.verified !== true);
+          if (level >= 3) {
+            requireValue(
+              r.verified === true &&
+                typeof r.fresh === 'boolean' &&
+                r.bounded === true &&
+                r.evidence_class === 'MEASURED',
+            );
+            requireValue(
+              typeof r.model_id === 'string' &&
+                r.model_id.trim().length > 0 &&
+                [r.model_digest_sha256, r.receipt_sha256].every(
+                  (s) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s),
+                ),
+            );
+            if (level >= 4) requireValue(r.fresh);
+            if (r.fresh) {
+              const observed = instant(r.observed_at);
+              requireValue(observed <= pt + 30000 && pt - observed < age * 1000);
+              end = Math.min(end, observed + age * 1000);
+            }
+          }
+          if (id.toLowerCase() === 'blackwell-primary') {
+            requireValue(id === 'blackwell-primary' && n.kind === 'sovereign-gpu' && n.sovereign === true);
+            blackwell = n;
+            node = n.state[0] + n.state.slice(1).toLowerCase();
+            reason = [
+              'unconfigured',
+              n.reachability.value === null ? 'unknown' : 'offline',
+              'unverified',
+              r?.fresh ? 'unsuccessful' : 'expired',
+              'qualified',
+              'serving',
+            ][level];
+          }
+          for (let i = 0; i <= level; i++) totals[i]++;
+        }
+        requireValue(
+          levels.every((key, i) => p.counts[key.toLowerCase()] === totals[i]) &&
+            p.counts.ready === totals[4],
+        );
+        const decisions = checks(m);
+        end = Math.min(end, energyDeadline(m));
+        requireValue(end > Date.now());
+        return {
+          manifest_at: m.timestamp_utc,
+          pool_at: p.generated_at,
+          expires_at: new Date(end).toISOString(),
+          checks: decisions,
+          pool: {
+            ...Object.fromEntries(levels.map((k, i) => [k.toLowerCase(), totals[i]])),
+            node,
+            reason,
+            unknown,
+            receipt_match: receiptMatch(m, blackwell),
+          },
+          release_authorized: false,
+        };
+      }
+      const routeLabels = new Map([
+        ['MODEL_ID_MISSING', ['Not configured', 'The Space has no private model selected.']],
+        ['MODEL_ID_INVALID', ['Invalid configuration', 'The configured model ID has an invalid format.']],
+        ['ROUTE_MODEL_MISMATCH', ['Model mismatch', 'The configured model differs from the restricted route selection.']],
+        ['PRIVATE_ROUTE_UNAVAILABLE', ['Unavailable', 'The Space could not confirm its restricted route.']],
+        ['ROUTE_MATCH_ONLY', ['Configuration matches', 'The selected model matches the restricted route. Live inventory, metering and inference still require separate checks.']],
+      ]);
+      function validateRoute(value) {
+        requireValue(value?.schema === 'szl.blackwell-route/v1' && routeLabels.has(value.result));
+        const t = instant(value.checked_at);
+        requireValue(t <= Date.now() + 5000 && t + freshness > Date.now());
+        return { result: value.result, checked_at: value.checked_at };
+      }
+      async function readRoute(signal) {
+        requireValue(hosted);
+        const url = origin + '/api/a11oy/v1/energy/operator/blackwell-route';
+        const res = await fetch(url, {
+          signal, mode: 'same-origin', credentials: 'omit', cache: 'no-store',
+          redirect: 'error', referrerPolicy: 'no-referrer',
+        });
+        requireValue(res.ok && !res.redirected && res.url === url);
+        requireValue(res.headers.get('content-type')?.split(';')[0] === 'application/json');
+        return validateRoute(await res.json());
+      }
+      // Each request keeps its own clock until the reading is discarded.
+      // Count time spent fetching. A forward wall jump (including sleep)
+      // consumes the budget even if a later clock correction reverses it.
+      function evidenceClock() {
+        const elapsed = () => globalThis.performance?.now() ?? Date.now();
+        let previous = elapsed();
+        let estimate = Date.now();
+        return () => {
+          const current = elapsed();
+          const delta = current - previous;
+          previous = current;
+          estimate = Math.max(Date.now(), estimate + delta);
+          if (delta < 0 || !Number.isFinite(estimate)) estimate = Infinity;
+          return estimate;
+        };
+      }
+      let routeReading = null, routeTimer, routeNow, routeRequest = 0;
+      function showRoute(value, pending = false, now = null) {
+        clearTimeout(routeTimer);
+        const left = value ? Date.parse(value.checked_at) + freshness - now() : 0;
+        if (!(left > 0)) value = null;
+        routeNow = value ? now : null;
+        routeReading = value;
+        const [label, msg] = value
+          ? routeLabels.get(value.result)
+          : pending
+            ? ['Checking…', 'Reading the Space configuration.']
+            : ['Unverified', 'No current route check. Refresh the Space to try again.'];
+        by('routeState').textContent = label;
+        by('routeState').dataset.match = String(value?.result === 'ROUTE_MATCH_ONLY');
+        by('routeMsg').textContent = msg;
+        by('routeTime').textContent = value
+          ? 'Configuration only · ' + value.checked_at.slice(0, 19).replace('T', ' ') + ' UTC'
+          : 'Configuration only';
+        if (value) routeTimer = setTimeout(expireRoute, left);
+      }
+      function expireRoute() {
+        if (!routeReading) return;
+        const left = Date.parse(routeReading.checked_at) + freshness - routeNow();
+        if (left <= 0) showRoute(null);
+        else {
+          clearTimeout(routeTimer);
+          routeTimer = setTimeout(expireRoute, left);
+        }
+      }
+      // Bound both network and body reads. A suspended tab can delay its timer,
+      // and a body reader can ignore abort. Never publish a late result.
+      async function withinDeadline(budget, readValue, now) {
+        const ctrl = new AbortController();
+        const end = now() + budget;
+        const late = () => now() >= end;
+        let timer;
+        try {
+          const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(Error('Deadline exceeded')), budget);
+          });
+          const result = await Promise.race([readValue(ctrl.signal), timeout]);
+          if (late()) return null;
+          return result;
+        } catch (error) {
+          if (late()) return null;
+          throw error;
+        } finally {
+          clearTimeout(timer);
+          ctrl.abort();
+        }
+      }
+      async function refreshRoute() {
+        const id = ++routeRequest;
+        showRoute(null, true);
+        try {
+          const now = evidenceClock();
+          const value = await withinDeadline(4000, readRoute, now);
+          if (id === routeRequest) showRoute(value, false, now);
+        } catch {
+          if (id === routeRequest) showRoute(null);
+        }
+      }
+      function snapshot(data) {
+        expireRoute();
+        const stamp = Date.parse(routeReading?.checked_at);
+        const aligned = [data.manifest_at, data.pool_at].every((t) => Math.abs(Date.parse(t) - stamp) <= 30000);
+        return { ...data, route_configuration: aligned ? routeReading : null, release_authorized: false };
+      }
+      function update(data, message, now = null) {
+        clearTimeout(expiration);
+        const left = data ? Date.parse(data.expires_at) - now() : 0;
+        if (data && !(left > 0)) {
+          data = null;
+          message = 'This reading expired. Refresh to check again.';
+        }
+        poolNow = data ? now : null;
+        observation = data;
+        state =
+          data?.checks ??
+          specs.map((s) => ({ name: s[0], ready: null, explanation: 'Current evidence is unavailable.' }));
+        by('notice').textContent = message;
+        by('stamp').textContent = data
+          ? new Date(data.manifest_at).toISOString().slice(0, 19).replace('T', ' ') + ' UTC'
+          : 'Unverified';
+        for (const k of [...levels.map((v) => v.toLowerCase()), 'node'])
+          by(k).textContent = data?.pool[k] ?? '—';
+        const reason = data?.pool.reason;
+        const [title, detail] = {
+          absent: ['Not listed', 'This Space has no Blackwell entry. Check enrollment and the model pin.'],
+          unconfigured: ['Declared only', 'Check the configured route before attempting qualification.'],
+          unknown: ['Probe unknown', 'No current transport result. Refresh the probe to check reachability.'],
+          offline: ['Probe failed', 'The latest transport check failed. Check the private forward and model inventory.'],
+          unverified: ['Probe passed', 'No verified inference receipt. Check the node binding and model digest.'],
+          expired: ['Outside time window', 'The verified receipt is stale or future-dated. Check clocks and collect a fresh receipt.'],
+          unsuccessful: ['Inference failed', 'The latest verified receipt did not report success. Review the bounded request.'],
+          qualified: ['Qualified', 'This Space reports a fresh successful test. Serving-path evidence is still missing.'],
+          serving: ['Serving', 'This Space reports a recent serving-path success. Current load and release approval remain separate.'],
+        }[reason] ?? ['Unknown', 'No verified pool reading.'];
+        const match = data?.pool.receipt_match;
+        const confirmed = match === 'serving' || match === 'qualified';
+        by('poolState').textContent = match === 'unconfirmed' ? 'Match unconfirmed' : title;
+        by('poolState').classList.toggle('ok', match === 'serving');
+        by('poolMsg').textContent = match === 'unconfirmed'
+          ? 'The pool reports a receipt. The manifest does not confirm the same Blackwell observation.'
+          : confirmed
+            ? detail + ' The model, receipt and time agree across both readings. This view does not verify signatures.'
+            : detail;
+        by('coverage').textContent = data
+          ? 'Configured nodes with unknown transport · ' + data.pool.unknown + '.'
+          : 'Probe coverage unknown.';
+        if (data) expiration = setTimeout(expire, left);
+        by('save').disabled = !data;
+        render();
+      }
+      function expire() {
+        expireRoute();
+        if (!observation) return;
+        const left = Date.parse(observation.expires_at) - poolNow();
+        if (left <= 0) update(null, 'This reading expired. Refresh to check again.');
+        else {
+          clearTimeout(expiration);
+          expiration = setTimeout(expire, left);
+        }
+      }
+      async function read(id, signal) {
+        requireValue(hosted && (id === 'manifest' || id === 'pool'));
+        const url = by(id).href;
+        requireValue(new URL(url).origin === origin);
+        const res = await fetch(url, {
+          mode: 'same-origin',
+          cache: 'no-store',
+          credentials: 'omit',
+          redirect: 'error',
+          referrerPolicy: 'no-referrer',
+          signal,
+        });
+        requireValue(!res.redirected && res.url === url);
+        requireValue(res.ok && res.headers.get('content-type')?.split(';')[0] === 'application/json');
+        return res.json();
+      }
+      async function refresh() {
+        if (!hosted) {
+          by('reload').disabled = true;
+          by('reload').textContent = 'Offline';
+          showRoute(null);
+          by('routeMsg').textContent = 'The route check needs a live connection to the Space.';
+          update(null, 'Open this view on the A11oy site to check the live Space.');
+          return;
+        }
+        if (by('reload').disabled) return;
+        by('reload').disabled = true;
+        by('reload').textContent = 'Checking…';
+        void refreshRoute();
+        update(null, 'Requesting the manifest and compute pool…');
+        try {
+          const now = evidenceClock();
+          const data = await withinDeadline(18000, async (signal) => {
+            const [m, p] = await Promise.all(['manifest', 'pool'].map((id) => read(id, signal)));
+            return inspect(m, p);
+          }, now);
+          if (!data) {
+            update(null, 'The 18-second check timed out. Refresh to try again.');
+            return;
+          }
+          update(
+            data,
+            'Space readings expire at ' + data.expires_at.slice(11, 19) + ' UTC. Refresh to check again.',
+            now,
+          );
+        } catch {
+          update(
+            null,
+            'Could not confirm two fresh, consistent readings. Check the source links and refresh.',
+          );
+        } finally {
+          by('reload').disabled = false;
+          by('reload').textContent = 'Refresh Space ↻';
+        }
+      }
+      by('reload').onclick = refresh;
+      by('save').onclick = () => {
+        expire();
+        if (!observation) return;
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(
+          new Blob([JSON.stringify(snapshot(observation), null, 2)], { type: 'application/json' }),
+        );
+        a.download = 'a11oy-blackwell-checks.json';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1200);
+      };
+      new ResizeObserver(draw).observe(canvas);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stop();
+        expire();
+        expireRoute();
+      });
+      window.addEventListener('pageshow', () => {
+        expire();
+        expireRoute();
+      });
+      refresh();
+    </script>
+  </body>
+</html>

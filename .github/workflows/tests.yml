@@ -15,6 +15,30 @@ permissions:
   packages: read
 
 jobs:
+  p4-release-lifecycle:
+    name: P4 release lifecycle on disposable PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install pinned lifecycle test dependencies
+        run: >-
+          python -m pip install --only-binary=:all: --require-hashes
+          -r .github/requirements/ci-core.txt
+          -r .github/requirements/ci-p4-isolated-py312.txt
+      - name: Exercise migrations, leases, proof checks and UI states
+        run: bash .github/scripts/test_p4_isolated.sh
+
   yachay-lean-snapshot:
     name: Historical Lean snapshot identity
     runs-on: ubuntu-latest
@@ -88,6 +112,7 @@ jobs:
           tests/test_model_endpoint_credentials.py
           tests/test_energy_ledger_observation.py
           tests/test_model_access.py test_provider_http.py
+          tests/test_ollama_responses.py
           tests/test_model_companion_boundary.py
           tests/test_model_declaration_check.py
           tests/test_collector_reason_codes.py
@@ -123,6 +148,10 @@ jobs:
           tests/test_second_brain_release_schema.py
           tests/test_verify_second_brain_live.py
           tests/test_forge_profile_runtime.py
+          tests/test_forge_family_artifact_layers.py
+          tests/test_receipt_agent_artifact_reconciliation.py
+          tests/test_khipu_plan_guard.py
+          tests/test_khipu_backend_plan_guard.py
           tests/test_model_catalog_observation.py
           tests/test_ayllu_routes.py
           tests/test_atelier_curated_snapshot.py
@@ -722,6 +751,8 @@ jobs:
           tests/test_attest_meter_evidence.py
           tests/test_runtime_contracts.py
           tests/test_khipu_verify_tamper.py
+          tests/test_khipu_aat_export.py
+          tests/test_second_reader.py
           tests/test_monetized_surfaces.py
           tests/test_frontier_now_control_plane.py
           tests/test_holographic_static_route_runtime.py
@@ -729,6 +760,7 @@ jobs:
           tests/test_khipu_chat_proxy.py
           tests/test_khipu_console_panel.py
           tests/test_v4_agent_voters.py
+          tests/test_ollama_voters.py
           tests/test_v4_agent_operator_boundary.py
           tests/test_identity_lock.py
           tests/test_ledger_receipt_records.py
@@ -752,6 +784,8 @@ jobs:
           tests/test_x402_origin_admission.py
           tests/test_x402_admission_cache_contract.py
           tests/test_spend_cap.py
+          tests/test_spend_admission.py
+          tests/test_spend_admission_state_store.py
           -q
       - name: Verify signing state route no-write guard in isolation
         # The original process-wide no-write assertion is unchanged and the
@@ -957,6 +991,7 @@ jobs:
           python3 tests/test_hf_manual_prerequisites_workflow.py
           python3 tests/test_hf_automatic_release_freeze.py
           python3 tests/test_hf_configuration_handover.py
+          python3 -B -m unittest tests.test_hf_pending_identity_capture -v
           python3 tests/test_hf_sync_no_exact_pins.py
           python3 tests/test_resume_hf_space.py
 
@@ -1540,6 +1575,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+      - name: Check runtime and P4 lock parity offline
+        run: python -I -B tests/test_runtime_lock_parity.py
       - name: Install scoped test dependencies
         run: |
           pip install --require-hashes -r .github/requirements/ci-core.txt
