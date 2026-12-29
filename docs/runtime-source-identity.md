@@ -47,6 +47,21 @@ the ordinary deadline. The held caller sees the original refusal code and the
 remaining delay without issuing another request.
 Snapshot reads cannot initiate verification. Authentication and binding
 mismatches remain terminal, and local file drift invalidates the identity.
+
+The public `recovery` diagnostic distinguishes a scheduled retry from a worker
+that has stopped. `state` is `NOT_STARTED`, `QUEUED`, `VERIFYING`, `WAITING`,
+`EXHAUSTED`, `TERMINAL`, `STOPPED`, or `VERIFIED`. `attempts_started` counts
+startup-worker attempts only. During an admitted wait,
+`next_attempt_in_seconds` is the positive remaining monotonic delay rounded up
+to a whole second; otherwise it is null. A wait that no longer fits the fixed
+horizon, or exhaustion of the attempt cap, reports `EXHAUSTED` while retaining
+the original error code. Missing captured startup inputs and terminal failures
+report `TERMINAL`. A later local-drift failure cannot retain `VERIFIED`.
+These fields expose no credential, raw provider response, or absolute deadline.
+They neither schedule work nor change identity admission, retry limits, or
+execution authority. A reported wait is not a promise that verification will
+succeed when it ends.
+
 The worker reads the exact run attempt, validates the artifact
 metadata and bounded ZIP, and uses the installed GitHub CLI to verify the artifact attestation. Verification
 requires the canonical reusable workflow, exact pinned publisher SHA, source
