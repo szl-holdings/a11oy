@@ -55,18 +55,69 @@ jobs:
   guard:
     name: Putnam 2025 page matches lutar-lean
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Checkout
+      - name: Checkout a11oy
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: a11oy
+          persist-credentials: false
+      - name: Checkout immutable canonical Lean source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: szl-holdings/lutar-lean
+          ref: baf483be3c832b64da47161b558e283d68da6650
+          path: lutar-lean
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - name: Self-test the guard (offline negative fixtures)
+        working-directory: a11oy
         run: bash scripts/check_putnam_drift.test.sh
+      - name: Verify canonical Git HEAD matches the checker's immutable pin
+        working-directory: a11oy
+        shell: bash
+        run: |
+          set -euo pipefail
+          canonical_head="$(git -C ../lutar-lean rev-parse HEAD)"
+          test "$canonical_head" = "baf483be3c832b64da47161b558e283d68da6650"
+          python3 -I -O - "$canonical_head" <<'PY'
+          import ast
+          import re
+          import sys
+          from pathlib import Path
+          tree = ast.parse(Path("scripts/check_putnam_drift.py").read_text(encoding="utf-8"))
+          declarations = []
+          for node in ast.walk(tree):
+              if isinstance(node, ast.Assign):
+                  targets = node.targets
+              elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+                  targets = [node.target]
+              else:
+                  continue
+              if any(isinstance(part, ast.Name) and part.id == "DEFAULT_REF"
+                     for target in targets for part in ast.walk(target)):
+                  declarations.append(node)
+          if len(declarations) != 1:
+              raise SystemExit("Canonical checker pin must have one declaration")
+          declaration = declarations[0]
+          if (declaration not in tree.body or not isinstance(declaration, ast.Assign)
+                  or len(declaration.targets) != 1
+                  or not isinstance(declaration.targets[0], ast.Name)
+                  or not isinstance(declaration.value, ast.Constant)
+                  or type(declaration.value.value) is not str):
+              raise SystemExit("Canonical checker pin must be a literal module binding")
+          expected = declaration.value.value
+          if re.fullmatch(r"[0-9a-f]{40}", expected) is None or expected != sys.argv[1]:
+              raise SystemExit("Canonical checkout does not match the checker pin")
+          print("Canonical Git HEAD matches the checker pin")
+          PY
       - name: Verify a11oy Putnam 2025 page matches immutable canonical Lean labels
+        working-directory: a11oy
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUTNAM_DRIFT_FIXTURE: ${{ github.workspace }}/lutar-lean/Lutar/Putnam
         run: python3 scripts/check_putnam_drift.py --root .
 
   lean-derived-diligence:
