@@ -63,6 +63,33 @@ fresh check. Never derive the expected digest from the file under test. The
 supports configurable aliases. Separate the byte comparison from the
 [release provenance check](https://slsa.dev/spec/v1.2/verifying-artifacts).
 
+### Compare a captured model inventory offline
+
+Before changing either the operator or the model server, feed one complete
+`GET /v1/models` response from the verified private listener to the CLI.
+Keep the response private. Use a trusted checkout in the intended operator
+environment and leave any missing model setting unset.
+
+```sh
+python -B -m tools.check_blackwell_operator --inventory-stdin < private-inventory.json
+```
+
+The command reads up to 65,537 bytes from standard input. Input must end at
+EOF and fit in 65,536 bytes. It uses the worker's single-model and alias rules,
+then compares the observed ID independently with the local setting (`pin`) and
+the restricted catalog selection (`observed_route`). A missing pin and a
+route mismatch can appear together. Resolve the release identity before
+setting the pin. Never derive a pin from the captured name.
+
+Exit 0 with `INVENTORY_MATCH_ONLY` means both name comparisons matched.
+Exit 2 means at least one comparison failed or could not be made. The command
+does no network I/O, contacts no meter and grants no authority. A capture
+can be stale or fabricated. It cannot verify a running server, the loaded
+weights, a remote deployment or the source of the response. The live
+governance and authenticated enrollment checks below still apply.
+
+### Check the operator settings
+
 Before testing the forwards, run
 `python -B -m tools.check_blackwell_operator --preflight` in the operator
 environment. This offline check reports configuration errors, the restricted
