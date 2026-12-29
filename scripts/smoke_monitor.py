@@ -83,6 +83,8 @@ def fetch(url: str, timeout: float) -> dict:
             out["body"] = exc.read(MAX_BYTES)
         except Exception:  # noqa: BLE001
             out["body"] = b""
+        finally:
+            exc.close()
     except Exception as exc:  # noqa: BLE001  (timeouts, DNS, TLS ...)
         out["error"] = type(exc).__name__ + ": " + str(exc)[:160]
     out["elapsed"] = round(time.monotonic() - started, 2)
@@ -172,11 +174,39 @@ def cold_probe_codes(resp: dict) -> list[str]:
     if resp.get("status") != 200:
         return []
     try:
-        codes = json.loads(resp.get("body", b""))["operational_readiness"]["service_blockers"]
+        body = json.loads(resp.get("body", b""))
+        readiness = body["operational_readiness"]
+        codes = readiness["service_blockers"]
+        frontier = readiness["frontier"]
+        rollup = body["rollup"]
     except (ValueError, TypeError, KeyError, RecursionError):
         return []
-    if isinstance(codes, list) and codes and all(isinstance(c, str) and c in _DEADLINE_CODES for c in codes):
-        return codes[:8]
+    if (not isinstance(codes, list) or not 1 <= len(codes) <= len(_DEADLINE_CODES)
+            or not all(isinstance(c, str) and c in _DEADLINE_CODES for c in codes)
+            or len(set(codes)) != len(codes) or not isinstance(rollup, dict)
+            or body.get("status") != "degraded" or body.get("degraded_reasons") != codes
+            or readiness.get("ready") is not False):
+        return []
+    # The public blocker labels cover both deadlines and actual probe failures.
+    # Compare the whole set to the underlying observations before a second read.
+    deadlines = set()
+    for name in ("frontier", "sovereign", "brain"):
+        probe = rollup.get(name)
+        if not isinstance(probe, dict):
+            return []
+        if probe.get("error") == "HEALTH_PROBE_DEADLINE":
+            deadlines.add(name + "-probe-unavailable")
+        elif probe.get("error") is not None:
+            return []
+    if deadlines != set(codes):
+        return []
+    if "frontier-probe-unavailable" in deadlines:
+        # A deadline has no completed capability report.
+        return codes if frontier is None and readiness.get("status") == "UNAVAILABLE" else []
+    if (readiness.get("status") == "NOT_READY" and isinstance(frontier, dict)
+            and frontier.get("state") == "READY" and frontier.get("ready") is True
+            and frontier.get("blocked_tiles") == []):
+        return codes
     return []
 
 
