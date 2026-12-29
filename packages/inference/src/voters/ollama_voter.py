@@ -10,7 +10,8 @@ server the operator runs, usually reached over the operator's tailnet. The
 endpoint comes only from ``A11OY_OLLAMA_URL``; no address is built into served
 code.
 
-Off by default, like every other voter, and BLOCKED through a11oy: the served
+A11OY_OLLAMA_ALLOW_CLOUD must be exactly "1" before any request. An endpoint
+alone grants no cloud budget. These voters remain BLOCKED through a11oy. The served
 ``/api/a11oy/v4/agent/ask`` route refuses every non-sovereign voter until hard
 budget and concurrency admission exists. Calling ``vote()`` directly is an
 operator-side library path. The hosted Space joins no tailnet, so an endpoint
@@ -120,6 +121,17 @@ class OllamaChatVoter(BaseVoter):
         **kwargs: Any,
     ) -> str:
         url = ollama_chat_url(os.environ.get(OLLAMA_URL_ENV, ""))
+        if os.environ.get("A11OY_OLLAMA_ALLOW_CLOUD") != "1":
+            raise RuntimeError("Cloud model requests are disabled by operator policy")
+        # Enforce VOTER_INPUT_SCHEMA at the direct caller boundary as well.
+        if not isinstance(prompt, str) or not 1 <= len(prompt) <= 4096:
+            raise ValueError("Invalid prompt length")
+        if system is not None and (not isinstance(system, str) or len(system) > 1024):
+            raise ValueError("Invalid system prompt")
+        if type(max_tokens) is not int or not 1 <= max_tokens <= 8192:
+            raise ValueError("max_tokens must be an integer from 1 to 8192")
+        if type(temperature) not in (float, int) or not 0 <= temperature <= 2:
+            raise ValueError("temperature must be a number from 0 to 2")
         messages = []
         if system:
             messages.append({"role": "system", "content": system})
@@ -128,7 +140,7 @@ class OllamaChatVoter(BaseVoter):
             "model": self.MODEL_ID,
             "messages": messages,
             "stream": False,
-            "options": {"num_predict": int(max_tokens), "temperature": float(temperature)},
+            "options": {"num_predict": max_tokens, "temperature": float(temperature)},
         }
 
         try:
@@ -148,7 +160,11 @@ class OllamaChatVoter(BaseVoter):
             raise RuntimeError("Ollama returned a non-final reply (done is not true)")
 
         message = body.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            raise RuntimeError("Ollama did not return an assistant message")
+        if message.get("tool_calls") or body.get("error") is not None:
+            raise RuntimeError("Ollama did not return a standalone text answer")
+        content = message.get("content")
         done_reason = body.get("done_reason")
         if not isinstance(content, str) or not content.strip():
             raise RuntimeError(
@@ -161,6 +177,8 @@ class OllamaChatVoter(BaseVoter):
                 "The answer was cut off at the token budget (done_reason='length'); "
                 "raise max_tokens"
             )
+        if done_reason != "stop":
+            raise RuntimeError("Ollama did not report a normal stop")
         return content.strip()
 
     async def _post(self, url: str, payload: Dict[str, Any]) -> bytes:

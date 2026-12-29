@@ -53,6 +53,7 @@ def _vote(voter, handler, **kwargs):
 
 @pytest.fixture
 def endpoint(monkeypatch):
+    monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "1")
     monkeypatch.setenv(OLLAMA_URL_ENV, "http://ollama.test:11434")
 
 
@@ -268,7 +269,7 @@ def test_link_local_and_unspecified_endpoints_are_refused(monkeypatch, address):
     assert seen == []
 
 
-def test_proxy_environment_is_not_used(monkeypatch):
+def test_proxy_environment_is_not_used(monkeypatch, endpoint):
     import http.server
     import threading
 
@@ -310,3 +311,62 @@ def test_non_final_reply_is_not_a_vote(endpoint, done):
     assert result["status"] == "error"
     assert result["text"] is None
     assert "non-final" in result["reason"]
+
+
+@pytest.mark.parametrize("role", [None, "system", "user", "tool"])
+@pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+def test_refuse_non_assistant_text(endpoint, role, cls):
+    voter = cls()
+    body = _reply(voter.MODEL_ID, "ready").json()
+    body["message"]["role"] = role
+    result, seen = _vote(voter, lambda _: httpx.Response(200, json=body))
+    assert len(seen) == 1
+    assert result["status"] == "error" and result["text"] is None
+
+
+@pytest.mark.parametrize("reason", [None, "", "cancelled", "error", "tool_calls"])
+def test_require_normal_text_stop(endpoint, reason):
+    result, _ = _vote(KimiK31ProVoter(), lambda _: _reply("kimi-k3.1-pro", "ready", reason))
+    assert result["status"] == "error" and result["text"] is None
+
+
+@pytest.mark.parametrize("options", [
+    {"max_tokens": x} for x in (-1, 0, True, 1.5, "2", 8193, 32768)
+] + [
+    {"temperature": x} for x in (False, -0.1, 2.1, "1", float("nan"), float("inf"))
+] + [{"prompt": ""}, {"prompt": "x" * 4097}, {"system": "x" * 1025}])
+def test_limits_checked_before_transport(endpoint, options):
+    voter = Nemotron35SuperVoter()
+    calls = []
+    voter._transport = httpx.MockTransport(lambda r: calls.append(r) or _reply(voter.MODEL_ID, "ready"))
+    result = asyncio.run(voter.vote(**{"prompt": "hello", **options}))
+    assert not calls
+    assert result["status"] == "error" and result["text"] is None
+
+
+def test_endpoint_alone_never_authorizes_cloud_calls(endpoint, monkeypatch):
+    monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
+    result, seen = _vote(KimiK31ProVoter(), lambda _: _reply("kimi-k3.1-pro", "ready"))
+    assert not seen
+    assert result["status"] != "ok"
+
+
+@pytest.mark.parametrize("field", ["tool_calls", "error"])
+def test_mixed_result_is_refused(endpoint, field):
+    body = _reply("kimi-k3.1-pro", "ready").json()
+    if field == "tool_calls":
+        body["message"][field] = [{"function": {"name": "unused"}}]
+    else:
+        body[field] = "unexpected error"
+    result, _ = _vote(KimiK31ProVoter(), lambda _: httpx.Response(200, json=body))
+    assert result["status"] == "error" and result["text"] is None
+
+
+@pytest.mark.parametrize("limit", [1, 8192])
+def test_exact_token_boundaries_are_preserved(endpoint, limit):
+    voter = KimiK31ProVoter()
+    calls = []
+    voter._transport = httpx.MockTransport(lambda r: calls.append(r) or _reply(voter.MODEL_ID, "ok"))
+    result = asyncio.run(voter.vote("hello", max_tokens=limit))
+    assert result["status"] == "ok"
+    assert json.loads(calls[0].content)["options"]["num_predict"] == limit
