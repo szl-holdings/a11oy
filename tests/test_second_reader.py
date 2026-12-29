@@ -28,9 +28,9 @@ ANSWER = ("Each receipt records the action name, a digest of its payload, a "
 
 class StubVoter:
     def __init__(self, voter_id, text=None, status="ok", delay=0.0,
-                 raises=False, model_id="stub/model"):
+                 raises=False, model_id=None):
         self.VOTER_ID = voter_id
-        self.MODEL_ID = model_id
+        self.MODEL_ID = "stub/" + voter_id if model_id is None else model_id
         self.text, self.status, self.delay = text, status, delay
         self.raises = raises
         self.calls = []
@@ -459,3 +459,43 @@ def test_no_public_route_serves_the_second_reader():
         if "szl_second_reader" in source:
             importers.append(str(rel))
     assert importers == []
+
+
+@pytest.mark.parametrize("name", ["max_tokens", "reader_max_tokens"])
+@pytest.mark.parametrize("bad", [False, -1, 0, 8193, 32768, "512", 1.2])
+def test_bound_each_role_before_any_vote(name, bad):
+    proposer = StubVoter("p", ANSWER)
+    reader = StubVoter("r", _scores_text((0.9,) * 4))
+    with pytest.raises(ValueError):
+        _run(proposer=proposer, reader=reader, **{name: bad})
+    assert not proposer.calls and not reader.calls
+
+
+@pytest.mark.parametrize("alias", ["same", "same:cloud", "SAME:cloud"])
+def test_aliases_cannot_review_their_own_answers(alias):
+    out, proposer, reader, _ = _run(proposer=StubVoter("p", ANSWER, model_id="same"),
+                                   reader=StubVoter("r", model_id=alias))
+    assert out["reason"] == "READER_IS_PROPOSER" and out["status"] == "BLOCKED"
+    assert not proposer.calls and not reader.calls
+
+
+def test_missing_model_identity_cannot_establish_independence():
+    out, proposer, reader, _ = _run(reader=StubVoter("r", model_id=""))
+    assert out["reason"] == "MODEL_ID_UNAVAILABLE"
+    assert not proposer.calls and not reader.calls
+
+
+def test_impossible_reader_envelope_is_blocked_before_the_proposal():
+    out, proposer, reader, _ = _run(prompt="a" * sr.MAX_PROMPT_CHARS)
+    assert out["reason"] == "READER_PROMPT_TOO_LONG"
+    assert not proposer.calls and not reader.calls
+
+
+def test_reader_length_counts_entire_composed_message():
+    available = sr.MAX_PROMPT_CHARS - len(sr._reader_prompt(QUESTION, "", sr.DEFAULT_CHECKS))
+    out, proposer, reader, _ = _run(proposer=StubVoter("p", "x" * (available + 1)))
+    assert out["reason"] == "READER_PROMPT_TOO_LONG"
+    assert len(proposer.calls) == 1 and not reader.calls and out["scores"] is None
+    out, _, reader, _ = _run(proposer=StubVoter("p", "x" * available))
+    assert len(reader.calls[0]["prompt"]) == sr.MAX_PROMPT_CHARS
+    assert out["status"] == "ADMITTED"
