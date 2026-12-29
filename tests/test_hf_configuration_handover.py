@@ -81,6 +81,7 @@ def sample(clock, *, epoch=11, boot=2, state="ACTIVE", claim="CLEAN", beat=None)
         "source_revision": SOURCE, "state": state,
         "claim": {"kind": claim, "origins": {label: "RESTORED" for label in M.STORES}},
         "lease": {"heartbeat_path": M.HEARTBEAT_PATH, "stale_after_seconds": 120},
+        "snapshots": {}, "history": {},
     }
     heartbeat = {"schema": "szl.a11oy-state-heartbeat/v1", "epoch": epoch,
                  "writer_id": writer, "boot_id": storage_boot, "at_unix": stamp,
@@ -1149,6 +1150,110 @@ class WriterBarrierTests(unittest.TestCase):
                      "delete_space_variable", "set_space_volumes", "upload_bucket_files", "activate"):
             self.assertNotIn(name, methods)
         self.assertNotIn("a11oy_state_store", SCRIPT.read_text(encoding="utf-8"))
+
+
+NEVER_WRITTEN_SPEND = {
+    "kind": "sqlite", "health": "OK", "origin": "FRESH", "blocked_code": None,
+    "last_error_code": None, "snapshot_failures": 0, "integrity": None, "sha16": None,
+    "last_snapshot_age_s": None, "unsnapshotted_change_age_s": None,
+}
+
+
+def snapshotted_spend(origin):
+    return {**NEVER_WRITTEN_SPEND, "origin": origin, "integrity": "quick_check",
+            "sha16": "e" * 16, "last_snapshot_age_s": 20.0}
+
+
+def with_spend(s, *, origin="FRESH", row=None):
+    s["storage"]["stores"]["spend"] = dict(NEVER_WRITTEN_SPEND if row is None else row)
+    s["head"]["claim"]["origins"]["spend"] = origin
+    return s
+
+
+class SpendStoreHandoverTests(unittest.TestCase):
+    """ADR-0021: spend is optional, and may be FRESH only when there was nothing to restore."""
+
+    def setUp(self):
+        network = patch("socket.socket.connect", side_effect=AssertionError("network forbidden"))
+        network.start()
+        self.addCleanup(network.stop)
+        self.clock = Clock()
+
+    def observe(self, value):
+        return M.validate_sample(value, now=self.clock.wall())
+
+    def refused(self, value, code):
+        with self.assertRaisesRegex(M.Hold, f"^{code}$"):
+            self.observe(value)
+
+    def test_never_written_spend_is_observed_after_a_configuration_restart(self):
+        self.assertIs(self.observe(with_spend(sample(self.clock)))["spend_restorable"], False)
+
+    def test_spend_first_written_this_epoch_may_be_fresh(self):
+        value = with_spend(sample(self.clock), row=snapshotted_spend("FRESH"))
+        value["head"]["snapshots"]["spend"] = {"epoch": 11}
+        self.assertIs(self.observe(value)["spend_restorable"], False)
+
+    def test_fresh_spend_refused_when_head_holds_an_earlier_snapshot(self):
+        value = with_spend(sample(self.clock))
+        value["head"]["snapshots"]["spend"] = {"epoch": 10}
+        self.refused(value, "RESTORE_NOT_OBSERVED")
+
+    def test_fresh_spend_refused_when_only_history_holds_an_earlier_epoch(self):
+        value = with_spend(sample(self.clock), row=snapshotted_spend("FRESH"))
+        value["head"]["snapshots"]["spend"] = {"epoch": 11}
+        value["head"]["history"]["spend"] = [{"epoch": 10}]
+        self.refused(value, "RESTORE_NOT_OBSERVED")
+
+    def test_restored_spend_is_observed(self):
+        value = with_spend(sample(self.clock), origin="RESTORED", row=snapshotted_spend("RESTORED"))
+        value["head"]["snapshots"]["spend"] = {"epoch": 10}
+        self.assertIs(self.observe(value)["spend_restorable"], True)
+
+    def test_spend_origins_must_match_the_reported_stores(self):
+        value = sample(self.clock)
+        value["head"]["claim"]["origins"]["spend"] = "FRESH"
+        self.refused(value, "RESTORE_NOT_OBSERVED")
+        value = with_spend(sample(self.clock))
+        del value["head"]["claim"]["origins"]["spend"]
+        self.refused(value, "RESTORE_NOT_OBSERVED")
+
+    def test_spend_claim_and_row_must_agree_on_fresh(self):
+        self.refused(with_spend(sample(self.clock), origin="RESTORED"), "RESTORE_NOT_OBSERVED")
+        self.refused(with_spend(sample(self.clock), row=snapshotted_spend("RESTORED")),
+                     "RESTORE_NOT_OBSERVED")
+
+    def test_blocked_spend_holds_the_handover(self):
+        value = with_spend(sample(self.clock))
+        value["storage"]["stores"]["spend"].update(health="BLOCKED", blocked_code="NO_VERIFIED_SNAPSHOT")
+        self.refused(value, "STORE_COVERAGE_NOT_HEALTHY")
+
+    def test_unknown_extra_store_is_refused(self):
+        value = sample(self.clock)
+        value["storage"]["stores"]["ledger"] = dict(NEVER_WRITTEN_SPEND)
+        value["head"]["claim"]["origins"]["ledger"] = "FRESH"
+        self.refused(value, "STORE_COVERAGE_NOT_HEALTHY")
+
+    def test_core_store_still_may_not_be_fresh(self):
+        value = sample(self.clock)
+        value["head"]["claim"]["origins"]["gdw"] = "FRESH"
+        value["storage"]["stores"]["gdw"]["origin"] = "FRESH"
+        self.refused(value, "RESTORE_NOT_OBSERVED")
+
+    def test_head_without_history_is_refused(self):
+        value = sample(self.clock)
+        del value["head"]["history"]
+        self.refused(value, "HEAD_SNAPSHOTS_INVALID")
+
+    def test_baseline_requires_a_boolean_spend_restorable(self):
+        for name, mutate in (("text", lambda o: o.update(spend_restorable="no")),
+                             ("integer", lambda o: o.update(spend_restorable=0)),
+                             ("missing", lambda o: o.pop("spend_restorable"))):
+            with self.subTest(name=name):
+                before = baseline(self.clock)
+                mutate(before["observation"])
+                with self.assertRaisesRegex(M.Hold, "^BASELINE_INVALID$"):
+                    M.canonical_baseline(before, now=self.clock.wall())
 
 
 if __name__ == "__main__":
