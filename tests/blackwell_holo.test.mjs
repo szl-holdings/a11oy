@@ -41,6 +41,13 @@ function fixture() {
       operational_evidence: { satisfied: true },
     })),
   };
+  Object.assign(m.capabilities[0], {
+    running: true, label: 'MEASURED', measurement_scope: 'BOUNDED_METER_WINDOW',
+    jobs_done: 2, gpu_nodes_reachable: 1, window_measured_jobs: 1, window_joules_measured_total: 17.25,
+    window_age_s: 1, window_max_age_s: 900, window_observed_at: m.timestamp_utc,
+    last_window_measured_at: new Date(Date.parse(m.timestamp_utc) - 1000).toISOString(),
+    window_expires_at: new Date(Date.parse(m.timestamp_utc) + 899000).toISOString(),
+  });
   const r = {
     evidence_class: 'MEASURED', verified: true, fresh: true, bounded: true,
     observed_at: stamp(), model_id: 'fixture', model_digest_sha256: 'a'.repeat(64), receipt_sha256: 'b'.repeat(64),
@@ -100,6 +107,8 @@ test('expiry follows the oldest measured transport even on a new response', () =
 test('a 29-second gap preserves the earlier expiry, while a 31-second gap fails', () => {
   const { m, p } = fixture();
   m.timestamp_utc = new Date(Date.parse(p.generated_at) - 29000).toISOString();
+  m.capabilities[0].window_observed_at = m.timestamp_utc;
+  m.capabilities[0].last_window_measured_at = new Date(Date.parse(m.timestamp_utc) - 1000).toISOString();
   assert.equal(Date.parse(inspect(m, p).expires_at), Date.parse(m.timestamp_utc) + 120000);
   m.timestamp_utc = new Date(Date.parse(p.generated_at) - 31000).toISOString();
   assert.throws(() => inspect(m, p), /Unverified response/);
@@ -169,6 +178,56 @@ for (const [name, mutate] of Object.entries({
     assert.throws(() => inspect(data.m, data.p), /Unverified response/);
   });
 }
+
+test('operator evidence expires before either fetched envelope and never bills the shared GPU', () => {
+  const { m, p } = fixture();
+  const operator = m.capabilities[0];
+  operator.window_max_age_s = 9;
+  operator.window_expires_at = new Date(Date.parse(operator.window_observed_at) + 8000).toISOString();
+  const result = inspect(m, p);
+  assert.equal(result.expires_at, operator.window_expires_at);
+  assert.match(result.checks[0].reading, /2 jobs · 1 metered window\. Whole-GPU/);
+  assert.ok(!JSON.stringify(result).includes('17.25'));
+  assert.equal(result.release_authorized, false);
+});
+
+test('a stopped operator is visible even if the network is healthy', () => {
+  const { m, p } = fixture();
+  const operator = m.capabilities[0];
+  Object.assign(operator, { running: false, jobs_done: 0, window_measured_jobs: 0 });
+  Object.assign(operator.operational_readiness, {
+    state: 'NOT_READY', ready: false, reasons: ['operator_stopped'],
+  });
+  const data = inspect(m, p);
+  assert.match(data.checks[0].reading, /^Stopped/);
+  assert.equal(data.checks[0].ready, false);
+  assert.equal(data.pool.node, 'Qualified');
+});
+
+for (const [key, value] of Object.entries({
+  window_max_age_s: 0, window_expires_at: 'bad', window_age_s: 901,
+  window_observed_at: null, running: false, gpu_nodes_reachable: 0,
+  window_measured_jobs: true, measurement_scope: 'SAMPLE',
+})) {
+  test('rejects a ready operator with invalid ' + key, () => {
+    const { m, p } = fixture();
+    m.capabilities[0][key] = value;
+    assert.throws(() => inspect(m, p), /Unverified response/);
+  });
+}
+
+test('reported age shortens a later declared meter deadline', () => {
+  const { m, p } = fixture();
+  const op = m.capabilities[0];
+  const t = Date.parse(op.window_observed_at);
+  op.last_window_measured_at = new Date(t - 1000).toISOString();
+  op.window_max_age_s = 40;
+  op.window_age_s = 34;
+  op.window_expires_at = new Date(t + 39000).toISOString();
+  const result = inspect(m, p);
+  assert.equal(Date.parse(result.expires_at), t + 6000);
+  assert.equal(result.release_authorized, false);
+});
 
 // Use an independent DOM and fake timer queue, leaving the existing viewer tests unchanged.
 function routePanel(fetch) {
@@ -315,6 +374,26 @@ function deadlineViewer(location = { protocol: 'https:', origin: 'https://exampl
     },
   };
 }
+
+test('an expired meter reading disables export even before its timer fires', async () => {
+  const h = deadlineViewer();
+  const { m, p } = fixture();
+  const op = m.capabilities[0];
+  op.window_max_age_s = 9;
+  op.window_expires_at = new Date(Date.parse(op.window_observed_at) + 8000).toISOString();
+  h.routes[0].finish(null);
+  h.pending[0].finish(m);
+  h.pending[1].finish(p);
+  await h.loaded;
+  h.get('save').onclick();
+  assert.equal(h.snapshots.length, 1);
+  h.advance(9000);
+  h.get('save').onclick();
+  assert.equal(h.snapshots.length, 1);
+  assert.equal(h.get('save').disabled, true);
+  assert.equal(h.get('poolState').textContent, 'Unknown');
+  assert.match(h.get('notice').textContent, /expired/);
+});
 
 for (const [protocol, origin] of [
   ['file:', 'null'], ['data:', 'null'], ['https:', 'null'], ['blob:', 'https://example.test'],
