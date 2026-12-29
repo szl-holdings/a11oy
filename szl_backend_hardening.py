@@ -744,6 +744,12 @@ BLACKWELL_DIGEST_ENV = "A11OY_BLACKWELL_MODEL_SHA256"
 BLACKWELL_PORT_ENV = "A11OY_BLACKWELL_FORWARD_PORT"
 
 
+def valid_blackwell_forward(port: str) -> bool:
+    """Private forwards use canonical unprivileged ports, excluding the Ollama listener."""
+    return (isinstance(port, str) and _re.fullmatch(r"[1-9][0-9]{3,4}", port) is not None
+            and 1024 <= int(port) <= 65535 and port != "11434")
+
+
 def blackwell_pin() -> Optional[Tuple[str, str, int]]:
     """Require explicit model pins before using the dedicated local SSH forward."""
     model = os.environ.get(BLACKWELL_MODEL_ENV, "")
@@ -753,7 +759,7 @@ def blackwell_pin() -> Optional[Tuple[str, str, int]]:
     if not _re.fullmatch(r"[0-9a-f]{64}", digest):
         return None
     port = os.environ.get(BLACKWELL_PORT_ENV, "")
-    if not _re.fullmatch(r"[1-9][0-9]{3,4}", port) or not 1024 <= int(port) <= 65535:
+    if not valid_blackwell_forward(port) or port == os.environ.get("A11OY_BLACKWELL_METER_FORWARD_PORT"):
         return None
     return model, digest, int(port)
 
@@ -775,6 +781,13 @@ def parse_pool_json(raw: bytes | str) -> Any:
     return json.loads(text, object_pairs_hook=_unique_fields, parse_constant=_reject_constant)
 
 
+def blackwell_inventory_matches(doc: Any, model: str) -> bool:
+    """Require a single exact ID and no alternate names on the private listener."""
+    rows = doc.get("data") if isinstance(doc, dict) and "error" not in doc else None
+    return (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
+            and rows[0].get("id") == model and rows[0].get("aliases", []) in ([], [model]))
+
+
 def _blackwell_probe(model: str, port: int, timeout: float) -> Dict[str, Any]:
     # A local SSH listener can accept TCP even when its upstream has gone away.
     # Operator-configured loopback port, no redirects, credentials or proxy traversal.
@@ -789,9 +802,7 @@ def _blackwell_probe(model: str, port: int, timeout: float) -> Dict[str, Any]:
             if len(raw) > 65536:
                 return unavailable
             doc = parse_pool_json(raw)
-        rows = doc.get("data") if isinstance(doc, dict) else None
-        if (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
-                and rows[0].get("id") == model):
+        if blackwell_inventory_matches(doc, model):
             return {"reachable": True, "detail": "configured model advertised over private forward"}
     except (OSError, http.client.HTTPException, ValueError, RecursionError):
         pass
@@ -1065,6 +1076,42 @@ def _probe_fabric_uncached(
     }
 
 
+def _inventory_producer(pin, timeout, retries) -> Callable[[], Dict[str, Any]]:
+    """Build the same pinned sweep for foreground and early refresh callers."""
+    def produce() -> Dict[str, Any]:
+        rented, rejected = rented_gpu_nodes()
+        inventory = DEFAULT_FABRIC_NODES + rented
+        if pin:
+            inventory.append({
+                "name": BLACKWELL_ID, "kind": "sovereign-gpu", "sovereign": True,
+                "endpoint": "private forward", "_inventory_pin": pin,
+            })
+        payload = _probe_fabric_uncached(inventory, timeout, retries)
+        payload["rented_gpu_config"] = {
+            "env": RENTED_GPU_NODES_ENV, "accepted": len(rented), "rejected": rejected}
+        return payload
+
+    return produce
+
+
+def _refresh_lead(timeout: float, retries: int) -> float:
+    return timeout * (retries + 1) + 3.0
+
+
+def refresh_fabric_if_due(pin: Optional[Tuple[str, str, int]]) -> None:
+    """Give cached manifest readers a chance to start a single early sweep.
+
+    A missing, expired or rotated sample must still take the foreground path.
+    This hint never returns evidence or waits for a producer.
+    """
+    if pin == blackwell_pin():
+        _FABRIC_CACHE.refresh_default_if_due(
+            _inventory_producer(pin, DEFAULT_PROBE_TIMEOUT, DEFAULT_PROBE_RETRIES),
+            lead=_refresh_lead(DEFAULT_PROBE_TIMEOUT, DEFAULT_PROBE_RETRIES),
+            key=fabric_cache_key(pin),
+        )
+
+
 def probe_fabric_pool(
     nodes: Optional[Iterable[Dict[str, Any]]] = None,
     timeout: float = DEFAULT_PROBE_TIMEOUT,
@@ -1099,24 +1146,16 @@ def probe_fabric_pool(
     if force:
         use_cache.invalidate(key)
 
-    def _produce() -> Dict[str, Any]:
-        if use_nodes is not None:
+    if use_nodes is None:
+        _produce = _inventory_producer(pin, timeout, retries)
+    else:
+        def _produce() -> Dict[str, Any]:
             return _probe_fabric_uncached(use_nodes, timeout, retries)
-        rented, rejected = rented_gpu_nodes()
-        inventory = DEFAULT_FABRIC_NODES + rented
-        if pin:
-            inventory.append({
-                "name": BLACKWELL_ID, "kind": "sovereign-gpu", "sovereign": True,
-                "endpoint": "private forward", "_inventory_pin": pin,
-            })
-        payload = _probe_fabric_uncached(inventory, timeout, retries)
-        payload["rented_gpu_config"] = {
-            "env": RENTED_GPU_NODES_ENV, "accepted": len(rented), "rejected": rejected}
-        return payload
+
     if use_cache is _FABRIC_CACHE and not force:
         # A full retry can take seven seconds. Keep single-flight refresh
         # and hard expiry separate for each model, digest and forward.
-        use_cache.refresh_default_if_due(_produce, lead=timeout * (retries + 1) + 3.0, key=key)
+        use_cache.refresh_default_if_due(_produce, lead=_refresh_lead(timeout, retries), key=key)
     if ttl is not None:
         # A private caller must not extend the lifetime of the default inventory.
         return use_cache.get_or_compute(_produce, key=key, ttl=float(ttl))

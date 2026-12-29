@@ -25,7 +25,15 @@
     });
   }
 
-  function normalize(asset) {
+  function observationRemaining(asset, ageMs) {
+    var budget = asset && asset.observation_valid_for_ms;
+    if (!asset || typeof asset.observed_at !== 'string' || !Number.isFinite(Date.parse(asset.observed_at)) ||
+        !Number.isInteger(budget) || budget <= 0 || budget > 15000 ||
+        !Number.isFinite(ageMs) || ageMs < 0) return 0;
+    return Math.max(0, budget - ageMs);
+  }
+
+  function normalize(asset, ageMs) {
     var byName = Object.create(null);
     var states = asset && Array.isArray(asset.states) ? asset.states : [];
     states.forEach(function (s) {
@@ -39,7 +47,7 @@
       }
       var tone = s.tone === 'positive' ? 'neutral' : s.tone;
       if (s.value === 'VERIFIED') {
-        var complete = name === 'VERIFIED' && asset.stale === false && asset.rolled_back === false &&
+        var complete = observationRemaining(asset, ageMs) > 0 && name === 'VERIFIED' && asset.stale === false && asset.rolled_back === false &&
           ['PUBLISHED', 'RUNNING', 'EVALUATED', 'AUTHORIZED'].every(function (expected, i) {
             var fact = byName[ORDER[i]];
             return fact && fact.value === expected;
@@ -53,7 +61,7 @@
     });
   }
 
-  function renderAsset(asset) {
+  function renderAsset(asset, ageMs) {
     var wrap = root.document.createElement('section');
     wrap.className = 'lifecycle-asset';
     wrap.setAttribute('data-asset-id', asset && asset.asset_id ? String(asset.asset_id) : 'UNKNOWN');
@@ -66,7 +74,7 @@
     wrap.appendChild(title);
     var row = root.document.createElement('div');
     row.setAttribute('data-lifecycle-row', 'distinct');
-    normalize(asset).forEach(function (s) {
+    normalize(asset, ageMs).forEach(function (s) {
       var c = chip(s.name, s.value, s.tone);
       c.title = s.reason || '';
       row.appendChild(c);
@@ -83,7 +91,7 @@
     return wrap;
   }
 
-  function renderInto(host, payload) {
+  function renderInto(host, payload, ageMs) {
     host.textContent = '';
     var assets = payload && Array.isArray(payload.assets) ? payload.assets : null;
     if (!assets) {
@@ -97,7 +105,7 @@
       host.appendChild(empty);
       return;
     }
-    assets.forEach(function (asset) { host.appendChild(renderAsset(asset)); });
+    assets.forEach(function (asset) { host.appendChild(renderAsset(asset, ageMs)); });
   }
 
   function mountConsole(doc) {
@@ -130,14 +138,22 @@
     if (!button || !host || !banner || !token) return;
     var generation = 0;
     var pending;
+    var observationTimer;
     function invalidate() {
       generation += 1;
       if (pending) pending.abort();
       pending = null;
+      root.clearTimeout(observationTimer);
+      observationTimer = null;
       host.textContent = '';
       banner.textContent = 'Load this tenant to see current states.';
     }
     token.addEventListener('input', invalidate);
+    doc.addEventListener('visibilitychange', invalidate);
+    if (root.addEventListener) {
+      root.addEventListener('pageshow', invalidate);
+      root.addEventListener('pagehide', invalidate);
+    }
     button.addEventListener('click', function () {
       invalidate();
       if (!token.value.trim()) {
@@ -145,6 +161,12 @@
         return;
       }
       var current = generation;
+      var started = root.performance && typeof root.performance.now === 'function' ? root.performance.now() : NaN;
+      if (!Number.isFinite(started)) {
+        banner.textContent = 'Observation clock unavailable. States UNKNOWN.';
+        renderInto(host, null);
+        return;
+      }
       var controller = new AbortController();
       pending = controller;
       var timer = root.setTimeout(function () { controller.abort(); }, 8000);
@@ -161,9 +183,23 @@
           renderInto(host, null);
           return;
         }
-        if (!result.payload || !Array.isArray(result.payload.assets)) throw new Error('Incomplete response');
+        if (!result.payload || result.payload.ok !== true || !Array.isArray(result.payload.assets)) throw new Error('Incomplete response');
+        var age = root.performance.now() - started;
+        var remaining = result.payload.assets.map(function (asset) { return observationRemaining(asset, age); });
+        if (!Number.isFinite(age) || age < 0 || remaining.some(function (ms) { return ms <= 0; })) {
+          banner.textContent = 'Observation expired or incomplete. Reload this tenant. States UNKNOWN.';
+          renderInto(host, null);
+          return;
+        }
         banner.textContent = 'Loaded ' + result.payload.assets.length + ' asset(s). States are shown separately.';
-        renderInto(host, result.payload);
+        renderInto(host, result.payload, age);
+        if (remaining.length) {
+          observationTimer = root.setTimeout(function () {
+            if (current !== generation) return;
+            banner.textContent = 'Observation expired. Reload this tenant. States UNKNOWN.';
+            renderInto(host, null);
+          }, Math.min.apply(Math, remaining));
+        }
       }).catch(function () {
         if (current !== generation) return;
         banner.textContent = 'Request failed. States UNKNOWN.';
@@ -175,7 +211,7 @@
     });
   }
 
-  var api = { ORDER: ORDER, normalize: normalize, renderAsset: renderAsset, renderInto: renderInto, unknownStates: unknownStates };
+  var api = { ORDER: ORDER, normalize: normalize, renderAsset: renderAsset, renderInto: renderInto, unknownStates: unknownStates, observationRemaining: observationRemaining };
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.SZLReleaseLifecycle = api;
 

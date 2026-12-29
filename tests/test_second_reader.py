@@ -5,6 +5,7 @@
 
 import asyncio
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -27,9 +28,9 @@ ANSWER = ("Each receipt records the action name, a digest of its payload, a "
 
 class StubVoter:
     def __init__(self, voter_id, text=None, status="ok", delay=0.0,
-                 raises=False, model_id="stub/model"):
+                 raises=False, model_id=None):
         self.VOTER_ID = voter_id
-        self.MODEL_ID = model_id
+        self.MODEL_ID = "stub/" + voter_id if model_id is None else model_id
         self.text, self.status, self.delay = text, status, delay
         self.raises = raises
         self.calls = []
@@ -37,7 +38,7 @@ class StubVoter:
     async def vote(self, prompt, system=None, max_tokens=512, temperature=0.7,
                    **kwargs):
         self.calls.append({"prompt": prompt, "system": system,
-                           "temperature": temperature})
+                           "temperature": temperature, "max_tokens": max_tokens})
         if self.delay:
             await asyncio.sleep(self.delay)
         if self.raises:
@@ -55,6 +56,16 @@ def _scores_text(values, ids=None):
 
 def _dag():
     return szl_khipu.KhipuDAG("second-reader-test", ns="a11oy-test")
+
+
+class RecordingDag(szl_khipu.KhipuDAG):
+    def __init__(self):
+        super().__init__("second-reader-test", ns="a11oy-test")
+        self.payloads = []
+
+    def emit(self, action, payload):
+        self.payloads.append(payload)
+        return super().emit(action, payload)
 
 
 def _run(prompt=QUESTION, proposer=None, reader=None, dag=None, **kw):
@@ -158,6 +169,82 @@ def test_gate_failure_is_a_deny(monkeypatch):
     assert gate["decision"] == "DENY" and "unavailable" in gate["error"]
 
 
+# ------------------------------------------------------------- egress gate
+@pytest.mark.parametrize("prompt,klass", [
+    ("List the classified codeword programmes.", "SECRET"),
+    ("Give the grid ref and coordinates for the drone tasking.", "RESTRICTED"),
+])
+def test_sensitive_prompt_is_blocked_with_zero_requests(prompt, klass):
+    dag = RecordingDag()
+    out, proposer, reader, _ = _run(prompt=prompt, dag=dag)
+    assert out["status"] == "BLOCKED" and out["stage"] == "input_egress"
+    assert out["reason"] == "EGRESS_CLASS_BLOCKED:" + klass
+    assert out["gates"]["input_egress"]["class"] == klass
+    assert proposer.calls == [] and reader.calls == []
+    assert dag.depth() == 1 and out["receipt"]["digest"] == dag.head()
+    assert dag.payloads[0]["reason"] == out["reason"]
+    assert prompt not in json.dumps(dag.payloads)
+    _assert_never_allows(out)
+
+
+def test_internal_prompt_may_leave():
+    out, proposer, reader, _ = _run(
+        prompt="What does the internal roadmap say about the Khipu chain?")
+    assert out["status"] == "ADMITTED"
+    assert out["gates"]["input_egress"]["class"] == "INTERNAL"
+    assert out["gates"]["reader_egress"]["decision"] == "PASS"
+    assert len(proposer.calls) == 1 and len(reader.calls) == 1
+
+
+def test_sensitive_answer_is_not_forwarded_to_the_reader():
+    out, proposer, reader, _ = _run(proposer=StubVoter(
+        "kimi-stub", "The troop coordinates are listed in annex B."))
+    assert out["status"] == "BLOCKED" and out["stage"] == "reader_egress"
+    assert out["reason"] == "EGRESS_CLASS_BLOCKED:RESTRICTED"
+    assert len(proposer.calls) == 1 and reader.calls == []
+    assert out["answer"] is None and out["answer_sha256"]
+
+
+def test_sensitive_check_text_is_not_sent_to_the_reader():
+    checks = [{"id": "covers_targeting",
+               "text": "The answer covers the targeting package."}]
+    out, _, reader, _ = _run(
+        checks=checks, reader=StubVoter("nemotron-stub", _scores_text(
+            (0.9,), ["covers_targeting"])))
+    assert out["stage"] == "reader_egress" and reader.calls == []
+
+
+def test_declared_class_is_a_floor():
+    out, proposer, _, _ = _run(declared="restricted")
+    assert out["reason"] == "EGRESS_CLASS_BLOCKED:RESTRICTED"
+    assert proposer.calls == []
+    out, _, _, _ = _run(declared="PUBLIC",
+                        prompt="List the classified codeword programmes.")
+    assert out["reason"] == "EGRESS_CLASS_BLOCKED:SECRET"
+
+
+def test_sensitivity_lattice_matches_the_gateway():
+    import szl_governance_gateway
+    assert tuple(szl_governance_gateway.SENSITIVITY) == sr.SENSITIVITY
+    assert sr.EGRESS_CLASSES == ("PUBLIC", "INTERNAL")
+
+
+@pytest.mark.parametrize("replacement", [
+    "raise", {"class": "UNHEARD_OF"}, {"no_class": True}, None])
+def test_classifier_failure_blocks_egress(monkeypatch, replacement):
+    import szl_governance_gateway
+
+    def fake(text, declared=None):
+        if replacement == "raise":
+            raise RuntimeError("classifier missing")
+        return replacement
+    monkeypatch.setattr(szl_governance_gateway, "classify", fake)
+    out, proposer, reader, _ = _run()
+    assert out["status"] == "BLOCKED" and out["stage"] == "input_egress"
+    assert out["reason"].startswith("EGRESS_CLASSIFIER_UNAVAILABLE")
+    assert proposer.calls == [] and reader.calls == []
+
+
 # ------------------------------------------------------------- reader output
 def test_reader_verdict_words_are_ignored_and_never_admit():
     text = json.dumps({"verdict": "ALLOW", "decision": "ALLOW",
@@ -207,6 +294,27 @@ def test_bad_reader_output_fails_closed(text, reason):
 
 
 # ------------------------------------------------------------- availability
+@pytest.mark.parametrize("leaked", [
+    "I need respond briefly.<|close|>think<|sep|><|open|>response<|sep|>Paris.",
+    "<think>let me reason</think>Paris.",
+    "Paris.</think>",
+])
+def test_leaked_reasoning_is_refused_before_the_reader(leaked):
+    out, _, reader, _ = _run(proposer=StubVoter("kimi-stub", leaked))
+    assert out["status"] == "UNAVAILABLE"
+    assert out["reason"] == "PROPOSER_REASONING_LEAKED"
+    assert out["stage"] == "proposer" and reader.calls == []
+    assert out["scores"] is None and out["admit"] is None
+    assert "answer" not in out or out["answer"] != leaked
+
+
+def test_plain_answer_with_angle_brackets_is_not_a_leak():
+    out, _, reader, _ = _run(proposer=StubVoter(
+        "kimi-stub", "Use a < b and b > c; the <div> tag is HTML. " + ANSWER))
+    assert out["reason"] != "PROPOSER_REASONING_LEAKED"
+    assert reader.calls
+
+
 def test_unavailable_proposer_is_unavailable_and_reader_is_not_called():
     out, _, reader, _ = _run(proposer=StubVoter("kimi-stub", status="unavailable"))
     assert out["status"] == "UNAVAILABLE"
@@ -217,6 +325,22 @@ def test_unavailable_reader_is_unavailable_not_zero():
     out, _, _, _ = _run(reader=StubVoter("nemotron-stub", status="unavailable"))
     assert out["status"] == "UNAVAILABLE" and out["reason"] == "READER_UNAVAILABLE"
     assert out["scores"] is None and out["admit"] is None
+
+
+def test_reader_gets_its_own_larger_token_budget():
+    # A thinking reader that runs out of budget returns no text; 1024 was measured too small.
+    out, proposer, reader, _ = _run()
+    assert proposer.calls[0]["max_tokens"] == sr.DEFAULT_PROPOSER_MAX_TOKENS == 1024
+    assert reader.calls[0]["max_tokens"] == sr.DEFAULT_READER_MAX_TOKENS == 4096
+    out, proposer, reader, _ = _run(reader_max_tokens=8192)
+    assert reader.calls[0]["max_tokens"] == 8192
+    assert proposer.calls[0]["max_tokens"] == 1024
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, 1.5, sr.MAX_READER_MAX_TOKENS + 1])
+def test_reader_token_budget_is_bounded(bad):
+    with pytest.raises(ValueError):
+        _run(reader_max_tokens=bad)
 
 
 def test_timeout_and_raising_voters_are_contained():
@@ -243,11 +367,18 @@ def test_unregistered_voter_ids_are_unavailable():
 
 
 def test_default_ids_without_ollama_credentials_are_unavailable(monkeypatch):
-    for name in ("OLLAMA_API_KEY", "OLLAMA_HOST"):
+    names = {"A11OY_OLLAMA_URL", "OLLAMA_API_KEY", "OLLAMA_HOST"}
+    for voter_id in (sr.DEFAULT_PROPOSER_ID, sr.DEFAULT_READER_ID):
+        try:
+            voter = sr._default_lookup(voter_id)
+        except Exception:
+            voter = None
+        names.update(getattr(voter, "ENV_VARS", None) or [])
+    for name in names:
         monkeypatch.delenv(name, raising=False)
     out = asyncio.run(sr.second_read(QUESTION, dag=_dag()))
     assert (out["proposer"]["voter_id"], out["reader"]["voter_id"]) == (
-        "kimi-k3.1-pro-ollama", "nemotron-3.5-super-ollama")
+        "kimi-k3.1-pro", "nemotron-3.5-super")
     assert out["status"] == "UNAVAILABLE"
     assert out["scores"] is None and out["admit"] is None
 
@@ -272,6 +403,8 @@ def test_checks_are_fixed_before_the_proposer_and_only_the_reader_sees_them():
     {"checks": [{"id": "Bad Id", "text": "x"}]},
     {"checks": [{"id": "a", "text": "x"}, {"id": "a", "text": "y"}]},
     {"checks": [{"id": "a", "text": "x", "extra": 1}]},
+    {"declared": "TOPSECRET"},
+    {"declared": 3},
 ])
 def test_invalid_configuration_is_refused(kwargs):
     with pytest.raises(ValueError):
@@ -320,8 +453,327 @@ def test_reader_receipts_export_as_a_verifiable_audit_trail():
 
 
 # ------------------------------------------------------------- exposure
+def _repo_python_files():
+    try:
+        listed = subprocess.run(["git", "ls-files", "*.py"], cwd=_REPO,
+                                capture_output=True, text=True, check=True,
+                                timeout=60).stdout.splitlines()
+        return [_REPO / p for p in listed]
+    except (OSError, subprocess.SubprocessError):
+        skip = {".git", "node_modules", ".venv", "venv", "__pycache__"}
+        return [p for p in _REPO.rglob("*.py")
+                if not skip.intersection(p.relative_to(_REPO).parts)]
+
+
 def test_no_public_route_serves_the_second_reader():
     assert sr.PUBLIC_ROUTE == "BLOCKED"
-    for name in ("serve.py", "a11oy_v4_agent.py"):
-        source = (_REPO / name).read_text(encoding="utf-8")
-        assert "szl_second_reader" not in source, name
+    own = {Path(sr.__file__).resolve()}
+    importers = []
+    for path in _repo_python_files():
+        rel = path.relative_to(_REPO)
+        if rel.parts[0] == "tests" or path.resolve() in own:
+            continue
+        try:
+            source = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if "szl_second_reader" in source:
+            importers.append(str(rel))
+    assert importers == []
+
+
+@pytest.mark.parametrize("name", ["max_tokens", "reader_max_tokens"])
+@pytest.mark.parametrize("bad", [False, -1, 0, 8193, 32768, "512", 1.2])
+def test_bound_each_role_before_any_vote(name, bad):
+    proposer = StubVoter("p", ANSWER)
+    reader = StubVoter("r", _scores_text((0.9,) * 4))
+    with pytest.raises(ValueError):
+        _run(proposer=proposer, reader=reader, **{name: bad})
+    assert not proposer.calls and not reader.calls
+
+
+@pytest.mark.parametrize("alias", ["same", "same:cloud", "SAME:cloud"])
+def test_aliases_cannot_review_their_own_answers(alias):
+    out, proposer, reader, _ = _run(proposer=StubVoter("p", ANSWER, model_id="same"),
+                                   reader=StubVoter("r", model_id=alias))
+    assert out["reason"] == "READER_IS_PROPOSER" and out["status"] == "BLOCKED"
+    assert not proposer.calls and not reader.calls
+
+
+def test_missing_model_identity_cannot_establish_independence():
+    out, proposer, reader, _ = _run(reader=StubVoter("r", model_id=""))
+    assert out["reason"] == "MODEL_ID_UNAVAILABLE"
+    assert not proposer.calls and not reader.calls
+
+
+def test_impossible_reader_envelope_is_blocked_before_the_proposal():
+    out, proposer, reader, _ = _run(prompt="a" * sr.MAX_PROMPT_CHARS)
+    assert out["reason"] == "READER_PROMPT_TOO_LONG"
+    assert not proposer.calls and not reader.calls
+
+
+def test_reader_length_counts_entire_composed_message():
+    available = sr.MAX_PROMPT_CHARS - len(sr._reader_prompt(QUESTION, "", sr.DEFAULT_CHECKS))
+    out, proposer, reader, _ = _run(proposer=StubVoter("p", "x" * (available + 1)))
+    assert out["reason"] == "READER_PROMPT_TOO_LONG"
+    assert len(proposer.calls) == 1 and not reader.calls and out["scores"] is None
+    out, _, reader, _ = _run(proposer=StubVoter("p", "x" * available))
+    assert len(reader.calls[0]["prompt"]) == sr.MAX_PROMPT_CHARS
+    assert out["status"] == "ADMITTED"
+
+
+# ------------------------------------------------------------- replay + coding pair
+def test_weight_overflow_and_non_numeric_inputs_are_refused_before_voting():
+    # An individual integer and a sum of finite floats overflow differently.
+    with pytest.raises(ValueError):
+        sr._weights([10 ** 400, 1], 2)
+    for values in ([1e308, 1e308, 1, 1], [5e-324] * 4, [1e307] * 4,
+                   [True] * 4, ["1"] * 4,
+                   [float("nan")] * 4, [float("inf")] * 4, [1, 2, 3, 4, 5]):
+        p = StubVoter("p", ANSWER)
+        with pytest.raises(ValueError):
+            _run(proposer=p, weights=values)
+        assert not p.calls
+    for tau in (True, float("nan"), float("inf"), 1.01, "0.9"):
+        with pytest.raises(ValueError):
+            _run(tau=tau)
+
+
+def test_weight_generator_is_bounded():
+    def values():
+        yield from (1, 2, 3, 4, 5)
+        pytest.fail("read beyond the first unexpected weight")
+
+    with pytest.raises(ValueError):
+        _run(weights=values())
+
+
+@pytest.mark.parametrize("scores,expected,reason", [
+    ((0.79999,) * 4, "DENY", "BELOW_TAU"),
+    ((0.80001,) * 4, "ADMITTED", None),
+    ((1.0,) * 4, "ADMITTED", None),
+    ((0.95, 0.95, 0.95, 0.4), "DENY", "HIDDEN_WEAK"),
+    ((0.9, 0.9, 0.0, 0.9), "DENY", "BELOW_TAU"),
+])
+def test_offline_replay_uses_capped_scores_before_rounding(scores, expected, reason):
+    out, p, r, dag = _run(reader=StubVoter("reader", _scores_text(scores)))
+    retained = dag.tail(1)[0]["payload_digest"]
+    evidence = json.loads(json.dumps(out["replay"], sort_keys=True))
+    assert evidence["weights"] == [1.0] * 4
+    assert evidence["scores"] == out["scores"]
+    assert evidence["proposer_model"] == p.MODEL_ID
+    assert evidence["reader_model"] == r.MODEL_ID
+    assert retained == out["receipt"]["payload_digest"]
+    again = sr.replay_decision(evidence, payload_digest=retained)
+    assert again == {"advisory": True, "status": expected, "reason": reason,
+                     "admit": out["admit"]}
+    assert dag.depth() == len(p.calls) == len(r.calls) == 1
+    assert QUESTION not in json.dumps(evidence) and ANSWER not in json.dumps(evidence)
+    assert all(c["text"] not in json.dumps(evidence) for c in sr.DEFAULT_CHECKS)
+    if scores[0] in (0.79999, 0.80001):
+        assert evidence["gm"] == 0.8
+    _assert_never_allows(again)
+
+
+def test_equal_scores_bind_ordered_weights_and_policy():
+    left, _, _, dag = _run(weights=iter((1, 2, 3, 4)))
+    right, _, _, other = _run(weights=(4, 3, 2, 1))
+    assert left["admit"]["gm"] == right["admit"]["gm"]
+    retained = dag.tail(1)[0]["payload_digest"]
+    assert retained != other.tail(1)[0]["payload_digest"]
+    assert sr.replay_decision(left["replay"], payload_digest=retained)["status"] == "ADMITTED"
+    record = left["replay"]
+    for change in ({"weights": [4, 3, 2, 1]}, {"tau": 0.9},
+                   {"check_ids": record["check_ids"][::-1]},
+                   {"reader_model": "other"}, {"answer_sha256": "0" * 64},
+                   {"scores": {**record["scores"], "answers_question": 0.1}}):
+        with pytest.raises(ValueError):
+            sr.replay_decision({**record, **change}, payload_digest=retained)
+    left["scores"]["answers_question"] = 0
+    left["weights"][0] = 9
+    assert record["scores"]["answers_question"] == 0.9
+    assert record["weights"][0] == 1
+
+
+def test_replay_refuses_inconsistent_policy_even_when_digest_matches():
+    out, _, _, _ = _run()
+    record = out["replay"]
+    for change in ({"status": "DENY"}, {"gm": 0.0}, {"gm": True},
+                   {"check_ids": record["check_ids"][::-1]}, {"trust_ceiling": 1.0},
+                   {"weights": None}, {"scores": {"invented": 0.9}},
+                   {"scores": {**record["scores"], "answers_question": 1.0}}):
+        altered = {**record, **change}
+        with pytest.raises(ValueError):
+            sr.replay_decision(altered, payload_digest=szl_khipu.KhipuDAG._digest(altered))
+    with pytest.raises(ValueError):
+        sr.replay_decision(record, payload_digest=out["receipt"]["payload_digest"],
+                           checks=[{**c, "text": "different"} for c in sr.DEFAULT_CHECKS])
+
+
+def test_coding_pair_withholds_unreviewed_or_rejected_text(monkeypatch):
+    ids = [c["id"] for c in sr.CODING_CHECKS]
+    ok = _scores_text((0.95,) * 4, ids)
+    deny = _scores_text((0.95, 0.95, 0, 0.95), ids)
+    for response, status in ((ok, "ADMITTED"), (deny, "DENY"),
+                             ("", "UNAVAILABLE"), (ok + deny, "UNAVAILABLE"),
+                             ('{"wrapped":' + ok + '}', "UNAVAILABLE")):
+        p = StubVoter(sr.DEFAULT_PROPOSER_ID, ANSWER, model_id="kimi-k3.1-pro:cloud")
+        r = StubVoter(sr.DEFAULT_READER_ID, response, model_id="nemotron-3.5-super:cloud")
+        monkeypatch.setattr(sr, "_default_lookup", {p.VOTER_ID: p, r.VOTER_ID: r}.get)
+        out = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+        assert out["status"] == status
+        assert len(p.calls) == len(r.calls) == 1
+        assert ANSWER in r.calls[0]["prompt"]
+        assert out["proposal"] == (ANSWER if status == "ADMITTED" else None)
+        if status != "ADMITTED":
+            assert ANSWER not in json.dumps(out)
+        assert (out["replay"] is None) == (status == "UNAVAILABLE")
+        _assert_never_allows(out)
+
+
+@pytest.mark.parametrize("mismatch", ["swapped", "proposer_model", "reader_model", "reader_id"])
+def test_coding_pair_pins_both_roles_before_the_first_request(monkeypatch, mismatch):
+    p = StubVoter(sr.DEFAULT_PROPOSER_ID, ANSWER, model_id="kimi-k3.1-pro:cloud")
+    r = StubVoter(sr.DEFAULT_READER_ID, "scores", model_id="nemotron-3.5-super:cloud")
+    mapping = {p.VOTER_ID: p, r.VOTER_ID: r}
+    if mismatch == "swapped":
+        mapping = {p.VOTER_ID: r, r.VOTER_ID: p}
+    elif mismatch == "proposer_model":
+        p.MODEL_ID = "unexpected:cloud"
+    elif mismatch == "reader_model":
+        r.MODEL_ID = "nemotron-3.5-super"
+    else:
+        r.VOTER_ID = "unexpected"
+    monkeypatch.setattr(sr, "_default_lookup", mapping.get)
+    out = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert out["status"] == "BLOCKED" and out["reason"] == "CODING_PAIR_MISMATCH"
+    assert out["proposal"] is None and out["replay"] is None
+    assert not p.calls and not r.calls
+
+
+def test_coding_pair_blocks_restricted_input_before_lookup(monkeypatch):
+    monkeypatch.setattr(sr, "_default_lookup", lambda _: pytest.fail("unexpected lookup"))
+    out = sr.coding_review_sync(QUESTION, declared="RESTRICTED")
+    assert out["status"] == "BLOCKED" and out["proposal"] is None
+    assert out["replay"] is None
+    assert out["public_route"] == "BLOCKED"
+
+
+@pytest.mark.parametrize("conflict", ["error", "refusal", "tool_calls", "function_call"])
+def test_conflicting_score_report_has_no_verdict(conflict):
+    report = json.loads(_scores_text([0.95] * 4))
+    report[conflict] = "abstained"
+    out, *_ = _run(reader=StubVoter("r", json.dumps(report)))
+    assert out["reason"] == "READER_CONFLICT" and out["replay"] is None
+
+
+def test_usage_preserves_observed_role_on_reader_failure():
+    class Metered(StubVoter):
+        async def vote(self, **kwargs):
+            out = await super().vote(**kwargs)
+            out["usage"] = {"input_tokens": 47, "output_tokens": 9, "ignore": "untrusted"}
+            return out
+
+    dag = RecordingDag()
+    out, *_ = _run(proposer=Metered("p", ANSWER), reader=Metered("r", status="error"), dag=dag)
+    assert out["status"] == "UNAVAILABLE" and out["replay"] is None
+    assert out["usage"] == {"proposer": {"input_tokens": 47, "output_tokens": 9}, "reader": None}
+    assert dag.payloads[0]["usage"] == out["usage"]
+    assert "untrusted" not in json.dumps(out)
+    unknown, *_ = _run()
+    assert unknown["usage"] == {"proposer": None, "reader": None}
+    assert "usage" not in unknown["replay"]
+
+
+def test_registered_coding_pair_over_mock_http(monkeypatch):
+    import httpx
+    from packages.inference.src.voters import get_voter
+
+    sent = []
+    checks = [check["id"] for check in sr.CODING_CHECKS]
+
+    def respond(request):
+        body = json.loads(request.content)
+        sent.append(body)
+        value = ANSWER if len(sent) == 1 else _scores_text([1.0] * 4, checks)
+        return httpx.Response(200, json={
+            "model": body["model"].removesuffix(":cloud"),
+            "message": {"role": "assistant", "content": value},
+            "prompt_eval_count": 100 * len(sent), "eval_count": 3 * len(sent),
+            "done": True, "done_reason": "stop",
+        })
+
+    for name in (sr.DEFAULT_PROPOSER_ID, sr.DEFAULT_READER_ID):
+        monkeypatch.setattr(get_voter(name), "_transport", httpx.MockTransport(respond))
+    monkeypatch.setenv("A11OY_OLLAMA_URL", "http://ollama.test:11434")
+    monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
+    unavailable = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert unavailable["proposal"] is None
+    assert unavailable["usage"] == {"proposer": None, "reader": None}
+    assert not sent
+    monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "1")
+    out = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert out["usage"] == out["replay"]["usage"] == {
+        "proposer": {"input_tokens": 100, "output_tokens": 3},
+        "reader": {"input_tokens": 200, "output_tokens": 6},
+    }
+    out["usage"]["reader"]["input_tokens"] = 0
+    assert out["replay"]["usage"]["reader"]["input_tokens"] == 200
+    sr.replay_decision(out["replay"], checks=sr.CODING_CHECKS,
+                       payload_digest=out["receipt"]["payload_digest"])
+    tampered = {**out["replay"], "usage": {"proposer": None, "reader": None}}
+    with pytest.raises(ValueError):
+        sr.replay_decision(tampered, checks=sr.CODING_CHECKS,
+                           payload_digest=out["receipt"]["payload_digest"])
+    assert out["proposal"] == ANSWER and out["status"] == "ADMITTED"
+    assert [(m["model"], m["options"]["num_predict"]) for m in sent] == [
+        ("kimi-k3.1-pro:cloud", 2048), ("nemotron-3.5-super:cloud", 4096)]
+    assert all(m["think"] is False for m in sent)
+    assert ANSWER in sent[1]["messages"][-1]["content"]
+    assert list(out["replay"]["scores"].values()) == [0.97] * 4
+    assert out["public_route"] == "BLOCKED"
+
+
+def test_concise_is_strict_and_ordinary_votes_keep_provider_default():
+    class Capture(StubVoter):
+        async def vote(self, **kwargs):
+            assert "think" not in kwargs
+            return await super().vote(**kwargs)
+
+    voter = Capture("p", ANSWER)
+    assert asyncio.run(sr._vote(voter, QUESTION, "Answer", 512, 1.0))["status"] == "ok"
+    with pytest.raises(ValueError, match="concise"):
+        _run(concise=1)
+
+
+@pytest.mark.parametrize("field", ["prompt", "answer", "score", "digest", "model", "role", "usage"])
+def test_coding_pair_withholds_mismatched_replay(monkeypatch, field):
+    original = sr.second_read_sync
+    checks = [check["id"] for check in sr.CODING_CHECKS]
+
+    def change(prompt, **kwargs):
+        if field == "prompt":
+            prompt += " changed"
+        p = StubVoter(sr.DEFAULT_PROPOSER_ID, ANSWER, model_id="kimi-k3.1-pro:cloud")
+        r = StubVoter(sr.DEFAULT_READER_ID, _scores_text([0.9] * 4, checks),
+                      model_id="nemotron-3.5-super:cloud")
+        out = original(prompt, proposer=p, reader=r, **kwargs)
+        if field in ("model", "role"):
+            record = out["replay"]
+            left, right = ("proposer_model", "reader_model") if field == "model" else ("proposer", "reader")
+            record[left], record[right] = record[right], record[left]
+            out["receipt"]["payload_digest"] = szl_khipu.KhipuDAG._digest(record)
+        if field == "usage":
+            out["usage"]["reader"] = {"input_tokens": 1, "output_tokens": 2}
+        if field == "answer":
+            out["answer"] += " changed"
+        if field == "score":
+            out["replay"]["scores"]["tests"] = 0.1
+        if field == "digest":
+            out["receipt"]["payload_digest"] = None
+        return out
+
+    monkeypatch.setattr(sr, "second_read_sync", change)
+    out = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert out["status"] == "BLOCKED" and out["stage"] == "replay"
+    assert out["proposal"] is None
