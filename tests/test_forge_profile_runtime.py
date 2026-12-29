@@ -429,3 +429,36 @@ def test_live_verification_summary_preserves_claim_boundaries():
     assert report["claims_boundary"]["artifact_identity_bound"] is False
     assert report["claims_boundary"]["model_promoted"] is False
     assert report["claims_boundary"]["training_triggered"] is False
+
+
+@pytest.mark.parametrize("raw", [
+    '{"citedNodeIds":["node-1"]}',
+    '{"decision":"EXECUTE","citedNodeIds":["node-1"]}',
+    '{"decision":"ABSTAIN","decision":"PLAN","citedNodeIds":["node-1"]}',
+    '{"decision":"PLAN","citedNodeIds":["other"],"citedNodeIds":["node-1"]}',
+    '{"decision":"PLAN","citedNodeIds":["node-1"],"cited_node_ids":["node-1"]}',
+    '{"decision":"PLAN","citedNodeIds":["node-1","node-1"]}',
+    '{"decision":"PLAN","citedNodeIds":["node-1"],"execute":true}',
+    '{"decision":"PLAN","citedNodeIds":[NaN]}',
+    r'{"decision":"PLAN","citedNodeIds":["\ud800"]}',
+])
+def test_maskaq_rejects_ambiguous_or_unauthorized_legacy_answers(monkeypatch, raw):
+    grounding = {
+        "ready": True, "state": "GROUNDED_HANDLES_READY",
+        "handles": [{"nodeId": "node-1", "sha256": "c" * 64}],
+        "evidence": [{"node_id": "node-1", "sha256": "c" * 64}],
+        "grounded_count": 1,
+    }
+    monkeypatch.setattr(orchestrator, "agent_rag_context", lambda *a, **kw: grounding)
+
+    async def fake_complete(*_args, **_kwargs):
+        return {"text": raw, "model": "khipu:latest", "stub": False,
+                "model_attestation": {"served_model": "khipu:latest"}}
+
+    monkeypatch.setattr(orchestrator, "agent_model_complete", fake_complete)
+    result = asyncio.run(backend.model_complete(
+        "system", "find lambda", persona="Maskaq", max_tokens=64))
+    assert result["text"] is None and result["stub"] is True
+    assert result["grounding"]["citation_validation"]["cited_node_ids"] == []
+    assert result["raw_model_output_sha256"] == hashlib.sha256(raw.encode()).hexdigest()
+    assert raw not in json.dumps(result)
