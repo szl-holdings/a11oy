@@ -866,11 +866,12 @@ REVIEWED_READINESS_VERDICT_JOB_SHA256 = "eade691f88a879ed6586d54669df40d990d0bc7
 # failure bypass cannot inherit that authority unnoticed.
 REVIEWED_RELOCK_JOB_SHA256 = "7ecd3eb7e956dc1d87af222b81841f600c0f058a69c8db1caf2584903d65c94b"
 # The separate collection job is authenticated only for the fixed GET export.
-REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "e011ef01c90c2d8981dad3e77744f6a5fdaa5d3a69671c5b28af92f242d8e44b"
+REVIEWED_EXECUTION_READINESS_JOB_SHA256 = "b328754066726d8d1124e38db3abb215353f45444ef4ebcf39fc582c22a4006f"
 # The GET-only handoff freezes independent expected context and authority pins.
 # Its manual verification branch excludes every provider configuration/deploy job.
 REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "47050a7683666de9caaedf6a8c724047082a28d07646ed3a3a9f03ad3e457ba2"
 REVIEWED_DEPLOY_HELPERS_SHA256 = {
+    ".github/scripts/stage_execution_evidence.sh": "60368092ef16aa055049f309aa40863a0dbeca89d2b8496b7ed786f7d0cce254",
     # Reviewed GET-only handoff, collection, public authority materialization and crypto closure.
     ".github/scripts/admit_execution_handoff.py": "dd84ddcdd40fd68a87cfe59ed5b977e0cba9c24f58321f3f954d93a63ccf1a6e",
     # The first source-admission gate imports this pure plan parser by a fixed path.
