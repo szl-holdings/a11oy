@@ -132,3 +132,16 @@ def test_public_price_card_carries_its_szl_billing_source() -> None:
     assert re.fullmatch(r"[0-9a-f]{64}", source["file_sha256"])
     # The source card is still a draft in szl-billing; the served card must say so.
     assert source["source_status"] == "draft"
+
+
+def test_only_inference_post_paths_are_listed_as_charged() -> None:
+    """Keep the rendered offer and machine-readable methods in lockstep."""
+    paid, = manifest()["paid_surfaces"]
+    assert paid["host"] == "inference.a-11-oy.com"
+    assert paid["methods"] == ["POST"]
+    assert paid["scheme"] == "exact" and paid["audience"] == "everyone"
+    assert paid["path_prefixes"] == ["/v1/completions", "/v1/responses", "/v1/chat/completions"]
+    assert paid["amount_atomic"] == "20000"
+    region = generated_region()
+    assert "everyone (POST)" in region
+    assert all(f"<code>{prefix}</code>" in region for prefix in paid["path_prefixes"])

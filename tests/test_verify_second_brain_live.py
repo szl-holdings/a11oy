@@ -457,3 +457,91 @@ def test_missing_exact_model_tag_fails_closed_before_artifact_write(tmp_path: Pa
 
     assert not (tmp_path / "must-not-exist").exists()
     assert not any(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("fault", [
+    "misrouted_navigator", "wrong_agent_tag", "agent_offline", "missing_inventory",
+    "positive_admissions", "boolean_admissions",
+])
+def test_preflight_refuses_incomplete_pair_before_inference(monkeypatch, fault):
+    live = FakeLiveA11oy()
+    routes = live.binding_contract["runtime_backend"]["forge_profiles"]["profiles"]
+    if fault == "misrouted_navigator":
+        for route in (live.second_brain["profile"], routes["BrainNavigator-v1"]):
+            route.update(expected_model="other:latest", served_model="other:latest")
+    elif fault == "wrong_agent_tag":
+        routes["ReceiptAgent-v1"].update(
+            expected_model="other:latest", served_model="other:latest")
+    elif fault == "agent_offline":
+        routes["ReceiptAgent-v1"]["available"] = False
+    elif fault == "missing_inventory":
+        live.rag_status.pop("brain_handle_plane")
+    else:
+        training = live.second_brain["training_boundary"]
+        training["raw_brain_nodes_admitted_to_gradients"] = (
+            1 if fault == "positive_admissions" else False
+        )
+    request = live.json
+
+    def read_only(method, path, payload=None):
+        assert method == "GET", "a failed preflight must never ask either model"
+        return request(method, path, payload)
+
+    monkeypatch.setattr(live, "json", read_only)
+    with pytest.raises(verifier.VerificationError, match="tag|route|inventory|admission"):
+        verifier.verify_live("http://127.0.0.1:8765", client=live)
+
+
+def test_signed_binding_must_describe_the_actual_controller_context():
+    live = FakeLiveA11oy()
+    response = live.turns["Maskaq"]
+    binding = response["turn"]["model_binding"]
+    binding["grounding"]["query_sha256"] = "f" * 64
+    binding["grounding_sha256"] = verifier._sha256_json(binding["grounding"])
+    payload = json.loads(base64.b64decode(response["receipt"]["payload"]))
+    payload.pop("_signing_identity")
+    payload["grounding_sha256"] = binding["grounding_sha256"]
+    payload["model_binding_sha256"] = verifier._sha256_json(binding)
+    response["receipt"] = live._sign(payload)
+    with pytest.raises(verifier.VerificationError, match="binding differs"):
+        verifier.verify_live("http://127.0.0.1:8765", client=live)
+
+
+def test_live_navigation_must_independently_pass_the_structural_guard():
+    from tests.test_khipu_plan_guard import fixture, N1, QUERY
+
+    plan, handles, evidence = fixture()
+
+    def parse(obj):
+        return verifier._parse_citation_answer(
+            json.dumps(obj), prompt=QUERY, handles=handles, evidence=evidence)
+
+    assert parse(plan) == [N1]
+    assert parse({"decision": "PLAN", "cited_node_ids": [N1]}) == [N1]
+    for invalid in (
+        {**plan, "query": "another request"},
+        {**plan, "steps": []},
+        {**plan, "decision": "ABSTAIN", "steps": [], "citedNodeIds": [],
+         "abstainReason": "Insufficient evidence"},
+        {"decision": "PLAN", "citedNodeIds": []},
+        {"decision": "PLAN", "citedNodeIds": [N1], "cited_node_ids": [N1]},
+        {"decision": "PLAN", "citedNodeIds": [N1], "execute": True},
+        {"decision": "UNKNOWN", "citedNodeIds": [N1]},
+        {"citedNodeIds": [N1]},
+    ):
+        with pytest.raises(verifier.VerificationError):
+            parse(invalid)
+
+
+@pytest.mark.parametrize("fault", ["duplicate_identity", "count", "rejected_output"])
+def test_grounding_must_be_unambiguous(fault):
+    live = FakeLiveA11oy()
+    grounding = live.turns["Maskaq"]["turn"]["grounding"]
+    if fault == "duplicate_identity":
+        grounding["handles"].append({**grounding["handles"][0], "chunkId": "second"})
+    elif fault == "count":
+        grounding["grounded_count"] = True
+    else:
+        grounding["rejected_model_output_sha256"] = "d" * 64
+    with pytest.raises(verifier.VerificationError, match="ambiguous|grounded count|rejected"):
+        verifier.verify_live("http://127.0.0.1:8765", client=live)

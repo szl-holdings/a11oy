@@ -14,7 +14,7 @@ work to the normal Ollama pool, or runs embeddings, RAG or a CPU substitute.
 * Confirm that the server is using the selected GPU. Independently verify the
   model file digest on the host against the approved release and check the ID
   advertised by `GET /v1/models`. These are separate checks. This client can
-  check only the digest format and the advertised ID.
+  check only the digest format and the advertised ID over the forwards.
 * Use `box-scripts/omen_joule_exporter.py` on loopback with NVML counters,
   `OMEN_ENGINE_NAME=blackwell-primary`, peer aggregation off, and synchronized
   clocks. Allow two successful polls before probing. Set the exporter’s
@@ -24,6 +24,94 @@ work to the normal Ollama pool, or runs embeddings, RAG or a CPU substitute.
   matching origin entry in `SZL_METER_HMAC_TARGETS` with fields `client_id` and
   `key_hex` as defined in `szl_meter_access.py`. HMAC authenticates the GET
   request. The trusted forward protects the response and the chat transport.
+
+## Read-only operator check
+
+Run `python -B -m tools.check_blackwell_operator` from the checkout in the
+operator environment. With only `A11OY_BLACKWELL_MODEL_ID` set, it compares
+the configured alias with the restricted gateway route for the fixed operator
+prompt. This default path performs no HTTP calls. A mismatch stops the check.
+Reconcile the approved release and the actual served model before continuing.
+Do not substitute an eligible alias for different weights.
+
+For a single offline check of all six activation settings, run
+`python -B -m tools.check_blackwell_operator --configuration`. The command
+reports all local errors in `configuration_errors` and the independent route
+comparison in `route_result`. For example, a valid alias can fail the route
+comparison while a missing digest and invalid ports also need correction.
+Exit 0 with `CONFIGURATION_ONLY` means the settings pass the worker's format
+checks and the alias matches the restricted route. If settings differ between
+the two reads, the check returns `CONFIGURATION_CHANGED` and exits 2.
+This mode makes no network requests. It cannot verify weights, the target GPU,
+forward destinations, meter credentials or execution policy. Run it separately
+from `--probe`.
+
+On the model host, run `python -B -m tools.check_blackwell_operator --model-file /absolute/path/to/model.gguf`
+from a trusted source checkout. Supply the model ID and SHA-256 from the approved
+release through the existing operator environment. This optional mode checks
+the restricted catalog selection and streams one local regular file. Pass the
+actual file, since the final path component cannot be a symlink. The command
+does not contact a forward, fetch weights, start inference or emit a receipt.
+It reads up to the initial file size, so schedule large reads outside active work.
+
+`FILE_DIGEST_MATCH_ONLY` means the file matched the supplied digest at check time.
+The source of the digest, the file used by the running server, and the identity
+of the device remain independent checks. The report leaves `artifact_verified`
+and `production_ready` false. A changed file or changed configuration requires a
+fresh check. Never derive the expected digest from the file under test. The
+[llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
+supports configurable aliases. Separate the byte comparison from the
+[release provenance check](https://slsa.dev/spec/v1.2/verifying-artifacts).
+
+Before testing the forwards, run
+`python -B -m tools.check_blackwell_operator --preflight` in the operator
+environment. This offline check reports configuration errors, the restricted
+route, dedicated trust root, governance switch and meter client configuration.
+It prepares and discards a local GET signature for the exact meter origin.
+Invalid or shared meter ports skip that step. No header leaves the process.
+The setting `ENABLED` describes the governance switch only. The full policy
+decision, inventory and live meter remain `NOT_CHECKED`.
+
+Exit 0 with `PREFLIGHT_ONLY` means the local checks passed. Exit 2 reports
+the first blocker alongside the individual observations. Resolve those
+blockers before proceeding. Both network probes check local signing before
+contacting inventory and discard observations on detected configuration
+changes. A local signature cannot prove that the exporter accepts the key.
+
+After independently verifying the artifact and both forwards, use
+`python -B -m tools.check_blackwell_operator --probe`. It requires the explicit
+configuration below, runs the full governance decision without emitting a
+receipt, then checks inventory and an authenticated meter GET. Exit 2 means a
+check blocked. Exit 0 applies only to the checks performed. No mode starts
+the daemon, requests inference, measures a job window or authorizes execution.
+The fixed JSON fields omit model and GPU identifiers, ports, keys and raw
+transport errors. The probe cannot certify a remote artifact or deployment.
+
+### Check enrollment prerequisites
+
+After verifying the release and private forwards, run
+`python -B -m tools.check_blackwell_operator --enrollment-probe` from
+the **operator's network namespace**. The runtime image includes the CLI in
+`/app/tools` for an authorized operator shell. No HTTP endpoint runs it.
+A successful probe on a workstation
+only describes that workstation. The command uses the existing trust map
+validator and requires at least one pinned public key scoped solely to
+`blackwell-primary`. A shared or legacy key alone cannot pass. It checks
+configuration, route and governance before any forward request.
+
+The probe reads model inventory on both sides of a pair of authenticated
+meter observations. It waits up to six seconds for a later sample with
+a higher cumulative counter on the same GPU and counter epoch. A reset,
+regression, conflicting same-time sample or observed setting change blocks
+the check. Exit 2 includes a reason in the JSON report. Check the private
+meter and its audience if the counter fails to advance. Avoid enabling
+inference to force a new reading.
+
+Exit 0 with `ENROLLMENT_PROBE_ONLY` describes these observations only.
+Other GPU work can advance the counter. This command cannot enroll a node,
+attest to loaded weights, prove signer possession, attribute energy to a
+job or approve a start. Keep the independent signer and executor steps in
+the [operator lifecycle](runbooks/governed-operator-lifecycle.md).
 
 ## Explicit activation
 

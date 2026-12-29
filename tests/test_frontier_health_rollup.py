@@ -150,6 +150,8 @@ def test_service_fault_blocks_otherwise_ready_capabilities(health_route, monkeyp
     assert body["status"] == "degraded"
     assert body["operational_readiness"]["ready"] is False
     assert body["operational_readiness"]["service_blockers"] == ["storage-unavailable"]
+    assert body["operational_readiness"]["status"] == "NOT_READY"
+    assert body["operational_readiness"]["frontier"]["blocked_tiles"] == []
 
 
 def test_unknown_capability_evidence_never_becomes_ready(health_route):
@@ -406,6 +408,8 @@ def test_health_deadline_is_shared_and_preserves_independent_observations(
                 assert body["operational_readiness"]["ready"] is False
                 assert body["operational_readiness"]["status"] == "UNAVAILABLE"
                 assert "frontier-probe-unavailable" in body["degraded_reasons"]
+                assert body["operational_readiness"]["frontier"] is None
+                assert body["operational_readiness"]["service_blockers"] == body["degraded_reasons"]
                 assert body["rollup"]["frontier"]["error"] == "HEALTH_PROBE_DEADLINE"
                 assert body["rollup"]["sovereign"] == {"label": "observed"}
                 assert body["rollup"]["brain"] == {"pulse_ok": True}
