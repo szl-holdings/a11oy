@@ -54,6 +54,7 @@ from .base_voter import BaseVoter, token_usage
 
 OLLAMA_URL_ENV = "A11OY_OLLAMA_URL"
 OLLAMA_API_KEY_ENV = "OLLAMA_API_KEY"
+ALLOW_CLOUD_ENV = "A11OY_OLLAMA_ALLOW_CLOUD"
 OLLAMA_CLOUD_CHAT_URL = "https://ollama.com/api/chat"
 CLOUD_SUFFIX = ":cloud"
 MAX_RESPONSE_BYTES = 1_000_000
@@ -128,7 +129,24 @@ class OllamaChatVoter(BaseVoter):
     _transport: Optional[httpx.AsyncBaseTransport] = None
 
     def is_available(self) -> bool:
-        return super().is_available() and os.environ.get("A11OY_OLLAMA_ALLOW_CLOUD") == "1"
+        return super().is_available() and os.environ.get(ALLOW_CLOUD_ENV) == "1"
+
+    def unavailable_reason(self) -> str:
+        # The generic text names only ENV_VARS; setting those alone would not
+        # activate this voter, so name the opt-in whenever it is not satisfied.
+        if os.environ.get(ALLOW_CLOUD_ENV) == "1":
+            return super().unavailable_reason()
+        route_env = self._active_env_var()
+        if route_env is not None:
+            return (
+                f'cloud_opt_in_absent — {ALLOW_CLOUD_ENV} is not "1"; '
+                f"{route_env} alone grants no cloud budget, so no request was sent."
+            )
+        return (
+            f"token_not_present — none of {self.ENV_VARS} found in runtime env, "
+            f'and {ALLOW_CLOUD_ENV} is not "1"; set one of those and set '
+            f'{ALLOW_CLOUD_ENV}="1" to activate this voter.'
+        )
 
     def metadata(self) -> Dict[str, Any]:
         result = super().metadata()
@@ -178,7 +196,7 @@ class OllamaChatVoter(BaseVoter):
         temperature: float = 0.7,
         **kwargs: Any,
     ) -> tuple[str, Optional[Dict[str, int]]]:
-        if os.environ.get("A11OY_OLLAMA_ALLOW_CLOUD") != "1":
+        if os.environ.get(ALLOW_CLOUD_ENV) != "1":
             raise RuntimeError("Cloud model requests are disabled by operator policy")
         url, headers, model = self.route()
         # Enforce VOTER_INPUT_SCHEMA at the direct caller boundary as well.
