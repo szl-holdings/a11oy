@@ -37,18 +37,19 @@ assert.strictEqual(missing.find((s) => s.name === 'VERIFIED').value, 'UNKNOWN');
 console.log('ui renderer ok');
 
 const current = {
+  observed_at: '2026-12-29T00:00:00Z', observation_valid_for_ms: 1000,
   stale: false, rolled_back: false,
   states: ORDER.map((name, index) => ({
     name, value: index === 3 ? 'AUTHORIZED' : name, tone: 'positive'
   }))
 };
-assert.strictEqual(api.normalize(current)[4].tone, 'positive');
+assert.strictEqual(api.normalize(current, 0)[4].tone, 'positive');
 for (const inconsistent of [
   { ...current, stale: true }, { ...current, rolled_back: true },
   { ...current, states: current.states.slice(1) },
   { ...current, states: current.states.concat(current.states[4]) },
   { ...current, states: current.states.map(s => s.name === 'RUNNING' ? { ...s, value: 'QUEUED' } : s) }
 ]) {
-  assert.strictEqual(api.normalize(inconsistent)[4].value, 'UNKNOWN');
-  assert.ok(api.normalize(inconsistent).every(s => s.tone !== 'positive'));
+  assert.strictEqual(api.normalize(inconsistent, 0)[4].value, 'UNKNOWN');
+  assert.ok(api.normalize(inconsistent, 0).every(s => s.tone !== 'positive'));
 }

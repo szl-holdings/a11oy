@@ -9,6 +9,130 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - Dispatch-only keyless signer for Hugging Face receipt files (no signature minted yet)
+- `.github/workflows/sign-hf-receipt.yml` signs one file per manual dispatch on `main`. The
+  dispatch names an `SZLHOLDINGS` repository, a full 40-character revision, a path and the
+  expected sha256. `scripts/sign_hf_receipt.py` refuses any mismatch, then signs a canonical
+  subject naming that location, the file hash and the workflow, using GitHub OIDC with a
+  Fulcio certificate and a Rekor entry. It re-verifies the signature and the exact signed
+  subject, then appends the envelope to `governance-receipts` under `attestations/hf-receipts/`.
+- A signature attests only that this workflow fetched those bytes from that revision, not that
+  the file's contents are true. SLSA stays L1. Outside CI the signer refuses and writes no
+  placeholder. `rekor-recheck.yml` does not yet re-check `attestations/hf-receipts/`. Files in
+  private repositories cannot be fetched because the workflow uses no secrets.
+- Pull requests touching the signer run its 44 tests only; nothing is signed from a PR.
+
+### Fixed - second reader refuses proposer answers that carry leaked reasoning
+- A live second read on 2026-12-28 (forever-home Ollama, `kimi-k3.1-pro:cloud`, with
+  `think=false`) returned Kimi's chain of thought inside the answer, wrapped in
+  chat-template control tokens (`<|close|>think<|sep|><|open|>response<|sep|>`).
+  Nemotron still scored that text 0.97 and the read was ADMITTED.
+- `szl_second_reader` now refuses an answer that contains chat-template control
+  tokens (`<|name|>`) or think tags. The result is UNAVAILABLE with reason
+  `PROPOSER_REASONING_LEAKED`, and the reader is not called. The answer is never
+  trimmed or spliced. Ordinary angle brackets in an answer are unaffected.
+
+### Added - Ollama Cloud route for the Kimi and Nemotron voters (still BLOCKED through a11oy)
+- The two voters also accept `OLLAMA_API_KEY`, which posts to `https://ollama.com/api/chat`
+  with the plain model names, so `vote()` can reach a model from a host off the tailnet,
+  such as the hosted Space. `A11OY_OLLAMA_ALLOW_CLOUD=1` is still required before any
+  request on either route, and is now checked before the endpoint or key is read.
+  `A11OY_OLLAMA_URL` still wins when set; a blank or malformed one is an error rather than
+  a switch to the key, and the key is never sent to it. Every existing reply check applies
+  on both routes. `/api/a11oy/v4/agent/ask` still returns BLOCKED for every non-sovereign
+  voter: this changes only which hosts the library path can reach. No live call to
+  `ollama.com` is recorded in the tree.
+- Context windows are the values Ollama 0.40.11 `/api/show` reported on 2026-12-28 on the
+  operator laptop (1,048,576 and 262,144) instead of unknown.
+
+### Added - Spend admission ledger (ROADMAP, library only)
+- `szl_spend_admission.py` is a durable, fail-closed spend ledger for paid
+  model calls (ADR-0020): reserve the worst-case cost before a call, then
+  commit the provider-reported tokens, refund, or abandon. A reservation that
+  never reports back expires and is charged in full. The cap defaults to $0
+  and a provider without an operator price is refused, so it admits nothing
+  until an operator configures both. The kill-file that `szl_spend_cap.py`
+  honours refuses new reservations here too.
+- In production the ledger opens its file only through `a11oy_state_store`
+  and refuses an unfenced store. Every write first re-confirms the writer's
+  lease against the dataset, so a superseded or cut-off writer stops
+  admitting. After an unclean takeover, an unknown claim or a skipped epoch it
+  holds new reservations until an operator re-arms it with an estimate of
+  what the lost writes spent. A database file that belongs to something else
+  is refused, never adopted.
+- Every state change appends a hash-chained event with a DSSE envelope:
+  signed only when the signing key is present, otherwise honestly UNSIGNED.
+  `status()` and `verify()` are read-only, never sign, and each reads one
+  consistent snapshot.
+- Not wired anywhere: nothing imports it, it serves no route, the spend store
+  is not registered with the state store, and `/ask` fan-out stays BLOCKED.
+  Tests: `tests/test_spend_admission.py` and
+  `tests/test_spend_admission_state_store.py`, both in the demo-critical job.
+
+### Added - runtime source identity recovery diagnostics
+- Source identity snapshots now include a `recovery` object describing the startup
+  worker state, attempts started, and the remaining admitted retry delay. This
+  additive field distinguishes a rate-limit wait from exhausted or terminal
+  recovery. Readers that validate exact field sets should accept the new object.
+  Verification, fixed retry bounds, and execution authority remain unchanged.
+
+### Fixed - Ollama voters name the missing cloud opt-in when unavailable
+- With `A11OY_OLLAMA_URL` set and `A11OY_OLLAMA_ALLOW_CLOUD` not exactly `"1"`,
+  `kimi-k3.1-pro` and `nemotron-3.5-super` were unavailable for the right
+  reason but reported `token_not_present — none of ['A11OY_OLLAMA_URL'] found`,
+  so `szl_second_reader` showed that text in `result["proposer"]["reason"]`.
+  They now report `cloud_opt_in_absent`, naming `A11OY_OLLAMA_ALLOW_CLOUD` and
+  whichever route variable is set (`A11OY_OLLAMA_URL` or `OLLAMA_API_KEY`).
+  With no route variable and no opt-in, the `token_not_present` reason names
+  the route variables and the opt-in; with only the opt-in set it names only
+  the route variables, as before. `BaseVoter` gains an overridable `unavailable_reason()` whose default is the
+  old text. Reasons name variables, never their values. The voters stay
+  unavailable and send no request; the public agent route remains BLOCKED.
+
+### Fixed - second reader sends only PUBLIC and INTERNAL text to a model
+- `szl_second_reader` gated text with the Colang flows and the codename scan
+  but never classified its sensitivity, so a SECRET or RESTRICTED prompt
+  reached both voters (2 requests each, with stub voters). The prompt, and
+  the exact text sent to the reader, must now be rated PUBLIC or INTERNAL by
+  `szl_governance_gateway.classify`, the allow-list the local Atelier route
+  applies. Anything else, or a classifier failure, is BLOCKED with no model
+  request and still mints a receipt. A caller's `declared` class can only
+  raise the rating. The classifier is a keyword list and can miss sensitive
+  text. The no-route test now scans every tracked Python file.
+
+### Fixed - second reader uses the registered Ollama voter IDs
+- `szl_second_reader` defaulted to `kimi-k3.1-pro-ollama` and
+  `nemotron-3.5-super-ollama`, the ids of szl-holdings/a11oy#4964, which was
+  closed without merging before #4965 merged. The defaults are now
+  `kimi-k3.1-pro` and `nemotron-3.5-super`, the ids szl-holdings/a11oy#4962
+  registered. The operator must configure A11OY_OLLAMA_URL and explicitly
+  allow cloud calls with A11OY_OLLAMA_ALLOW_CLOUD=1. A URL alone leaves both
+  voters unavailable. The public agent route remains blocked. The reader
+  rejects aliases of the proposer model, missing model identities and requests
+  outside the prompt or token limits. The credential-free test clears the
+  credentials declared by the registered voters.
+
+### Added - Kimi K3.1 Pro and Nemotron 3.5 Super voters (BLOCKED through a11oy)
+- Two catalogue voters, `kimi-k3.1-pro` and `nemotron-3.5-super`, call an operator's Ollama
+  server (`A11OY_OLLAMA_URL`) for `kimi-k3.1-pro:cloud` and `nemotron-3.5-super:cloud`.
+  `/api/a11oy/v4/agent/ask` still returns BLOCKED for every non-sovereign voter, so through
+  a11oy they are BLOCKED; calling `vote()` directly is an operator-side library path. The
+  hosted Space joins no tailnet, so a tailnet-only endpoint is UNAVAILABLE there. No live run
+  is recorded in the tree.
+- The reply is bounded while it streams (1,000,000 bytes, checked against `Content-Length`
+  first), must not be compressed, must finish within 120 s in total, and is not sent through
+  proxy variables. Redirects, other models' replies, duplicate JSON keys, non-final replies
+  (`done` not true), empty answers and answers cut off at the token budget are errors, not
+  votes. Error reasons clip upstream text.
+- `tests/test_ollama_voters.py` runs in the demo-critical job.
+
+### Fixed - restraint canary records why its one POST was refused
+- A wrong operator key, a missing operator key and an unavailable signer all ended
+  as `HTTP_RESPONSE_REJECTED`, because the status check ran before the refusal body
+  was read. The result now adds `post_refusal` with the HTTP status and one fixed
+  reason, or `UNCLASSIFIED`. The error code, `post_effect`, the single-POST rule and
+  every readiness predicate are unchanged.
+
 ### Added - Khipu audit-trail export and an advisory second reader (ROADMAP, library only)
 - `szl_khipu_aat.py` exports a Khipu receipt chain as Agent Audit Trail
   records (draft-sharif-agent-audit-trail-11, an individual Internet-Draft,
@@ -23,9 +147,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checks fixed before the answer exists; only its numbers feed the locked
   geometric-mean admit, capped at the 0.97 trust ceiling. The result is
   advisory, never ALLOW, and every outcome mints a Khipu receipt. Default
-  voters are the Ollama-served Kimi K3.1 Pro and Nemotron 3.5 Super ids from
-  szl-holdings/a11oy#4964; until that merges, and whenever no Ollama
-  credential is set, the result is UNAVAILABLE. No route serves either module.
+  voters are Kimi K3.1 Pro and Nemotron 3.5 Super from #4962. Without an
+  operator endpoint and explicit cloud opt-in, the result is UNAVAILABLE.
+  No route serves either module.
 
 ### Fixed - Finance Space preserves upstream 429 and readiness cooldown
 - The public Finance projection treated an upstream HTTP 429 as

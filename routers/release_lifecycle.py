@@ -254,6 +254,8 @@ class AssetView(Strict):
     money: "MoneyStages"
     collapsed_badge: None = None
     evidence_note: str
+    observed_at: datetime
+    observation_valid_for_ms: int = Field(ge=0, le=15000)
 
 
 class MoneyStages(Strict):
@@ -407,14 +409,26 @@ def tenant_tokens() -> dict[str, str]:
         return {}
     try:
         data = json.loads(raw)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return {}
     if not isinstance(data, dict):
         return {}
     out = {}
     for token, tenant in data.items():
-        if isinstance(token, str) and isinstance(tenant, str) and token and tenant:
-            out[token] = tenant
+        if not isinstance(token, str) or not isinstance(tenant, str) or not token or not tenant:
+            continue
+        # Bearer extraction strips edges; compare_digest accepts ASCII strings.
+        # Reject unusable keys before they can mask a valid credential or raise.
+        if token != token.strip() or not token.isascii() or not token.isprintable():
+            continue
+        # PostgreSQL UTF8 text cannot contain NUL or unpaired Unicode surrogates.
+        if "\x00" in tenant:
+            continue
+        try:
+            tenant.encode("utf-8")
+        except UnicodeEncodeError:
+            continue
+        out[token] = tenant
     return out
 
 
@@ -424,7 +438,13 @@ def resolve_tenant(authorization: str | None) -> tuple[str | None, JSONResponse 
         return None, _err(503, "TENANT_AUTH_UNCONFIGURED", "tenant token map is not configured")
     if not authorization or not authorization.startswith("Bearer "):
         return None, _err(401, "TENANT_AUTH_REQUIRED", "bearer token required")
-    token = authorization[len("Bearer ") :].strip()
+    raw_token = authorization[len("Bearer ") :]
+    if not raw_token.isascii() or not raw_token.isprintable():
+        return None, _err(401, "TENANT_AUTH_INVALID", "bearer token rejected")
+    # Preserve the existing ASCII-space normalization only after validation.
+    token = raw_token.strip(" ")
+    if not token:
+        return None, _err(401, "TENANT_AUTH_INVALID", "bearer token rejected")
     tenant = None
     for known, mapped in tokens.items():
         if hmac.compare_digest(token, known):
@@ -576,6 +596,7 @@ def _aware(dt: datetime | None) -> datetime | None:
 
 
 def project(row: dict[str, Any]) -> AssetView:
+    now = _now()
     current_rev = row["source_revision"]
     current_sha = row["artifact_sha256"]
     rolled = bool(row["rolled_back"])
@@ -624,7 +645,9 @@ def project(row: dict[str, Any]) -> AssetView:
     expires = _aware(row["authorization_expires_at"])
     if row["authorization_revoked"]:
         authorized = ("REVOKED", "negative", "execution authorization revoked")
-    elif row["execution_authorized"] and expires is not None and expires <= _now():
+    elif row["execution_authorized"] and expires is None:
+        authorized = ("NOT_AUTHORIZED", "attention", "execution authorization has no expiry")
+    elif row["execution_authorized"] and expires <= now:
         authorized = ("EXPIRED", "attention", "execution authorization expired")
     elif (
         row["execution_authorized"]
@@ -636,6 +659,11 @@ def project(row: dict[str, Any]) -> AssetView:
         authorized = ("STALE", "attention", "authorization is not bound to the current revision")
     else:
         authorized = ("NOT_AUTHORIZED", "neutral", "execution is not authorized")
+
+    # A read observation cannot outlive the execution authorization it displays.
+    observation_ms = 15000
+    if authorized[0] == "AUTHORIZED":
+        observation_ms = max(0, min(observation_ms, int((expires - now).total_seconds() * 1000)))
 
     proof_real = (
         row["execution_evidence_class"] == "REAL_EXECUTION"
@@ -652,7 +680,7 @@ def project(row: dict[str, Any]) -> AssetView:
     )
     if rolled:
         verified = ("ROLLED_BACK", "attention", "rollback clears verification")
-    elif verified_matches and proof_real and proof_matches and authorized[0] == "AUTHORIZED" and evaluated[0] == "EVALUATED" and published[0] == "PUBLISHED" and running[0] == "RUNNING":
+    elif verified_matches and proof_real and proof_matches and authorized[0] == "AUTHORIZED" and observation_ms > 0 and evaluated[0] == "EVALUATED" and published[0] == "PUBLISHED" and running[0] == "RUNNING":
         verified = ("VERIFIED", "positive", "independent verification bound to current revision and real execution proof")
     elif row["verified"] and not verified_matches:
         verified = ("STALE", "attention", "verification was bound to a previous revision or digest")
@@ -681,6 +709,8 @@ def project(row: dict[str, Any]) -> AssetView:
         money=MoneyStages(),
         collapsed_badge=None,
         evidence_note="Publication, metadata and synthetic fixtures are not production verification.",
+        observed_at=now,
+        observation_valid_for_ms=observation_ms,
     )
 
 
@@ -872,17 +902,23 @@ def register(app: FastAPI) -> dict[str, Any]:
     @app.get("/api/a11oy/v1/release-lifecycle/ready")
     async def lifecycle_ready():
         status = schema_status()
+        auth_configured = bool(tenant_tokens())
+        ready = status.ok and auth_configured
         return JSONResponse(
             {
-                "ok": status.ok,
+                "ok": ready,
                 "schema": status.model_dump(),
+                "auth": {
+                    "state": "TENANT_AUTH_CONFIGURED" if auth_configured else "TENANT_AUTH_UNCONFIGURED",
+                },
                 "gpu_available": _gpu_available(),
                 "states": list(LIFECYCLE_ORDER),
                 "scientific_status": "UNKNOWN",
                 "revenue_status": "UNKNOWN",
                 "money": MoneyStages().model_dump(),
             },
-            status_code=200 if status.ok else 503,
+            status_code=200 if ready else 503,
+            headers={"Cache-Control": "no-store, private"},
         )
 
     @app.get("/api/a11oy/v1/release-lifecycle/assets")
@@ -900,7 +936,10 @@ def register(app: FastAPI) -> dict[str, Any]:
             )
             rows = [_row_dict(cur, r) for r in cur.fetchall()]
         views = [_view_payload(project(r)) for r in rows]
-        return {"ok": True, "tenant_id": tenant, "assets": views, "collapsed_badge": None}
+        return JSONResponse(
+            {"ok": True, "tenant_id": tenant, "assets": views, "collapsed_badge": None},
+            headers={"Cache-Control": "no-store, private"},
+        )
 
     @app.get("/api/a11oy/v1/release-lifecycle/assets/{asset_id}")
     async def get_asset(asset_id: str, authorization: str | None = Header(default=None)):
@@ -916,7 +955,10 @@ def register(app: FastAPI) -> dict[str, Any]:
                 if _asset_exists_elsewhere(conn, tenant, asset_id):
                     return _err(403, "WRONG_TENANT", "asset is not visible to this tenant")
                 return _err(404, "NOT_FOUND", "asset not found")
-        return {"ok": True, "asset": _view_payload(project(row))}
+        return JSONResponse(
+            {"ok": True, "asset": _view_payload(project(row))},
+            headers={"Cache-Control": "no-store, private"},
+        )
 
     def mutate(tenant: str, key: str, request_obj: dict, fn):
         dsn, err = require_db()

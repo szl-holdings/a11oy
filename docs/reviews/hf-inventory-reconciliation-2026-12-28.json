@@ -1,0 +1,310 @@
+{
+ "$comment": "SPDX-License-Identifier: Apache-2.0; (c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173",
+ "schema": "szl.public-inventory-review/v1",
+ "scope": "Read-only source review of the anonymous collector candidate from run 52402730288. It proposes the public-inventory refresh in this change. It makes no release, promotion, qualification or deployment decision.",
+ "source": "92b6d2f42afc20fb2e87aa2f97c2467d2a896a2e",
+ "review_base": "4e08beae7b1b5c5641b5b28df36c0679d0acbf39",
+ "observed_at": "2026-12-28T22:51:19Z",
+ "candidate": {
+  "artifact_id": 18095925140,
+  "publisher_archive_digest": "sha256:523f668daad15ae11579aaf9625b17822926c2e9495908e4979ee973ec0f5e81",
+  "manifest_sha256": "3f4eaddbe10e0057bcca010e499d4c3e5bd672c4e80c74d10380c03cb659c6e6",
+  "counts": {
+   "datasets": 156,
+   "kernels": 14,
+   "models": 123,
+   "spaces": 92
+  },
+  "canonical_check": "NOT_RUN_ANONYMOUSLY: this review's network adds an owner token to huggingface.co requests, so the collector's organization listing would not be anonymous; see reobservation and unresolved",
+  "workflow": "https://github.com/szl-holdings/a11oy/actions/runs/52402730288",
+  "jobs": {
+   "drift": "https://github.com/szl-holdings/a11oy/actions/runs/52402730288/job/162095004642",
+   "prepare": "https://github.com/szl-holdings/a11oy/actions/runs/52402730288/job/162095280294"
+  }
+ },
+ "controller": {
+  "state": "SOURCE_REVIEW_REQUIRED",
+  "sourceReview": {
+   "failedSteps": [
+    "GOVERNED_REVISION_PREFLIGHT"
+   ],
+   "state": "SOURCE_REVIEW_REQUIRED"
+  },
+  "governedRevisions": {
+   "changed": [
+    {
+     "change": "REVISION_CHANGED",
+     "class": "GOVERNED_EXACT",
+     "fields": [
+      "sha",
+      "lastModified"
+     ],
+     "id": "SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent",
+     "policySource": [
+      "gated:docs/huggingface-ecosystem-manifest.json (gated=true; restricted rows were already exact-pinned)",
+      "model_release/hf-promotion/promotion-manifest.json#/candidates/2/canonical_target",
+      "model_release/receipt-agent/qualification/fa73dc1-cpu-qualification-receipt.json#/candidate/repository",
+      "model_release/receipt-agent/qualification/heldout-contract-v1.json#/candidate/repository",
+      "model_release/receipt-agent/reconciliation/observed-hf-tree-fixture.v1.json#/repository",
+      "model_release/receipt-agent/reconciliation/receipt-agent-artifact-reconciliation.v1.json#/repository",
+      "model_release/receipt-agent/release-manifest.json#/hf_artifact_family/0/target_id",
+      "model_release/szl-forge-compound-product.json#/components/0/hf_target",
+      "model_release/szl-forge-compound-product.json#/hub_topology/weight_artifacts/0/target_id",
+      "model_release/szl-forge-family.json#/profiles/0/hf_target"
+     ],
+     "repoType": "model"
+    }
+   ],
+   "policySha256": "f69be06341d2f6e9d64a273e23101e948be33fab3cd2306604705df04b3f1daf",
+   "state": "SOURCE_REVIEW_REQUIRED"
+  },
+  "branchAdvanced": false
+ },
+ "public_observations": {
+  "SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent": {
+   "sha": "271875c2751425ed91a1169cf92dadcd079ef9c1",
+   "previous_tracked_sha": "ef4846e52ee8b9a9e4d2014a1339fb14781e54c8",
+   "head_commit": {
+    "url": "https://huggingface.co/SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent/commit/271875c2751425ed91a1169cf92dadcd079ef9c1",
+    "date": "2026-12-28T21:23:38Z",
+    "author": "betterwithage",
+    "title_summary": "card wording fix that replaces one banned marketing word with plain wording; the exact title is on the Hub",
+    "files_changed": [
+     "README.md"
+    ]
+   },
+   "listed_private": false,
+   "gated": false,
+   "files_count": 44,
+   "inference_bearing_files": [
+    "adapter/adapter_config.json",
+    "adapter/adapter_model.safetensors",
+    "config.json",
+    "generation_config.json",
+    "model.safetensors",
+    "tokenizer.json",
+    "tokenizer_config.json"
+   ],
+   "inference_bytes_identical_to": {
+    "fa73dc1bd8eeece727d0b5c1db52448ec0703e8b": "qualified_revision in model_release/receipt-agent/reconciliation/receipt-agent-artifact-reconciliation.v1.json: 7 of 7",
+    "2e62cb5f8e6a17052da532305a467861094a2109": "byte-equivalence revision in model_release/receipt-agent/reconciliation/README.md: 7 of 7",
+    "9dbf6240d26b025805c5619bd01e555d94ce4344": "public_head_revision in the reconciliation record: 7 of 7",
+    "ef4846e52ee8b9a9e4d2014a1339fb14781e54c8": "previous tracked head: 7 of 7; README.md is the only file that differs"
+   },
+   "method": "Hugging Face tree API, recursive, at each revision; LFS sha256 or Git object ID compared path by path",
+   "observed_at": "2026-12-28T23:11:39Z"
+  }
+ },
+ "source_tracked_changes": {
+  "card_changes": {
+   "wording_fix": {
+    "count": 11,
+    "author": "betterwithage",
+    "window": "2026-12-28T21:23:40Z/2026-12-28T21:23:57Z",
+    "summary": "the same card wording fix as the governed row, applied to these source-tracked models",
+    "rows": [
+     "SZLHOLDINGS/SZL-Khipu-1.5B-abstain",
+     "SZLHOLDINGS/a11oy-code-r1-candidate",
+     "SZLHOLDINGS/a11oy-r1",
+     "SZLHOLDINGS/chaski-5050",
+     "SZLHOLDINGS/chaski-r2",
+     "SZLHOLDINGS/khipu-abstain-retrain-1.5b-r2",
+     "SZLHOLDINGS/khipu-r3",
+     "SZLHOLDINGS/salad-governed-distill-27b-qlora-r1",
+     "SZLHOLDINGS/salad-khipu-scholar-4b-v2",
+     "SZLHOLDINGS/szl-receiptagent-qwen35-0.8b-v3",
+     "SZLHOLDINGS/willay-r1"
+    ]
+   },
+   "evaluation_sections": {
+    "count": 4,
+    "author": "betterwithage",
+    "window": "2026-12-28T21:49:27Z/2026-12-28T21:49:30Z",
+    "title": "card: add measured evaluation from this repo's receipts",
+    "rows": [
+     "SZLHOLDINGS/salad-chaski-frontier-4b-narrow1",
+     "SZLHOLDINGS/salad-chaski-frontier-4b-op1",
+     "SZLHOLDINGS/salad-chaski-frontier-9b-narrow1",
+     "SZLHOLDINGS/salad-chaski-frontier-9b-op1-r9"
+    ],
+    "note": "Recorded as card hashes only. This review does not check the evaluation figures these cards now carry."
+   },
+   "space_publications": [
+    {
+     "id": "SZLHOLDINGS/szl-command-center",
+     "commit": "78aa3e7e",
+     "date": "2026-12-28T19:05:40Z",
+     "author": "betterwithage",
+     "title": "Refresh verified public preview for 621cd2b2 (Docker verification 52362859149)"
+    },
+    {
+     "id": "SZLHOLDINGS/szl-constellation",
+     "commit": "fc869b1c",
+     "date": "2026-12-28T19:14:08Z",
+     "author": "betterwithage",
+     "title": "publish protected source fd9360894b92"
+    }
+   ]
+  },
+  "revision_only_changes": {
+   "count": 12,
+   "rows": [
+    "dataset:SZLHOLDINGS/frontier-54-runs",
+    "dataset:SZLHOLDINGS/killinchu-osint-corpus",
+    "dataset:SZLHOLDINGS/provenance-native-corpus-v1",
+    "dataset:SZLHOLDINGS/readiness-runs",
+    "dataset:SZLHOLDINGS/wink-observatory-data",
+    "model:SZLHOLDINGS/szl-khipu",
+    "space:SZLHOLDINGS/a11oy",
+    "space:SZLHOLDINGS/killinchu",
+    "space:SZLHOLDINGS/lyte",
+    "space:SZLHOLDINGS/szl-frontier",
+    "space:SZLHOLDINGS/szl-khipu",
+    "space:SZLHOLDINGS/the-grid"
+   ],
+   "note": "sha and lastModified only; the semantic check ignores both for source-tracked, ungated rows"
+  }
+ },
+ "reobservation": {
+  "window": "2026-12-28T23:14:56Z/2026-12-28T23:15:02Z",
+  "method": "one public API read per candidate repository; no organization listing",
+  "rows": 385,
+  "same_revision": 377,
+  "moved": [
+   {
+    "row": "dataset:SZLHOLDINGS/killinchu-osint-corpus",
+    "from": "5172dc9a",
+    "to": "06d73b2e"
+   },
+   {
+    "row": "dataset:SZLHOLDINGS/model-eval-receipts",
+    "from": "9035c1fa",
+    "to": "86c374f7"
+   },
+   {
+    "row": "dataset:SZLHOLDINGS/readiness-runs",
+    "from": "28142615",
+    "to": "c99a69b8"
+   },
+   {
+    "row": "dataset:SZLHOLDINGS/uds-governance-receipts",
+    "from": "3608a8dc",
+    "to": "a97b37c9"
+   },
+   {
+    "row": "dataset:SZLHOLDINGS/uds-spans-receipts",
+    "from": "8a6bb894",
+    "to": "fa56939c"
+   },
+   {
+    "row": "dataset:SZLHOLDINGS/wink-observatory-data",
+    "from": "9fe8e849",
+    "to": "8d6f761a"
+   },
+   {
+    "row": "space:SZLHOLDINGS/a11oy",
+    "from": "75f567e4",
+    "to": "089846af"
+   },
+   {
+    "row": "space:SZLHOLDINGS/killinchu",
+    "from": "f2be4c2e",
+    "to": "fd947ebc"
+   }
+  ],
+  "governed_rows_moved": 0,
+  "now_private": 0,
+  "unreadable": 0,
+  "checked_field_drift": {
+   "rows": [
+    "dataset:SZLHOLDINGS/uds-governance-receipts",
+    "dataset:SZLHOLDINGS/uds-spans-receipts"
+   ],
+   "fields": [
+    "cardSemanticSha256",
+    "tags"
+   ],
+   "method": "the collector's item_summary and semantic_manifest applied to each moved row"
+  },
+  "not_covered": "public repositories created after the 22:51:19Z collection; finding them needs the anonymous organization listing"
+ },
+ "historical_receipt_agent": {
+  "qualification": "fa73dc1bd8eeece727d0b5c1db52448ec0703e8b",
+  "owner_key_registry_hfRepoRevisionObserved": "ef4846e52ee8b9a9e4d2014a1339fb14781e54c8 (historical owner observation; unchanged here)",
+  "prior_authorization": {
+   "trained": false,
+   "uploaded": false,
+   "promoted": false,
+   "deployed": false
+  },
+  "prior_authorization_source": "model_release/receipt-agent/reconciliation/receipt-agent-artifact-reconciliation.v1.json (unchanged)",
+  "comparison": "The governed head move from ef4846e5 to 271875c2 changes README.md only. All seven inference-bearing files are byte-identical to the qualified and reconciled revisions."
+ },
+ "proposed_disposition": "Accept the governed public-inventory head move for SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent and refresh the six source-owned generated files from the collector candidate. Accepting it is the owner's decision at merge. Qualification, promotion and deployment authorizations stay unchanged.",
+ "validation": {
+  "candidate_validators": "validate_candidate and validate_generated_revision_evidence passed",
+  "preflights": {
+   "PUBLIC_ROW_LOSS_PREFLIGHT": "passed",
+   "GOVERNED_REVISION_PREFLIGHT": "stopped on exactly one governed row, reviewed here",
+   "PUBLIC_ESTATE_PREFLIGHT": "passed",
+   "INFERENCE_SUPPORT_PREFLIGHT": "passed"
+  },
+  "generators": "build_ecosystem_stage_matrix, render_public_estate_alignment and build_model_pretraining_projection: write, then --check; all exit 0",
+  "generated_scope": [
+   "docs/ecosystem-stage-matrix.json",
+   "docs/generated/a11oy-net-public-estate.md",
+   "docs/generated/github-org-public-estate.md",
+   "docs/generated/huggingface-org-card.md",
+   "docs/huggingface-ecosystem-manifest.json",
+   "routers/data/model-pretraining-snapshot.json"
+  ],
+  "file_sha256": {
+   "docs/ecosystem-stage-matrix.json": "0f7ce1fc79d461fdc20ac748133ab23741d062671ce84dc1460e49696944b6d9",
+   "docs/generated/a11oy-net-public-estate.md": "a94c72f3db795a85437d6533e744ded61c5869c9bd1774ed7347ea6782c6ed09",
+   "docs/generated/github-org-public-estate.md": "746aba12be583fb66a6a59b36344eacd1528626f1894a436a478a4eaa973025c",
+   "docs/generated/huggingface-org-card.md": "5f1d7cd6b790ce392909f5b37401363902a36685506c9c45595257ba79ff41f3",
+   "docs/huggingface-ecosystem-manifest.json": "3f4eaddbe10e0057bcca010e499d4c3e5bd672c4e80c74d10380c03cb659c6e6",
+   "routers/data/model-pretraining-snapshot.json": "f136e29c3b481a419de50d16d1ce9331cd66416e0d9ef0e39fd378bb24f4f1b3"
+  },
+  "environment": "Python 3.12.3 with .github/requirements/ci-core.txt installed with --require-hashes",
+  "offline_tests": {
+   "scripts/test_audit_huggingface_ecosystem.py": "46 passed, 102 subtests passed in 0.92s",
+   "scripts/test_hf_gated_public_inventory.py": "14 passed, 23 subtests passed in 0.28s",
+   "scripts/test_hf_resolve_transport_schema_v2.py": "4 passed, 7 subtests passed in 0.10s",
+   "scripts/test_hf_revision_classes.py": "26 passed, 54 subtests passed in 0.64s",
+   "tests/test_command_centre_view.py": "140 passed, 1 warning in 0.81s",
+   "tests/test_confirmation_retention_policy.py": "2 passed, 4 subtests passed in 0.18s",
+   "tests/test_copy_sync_lockstep_source_derived.py": "42 passed, 246 subtests passed in 7.45s",
+   "tests/test_dockerfile_layer_budget.py": "12 passed in 0.36s",
+   "tests/test_estate_release_train.py": "38 passed, 108 subtests passed in 0.27s",
+   "tests/test_estateconstitution.py": "33 passed in 0.40s",
+   "tests/test_hf_inventory_refresh_branch.py": "49 passed, 29 subtests passed in 0.56s",
+   "tests/test_hf_inventory_refresh_sequence.py": "42 passed, 21 subtests passed in 0.32s",
+   "tests/test_hf_inventory_refresh_stop_annotation.py": "21 passed, 32 subtests passed in 0.52s",
+   "tests/test_hf_pr_lifecycle_controls.py": "3 passed in 0.17s",
+   "tests/test_honestywall.py": "25 passed, 19 warnings in 12.09s",
+   "tests/test_lyte_monitoring_contract.py": "8 passed in 0.23s",
+   "tests/test_model_inference_inventory_failures.py": "8 passed, 1 warning in 0.48s",
+   "tests/test_model_pretraining_live.py": "38 passed, 32 subtests passed in 0.24s",
+   "tests/test_model_pretraining_source_reference.py": "1 passed in 0.42s",
+   "tests/test_public_estate_availability_readiness_boundary.py": "1 passed in 0.17s",
+   "tests/test_public_estate_live_witness.py": "113 passed in 0.34s",
+   "tests/test_reserved_readme_inventory.py": "17 passed, 49 subtests passed in 0.23s",
+   "tests/test_verify_hf_repository_parity.py": "60 passed, 120 subtests passed in 0.47s",
+   "tests/test_frontier_endpoints.py": "381 passed, 131 skipped (.github/scripts/offline_pytest.py)"
+  }
+ },
+ "overlapping_open_pull_requests": {
+  "rows": [
+   "#4896",
+   "#4664",
+   "#4480",
+   "#4458"
+  ],
+  "note": "Each touches some of these generated files. Their snapshots predate #4902, and none was updated after 2026-12-28T02:18Z. This change leaves them untouched. Whichever merges first, the others need their generated files rebuilt as one set."
+ },
+ "unresolved": [
+  "Anonymous full comparison: the push run of .github/workflows/hf-ecosystem-drift.yml after merge is the anonymous check. Expect DRIFT at least for the two rows under reobservation.checked_field_drift. With the governed head accepted, the governed preflight no longer stops the routine refresh for them.",
+  "The Hub keeps moving: recheck the listing and the pull request's own checks at merge time."
+ ]
+}

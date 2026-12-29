@@ -144,16 +144,29 @@ def _read_console_build(url: str, timeout: int = 12) -> dict[str, Any]:
 class _ProposalRefs(HTMLParser):
     """Collect the two expected references. Never follow a URL from the page."""
 
+    CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + (
+        "textarea", "title", "xmp", "iframe", "noembed", "noframes",
+    )
+
     def __init__(self):
         super().__init__()
         self.refs: dict[str, str] = {}
         self.inert = 0
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag in self.CDATA_CONTENT_ELEMENTS:
+            self.set_cdata_mode(tag)
+        elif tag not in ("template", "noscript"):
+            self.handle_endtag(tag)
 
     def handle_endtag(self, tag, /):
         if tag in ("template", "noscript"):
             self.inert = max(0, self.inert - 1)
 
     def handle_starttag(self, tag, attrs):
+        if tag == "plaintext":
+            raise ValueError("inactive console document")
         if tag in ("template", "noscript"):
             self.inert += 1
         if self.inert:
