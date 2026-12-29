@@ -145,6 +145,7 @@ def test_verified_receipt_is_stored_byte_exact_and_idempotent(client, trust_root
     # And the standing contract verifier promotes the node from the stored bytes.
     pool = {"nodes": [{"name": "omen-betterwithage", "kind": "sovereign-gpu", "sovereign": True,
                        "endpoint": "sovereign node - private tailnet", "reachable": True}]}
+    pool["cached_at"] = datetime.now(timezone.utc).isoformat()
     promoted = contract.build_compute_pool_contract(pool, datetime.now(timezone.utc))
     assert promoted["nodes"][0]["state"] == "SERVING"
     assert promoted["nodes"][0]["ready"] is True

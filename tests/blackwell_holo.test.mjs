@@ -15,8 +15,8 @@ const getElementById = (id) => {
 };
 let request;
 const requests = [];
-const { inspect, specs, read: fetchEvidence } = runInNewContext(
-  script.slice(0, script.indexOf('new ResizeObserver')) + '\n({ inspect, specs, read });',
+const { inspect, specs, utcKey, read: fetchEvidence } = runInNewContext(
+  script.slice(0, script.indexOf('new ResizeObserver')) + '\n({ inspect, specs, utcKey, read });',
   {
     document: { getElementById },
     location: { protocol: 'https:', origin: 'https://example.test' },
@@ -420,7 +420,7 @@ for (const [protocol, origin] of [
 for (const origin of ['https://example.test', 'http://localhost:8080']) {
   test('hosted viewer checks all three sources and clears stale exports on ' + origin, async () => {
     const h = deadlineViewer(new URL(origin));
-    const { m, p } = fixture();
+    const { m, p } = joined();
     assert.equal(h.get('back').href, origin + '/energy-3d');
     const requests = [...h.routes, ...h.pending];
     assert.deepEqual(requests.map((r) => r.url), [
@@ -462,7 +462,7 @@ for (const origin of ['https://example.test', 'http://localhost:8080']) {
 
 test('counts keep serving separate and never attribute a peer receipt to Blackwell', async () => {
   for (const target of ['qualified', 'peer', 'serving']) {
-    const { m, p, n } = fixture();
+    const { m, p, n } = joined();
     if (target === 'serving') {
       n.state = 'SERVING';
       p.counts.serving = 1;
@@ -514,7 +514,8 @@ test('an uncooperative reader cannot block retry or overwrite the next snapshot'
   h.pending[0].finish(first.m);
   h.pending[1].finish(first.p);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(h.get('poolState').textContent, 'Qualified');
+  assert.equal(h.get('poolState').textContent, 'Match unconfirmed');
+  assert.equal(h.get('node').textContent, 'Qualified');
   assert.equal(h.get('serving').textContent, 0);
   assert.equal(h.get('save').disabled, false);
 });
@@ -548,7 +549,8 @@ test('route timeout leaves pool evidence usable but cannot enter a later export'
   h.routes[0].finish({ schema: 'szl.blackwell-route/v1', result: 'ROUTE_MATCH_ONLY', checked_at: stamp() });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(h.get('routeState').textContent, 'Unverified');
-  assert.equal(h.get('poolState').textContent, 'Qualified');
+  assert.equal(h.get('poolState').textContent, 'Match unconfirmed');
+  assert.equal(h.get('node').textContent, 'Qualified');
   h.get('save').onclick();
   const saved = JSON.parse(await h.snapshots[0].text());
   assert.equal(saved.pool.serving, 0);
@@ -676,4 +678,161 @@ test('sleep followed by a wall correction never restores consumed time', async (
   assert.equal(h.snapshots.length, 1);
   assert.equal(h.get('save').disabled, true);
   assert.equal(h.get('poolState').textContent, 'Unknown');
+});
+
+test('a separate serving worker does not promote Blackwell or authorize release', () => {
+  const { m, p, n } = fixture();
+  p.nodes.push({ ...n, node_id: 'worker-b', state: 'SERVING' });
+  for (const k of Object.keys(p.counts)) p.counts[k]++;
+  const r = inspect(m, p);
+  assert.equal(r.pool.node, 'Qualified');
+  assert.equal(r.pool.reason, 'qualified');
+  assert.equal(r.pool.qualified, 2);
+  assert.equal(r.pool.serving, 1);
+  assert.equal(r.release_authorized, false);
+  n.state = 'SERVING';
+  p.counts.serving = 2;
+  const r2 = inspect(m, p);
+  assert.equal(r2.pool.reason, 'serving');
+  assert.equal(r2.release_authorized, false);
+  p.counts.serving = 3;
+  assert.throws(() => inspect(m, p), /Unverified response/);
+});
+
+test('a failed probe ages out and unknown transport stays distinct', () => {
+  const { m, p, n } = fixture();
+  Object.assign(p.counts, { reachable: 0, discovered: 0, qualified: 0, ready: 0 });
+  Object.assign(n, { state: 'CONFIGURED', ready: false });
+  n.reachability.value = false;
+  assert.equal(inspect(m, p).pool.reason, 'offline');
+  assert.equal(inspect(m, p).pool.unknown, 0);
+  n.reachability.observed_at = stamp(121000);
+  assert.throws(() => inspect(m, p), /Unverified response/);
+  Object.assign(n.reachability, { value: null, evidence_class: 'UNKNOWN' });
+  const result = inspect(m, p);
+  assert.equal(result.pool.reason, 'unknown');
+  assert.equal(result.pool.unknown, 1);
+  assert.equal(result.pool.reachable, 0);
+  assert.equal(result.pool.qualified, 0);
+  n.state = 'DECLARED';
+  n.configuration.value = false;
+  p.counts.configured = 0;
+  assert.equal(inspect(m, p).pool.reason, 'unconfigured');
+  assert.equal(inspect(m, p).pool.unknown, 0);
+});
+
+test('discovery distinguishes a failed request from an expired receipt', () => {
+  const { m, p, n, r } = fixture();
+  Object.assign(p.counts, { qualified: 0, ready: 0 });
+  Object.assign(n, { state: 'DISCOVERED', ready: false });
+  assert.equal(inspect(m, p).pool.reason, 'unsuccessful');
+  Object.assign(r, { fresh: false, observed_at: stamp(400000) });
+  assert.equal(inspect(m, p).pool.reason, 'expired');
+  r.verified = false;
+  assert.throws(() => inspect(m, p), /Unverified response/);
+});
+
+test('a new snapshot cannot extend the receipt deadline', () => {
+  const { m, p, r } = fixture();
+  r.observed_at = new Date(Date.parse(p.generated_at) - 290000).toISOString();
+  assert.equal(Date.parse(inspect(m, p).expires_at), Date.parse(p.generated_at) + 10000);
+  r.observed_at = new Date(Date.parse(p.generated_at) - 300000).toISOString();
+  assert.throws(() => inspect(m, p), /Unverified response/);
+});
+
+function joined() {
+  const data = fixture();
+  const { m, r, n } = data;
+  const tile = m.capabilities.find((c) => c.name === 'Sovereign compute fabric');
+  const row = {
+    node: n.node_id, model_id: r.model_id, observed_at: r.observed_at, receipt_sha256: r.receipt_sha256,
+  };
+  Object.assign(tile, {
+    category: 'compute', sovereign_inference_verified: true, inference_verified: true, inference_verified_nodes: 1, inference_evidence: [row],
+  });
+  return { ...data, tile, row };
+}
+
+test('the same receipt distinguishes a qualified probe from a serving observation', () => {
+  const { m, p, n, r } = joined();
+  const first = inspect(m, p);
+  assert.equal(first.pool.receipt_match, 'qualified');
+  n.state = 'SERVING';
+  p.counts.serving = 1;
+  const live = inspect(m, p);
+  assert.equal(live.pool.receipt_match, 'serving');
+  assert.equal(live.release_authorized, false);
+  for (const secret of [r.model_id, r.receipt_sha256, r.model_digest_sha256, n.node_id])
+    assert.ok(!JSON.stringify(live).includes(secret));
+});
+
+test('a pool receipt by itself has no matching manifest observation', () => {
+  const { m, p } = fixture();
+  const result = inspect(m, p);
+  assert.equal(result.pool.receipt_match, 'unconfirmed');
+  assert.equal(result.pool.node, 'Qualified');
+});
+
+test('a different healthy GPU does not qualify an absent Blackwell', () => {
+  const { m, p, n, row } = joined();
+  row.node = n.node_id = 'other-gpu';
+  const data = inspect(m, p);
+  assert.equal(data.pool.node, 'Absent');
+  assert.equal(data.pool.receipt_match, 'none');
+  assert.equal(data.pool.qualified, 1);
+});
+
+test('same UTC instant in two precision formats matches without losing microseconds', () => {
+  const { m, p, row, r } = joined();
+  row.observed_at = r.observed_at.replace('Z', '000+00:00');
+  assert.equal(inspect(m, p).pool.receipt_match, 'qualified');
+  row.observed_at = r.observed_at.replace('Z', '001+00:00');
+  assert.equal(inspect(m, p).pool.receipt_match, 'unconfirmed');
+});
+
+for (const [name, change] of Object.entries({
+  'different node': ({ row }) => row.node = 'peer',
+  'node case collision': ({ tile, row }) => {
+    tile.inference_verified_nodes = 2;
+    tile.inference_evidence.push({ ...row, node: row.node.toUpperCase() });
+  },
+  'duplicate evidence': ({ tile, row }) => {
+    tile.inference_verified_nodes = 2;
+    tile.inference_evidence.push({ ...row });
+  },
+  'mismatched model': ({ row }) => row.model_id = 'other',
+  'different receipt': ({ row }) => row.receipt_sha256 = 'd'.repeat(64),
+  'missing observed time': ({ row }) => delete row.observed_at,
+  'wrong count': ({ tile }) => tile.inference_verified_nodes = 2,
+  'unverified inference': ({ tile }) => tile.inference_verified = false,
+  'sovereign evidence missing': ({ tile }) => delete tile.sovereign_inference_verified,
+  'missing evidence': ({ tile }) => delete tile.inference_evidence,
+  'blocked fabric': ({ tile }) => {
+    Object.assign(tile.operational_readiness, { ready: false, state: 'NOT_READY', reasons: ['down'] });
+  },
+  'missing category': ({ tile }) => delete tile.category,
+  'unrelated compute category': ({ m }) => m.capabilities.push({ name: 'Unrelated', category: 'compute' }),
+})) {
+  test('no receipt match for ' + name, () => {
+    const data = joined();
+    change(data);
+    const result = inspect(data.m, data.p);
+    assert.equal(result.pool.receipt_match, 'unconfirmed');
+    assert.equal(result.release_authorized, false);
+  });
+}
+
+// Normalization uses the same page script as inspect, including submillisecond precision.
+test('UTC receipt keys preserve microseconds and reject invalid calendar values', () => {
+  for (const [value, expected] of [
+    ['2023-10-27T10:30:00Z', '2023-10-27T10:30:00.000000Z'],
+    ['2023-10-27T10:30:00.123456+00:00', '2023-10-27T10:30:00.123456Z'],
+    ['2023-02-29T12:00:00Z', null],
+    ['2023-10-27T10:30:00.1234567Z', null],
+    ['2023-10-27T10:30:00Z ', null],
+    ['2023-13-01T00:00:00Z', null],
+    ['2023-10-27T25:00:00Z', null],
+    ['0096-02-29T10:30:00.1Z', '0096-02-29T10:30:00.100000Z'],
+    ['2024-02-29T10:30:00.000001Z', '2024-02-29T10:30:00.000001Z'],
+  ]) assert.equal(utcKey(value), expected);
 });

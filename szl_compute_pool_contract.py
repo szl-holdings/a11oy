@@ -41,6 +41,9 @@ _INGEST_NAME_RE = re.compile(r"^([0-9]{10})-([0-9a-f]{16})\.dsse\.json\Z")
 _MAX_RECEIPT_BYTES = 256 * 1024
 _POOL_KEY_ID = "a11oy-pool-attester-v1"
 _RECEIPT_FUTURE_SKEW_S = 30
+# Match the Blackwell viewer. Rebuilding a projection cannot renew a
+# transport observation returned by an old fallback cache.
+_PROBE_MAX_AGE_S = 120
 _TRUST_ROOTS_ENV = "A11OY_POOL_RECEIPT_TRUST_ROOTS"
 _EXTRA_KEY_ID = re.compile(r"^a11oy-pool-attester-[a-z0-9-]{1,48}-v[0-9]+$")
 _MAX_EXTRA_TRUST_ROOTS = 8
@@ -145,7 +148,7 @@ def _iso(value: object) -> Optional[datetime]:
         if parsed.tzinfo is None:
             return None
         return parsed.astimezone(timezone.utc)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 
@@ -504,10 +507,18 @@ def _receipt_summary(receipt: Optional[Dict[str, Any]], now: datetime, max_age_s
     )
 
 
+def _transport_current(observed: Optional[datetime], now: datetime) -> bool:
+    return observed is not None and (
+        -_RECEIPT_FUTURE_SKEW_S <= (now - observed).total_seconds() < _PROBE_MAX_AGE_S
+    )
+
+
 def build_compute_pool_contract(pool: Optional[Dict[str, Any]] = None, now: Optional[datetime] = None) -> Dict[str, Any]:
     pool = pool if pool is not None else szl_backend_hardening.probe_fabric_pool()
     generated = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     max_age = _freshness_seconds()
+    observed = _iso(pool.get("cached_at")) if isinstance(pool, dict) else None
+    probe_current = _transport_current(observed, generated)
     receipts = _verified_receipts(generated)
     nodes: List[PoolNode] = []
     seen_node_ids: set[str] = set()
@@ -520,12 +531,14 @@ def build_compute_pool_contract(pool: Optional[Dict[str, Any]] = None, now: Opti
             continue
         seen_node_ids.add(node_id)
         configuration = _configured(raw)
-        observed_at = pool.get("cached_at") if isinstance(pool, dict) else None
-        reachable_value = raw.get("reachable") if isinstance(raw.get("reachable"), bool) else None
+        # An expired success and an expired failure are both unknown.
+        reachable_value = raw.get("reachable") if probe_current else None
+        if not isinstance(reachable_value, bool):
+            reachable_value = None
         reachability = Evidence(
             value=reachable_value,
             evidence_class=EvidenceClass.MEASURED if reachable_value is not None else EvidenceClass.UNKNOWN,
-            observed_at=observed_at if isinstance(observed_at, str) else None,
+            observed_at=observed.isoformat().replace("+00:00", "Z") if observed else None,
         )
         receipt = receipts.get(node_id)
         receipt_summary = _receipt_summary(receipt, generated, max_age)
