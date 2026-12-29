@@ -160,6 +160,10 @@ class OllamaChatVoter(BaseVoter):
             "stream": False,
             "options": {"num_predict": max_tokens, "temperature": float(temperature)},
         }
+        # Coding requests reserve the bounded generation budget for the answer.
+        # Preserve provider defaults for all callers that omit this option.
+        if kwargs.get("think") is False:
+            payload["think"] = False
 
         try:
             raw = await asyncio.wait_for(self._post(url, payload), timeout=self.TIMEOUT_SECONDS)
