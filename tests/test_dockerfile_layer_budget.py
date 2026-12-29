@@ -64,6 +64,12 @@ SIGNING_STATE_COPY_ADDITIONS = {"szl_signing_state.py"}
 # The public AUP page is one static file batched into the console COPY line;
 # historical baselines exclude it, so their counts and digests stay put.
 AUP_COPY_ADDITIONS = {"static/aup.html"}
+# Evidence Observatory page is batched into the existing web HTML COPY line.
+OBSERVATORY_COPY_ADDITIONS = {"web/evidence-observatory.html"}
+# Govern verifying-key metadata module is batched into the existing root COPY line.
+VERIFYING_KEY_COPY_ADDITIONS = {"a11oy_govern_verifying_key.py"}
+# Release admission controller is batched into the same root COPY line.
+RELEASE_ADMISSION_COPY_ADDITIONS = {"a11oy_release_admission.py"}
 # The master implementation workcell adds one module to the root COPY batch and
 # one DAG artifact to the genome data COPY. All three historical counts and
 # digests stay unchanged.
@@ -126,7 +132,11 @@ HOLO_V2_COPY_ADDITIONS = {"index.html", "szl-holo-v2.css", "szl-holo-v2.js",
 # The entropy abstention trigger is batched into the existing
 # runtime-identity COPY beside szl_semantic_entropy.py; historical
 # source counts and digests stay frozen by excluding this addition.
+BLACKWELL_OPERATOR_COPY_ADDITIONS = {"tools/check_blackwell_operator.py"}
 ENTROPY_ABSTENTION_COPY_ADDITIONS = {"szl_entropy_abstention_trigger.py"}
+
+# Keep all three pre-Willay source sets frozen and admit only this package and adapter.
+WILLAY_CODE_COPY_ADDITIONS = {"a11oy_willay_static_adapter.py", "a11oy_willay_checker/"}
 
 COPY_SOURCE_ALLOWLIST_COUNT = 592
 COPY_SOURCE_ALLOWLIST_SHA256 = (
@@ -289,6 +299,9 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
     assert REPLICATION_COPY_ADDITIONS <= copy_sources
     assert SIGNING_STATE_COPY_ADDITIONS <= copy_sources
     assert AUP_COPY_ADDITIONS <= copy_sources
+    assert OBSERVATORY_COPY_ADDITIONS <= copy_sources
+    assert VERIFYING_KEY_COPY_ADDITIONS <= copy_sources
+    assert RELEASE_ADMISSION_COPY_ADDITIONS <= copy_sources
     assert MASTER_WORKCELL_COPY_ADDITIONS <= copy_sources
     assert RAG_SYNTHESIS_CONTROLLER_COPY_ADDITIONS <= copy_sources
     assert X402_MANIFEST_COPY_ADDITIONS <= copy_sources
@@ -301,7 +314,9 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
     assert POOL_RECEIPT_INGEST_COPY_ADDITIONS <= copy_sources
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= copy_sources
     assert API_CONTRACT_COPY_ADDITIONS <= copy_sources
+    assert WILLAY_CODE_COPY_ADDITIONS <= copy_sources
     assert HOLO_V2_COPY_ADDITIONS <= copy_sources
+    assert BLACKWELL_OPERATOR_COPY_ADDITIONS <= copy_sources
     copy_sources -= (
         MODEL_SUPPORT_COPY_ADDITIONS
         | X402_ORIGIN_COPY_ADDITIONS
@@ -333,8 +348,13 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
         | POOL_RECEIPT_INGEST_COPY_ADDITIONS
         | RELEASE_MANIFEST_COPY_ADDITIONS
         | AUP_COPY_ADDITIONS
+        | OBSERVATORY_COPY_ADDITIONS
+        | VERIFYING_KEY_COPY_ADDITIONS
+        | RELEASE_ADMISSION_COPY_ADDITIONS
         | API_CONTRACT_COPY_ADDITIONS
+        | WILLAY_CODE_COPY_ADDITIONS
         | HOLO_V2_COPY_ADDITIONS
+        | BLACKWELL_OPERATOR_COPY_ADDITIONS
     )
     encoded_allowlist = ("\n".join(sorted(copy_sources)) + "\n").encode("utf-8")
     assert len(copy_sources) == COPY_SOURCE_ALLOWLIST_COUNT
@@ -381,6 +401,8 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= sources
     assert API_CONTRACT_COPY_ADDITIONS <= sources
     assert HOLO_V2_COPY_ADDITIONS <= sources
+    assert BLACKWELL_OPERATOR_COPY_ADDITIONS <= sources
+    assert WILLAY_CODE_COPY_ADDITIONS <= sources
     assert ENTROPY_ABSTENTION_COPY_ADDITIONS <= sources
     previous = (
         sources - CIVILIAN_COPY_ADDITIONS - MODEL_SUPPORT_COPY_ADDITIONS
@@ -410,8 +432,16 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
         - POOL_RECEIPT_INGEST_COPY_ADDITIONS
         - RELEASE_MANIFEST_COPY_ADDITIONS
         - AUP_COPY_ADDITIONS
+        - OBSERVATORY_COPY_ADDITIONS
+        - VERIFYING_KEY_COPY_ADDITIONS
+        - RELEASE_ADMISSION_COPY_ADDITIONS
+        - OBSERVATORY_COPY_ADDITIONS
+        - VERIFYING_KEY_COPY_ADDITIONS
+        - RELEASE_ADMISSION_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
         - HOLO_V2_COPY_ADDITIONS
+        - BLACKWELL_OPERATOR_COPY_ADDITIONS
+        - WILLAY_CODE_COPY_ADDITIONS
         - ENTROPY_ABSTENTION_COPY_ADDITIONS
     )
     encoded = ("\n".join(sorted(previous)) + "\n").encode("utf-8")
@@ -457,6 +487,8 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= sources
     assert API_CONTRACT_COPY_ADDITIONS <= sources
     assert HOLO_V2_COPY_ADDITIONS <= sources
+    assert BLACKWELL_OPERATOR_COPY_ADDITIONS <= sources
+    assert WILLAY_CODE_COPY_ADDITIONS <= sources
     assert ENTROPY_ABSTENTION_COPY_ADDITIONS <= sources
     previous = (
         sources - HF_DOCS_COPY_ADDITIONS - MODEL_SUPPORT_COPY_ADDITIONS
@@ -486,8 +518,13 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
         - POOL_RECEIPT_INGEST_COPY_ADDITIONS
         - RELEASE_MANIFEST_COPY_ADDITIONS
         - AUP_COPY_ADDITIONS
+        - OBSERVATORY_COPY_ADDITIONS
+        - VERIFYING_KEY_COPY_ADDITIONS
+        - RELEASE_ADMISSION_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
         - HOLO_V2_COPY_ADDITIONS
+        - BLACKWELL_OPERATOR_COPY_ADDITIONS
+        - WILLAY_CODE_COPY_ADDITIONS
         - ENTROPY_ABSTENTION_COPY_ADDITIONS
     )
     encoded = ("\n".join(sorted(previous)) + "\n").encode("utf-8")
@@ -523,6 +560,15 @@ def test_signing_state_is_batched_once_with_runtime_identity() -> None:
     assert len(rows) == 1
     assert "szl_runtime_identity.py" in _copy_sources(rows[0])
     assert shlex.split(rows[0])[-1] == "./"
+
+
+def test_willay_checker_sources_ship_once_at_their_runtime_paths() -> None:
+    copies = [line for _, line in _logical_instructions() if line.startswith("COPY ")]
+    for source in WILLAY_CODE_COPY_ADDITIONS:
+        hits = [line for line in copies if source in _copy_sources(line)]
+        assert len(hits) == 1
+        destination = "./a11oy_willay_checker/" if source.endswith("/") else "./"
+        assert hits[0].split()[-1] == destination
 
 
 def test_master_workcell_is_batched_into_existing_layers() -> None:
@@ -577,3 +623,15 @@ def test_holo_v2_is_additive_without_replacing_console() -> None:
     assert "index.html" not in _copy_sources(console[0][1])
     for source in HOLO_V2_COPY_ADDITIONS:
         assert sum(source in _copy_sources(row) for _, row in rows) == 1
+
+
+def test_blackwell_operator_probe_ships_once_with_existing_cli_package() -> None:
+    source = "tools/check_blackwell_operator.py"
+    rows = [row for _, row in _logical_instructions()
+            if row.upper().startswith("COPY ") and source in _copy_sources(row)]
+    assert len(rows) == 1
+    files = _copy_sources(rows[0])
+    assert files.count(source) == 1
+    assert "tools/__init__.py" in files
+    assert (ROOT / source).is_file()
+    assert shlex.split(rows[0])[-1] == "./tools/"

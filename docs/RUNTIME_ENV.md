@@ -118,6 +118,9 @@ readiness. See [the credential contract](model-endpoint-credentials.md).
 | `A11OY_METER2_CF_ACCESS_CLIENT_ID` | secret | optional | Cloudflare Access service-token Client ID, sent only to HTTPS `meter2.a-11-oy.com` when paired with the Client Secret. | (unset) |
 | `A11OY_METER2_CF_ACCESS_CLIENT_SECRET` | secret | optional | Cloudflare Access service-token Client Secret for the exact meter2 host; never set in source or a URL. | (unset) |
 | `A11OY_OMEN_BASE_URL` | variable | optional | OMEN GPU-lung base URL (energy MEASURED path). | (none / feature off) |
+| `A11OY_OMEN_CF_ACCESS_ORIGIN` | variable | optional | Exact HTTPS origin of the dedicated GPU application. Requires an explicit matching GPU base. | (unset → feature off) |
+| `A11OY_OMEN_CF_ACCESS_CLIENT_ID` | secret | optional | Dedicated GPU client ID. Configure all three Access entries together. | (unset → feature off) |
+| `A11OY_OMEN_CF_ACCESS_CLIENT_SECRET` | secret | optional | Matching GPU client secret. Keep both credentials separate from the gateway. | (unset → feature off) |
 | `A11OY_OMEN_STANDBY` | variable | optional | 1 => OMEN standby (default); 0 => live lung. | 1 |
 | `SZL_ENERGY_LEDGER_PATH` | variable | optional | Persistent path for the energy/receipt ledger; ephemeral if unset. | (none / feature off) |
 | `SZL_LAKE_DIR` | variable | optional | Persistent directory for the unified Khipu receipt ledger. | (none / feature off) |
@@ -206,6 +209,9 @@ A11OY_JOULE_METER_URL
 A11OY_LOCAL_MODEL
 A11OY_MODEL_BASE_URL
 A11OY_OMEN_BASE_URL
+A11OY_OMEN_CF_ACCESS_ORIGIN
+A11OY_OMEN_CF_ACCESS_CLIENT_ID
+A11OY_OMEN_CF_ACCESS_CLIENT_SECRET
 A11OY_OMEN_STANDBY
 A11OY_RECEIPT_KEY_DIR
 A11OY_RECEIPT_KEY_PATH

@@ -288,6 +288,7 @@ def test_non_sovereign_gpu_transport_does_not_establish_sovereign_readiness(monk
 
     monkeypatch.setattr(bh, "probe_fabric_pool", lambda: {
         "scope": "TRANSPORT_REACHABILITY",
+        "cached_at": datetime.now(timezone.utc).isoformat(),
         "nodes": [{"name": "chaski", "kind": "hf-gpu", "reachable": True,
                    "sovereign": False, "probe_kind": "TCP_CONNECT"}],
         "counts": {"nodes_total": 1, "nodes_reachable": 1,
@@ -311,6 +312,7 @@ def test_sovereign_socket_is_transport_evidence_only(monkeypatch):
 
     monkeypatch.setattr(bh, "probe_fabric_pool", lambda: {
         "scope": "TRANSPORT_REACHABILITY",
+        "cached_at": datetime.now(timezone.utc).isoformat(),
         "nodes": [{"name": "worker", "kind": "gpu", "reachable": True,
                    "sovereign": True, "probe_kind": "TCP_CONNECT",
                    "inference_verified": False, "ownership_verified": False}],
@@ -341,6 +343,7 @@ def test_fabric_summary_flags_cannot_substitute_for_node_or_inference_evidence(m
 
     monkeypatch.setattr(bh, "probe_fabric_pool", lambda: {
         "scope": "TRANSPORT_REACHABILITY",
+        "cached_at": datetime.now(timezone.utc).isoformat(),
         "nodes": [{"name": "service-host", "kind": "cpu-host", "reachable": True,
                    "sovereign": False, "probe_kind": "PROCESS_SELF"}],
         "counts": {"nodes_total": 1, "nodes_reachable": 1,
@@ -366,7 +369,7 @@ _RENTED_NODE = "massed-a6000-test"
 def _rented_pool(reachable=True, sovereign=False, reported_sovereign=0):
     return {
         "scope": "TRANSPORT_REACHABILITY",
-        "cached_at": "2026-10-28T00:00:00Z",
+        "cached_at": datetime.now(timezone.utc).isoformat(),
         "nodes": [{"name": _RENTED_NODE, "kind": "rented-gpu", "reachable": reachable,
                    "sovereign": sovereign, "rented": True, "provider": "Massed Compute",
                    "endpoint": "rented GPU Â· Massed Compute", "probe_kind": "TCP_CONNECT",
@@ -952,7 +955,7 @@ def test_sovereign_gpu_with_verified_inference_is_ready_without_ownership_proof(
 
     pool = {
         "scope": "TRANSPORT_REACHABILITY",
-        "cached_at": "2026-11-17T00:00:00Z",
+        "cached_at": datetime.now(timezone.utc).isoformat(),
         "nodes": [{"name": "sovereign-node", "kind": "gpu", "reachable": True,
                    "sovereign": True, "probe_kind": "TCP_CONNECT",
                    "endpoint": "configured sovereign GPU endpoint (registry config)",
@@ -1087,3 +1090,74 @@ def test_whole_status_with_satisfied_predicate_stays_ready():
 
     assert ready is True
     assert reasons == []
+
+
+@pytest.mark.parametrize("case", ["rented", "external", "duplicate", "bound"])
+def test_sovereign_readiness_requires_same_unambiguous_gpu_receipt(tmp_path, monkeypatch, case):
+    import szl_backend_hardening as bh
+
+    pool = _rented_pool()
+    if case == "external":
+        pool["nodes"][0].update(kind="tailnet-gpu", rented=False)
+        pool["counts"]["rented_gpu_nodes_reachable"] = 0
+    name = _RENTED_NODE if case == "duplicate" else "sovereign-node"
+    pool["nodes"].append({
+        "name": name, "kind": "sovereign-gpu", "reachable": True, "sovereign": True,
+        "rented": False, "probe_kind": "TCP_CONNECT", "endpoint": "configured GPU",
+    })
+    pool["counts"].update(nodes_total=2, nodes_reachable=2, gpu_nodes_reachable=2,
+                          sovereign_gpu_nodes_reachable=1)
+    monkeypatch.setattr(bh, "probe_fabric_pool", lambda: pool)
+    _write_pool_receipt(tmp_path, monkeypatch,
+                        node_id=name if case == "bound" else _RENTED_NODE)
+
+    tile = manifest._tile_compute_fabric()
+    ready, reasons = manifest._tile_operational_readiness(tile)
+
+    assert ready is (case == "bound")
+    assert tile["operational_evidence"]["satisfied"] is ready
+    assert tile["sovereign_inference_verified"] is ready
+    assert tile["ownership_verified"] is False
+    if case == "duplicate":
+        assert tile["inference_verified"] is False
+        assert "fabric_node_identity_ambiguous" in reasons
+    else:
+        assert tile["inference_verified"] is True
+    if not ready:
+        assert "sovereign_gpu_inference_not_verified" in reasons
+        assert tile["status"].startswith("DEGRADED")
+    else:
+        assert reasons == []
+        assert tile["status"].startswith("OK")
+
+
+def test_old_transport_cannot_clear_manifest_inference_gate(tmp_path, monkeypatch):
+    pool = _rented_pool()
+    _write_pool_receipt(tmp_path, monkeypatch)
+    assert manifest._fabric_inference_evidence(pool)
+    pool["cached_at"] = (datetime.now(timezone.utc) - timedelta(minutes=3)).isoformat()
+    assert manifest._fabric_inference_evidence(pool) == []
+
+
+@pytest.mark.parametrize("age", [121, -60, None, "invalid"])
+def test_unverified_transport_expires_without_a_receipt(monkeypatch, age):
+    import szl_backend_hardening as bh
+
+    pool = _rented_pool()
+    pool["cached_at"] = (
+        (datetime.now(timezone.utc) - timedelta(seconds=age)).isoformat()
+        if isinstance(age, int) else age
+    )
+    monkeypatch.setattr(bh, "probe_fabric_pool", lambda: pool)
+    monkeypatch.setattr(manifest, "_fabric_inference_evidence",
+                        lambda _: pytest.fail("stale transport must not qualify inference"))
+    tile = manifest._tile_compute_fabric()
+    assert tile["nodes_total"] == 1
+    for key in ("nodes_reachable", "gpu_reachable", "rented_gpu_reachable", "sovereign_gpu_reachable"):
+        assert tile[key] == 0
+    assert tile["label"] == manifest.UNAVAILABLE
+    assert "no current transport observation" in tile["status"]
+    assert not tile["counts_consistent"]
+    assert not tile["inference_verified"]
+    assert "fabric_transport_observation_not_current" in tile["operational_evidence"]["reasons"]
+    assert not manifest._fabric_window_elapsed({"capabilities": [tile]})

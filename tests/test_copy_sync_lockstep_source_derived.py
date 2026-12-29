@@ -32,7 +32,7 @@ UNFILTERED_MAIN_PUSH = textwrap.dedent(
     permissions:
       contents: read
     concurrency:
-      group: sync-relock-canonical-a11oy
+      group: "${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && 'sync-relock-canonical-a11oy' || 'sync-relock-inactive-a11oy' }}"
       cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
@@ -71,6 +71,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             ".github/scripts/read_execution_pins.py",
             ".github/scripts/advance_execution_pins.py",
             ".github/scripts/collect_execution_readiness.py",
+            ".github/scripts/stage_execution_evidence.sh",
             ".github/scripts/admit_execution_handoff.py",
             "scripts/estate_repair_dispatch.py",
             ".github/scripts/materialize_execution_authority_pins.py",
@@ -110,7 +111,7 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
                     permissions:
                       contents: read
                     concurrency:
-                      group: sync-relock-canonical-a11oy
+                      group: "${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && 'sync-relock-canonical-a11oy' || 'sync-relock-inactive-a11oy' }}"
                       cancel-in-progress: false
                     env:
                       GH_TOKEN: ${{ github.token }}
@@ -193,6 +194,20 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
                                              deploy_helpers=changed))
         self.assertTrue(self.strict_contract(self.reviewed_workflow))
 
+    def test_combined_upload_requires_the_reviewed_staging_helper(self) -> None:
+        helper = ".github/scripts/stage_execution_evidence.sh"
+        self.assertIn(helper, self.deploy_helpers)
+        self.assertTrue(self.strict_contract(self.reviewed_workflow))
+        for missing in (True, False):
+            with self.subTest(missing=missing):
+                changed = dict(self.deploy_helpers)
+                if missing:
+                    del changed[helper]
+                else:
+                    changed[helper] += b"\n# changed staging policy\n"
+                self.assertFalse(self.strict_contract(self.reviewed_workflow,
+                                                      deploy_helpers=changed))
+
     def test_reviewed_workflow_is_recognized(self) -> None:
         self.assertTrue(self.strict_contract(self.reviewed_workflow))
 
@@ -252,8 +267,11 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
              "  REPORT_PATH: /tmp/forged.json"),
             ("permissions:\n  contents: read",
              "permissions:\n  contents: write"),
-            ("  group: sync-relock-canonical-a11oy",
-             "  group: arbitrary-provider-writes"),
+            ("'sync-relock-canonical-a11oy'", "'arbitrary-provider-writes'"),
+            ("'sync-relock-inactive-a11oy'", "'sync-relock-canonical-a11oy'"),
+            ("github.event.workflow_run.conclusion == 'success'",
+             "github.event.workflow_run.conclusion != 'success'"),
+            ("  cancel-in-progress: false", "  cancel-in-progress: false\n  queue: max"),
             ("  cancel-in-progress: false", "  cancel-in-progress: true"),
             ("\nenv:\n", "\ndefaults:\n  run:\n    shell: bash {0} || true\nenv:\n"),
             ("\nenv:\n", "\ndefaults:\n  run:\n    working-directory: unreviewed\nenv:\n"),
@@ -268,6 +286,21 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
                 self.assertIn(before, self.reviewed_workflow)
                 self.assertFalse(self.strict_contract(
                     self.reviewed_workflow.replace(before, after, 1)))
+
+    def test_inactive_completions_cannot_replace_a_pending_push(self) -> None:
+        source = self.reviewed_workflow
+        guard = "github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'"
+        self.assertIn("    if: ${{ " + guard + " }}", self.fixture_job("source-admission"))
+        group = (
+            '  group: "${{ (' + guard + ") && 'sync-relock-canonical-a11oy' "
+            "|| 'sync-relock-inactive-a11oy' }}\""
+        )
+        self.assertIn("\nconcurrency:\n" + group + "\n  cancel-in-progress: false\n", source)
+        # The former static group allowed a skipped completion to evict a
+        # pending publication even when cancel-in-progress was false.
+        old = source.replace(group, "  group: sync-relock-canonical-a11oy", 1)
+        self.assertFalse(self.strict_contract(old))
+        self.assertTrue(self.strict_contract(source))
 
     def test_provider_workflow_event_scope_is_exact(self) -> None:
         anchor = "\npermissions:\n"
@@ -380,6 +413,12 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
             ("scripts/hf_exact_main_ownership.py", "scripts/unreviewed_ownership.py"),
             ("      publish: ${{ steps.window.outputs.open == 'true' && steps.owner.outputs.publish == 'true' }}",
              "      publish: ${{ steps.owner.outputs.publish == 'true' }}"),
+            # Only the public build identity read can retry, once on curl timeout.
+            ("for attempt in 1 2; do", "for attempt in 1 2 3; do"),
+            ('[ "$rc" -ne 28 ]', '[ "$rc" -ne 22 ]'),
+            ('[ "$status" = \'200\' ]', '[ "$status" != \'500\' ]'),
+            ('--max-filesize 262144', '--max-filesize 0'),
+            ('window-build-info-$attempt.json', 'window-build-info.json'),
             # The deploy window cannot be forced open.
             ("if [ \"${STAGE:-}\" = 'PAUSED' ] ||", "if true ||"),
             # Convergence cannot run before main is admitted or with the window shut.
@@ -540,15 +579,17 @@ class SourceDerivedCopySyncTests(unittest.TestCase):
 
     def test_handoff_cannot_gain_credentials_execute_or_skip_independent_admission(self) -> None:
         job = self.fixture_job("execution-handoff")
-        # Ruling SZL-KIMI-LAP119-HFSYNC-PIN-ORDERING: only the reviewed
-        # fresh-read pin step may hold the scoped org PAT; every other part
-        # of the handoff job stays secret-free.
+        # The scoped org PAT and HF reader must stay in separate steps.
         head, rest = job.split("      - name: Fresh-read execution pins from repository configuration", 1)
         fresh, tail = rest.split("\n      # Expected context is selected before this run.", 1)
         self.assertIn("GITHUB_TOKEN: ${{ secrets.SZL_ORG_PAT }}", fresh)
-        self.assertNotIn("secrets.", head + tail)
+        metadata = "HF_METADATA_TOKEN: ${{ secrets.HF_INVENTORY_READ_TOKEN || secrets.HF_READ_TOKEN }}"
+        self.assertIn("        id: context\n        env:\n          " + metadata + "\n", tail)
+        self.assertEqual(job.count(metadata), 1)
+        self.assertNotIn("secrets.", head + tail.replace(metadata, ""))
         self.assertNotIn("HF_TOKEN", job)
         mutations = (
+            (metadata, "HF_METADATA_TOKEN: ${{ secrets.HF_ORG_TOKEN }}"),
             ("    needs: [source-admission, runtime-config, execution-pin-refresh]\n", "    needs: source-admission\n"),
             ("needs.runtime-config.result == 'skipped'", "needs.runtime-config.result != 'success'"),
             ("needs.source-admission.result == 'success'", "true"),

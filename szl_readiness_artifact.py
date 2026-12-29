@@ -372,6 +372,50 @@ def validate_verdict(payload, matrix, *, source, now, job, execution_bundle=None
     return compact
 
 
+# This exact publisher checks the upstream Solo Green Merge event, path,
+# repository, success, protected ref and deployment target before publication.
+# A new publisher needs an explicit review of that invocation contract.
+COMPLETION_PUBLISHER = "12fd7665c0b925b636efcbecc68c21483d4fa60a"
+PUBLISHER_PATH = "szl-holdings/.github/.github/workflows/reusable-hf-deploy.yml"
+SOURCE_ADMISSION = "Admit the queued source before provider mutation"
+ADMISSION_JOB = ("Deploy, source-bind, and attest exact surface / "
+                 "Admit only canonical A11oy or read-only source witness")
+
+
+def publisher_event(run):
+    if run.get("event") in ("push", "workflow_dispatch"):
+        return True
+    if (type(run.get("workflow_id")) is not int or run["workflow_id"] != 288177871
+            or type(run.get("id")) is not int or type(run.get("run_attempt")) is not int
+            or (run.get("status"), run.get("conclusion")) not in (
+                ("in_progress", None), ("completed", "success"))):
+        return False
+    refs = run.get("referenced_workflows")
+    if (run.get("event") != "workflow_run" or type(refs) is not list
+            or not all(type(ref) is dict and type(ref.get("path")) is str for ref in refs)):
+        return False
+    publisher = [ref for ref in refs if ref["path"].split("@", 1)[0] == PUBLISHER_PATH]
+    return (len(publisher) == 1 and publisher[0].get("sha") == COMPLETION_PUBLISHER
+            and publisher[0]["path"] == PUBLISHER_PATH + "@" + COMPLETION_PUBLISHER)
+
+
+def require_completion_admission(run, jobs):
+    if run["event"] != "workflow_run":
+        return
+    code = "PUBLISHER_COMPLETION_ADMISSION_MISMATCH"
+    ids = set()
+    for name in (SOURCE_ADMISSION, ADMISSION_JOB):
+        matches = [job for job in jobs if job.get("name") == name]
+        require(len(matches) == 1, code)
+        job = matches[0]
+        require(type(job.get("id")) is int and job["id"] > 0 and job["id"] not in ids
+                and type(job.get("run_id")) is int and job["run_id"] == run["id"]
+                and type(job.get("run_attempt")) is int and job["run_attempt"] == run["run_attempt"]
+                and job.get("head_sha") == run["head_sha"] and job.get("head_branch") == "main"
+                and job.get("status") == "completed" and job.get("conclusion") == "success", code)
+        ids.add(job["id"])
+
+
 def acquire(transport, source, matrix, *, now, execution_context_provider=None):
     require(digest(source, 40), "READINESS_SOURCE_INVALID")
     _main(transport, source)
@@ -385,7 +429,7 @@ def acquire(transport, source, matrix, *, now, execution_context_provider=None):
             "READINESS_RUN_ID_INVALID")
     run = transport.json(f"/actions/runs/{run_id}/attempts/{attempt}")
     require(run.get("id") == run_id and run.get("run_attempt") == attempt
-            and run.get("path") == WORKFLOW and run.get("event") in ("push", "workflow_dispatch")
+            and run.get("path") == WORKFLOW and publisher_event(run)
             and run.get("head_sha") == source and run.get("head_branch") == "main"
             and run.get("status") == "completed" and run.get("conclusion") == "success"
             and run.get("repository", {}).get("id") == REPOSITORY_ID
@@ -393,6 +437,7 @@ def acquire(transport, source, matrix, *, now, execution_context_provider=None):
             and run.get("head_repository", {}).get("id") == REPOSITORY_ID,
             "READINESS_RUN_UNQUALIFIED")
     jobs = _complete(transport.json(f"/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"), "jobs")
+    require_completion_admission(run, jobs)
     observed_jobs = {}
     for name in (PASSIVE_PRODUCER, PRODUCER, RELOCK):
         matches = [job for job in jobs if job.get("name") == name]
@@ -452,6 +497,8 @@ class Reader:
         self.env = os.environ if environ is None else environ
         self.fetch, self.transport_factory, self.interval = fetch, transport_factory, interval
         self.lock, self.lifecycle = threading.Lock(), threading.Lock()
+        self._refresh_lock = threading.Lock()
+        self._retry_at = 0.0
         self.stop_event, self.thread = threading.Event(), None
         self.state = {"verdict": None, "reason": "NOT_OBSERVED", "evidence": None}
         self.execution_context_provider = None
@@ -503,6 +550,14 @@ class Reader:
         return state
 
     def refresh(self):
+        # Bind queued and in-flight reads to the lifecycle that requested them.
+        stop = self.stop_event
+        with self._refresh_lock:
+            if stop.is_set() or time.monotonic() < self._retry_at:
+                return
+            self._refresh(stop)
+
+    def _refresh(self, stop):
         source = self.env.get("SZL_GIT_SHA", "")
         transport = None
         try:
@@ -511,15 +566,17 @@ class Reader:
                     "CANONICAL_ORIGIN_REQUIRED")
             token = next((self.env.get(k, "").strip() for k in
                           ("SZL_READINESS_GH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN") if self.env.get(k)), "")
-            transport = self.transport_factory(token, self.stop_event)
+            transport = self.transport_factory(token, stop)
             with MATRIX.open("rb") as stream:
                 matrix = strict(stream.read(MAX_JSON + 1))
             options = {"execution_context_provider": self.execution_context_provider} if self.execution_context_provider else {}
             state = self.fetch(transport, source, matrix, now=datetime.now(timezone.utc), **options)
             require(source == self.env.get("SZL_GIT_SHA") and hosted(self.env)
                     and self.env.get("SZL_READINESS_CANONICAL_ORIGIN", ORIGIN) == ORIGIN
-                    and not self.stop_event.is_set(), "READINESS_IDENTITY_CHANGED")
+                    and not stop.is_set(), "READINESS_IDENTITY_CHANGED")
         except EvidenceBlocked as error:
+            if error.retry_after is not None:
+                self._retry_at = time.monotonic() + error.retry_after
             state = {"verdict": None, "reason": str(error), "evidence": None}
         except Exception:
             state = {"verdict": None, "reason": "READINESS_EVIDENCE_UNAVAILABLE", "evidence": None}
@@ -530,20 +587,24 @@ class Reader:
                 except Exception:
                     pass
         with self.lock:
-            if not self.stop_event.is_set():
+            if self.stop_event is stop and not stop.is_set():
                 self.state = state
 
     def _loop(self):
         while not self.stop_event.is_set():
             self.refresh()
-            self.stop_event.wait(self.interval)
+            with self._refresh_lock:
+                delay = max(self.interval, self._retry_at - time.monotonic())
+            # Long provider holds may exceed the platform timeout. Each wake
+            # checks the same monotonic deadline before opening a transport.
+            self.stop_event.wait(min(delay, threading.TIMEOUT_MAX))
 
     def start(self):
         with self.lifecycle:
             if self.thread is not None and self.thread.is_alive():
                 return False
-            self.stop_event = threading.Event()
             with self.lock:
+                self.stop_event = threading.Event()
                 self.state = {"verdict": None, "reason": "NOT_OBSERVED", "evidence": None}
             if not hosted(self.env):
                 return False

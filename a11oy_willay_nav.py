@@ -50,10 +50,11 @@ def _build_nav_block() -> bytes:
 def _build_rel_strip() -> bytes:
     """A small honest strip on the /willay page linking back to the related
     governance surfaces. Inline-styled (0 CDN)."""
-    rel = [("/governance-gateway", "Governance Gateway"), ("/constitution", "Constitution"),
+    rel = [("/code#willay", "Check a declaration in A11oy Code"),
+           ("/governance-gateway", "Governance Gateway"), ("/constitution", "Constitution"),
            ("/restraint-bench", "Restraint"), ("/governance", "Governance / Eval")]
     links = "".join(
-        '<a href="%s" style="color:#39d8c8;text-decoration:none;margin:0 .55em;'
+        '<a href="%s" referrerpolicy="no-referrer" style="color:#39d8c8;text-decoration:none;margin:0 .55em;'
         'white-space:nowrap">%s</a>' % (p, l) for p, l in rel)
     strip = (
         '<nav data-willay-rel="w1" aria-label="WILLAY related surfaces" '
@@ -169,6 +170,7 @@ if __name__ == "__main__":
     w2 = c.get("/willay").text
     assert w1 == w2, "willay page injection must be idempotent"
     assert w1.count('data-willay-rel="w1"') == 1, "related strip injects exactly once"
+    assert w1.count('href="/code#willay" referrerpolicy="no-referrer"') == 1
     assert "/governance-gateway" in w1, "related strip must cross-link governance surfaces"
 
     inj = (_build_nav_block().decode() + _build_rel_strip().decode()).lower()

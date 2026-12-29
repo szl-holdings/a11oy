@@ -553,14 +553,23 @@ def register(app, ns: str, sign_fn, verify_fn=None):
         })
 
     async def _health(request):
-        # Honest liveness: is the engine importable? is the signer real? is approval on?
-        signer_live = False
+        # Reuse the lifecycle observer. GET and HEAD never call the receipt signer.
+        # Key availability alone is not evidence of a successful sign and verify.
         try:
-            probe = sign_fn({"probe": "runloop-health", "ts": _now()})
-            signer_live = bool(probe.get("signed"))
+            from szl_signing_state import SCHEMA, read_state
+            state = read_state(app)
+            signer_live = (
+                state["schema"] == SCHEMA
+                and state["evidence_class"] == "MEASURED"
+                and state["freshness"] == "FRESH"
+                and state["signing_ready"] is True
+                and state["blockers"] == []
+                and state["execution_authorized"] is False
+                and state["non_repudiation"] == "UNKNOWN"
+                and state["sign_on_read"] is False
+            )
         except Exception:
             signer_live = False
-        import os
         # Wave G: honest liveness of the OPTIONAL behavior-profile harness.
         harness_available = False
         harness_profile_count = None
@@ -587,8 +596,11 @@ def register(app, ns: str, sign_fn, verify_fn=None):
                              "the profile provenance. Profile-swaps appear in /llm/forum."),
             "approval_gate_enabled": os.environ.get("A11OY_APPROVAL_INTERRUPT") == "1",
             "signer_live": signer_live,
-            "signature_mode": ("LIVE (real ECDSA-P256 in-image key)" if signer_live
-                               else "UNSIGNED (honest marker — no in-image key in this runtime)"),
+            "signature_mode": ("Process-local sign and verify observed" if signer_live
+                               else "Signing capability unverified"),
+            "signer_scope": "PROCESS_LOCAL_SIGN_VERIFY",
+            "sign_on_read": False,
+            "execution_authorized": False,
             "endpoints": ["/api/%s/v1/code/plan" % ns,
                           "/api/%s/v1/code/runstep" % ns,
                           "/api/%s/v1/code/approve" % ns,
@@ -596,11 +608,10 @@ def register(app, ns: str, sign_fn, verify_fn=None):
             "backs_view": "/code",
             "lambda": "Conjecture 1 (advisory — never a gate).",
             "doctrine": "v11",
-            "honesty": ("The run-loop EXECUTES each modeled plan step through the real "
-                        "governed engine. Plan = MODELED; execution + Λ-gate + receipt = LIVE. "
-                        "Signatures real in-Space, honest UNSIGNED locally."),
+            "honesty": ("Health reports component availability and previously observed "
+                        "signing capability. Check each step's receipt for execution evidence."),
             "checked_at": _now(),
-        })
+        }, headers={"Cache-Control": "no-store"})
 
     routes = [
         Route("/api/%s/v1/code/plan" % ns, _plan, methods=["POST"], name="%s_code_plan" % ns),

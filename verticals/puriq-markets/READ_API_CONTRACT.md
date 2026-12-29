@@ -64,6 +64,7 @@ per-request version selection. So:
 | Analytics body carries another `finance_v2` component | 503 `CANONICAL_COMPONENT_MISMATCH` |
 | Signed-price body carries another `puriq_verity` component, or fails any signed-price check | 503 `CANONICAL_SIGNED_PRICE_INVALID` |
 | Unreachable, HTML, timeout | 503 `CANONICAL_SOURCE_*` |
+| Upstream HTTP 429 | 429 `CANONICAL_SOURCE_RATE_LIMITED`, with bounded `Retry-After` / reset hints. The limiter body is not forwarded |
 
 The schema, provenance-digest, receipt and component checks are the ones the
 projection applied before. The equality between A11oy's revision and the
@@ -82,7 +83,7 @@ ones this build pins. Otherwise it returns 503 with one of these `state` values:
 | `state` | Meaning |
 | --- | --- |
 | `INVALID` | A local landing or panels digest does not verify |
-| `UPSTREAM_UNAVAILABLE` | A11oy unreachable, timed out, non-JSON or non-200 |
+| `UPSTREAM_UNAVAILABLE` | A11oy unreachable, timed out, non-JSON, non-200, or HTTP 429. A 429 keeps `upstream.http_status` 429 and `upstream.reason` `CANONICAL_SOURCE_RATE_LIMITED` |
 | `CONTRACT_UNDECLARED` | A11oy answered without a contract header |
 | `CONTRACT_INVALID` | Malformed header, or a contract descriptor that is invalid or disagrees with its header |
 | `INCOMPATIBLE` | A well-formed declaration with no supported version |
@@ -95,7 +96,11 @@ is reported by that route, not by `/readyz`.
 Concurrent readiness requests share one upstream read: a lock admits one read
 at a time, and callers that arrive during it get its result. The result is
 cached for 10 seconds from when that read completes, so a probe stored later
-was also started later. `/healthz` stays process liveness only.
+was also started later. After an upstream 429, Finance honors `Retry-After`,
+`X-RateLimit-Reset`, and an exhausted Hub `RateLimit` window, capped at 300
+seconds, and does not re-read A11oy until that cooldown ends. A previous
+compatible contract read may be reported as `upstream.last_good` evidence; it
+does not make `/readyz` ready. `/healthz` stays process liveness only.
 
 ## Publishing Finance
 

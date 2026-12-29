@@ -866,7 +866,13 @@ def harden(app: Any, organ: str, ns: Optional[str] = None,
         body = {"status": "ready" if ready else "degraded", "organ": organ,
                 "khipu_backend": store.backend, "khipu_durable": store.backend in ("sqlite", "json"),
                 "khipu_depth": depth, "khipu_chain_ok": ok,
-                "khipu_first_break_seq": brk, "doctrine": DOCTRINE}
+                "khipu_first_break_seq": brk, "doctrine": DOCTRINE,
+                # /readyz answers whether the Khipu chain and storage can serve.
+                # It never asserts product readiness. Field names match /healthz
+                # and the earlier unmerged health-scope label.
+                "scope": "KHIPU_CHAIN_AND_STORAGE",
+                "capability_readiness_asserted": False,
+                "operational_readiness_endpoint": f"/api/{organ}/healthz"}
         headers = None
         if storage_block is not None:
             body["storage"] = storage_block

@@ -89,6 +89,8 @@ class PublicEstateAlignmentTests(unittest.TestCase):
                 "SZLHOLDINGS/governed-agent-bench",
                 "SZLHOLDINGS/governed-receipt-verifier",
                 "SZLHOLDINGS/holographic-unify",
+                "SZLHOLDINGS/immune",
+                "SZLHOLDINGS/immune-lattice",
                 "SZLHOLDINGS/khipu-playground",
                 "SZLHOLDINGS/khipu-proof-loom",
                 "SZLHOLDINGS/khipu-yachay",
@@ -98,10 +100,10 @@ class PublicEstateAlignmentTests(unittest.TestCase):
                 "SZLHOLDINGS/measured-honesty-census",
                 "SZLHOLDINGS/newton-trust-upgrade",
                 "SZLHOLDINGS/nexus",
-                "SZLHOLDINGS/oac-system-health-lab",
                 "SZLHOLDINGS/prove-it",
                 "SZLHOLDINGS/puriq-markets",
                 "SZLHOLDINGS/README",
+                "SZLHOLDINGS/receiptagent-v3-gguf-demo",
                 "SZLHOLDINGS/rosie",
                 "SZLHOLDINGS/sentra",
                 "SZLHOLDINGS/szl-atelier",
@@ -125,10 +127,12 @@ class PublicEstateAlignmentTests(unittest.TestCase):
                 "SZLHOLDINGS/szl-marketing-1-1",
                 "SZLHOLDINGS/szl-muhu-frontier",
                 "SZLHOLDINGS/szl-provenance-pitch",
+                "SZLHOLDINGS/szl-quartet-product-plane",
                 "SZLHOLDINGS/szl-receipt-constellation",
                 "SZLHOLDINGS/szl-receipts-chain",
                 "SZLHOLDINGS/szl-research-council",
                 "SZLHOLDINGS/szl-router-control",
+                "SZLHOLDINGS/szl-safe-stack",
                 "SZLHOLDINGS/szl-second-brain",
                 "SZLHOLDINGS/szl-seismic-review",
                 "SZLHOLDINGS/szl-typesafe-triage",
@@ -139,6 +143,7 @@ class PublicEstateAlignmentTests(unittest.TestCase):
                 "SZLHOLDINGS/training-ledger-explorer",
                 "SZLHOLDINGS/truth-router",
                 "SZLHOLDINGS/yarqa",
+                "SZLHOLDINGS/yarqa-argo-receipts",
             ],
         )
         self.assertEqual(
@@ -201,11 +206,21 @@ class PublicEstateAlignmentTests(unittest.TestCase):
         )
         self.assertFalse(self.contract["authority"]["productionAuthorization"])
 
-    def test_immune_spaces_are_absent_from_public_inventory_and_not_keepers(self) -> None:
-        for space in ("SZLHOLDINGS/immune", "SZLHOLDINGS/immune-lattice"):
+    def test_observed_folded_spaces_remain_outside_governed_topology(self) -> None:
+        reviewed = {
+            row["id"]: row for row in self.contract["inventoryOnlyHuggingFaceRepositories"]
+        }
+        for space in ("SZLHOLDINGS/immune", "SZLHOLDINGS/immune-lattice",
+                      "SZLHOLDINGS/szl-quartet-product-plane"):
             with self.subTest(space=space):
-                self.assertNotIn(space, alignment.inventory_only_spaces(self.contract))
-                self.assertNotIn(space, alignment.measured_spaces(self.manifest))
+                self.assertIn(space, alignment.measured_spaces(self.manifest))
+                self.assertEqual(reviewed[space], {
+                    "id": space,
+                    "classification": "INVENTORY_ONLY",
+                    "governedKeep": False,
+                    "disposition": "FOLD",
+                    "policySource": "docs/series-a/hf-space-keep-list.yaml",
+                })
                 self.assertNotIn(space, alignment.topology_spaces(self.contract))
                 self.assertNotIn(space, alignment.governed_keep_spaces())
         self.assertIn(
@@ -455,22 +470,13 @@ class PublicEstateAlignmentTests(unittest.TestCase):
             self.assertEqual(content.count("END SZL PUBLIC ESTATE"), 1)
             self.assertIn(self.evidence["alignmentSha256"], content)
             self.assertIn("inventory is observational", content)
-            self.assertIn("Inventory-only / FOLD", content)
-            self.assertIn("`SZLHOLDINGS/ayllu`", content)
-            self.assertNotIn("`SZLHOLDINGS/immune`", content)
-            self.assertIn("`SZLHOLDINGS/szl-constellation`", content)
-            # anatomy is a governed org keeper (owner decision 2026-11-07), so it must
-            # NOT appear in the inventory-only list; it appears as a keeper instead.
-            self.assertNotIn("`SZLHOLDINGS/anatomy`", content.split("Inventory-only")[1].split("Canonical keep")[0]) if "Inventory-only" in content else None
-            self.assertIn("`SZLHOLDINGS/szl-bench-suite`", content)
-            self.assertNotIn("`SZLHOLDINGS/immune-lattice`", content)
+            heading = "Inventory-only / FOLD (not governed keepers): "
+            self.assertEqual(content.count(heading), 1)
+            public_inventory = content.split(heading, 1)[1].split(". Canonical keep policy: ", 1)[0]
+            expected = [repo for repo in alignment.inventory_only_spaces(self.contract)
+                        if repo != "SZLHOLDINGS/README"]
+            self.assertEqual(public_inventory, ", ".join(f"`{repo}`" for repo in expected))
             self.assertIn("Reserved organization card (not a governed keeper): `SZLHOLDINGS/README`.", content)
-            self.assertNotIn("`SZLHOLDINGS/README`", content.split("Inventory-only / FOLD")[1].split(" Reserved organization card")[0])
-            self.assertIn("`SZLHOLDINGS/szl-forge-lab`", content)
-            self.assertIn("`SZLHOLDINGS/llm-router-live`", content)
-            self.assertIn("`SZLHOLDINGS/szl-marketing`", content)
-            self.assertNotIn("SZLHOLDINGS/szl-constellation-staging", content)
-            self.assertIn("`SZLHOLDINGS/ayllu`", content)
 
     def test_product_front_door_names_canonical_origins(self) -> None:
         landing = (ROOT / "a11oy_landing.html").read_text(encoding="utf-8")

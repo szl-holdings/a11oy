@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'szl-holdings/a11oy'
 OWNER = REPOSITORY.split('/')[0]
 ROLLING = 'szl/hf-inventory-refresh'
+MAX_OBSERVATION_AGE_SECONDS = 24 * 60 * 60
 CANONICAL = 'docs/huggingface-ecosystem-manifest.json'
 ALLOWED = {CANONICAL, 'docs/ecosystem-stage-matrix.json',
     'routers/data/model-pretraining-snapshot.json',
@@ -90,7 +91,7 @@ def validate_candidate(raw: bytes, *, now: datetime) -> dict[str, Any]:
         observed = datetime.fromisoformat(value['observedAt'].replace('Z','+00:00'))
         require(observed.tzinfo is not None and observed.utcoffset().total_seconds() == 0, 'UTC observation required')
         age = (now-observed).total_seconds()
-        require(0 <= age <= 86400, 'candidate is future-dated or older than 24 hours')
+        require(0 <= age <= MAX_OBSERVATION_AGE_SECONDS, 'candidate is future-dated or older than 24 hours')
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
         raise PreparationError('invalid observation time') from exc
     inventory,counts=value.get('inventory'),value.get('counts')
@@ -280,7 +281,7 @@ def hold_for_review(report: dict) -> None:
             raise PreparationError('an open rolling-branch pull request is approved; merge or close it first')
 
 
-def require_no_public_row_loss(old: dict, observed: dict) -> None:
+def require_no_public_row_loss(old: dict, observed: dict, report: dict | None = None) -> None:
     """Refuse a routine refresh that would drop a tracked public row.
 
     The collector observes anonymously by contract, so it cannot distinguish a
@@ -289,13 +290,17 @@ def require_no_public_row_loss(old: dict, observed: dict) -> None:
     never a routine removal, and the refusal reports counts only so private
     repository names stay out of the published stop annotation.
     """
+    absent_counts = {}
     for kind in ('models','datasets','spaces','kernels'):
         tracked={row['id'] for row in old.get('inventory',{}).get(kind) or ()
                  if type(row) is dict and type(row.get('id')) is str}
-        absent=sorted(tracked-{row['id'] for row in observed['inventory'][kind]})
-        require(not absent,
-                f'{len(absent)} tracked {kind} left the anonymous public observation; '
-                'explicit inventory review required')
+        absent_counts[kind] = len(tracked - {row['id'] for row in observed['inventory'][kind]})
+    if any(absent_counts.values()):
+        if report is not None:
+            report['publicRowLoss'] = {'state':'SOURCE_REVIEW_REQUIRED', 'absentCounts':absent_counts}
+        reasons = [f'{count} tracked {kind} left the anonymous public observation'
+                   for kind,count in absent_counts.items() if count]
+        raise PreparationError('; '.join([*reasons, 'explicit inventory review required']))
 
 
 def validate_public_estate_candidate(observed: dict, report: dict) -> None:
@@ -362,6 +367,21 @@ def validate_governed_revision_candidate(old: dict, observed: dict, report: dict
     report['governedRevisions']['state']='VALIDATED'
 
 
+def rolling_snapshot_matches(previous: dict, candidate: dict, collector: Any) -> bool:
+    """Keep a fresh review head when only the collection clock advanced."""
+    try:
+        old_time = collector.validate_observed_at(previous['observedAt'])
+        new_time = collector.validate_observed_at(candidate['observedAt'])
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise PreparationError('invalid inventory observation time') from exc
+    require(old_time <= new_time, 'candidate predates rolling inventory observation')
+    if (datetime.now(timezone.utc) - old_time).total_seconds() > MAX_OBSERVATION_AGE_SECONDS:
+        return False
+    # Match the collector's check mode. Keep both original snapshots intact.
+    comparable = {**previous, 'observedAt': candidate['observedAt']}
+    return collector.semantic_manifest(comparable) == collector.semantic_manifest(candidate)
+
+
 def prepare(source: str, run_id: int, artifact_id: int, archive_digest: str, report: dict) -> None:
     require(SHA.fullmatch(source) is not None and run_id>0 and artifact_id>0, 'invalid selected source/run')
     require(command(['git','rev-parse','HEAD']).decode().strip()==source, 'checkout mismatch')
@@ -377,13 +397,19 @@ def prepare(source: str, run_id: int, artifact_id: int, archive_digest: str, rep
     import audit_huggingface_ecosystem as collector
     collector.validate_generated_revision_evidence(observed, observed_at=collector.validate_observed_at(observed['observedAt']))
     old=strict((ROOT/CANONICAL).read_bytes())
-    require_no_public_row_loss(old,observed)
-    # Before the semantic shortcut, so no comparison can mask a governed move.
-    # These three preflights only read source. Collect every review blocker before
-    # stopping so operators need not discover them through successive repair runs.
+    # All four preflights are read-only. A missing row must keep the first
+    # refusal, even when the semantic comparison would otherwise be a no-op.
     failures: list[tuple[str, PreparationError]] = []
     try:
-        validate_governed_revision_candidate(old,observed,report)
+        require_no_public_row_loss(old,observed,report)
+    except PreparationError as exc:
+        failures.append(('PUBLIC_ROW_LOSS_PREFLIGHT',exc))
+    # A governed change or an unobserved Space can include a now-private ID
+    # and paths that identify it. Keep detailed diagnostics out of both the
+    # uploaded report and its annotation when public membership shrank.
+    details = {} if failures else report
+    try:
+        validate_governed_revision_candidate(old,observed,details)
     except PreparationError as exc:
         failures.append(('GOVERNED_REVISION_PREFLIGHT',exc))
     if not failures and collector.semantic_manifest(old)==collector.semantic_manifest(observed):
@@ -394,7 +420,7 @@ def prepare(source: str, run_id: int, artifact_id: int, archive_digest: str, rep
         ('INFERENCE_SUPPORT_PREFLIGHT',validate_model_support_candidate),
     ):
         try:
-            validate(observed,report)
+            validate(observed,details)
         except PreparationError as exc:
             failures.append((step,exc))
     report['sourceReview']={
@@ -412,7 +438,7 @@ def prepare(source: str, run_id: int, artifact_id: int, archive_digest: str, rep
         try: verify_bot_chain(source,head)
         except ForeignCommitError:
             report.update(state='ROLLING_BRANCH_HAS_FOREIGN_COMMITS'); raise
-        if collector.semantic_manifest(strict(blob_at(head,CANONICAL)))==collector.semantic_manifest(observed):
+        if rolling_snapshot_matches(strict(blob_at(head,CANONICAL)), observed, collector):
             report.update(state='NO_ROLLING_REFRESH_REQUIRED'); return
         hold_for_review(report)
     (ROOT/CANONICAL).write_bytes(candidate)

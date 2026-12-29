@@ -30,7 +30,11 @@ ORIGIN = "https://szlholdings-a11oy.hf.space"
 HF_INFO = "https://huggingface.co/api/spaces/SZLHOLDINGS/a11oy"
 EXPORT_PREFIX = "/api/a11oy/v1/series-a/execution-observations/exports/"
 MAX_BYTES = 2 * 1024 * 1024
-NAMED_EXPORT_CONFLICTS = frozenset({"OBSERVATION_EXPORT_UNAVAILABLE", "OPERATOR_REQUIRED"})
+NAMED_EXPORT_CONFLICTS = frozenset({
+    "OPERATOR_REQUIRED", "TENANT_REQUIRED", "OPERATOR_BINDING_CHANGED",
+    "OBSERVATION_EXPORT_UNAVAILABLE", "OBSERVATION_CHALLENGE_EXPIRED",
+    "OBSERVATION_CANCELLED", "RUNTIME_IDENTITY_CHANGED", "STATE_MANAGER_REPLACED",
+})
 
 # A canonical deploy replaces the served surface, so a first collection attempt
 # can meet a redirect, a boot page or a non-RUNNING stage for a bounded window.
@@ -76,13 +80,18 @@ def _relock():
     return module
 
 
-def fetch_json(client, url, *, authorization=None, tenant=None):
+def fetch_json(client, url, *, authorization=None, tenant=None, hf_token=None):
     allowed = {HF_INFO, ORIGIN + "/api/build-info", ORIGIN + "/api/a11oy/v1/series-a/status",
                ORIGIN + "/api/a11oy/v1/storage/status"}
     export = url.startswith(ORIGIN + EXPORT_PREFIX)
     require(url in allowed or (export and gate.acceptance.HEX64.fullmatch(url[len(ORIGIN + EXPORT_PREFIX):]) is not None),
             "FIXED_READ_ROUTE_REQUIRED")
     headers = {"Accept": "application/json", "Accept-Encoding": "identity", "Cache-Control": "no-store"}
+    if url == HF_INFO and hf_token is not None:
+        require(type(hf_token) is str and bool(hf_token)
+                and not any(character in hf_token for character in "\r\n"),
+                "HF_METADATA_CREDENTIALS_REQUIRED")
+        headers["Authorization"] = "Bearer " + hf_token
     if authorization is not None or tenant is not None:
         require(export and type(authorization) is str and type(tenant) is str
                 and bool(authorization) and bool(tenant)
@@ -93,14 +102,19 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
     # while the runtime remains unchanged. Retry only that sanitized condition;
     # response, identity, size, encoding, and JSON failures remain fail-closed.
     for attempt in range(3):
+        export_conflict = False
         deadline = time.monotonic() + 60
         try:
             with client.stream("GET", url, headers=headers, follow_redirects=False) as response:
                 require(str(response.url) == url, "READ_RESPONSE_UNAVAILABLE")
+                if url == HF_INFO and response.status_code in (401, 403):
+                    raise CollectionBlocked("HF_METADATA_CREDENTIALS_REQUIRED" if hf_token is None
+                                            else "HF_METADATA_ACCESS_DENIED")
                 if export and authorization is not None:
                     require(response.status_code not in (401, 403), "EXPORT_ACCESS_DENIED")
                     require(response.status_code != 404, "EXPORT_NOT_FOUND")
                     if response.status_code == 409:
+                        export_conflict = True
                         content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
                         encoding = response.headers.get("content-encoding", "identity").lower()
                         declared = response.headers.get("content-length")
@@ -116,9 +130,12 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
                                     conflict = gate.acceptance.strict_json(bytes(raw_conflict))
                                 except Exception:
                                     conflict = None
-                                if (type(conflict) is dict
-                                        and conflict.get("error") in NAMED_EXPORT_CONFLICTS):
-                                    raise CollectionBlocked(conflict["error"])
+                                code = conflict.get("error") if type(conflict) is dict else None
+                                if type(code) is str and code in NAMED_EXPORT_CONFLICTS:
+                                    raise CollectionBlocked(code)
+                        # An authenticated export conflict is a refusal, even if
+                        # its diagnostic is unavailable or unsafe to relay.
+                        raise CollectionBlocked("EXPORT_CONFLICT")
                 require(response.status_code == 200, "READ_RESPONSE_UNAVAILABLE")
                 require(response.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/json",
                         "READ_JSON_REQUIRED")
@@ -138,11 +155,12 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
             return result
         except CollectionBlocked:
             raise
-        except httpx.ReadTimeout:
-            # Bounded body reads fail closed; connect-phase errors stay retryable.
-            raise CollectionBlocked("READ_TRANSPORT_OR_BODY_UNAVAILABLE") from None
-        except httpx.RequestError:
-            if attempt == 2:
+        except httpx.RequestError as exc:
+            # Once the authenticated endpoint refused the request, losing the
+            # optional diagnostic body cannot justify another export read.
+            if export_conflict:
+                raise CollectionBlocked("EXPORT_CONFLICT") from None
+            if isinstance(exc, httpx.ReadTimeout) or attempt == 2:
                 # Never copy URLs containing signed material, bodies, tokens or
                 # provider exception text into logs or a shared artifact.
                 raise CollectionBlocked("READ_TRANSPORT_OR_BODY_UNAVAILABLE") from None
@@ -154,8 +172,8 @@ def fetch_json(client, url, *, authorization=None, tenant=None):
     raise CollectionBlocked("READ_TRANSPORT_OR_BODY_UNAVAILABLE")
 
 
-def bracket(client, context):
-    hf = fetch_json(client, HF_INFO)
+def bracket(client, context, *, hf_token=None):
+    hf = fetch_json(client, HF_INFO, hf_token=hf_token)
     runtime = hf.get("runtime")
     # Diagnostic split of the former single HF_IDENTITY_MISMATCH check: the
     # exact same fail-closed predicate set, but runtime revision, internal
@@ -178,17 +196,31 @@ def bracket(client, context):
             "PROCESS_IDENTITY_MISMATCH")
     storage = fetch_json(client, ORIGIN + "/api/a11oy/v1/storage/status")
     try:
-        _relock().validate_state_store_status(storage)
+        relock = _relock()
+        relock.validate_state_store_status(storage)
     except Exception:
         raise CollectionBlocked("FENCED_STORAGE_UNAVAILABLE") from None
     try:
-        response = _relock().requests.Response()
+        response = relock.requests.Response()
         response.status_code = 200
         response.url = ORIGIN + "/api/a11oy/v1/series-a/status"
         response.headers["content-type"] = "application/json"
         response._content = gate.acceptance.canonical(series)
-        _relock().validate_route("series_a_status", response, context.source_revision, "SZL_GIT_SHA", ORIGIN,
-                                 series_a_database="/tmp/a11oy-state/series-a/control-plane-v2.sqlite3")
+        relock.validate_route("series_a_status", response, context.source_revision, "SZL_GIT_SHA", ORIGIN,
+                              series_a_database="/tmp/a11oy-state/series-a/control-plane-v2.sqlite3")
+    except relock.SeriesAEstateError:
+        # Never include provider text in a receipt. Only an exact single
+        # failure after the validator checked persistence gets a specific code.
+        code = "SERIES_A_ESTATE_UNAVAILABLE"
+        failures = series.get("critical_failures")
+        if (series.get("state") == "BLOCKED" and type(failures) is list
+                and len(failures) == 1 and type(failures[0]) is str):
+            code = {
+                "github_inventory_unavailable": "SERIES_A_GITHUB_INVENTORY_UNAVAILABLE",
+                "huggingface_inventory_unavailable": "SERIES_A_HF_INVENTORY_UNAVAILABLE",
+                "canonical_a11oy_singleton_failed": "SERIES_A_SINGLETON_FAILED",
+            }.get(failures[0], code)
+        raise CollectionBlocked(code) from None
     except Exception:
         raise CollectionBlocked("SERIES_A_PERSISTENCE_UNAVAILABLE") from None
     persisted = series.get("storage")
@@ -213,7 +245,23 @@ def validate_current_export(export, context, *, now=None):
                            "INVALID_COMPLETED_EXPORT")
     require(export["schema"] == "szl.execution-observation-export/v1", "EXPORT_SCHEMA_MISMATCH")
     require(export["archive_only"] is False, "CURRENT_BOOT_EXPORT_REQUIRED")
-    # Wrapper claims are not used to grant evidence, storage or authority.
+    # Match the governed operator's native export contract before stripping
+    # the wrapper. Only the independent checks below can establish evidence.
+    require(export["publication_eligible"] is False and export["execution_authorized"] is False
+            and export["passive_probe_modified"] is False, "NATIVE_EXPORT_CLAIMS_INVALID")
+    require(type(export["storage_acknowledgment"]) is dict, "INVALID_COMPLETED_EXPORT")
+    # Inspect the entire decoded JSON tree, including nested observations and
+    # acknowledgment metadata. Never treat any such flag as authorization.
+    pending = [export]
+    while pending:
+        item = pending.pop()
+        if type(item) is dict:
+            for field in ("execution_authorized", "publication_eligible"):
+                if field in item:
+                    require(item[field] is False, "NATIVE_EXPORT_CLAIMS_INVALID")
+            pending.extend(item.values())
+        elif type(item) is list:
+            pending.extend(item)
     bundle = export["bundle"]
     require(len(gate.acceptance.canonical(bundle)) <= 1024 * 1024, "ARTIFACT_MEMBER_SIZE_INVALID")
     coverage = gate.validate_execution(bundle, context, source=context.source_revision, now=now)
@@ -257,7 +305,7 @@ def bracket_drift_reason(before, after):
     }[involved[0]]
 
 
-def collect(client, context, *, operator_token, tenant, now=None):
+def collect(client, context, *, operator_token, tenant, hf_token=None, now=None):
     """Collect readiness evidence, waiting out a bounded deploy restart.
 
     The retry is scoped to codes that mean the runtime is not serving yet.
@@ -268,7 +316,7 @@ def collect(client, context, *, operator_token, tenant, now=None):
     while True:
         try:
             return _collect_once(client, context, operator_token=operator_token,
-                                 tenant=tenant, now=now)
+                                 tenant=tenant, hf_token=hf_token, now=now)
         except CollectionBlocked as exc:
             if (str(exc) not in SERVING_RETRY_CODES
                     or time.monotonic() + SERVING_POLL_SECONDS > deadline):
@@ -276,17 +324,17 @@ def collect(client, context, *, operator_token, tenant, now=None):
         time.sleep(SERVING_POLL_SECONDS)
 
 
-def _collect_once(client, context, *, operator_token, tenant, now=None):
+def _collect_once(client, context, *, operator_token, tenant, hf_token=None, now=None):
     gate._context(context, context.source_revision)
     require(type(operator_token) is str and bool(operator_token) and type(tenant) is str and bool(tenant)
             and not any(character in operator_token + tenant for character in "\r\n"),
             "EXISTING_EXPORT_CREDENTIALS_REQUIRED")
     gate.canonical_matrix()  # exact deployed source owns passive coverage scope
-    before = bracket(client, context)
+    before = bracket(client, context, hf_token=hf_token)
     export = fetch_json(client, ORIGIN + EXPORT_PREFIX + context.run_nonce,
                         authorization=operator_token, tenant=tenant)
     bundle, coverage = validate_current_export(export, context, now=now)
-    after = bracket(client, context)
+    after = bracket(client, context, hf_token=hf_token)
     drift = bracket_drift_reason(before, after)
     require(drift is None, drift or "SOURCE_RUNTIME_OR_STORAGE_CHANGED")
     return bundle, {"schema": "szl.execution-readiness-collection/v1", "method": "GET_ONLY",
@@ -320,7 +368,8 @@ def main():
             pins["runtime_public_pem"].encode(), pins["runtime_key_id"])
         with httpx.Client(timeout=httpx.Timeout(20, connect=10), follow_redirects=False, trust_env=True) as client:
             bundle, report = collect(client, context, operator_token=os.environ.get("A11OY_CODE_ADMIN_KEY", ""),
-                                     tenant=os.environ.get("A11OY_CODE_TENANT", ""))
+                                     tenant=os.environ.get("A11OY_CODE_TENANT", ""),
+                                     hf_token=os.environ.get("HF_METADATA_TOKEN") or None)
         folder = Path(args.out_dir)
         folder.mkdir(parents=True, exist_ok=False)
         for name, value in (("execution-observations.json", bundle), ("execution-collection.json", report),
@@ -331,7 +380,9 @@ def main():
                           "execution_authorized": False, "provider_state_changed": False}))
         return 0
     except Exception as exc:
-        code = _safe_reason(exc, (os.environ.get("A11OY_CODE_ADMIN_KEY", ""), os.environ.get("A11OY_CODE_TENANT", "")))
+        code = _safe_reason(exc, (os.environ.get("A11OY_CODE_ADMIN_KEY", ""),
+                                  os.environ.get("A11OY_CODE_TENANT", ""),
+                                  os.environ.get("HF_METADATA_TOKEN", "")))
         print(json.dumps({"collected": False, "error": code, "execution_authorized": False}), file=sys.stderr)
         return 2
 

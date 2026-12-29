@@ -46,7 +46,7 @@ function completed(lane, request) {
       payload: Buffer.from(JSON.stringify(payload)).toString('base64'),
       signatures: [{ keyid: 'synthetic-fixture-not-a-key', sig: 'c3ludGhldGlj' }] } };
 }
-async function harness({ transform = x => x, healthStatus = 200, healthReady = true, post, build = SHA } = {}) {
+async function harness({ transform = x => x, healthStatus = 200, healthReady = true, post, build = SHA, sourceReport = () => ({}) } = {}) {
   const nodes = new Map(), calls = [], windows = new Map();
   function node(id) {
     if (nodes.has(id)) return nodes.get(id);
@@ -70,6 +70,11 @@ async function harness({ transform = x => x, healthStatus = 200, healthReady = t
       ready_scope: 'LOCAL_PREREQUISITES_ONLY' };
     else if (url.endsWith('/manifest')) value = { surfaces: [], schema: 'szl.command-centre/v1', source_revision: SHA };
     else if (url === '/api/build-info') value = { build: { revision: build } };
+    else if (url === '/api/a11oy/v1/series-a/status') {
+      const report = await sourceReport();
+      if (report instanceof Response) return report;
+      value = report;
+    }
     else if (url.endsWith('/inventory')) value = { state: 'UNAVAILABLE', counts: null };
     else if (url.endsWith('/study')) value = { schema: 'szl.atelier.model-intake.v1', collection: { models: [] } };
     else throw new Error('Unexpected fixture URL');
@@ -267,3 +272,77 @@ for (const [name, mutate] of [
     assert.match(h.node('cpu-turn-status').textContent, /uncertain|unavailable/i);
   });
 }
+
+const boot = 'boot_' + 'e'.repeat(32);
+function report(fields = {}) {
+  return { schema: 'szl.series-a-status/v1', source_revision: SHA, runtime_boot_id: boot,
+    runtime_source_identity: { method: 'GITHUB_ATTESTED_SOURCE_COPY_SET', scope: 'FINAL_APP_SOURCE_COPY_FILES',
+      status: 'REPORTED', error: null, runtime_boot_id: boot, source_revision: SHA, hf_revision: 'b'.repeat(40),
+      binding_sha256: 'c'.repeat(64), marker_sha256: 'd'.repeat(64), local_bytes_evidence: 'MEASURED',
+      hardware_attestation: false, image_attestation: false, execution_authority: false, ...fields } };
+}
+
+test('matching observer evidence is display-only and never makes an unavailable lane ready', async () => {
+  const h = await harness({ healthReady: false, sourceReport: () => report() });
+  assert.match(h.node('source-state').textContent, /matching source files.*execution not assessed/);
+  assert.equal(h.node('source-sha').textContent, SHA);
+  const reads = h.calls.filter(c => c.url === '/api/a11oy/v1/series-a/status');
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].init.headers, undefined);
+  assert.equal(reads[0].init.cache, 'no-store');
+  assert.equal(reads[0].init.redirect, 'error');
+  for (const s of Object.values(specs)) assert.equal(h.node(s.prefix + 'send').disabled, true);
+  assert.equal(h.posts().length, 0);
+});
+
+test('reject inconsistent identities, incomplete digests and broader authority claims', async () => {
+  for (const fields of [{ source_revision: 'f'.repeat(40) }, { runtime_boot_id: 'boot_' + 'a'.repeat(32) },
+    { binding_sha256: ['f'.repeat(64)] }, { marker_sha256: '0'.repeat(64) }, { hf_revision: null },
+    { execution_authority: true }, { image_attestation: true }, { hardware_attestation: true },
+    { status: 'UNKNOWN' }, { error: 'private-fixture' }, { method: 'OTHER' }, { scope: 'OTHER' },
+    { local_bytes_evidence: 'UNAVAILABLE' }]) {
+    const h = await harness({ sourceReport: () => report(fields) });
+    assert.doesNotMatch(h.node('source-state').textContent, /matching source files|private-fixture/);
+  }
+  for (const fields of [{ schema: 'other' }, { source_revision: 'b'.repeat(40) }, { runtime_boot_id: null }]) {
+    const h = await harness({ sourceReport: () => ({ ...report(), ...fields }) });
+    assert.doesNotMatch(h.node('source-state').textContent, /matching source files/);
+  }
+  for (const build of ['0'.repeat(40), 'invalid']) {
+    const h = await harness({ build, sourceReport: () => report() });
+    assert.match(h.node('source-state').textContent, /incomplete/);
+  }
+});
+
+test('source failures use bounded explanations without copying provider details', async () => {
+  for (const [error, expected] of [['GITHUB_READ_RATE_LIMITED', /GitHub read limit/],
+    ['ARTIFACT_DOWNLOAD_RATE_LIMITED', /artifact download limit/], ['private-fixture', /build revision only/]]) {
+    const h = await harness({ sourceReport: () => report({ status: 'BLOCKED', error,
+      source_revision: null, hf_revision: null, binding_sha256: null, marker_sha256: null,
+      local_bytes_evidence: 'UNAVAILABLE' }) });
+    assert.match(h.node('source-state').textContent, expected);
+    assert.doesNotMatch(h.node('source-state').textContent, /private-fixture/);
+  }
+  for (const status of [401, 403, 503]) {
+    const h = await harness({ sourceReport: () => new Response(JSON.stringify(report()),
+      { status, headers: { 'content-type': 'application/json' } }) });
+    assert.match(h.node('source-state').textContent, status === 503 ? /declared/i : /denied/);
+  }
+});
+
+test('a late source response cannot replace a newer blocked state', async () => {
+  let release, count = 0;
+  const late = new Promise(resolve => { release = resolve; });
+  const h = await harness({ sourceReport: () => {
+    count += 1;
+    if (count === 2) return late;
+    return count === 1 ? report() : report({ status: 'BLOCKED', error: 'GITHUB_READ_RATE_LIMITED' });
+  } });
+  const stale = h.fire('refresh', 'click');
+  assert.equal(h.node('source-sha').textContent, 'Pending');
+  await h.fire('refresh', 'click');
+  release(report());
+  await stale;
+  assert.match(h.node('source-state').textContent, /GitHub read limit/);
+  assert.equal(h.posts().length, 0);
+});

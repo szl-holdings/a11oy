@@ -13,14 +13,14 @@
 # Rationale for each dependency: docs/DOCKERFILE_NOTES.md §2.
 # Hub/Xet source compatibility is covered by tests/test_state_store_hub_sdk.py.
 # Historical Hub 1.31 evidence does not qualify this runtime. openai 3.x is not admitted.
-fastapi==0.165.2
-uvicorn[standard]==0.56.0
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
 httpx==0.29.0
-starlette==1.10.0
-huggingface_hub==2.6.0
+starlette==1.11.2
+huggingface_hub==2.8.0
 hf-xet==1.8.2
 openai==2.43.0
-python-multipart==0.0.34
+python-multipart==0.0.37
 cryptography==50.0.2
 pyjwt==2.15.1
 lmdb==3.0.0
@@ -28,5 +28,9 @@ slowapi==0.1.10
 defusedxml==0.7.1
 numpy==2.5.5
 # Native VSP exporter capability; endpoint policy still controls activation.
-opentelemetry-sdk==1.46.1
-opentelemetry-exporter-otlp==1.46.1
+opentelemetry-sdk==1.46.2
+opentelemetry-exporter-otlp==1.46.2
+# P4 release lifecycle PostgreSQL driver (routers/release_lifecycle.py).
+# psycopg[binary] ships cp314 manylinux wheels for x86_64 and aarch64, so the
+# python:3.14-slim image installs it without a compiler or libpq-dev.
+psycopg[binary]==3.3.11

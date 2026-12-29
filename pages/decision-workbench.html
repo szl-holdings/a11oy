@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: Apache-2.0
+     © 2026 Lutar, Stephen P. — SZL Holdings · ORCID 0009-0001-0110-4173
+     a11oy /workbench — Decision Evidence Workbench, read-only.
+     Reads only live same-origin JSON. No sample data. Failed reads are UNAVAILABLE. -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>a11oy — Decision Evidence Workbench</title>
+<style>
+  :root { color-scheme: dark; --bg:#06080d; --panel:#0e1420; --line:#1b2536; --ink:#e9eff8; --mut:#9fb3cf; --accent:#5ad1c7; --gold:#e8af34; --bad:#ef7d7d; --focus:#f4d27a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.5; }
+  .skip { position: absolute; left: -9999px; top: 8px; background: var(--panel); color: var(--ink); padding: 8px 12px; border-radius: 8px; z-index: 5; }
+  .skip:focus { left: 12px; }
+  header, main, footer { padding: 16px 20px; }
+  header { border-bottom: 1px solid var(--line); }
+  h1 { font-size: 1.4rem; margin: 0 0 6px; }
+  h1 b { color: var(--accent); }
+  nav { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; }
+  a { color: var(--accent); }
+  a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .meta { color: var(--mut); font-size: 0.92rem; }
+  button { min-height: 44px; min-width: 44px; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--accent); background: var(--panel); color: var(--ink); font: inherit; cursor: pointer; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 16px 0; }
+  h2 { font-size: 1.05rem; margin: 0 0 8px; }
+  .state { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 0.85rem; margin-bottom: 8px; }
+  .state[data-tone="ok"] { border-color: var(--accent); color: var(--accent); }
+  .state[data-tone="warn"] { border-color: var(--gold); color: var(--gold); }
+  .state[data-tone="bad"] { border-color: var(--bad); color: var(--bad); }
+  .table-wrap { overflow-x: auto; }
+  .table-wrap:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+  caption { text-align: left; color: var(--mut); padding: 4px 0 8px; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 8px 6px; vertical-align: top; overflow-wrap: anywhere; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 10px; font-size: 0.9rem; }
+  dt { color: var(--mut); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  code { font-size: 0.85em; }
+  footer { color: var(--mut); border-top: 1px solid var(--line); font-size: 0.85rem; }
+  @media (max-width: 480px) { dl { grid-template-columns: 1fr; } header, main, footer { padding: 12px; } }
+</style>
+  <link rel="stylesheet" href="/assets/szl-flow.css" data-szl-flow-asset="style" />
+  <link rel="stylesheet" href="/assets/szl-holo-v2.css" data-szl-holo-asset="style-v2" />
+</head>
+<body>
+<a class="skip" href="#main">Skip to workbench</a>
+<header>
+  <h1><b>a11oy</b> · Decision Evidence Workbench</h1>
+  <p class="meta">Read-only. This page reads live evidence, policy decisions, and ledger receipts. It does not submit, approve, or execute decisions, and it shows no sample data.</p>
+  <nav aria-label="Product">
+    <a href="/">Product home</a>
+    <a href="/observatory">Evidence Observatory</a>
+    <a href="/verify">Verify a receipt</a>
+    <a href="/brain">Brain</a>
+  </nav>
+</header>
+<main id="main" tabindex="-1">
+  <p><button type="button" id="refresh">Refresh live reads</button></p>
+
+  <section aria-labelledby="evidence-heading">
+    <h2 id="evidence-heading">Evidence graph</h2>
+    <p class="state" id="evidence-state" data-tone="unknown" role="status">Loading</p>
+    <dl id="evidence-facts"></dl>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Evidence edges table">
+      <table>
+        <caption>Returned evidence edges from <code>/api/a11oy/v1/evidence/graph</code></caption>
+        <thead><tr><th scope="col">Receipt</th><th scope="col">Subject kind</th><th scope="col">Verdict</th><th scope="col">Declared parents</th><th scope="col">Signature status</th></tr></thead>
+        <tbody id="evidence-rows"><tr><td colspan="5">Loading.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="decisions-heading">
+    <h2 id="decisions-heading">Policy decisions</h2>
+    <p class="state" id="decisions-state" data-tone="unknown" role="status">Loading</p>
+    <dl id="decisions-facts"></dl>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Policy decisions table">
+      <table>
+        <caption>Recent decisions from <code>/api/a11oy/v1/policy/decisions/feed</code></caption>
+        <thead><tr><th scope="col">ID</th><th scope="col">Timestamp (UTC)</th><th scope="col">Decision</th><th scope="col">Agent</th><th scope="col">Signals</th><th scope="col">Receipt hash</th></tr></thead>
+        <tbody id="decisions-rows"><tr><td colspan="6">Loading.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="ledger-heading">
+    <h2 id="ledger-heading">Ledger receipts</h2>
+    <p class="state" id="ledger-state" data-tone="unknown" role="status">Loading</p>
+    <dl id="ledger-facts"></dl>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Ledger receipts table">
+      <table>
+        <caption>Recent receipts from <code>/api/a11oy/v1/ledger</code></caption>
+        <thead><tr><th scope="col">Index</th><th scope="col">Digest</th><th scope="col">Signed</th><th scope="col">Schema</th><th scope="col">Timestamp (UTC)</th></tr></thead>
+        <tbody id="ledger-rows"><tr><td colspan="5">Loading.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <noscript><p>JavaScript is required to read the live endpoints. The same data is available as JSON at
+    <a href="/api/a11oy/v1/evidence/graph">/api/a11oy/v1/evidence/graph</a>,
+    <a href="/api/a11oy/v1/policy/decisions/feed">/api/a11oy/v1/policy/decisions/feed</a>, and
+    <a href="/api/a11oy/v1/ledger">/api/a11oy/v1/ledger</a>.</p></noscript>
+</main>
+<footer>
+  Product origin a-11-oy.com. OBSERVED means evidence availability only. A signature status is shown exactly as the source reports it; this page does not verify signatures.
+</footer>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const READ_TIMEOUT_MS = 8000;
+  let refreshGeneration = 0;
+  let refreshController = null;
+  function show(v) {
+    if (v === null || v === undefined || v === '') return 'NOT SUPPLIED';
+    if (typeof v === 'boolean') return v ? 'true' : 'false';
+    if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'NOT SUPPLIED';
+    if (typeof v === 'string') return v;
+    return 'NOT SUPPLIED';
+  }
+  function setState(id, text, tone) { const el = $(id); el.textContent = text; el.dataset.tone = tone; }
+  function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+  function facts(id, pairs) {
+    const dl = $(id); clear(dl);
+    for (const [k, v] of pairs) {
+      const dt = document.createElement('dt'); dt.textContent = k;
+      const dd = document.createElement('dd'); dd.textContent = show(v);
+      dl.append(dt, dd);
+    }
+  }
+  function rows(id, cols, items, emptyText) {
+    const tb = $(id); clear(tb);
+    if (!items.length) {
+      const tr = document.createElement('tr'); const td = document.createElement('td');
+      td.colSpan = cols; td.textContent = emptyText; tr.append(td); tb.append(tr); return;
+    }
+    for (const cells of items) {
+      const tr = document.createElement('tr');
+      for (const c of cells) { const td = document.createElement('td'); td.textContent = c; tr.append(td); }
+      tb.append(tr);
+    }
+  }
+  async function readJson(url, signal) {
+    const request = new AbortController();
+    const supersede = () => request.abort();
+    if (signal.aborted) supersede(); else signal.addEventListener('abort', supersede, { once: true });
+    let timer;
+    try {
+      const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('request timed out'));
+          request.abort();
+        }, READ_TIMEOUT_MS);
+      });
+      const response = (async () => {
+        let res;
+        try { res = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store', signal: request.signal }); }
+        catch (e) { throw new Error('network error'); }
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        try { return await res.json(); } catch (e) { throw new Error('response was not JSON'); }
+      })();
+      return await Promise.race([response, deadline]);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', supersede);
+    }
+  }
+  function beginRead(stateId, factsId, rowsId, cols) {
+    setState(stateId, 'Loading', 'unknown');
+    facts(factsId, []);
+    rows(rowsId, cols, [], 'Loading · waiting for the current read.');
+  }
+  function reason(err) { return err && err.message ? err.message : 'request failed'; }
+
+  async function loadEvidence(generation, signal) {
+    beginRead('evidence-state', 'evidence-facts', 'evidence-rows', 5);
+    try {
+      const p = await readJson('/api/a11oy/v1/evidence/graph', signal);
+      if (generation !== refreshGeneration) return;
+      if (!isObj(p) || p.schema !== 'szl.evidence-graph/v1' || !isObj(p.graph) || !Array.isArray(p.graph.edges)) throw new Error('unexpected schema');
+      const g = p.graph;
+      const state = show(p.state);
+      setState('evidence-state', 'Evidence graph: ' + state + ' · ' + g.edges.length + ' returned edges', p.state === 'OBSERVED' ? 'ok' : 'warn');
+      const witness = isObj(p.provenance_witness) ? p.provenance_witness : {};
+      facts('evidence-facts', [
+        ['Reason', p.reason], ['Observed at', g.observed_at], ['Graph digest', g.digest_sha256],
+        ['Source witness', witness.status], ['Source revision', witness.source_revision],
+        ['Bounded', g.bounded], ['Execution authority', p.execution_authority],
+      ]);
+      rows('evidence-rows', 5, g.edges.map((e) => {
+        const o = isObj(e) ? e : {};
+        const subj = isObj(o.subject) ? o.subject : {};
+        const ev = isObj(o.evidence) ? o.evidence : {};
+        const parents = Array.isArray(o.parents) ? o.parents.filter((x) => typeof x === 'string') : [];
+        return [show(o.receipt_id), show(subj.kind), show(o.verdict), parents.length ? parents.join(', ') : 'none declared', show(ev.signature_status)];
+      }), 'EMPTY · the evidence graph returned no edges.');
+    } catch (err) {
+      if (generation !== refreshGeneration) return;
+      setState('evidence-state', 'Evidence graph: UNAVAILABLE · ' + reason(err), 'bad');
+      facts('evidence-facts', []);
+      rows('evidence-rows', 5, [], 'UNAVAILABLE · no evidence edges are shown.');
+    }
+  }
+
+  async function loadDecisions(generation, signal) {
+    beginRead('decisions-state', 'decisions-facts', 'decisions-rows', 6);
+    try {
+      const p = await readJson('/api/a11oy/v1/policy/decisions/feed', signal);
+      if (generation !== refreshGeneration) return;
+      if (!isObj(p) || !Array.isArray(p.verdicts)) throw new Error('unexpected schema');
+      const n = p.verdicts.length;
+      setState('decisions-state', n ? ('Policy decisions: ' + show(p.status) + ' · ' + n + ' returned') : ('Policy decisions: IDLE · ' + show(p.status) + ' · no decisions in the buffer'), n ? 'ok' : 'warn');
+      facts('decisions-facts', [['Feed status', p.status], ['Returned count', p.count], ['Buffered total', p.total_buffered], ['Note', p.note], ['Fetched at', p.fetchedAt]]);
+      rows('decisions-rows', 6, p.verdicts.map((v) => {
+        const o = isObj(v) ? v : {};
+        const sig = Array.isArray(o.signals) ? o.signals.filter((x) => typeof x === 'string').join(', ') : '';
+        return [show(o.id), show(o.timestamp), show(o.decision), show(o.agent), sig || 'none reported', show(o.receipt_hash)];
+      }), 'IDLE · the decision feed returned no entries.');
+    } catch (err) {
+      if (generation !== refreshGeneration) return;
+      setState('decisions-state', 'Policy decisions: UNAVAILABLE · ' + reason(err), 'bad');
+      facts('decisions-facts', []);
+      rows('decisions-rows', 6, [], 'UNAVAILABLE · no decisions are shown.');
+    }
+  }
+
+  async function loadLedger(generation, signal) {
+    beginRead('ledger-state', 'ledger-facts', 'ledger-rows', 5);
+    try {
+      const p = await readJson('/api/a11oy/v1/ledger', signal);
+      if (generation !== refreshGeneration) return;
+      if (!isObj(p) || !Array.isArray(p.receipts)) throw new Error('unexpected schema');
+      const n = p.receipts.length;
+      const verified = p.chain_verified === true;
+      setState('ledger-state', 'Ledger: ' + show(p.state) + ' · ' + n + ' returned receipts · chain ' + (verified ? 'verified' : 'not verified') + ' (' + show(p.chain_scope) + ')', n && verified ? 'ok' : 'warn');
+      facts('ledger-facts', [
+        ['State', p.state], ['Data kind', p.data_kind], ['Chain verified', p.chain_verified], ['Chain scope', p.chain_scope],
+        ['Chain verification', p.chain_verification], ['Signature state', p.signature_state], ['Nodes checked', p.chain_nodes_checked],
+        ['Signatures verified', p.chain_signatures_verified], ['Count scope', p.count_scope], ['Observed at', p.observed_at],
+      ]);
+      rows('ledger-rows', 5, p.receipts.map((r) => {
+        const o = isObj(r) ? r : {};
+        return [show(o.index), show(o.digest), show(o.signed), show(o.schema), show(o.ts_utc)];
+      }), 'EMPTY · the ledger returned no receipts.');
+    } catch (err) {
+      if (generation !== refreshGeneration) return;
+      setState('ledger-state', 'Ledger: UNAVAILABLE · ' + reason(err), 'bad');
+      facts('ledger-facts', []);
+      rows('ledger-rows', 5, [], 'UNAVAILABLE · no ledger receipts are shown.');
+    }
+  }
+
+  function loadAll() {
+    const generation = ++refreshGeneration;
+    if (refreshController) refreshController.abort();
+    refreshController = new AbortController();
+    const signal = refreshController.signal;
+    loadEvidence(generation, signal);
+    loadDecisions(generation, signal);
+    loadLedger(generation, signal);
+  }
+  $('refresh').addEventListener('click', loadAll);
+  loadAll();
+})();
+</script>
+  <script src="/assets/szl-flow.js" defer data-szl-flow-asset="script"></script>
+  <script src="/assets/szl-holo-v2.js" defer data-szl-holo-asset="script-v2"></script>
+</body>
+</html>
