@@ -209,6 +209,12 @@ _REGISTRY = [
             "not verify authentication or an energy measurement.", default=None),
     EnvSpec("A11OY_OMEN_BASE_URL", VARIABLE, "energy",
             "OMEN GPU-lung base URL (energy MEASURED path).", default=None),
+    EnvSpec("A11OY_OMEN_CF_ACCESS_ORIGIN", VARIABLE, "energy",
+            "Exact HTTPS origin for the optional dedicated GPU Access pair.", default=None),
+    EnvSpec("A11OY_OMEN_CF_ACCESS_CLIENT_ID", SECRET, "energy",
+            "Dedicated GPU Access client ID.", default=None),
+    EnvSpec("A11OY_OMEN_CF_ACCESS_CLIENT_SECRET", SECRET, "energy",
+            "Dedicated GPU Access client secret.", default=None),
     EnvSpec("A11OY_OMEN_STANDBY", VARIABLE, "energy",
             "1 => OMEN standby (default); 0 => live lung.", default="1"),
     EnvSpec("A11OY_ENERGY_OMEN_ENABLED", VARIABLE, "energy",
@@ -343,6 +349,21 @@ def _subsystem_label(env, subsystem):
                         or env.get("HF_ROUTER_BASE") or "https://router.huggingface.co/v1")
             try:
                 model_access_headers(endpoint, env=env)
+            except ModelAccessConfigurationError as exc:
+                configuration_error = str(exc)
+    if subsystem == "energy":
+        from szl_model_access import (ANCHOR_ID_ENV, ANCHOR_ORIGIN_ENV, ANCHOR_SECRET_ENV,
+                                      ModelAccessConfigurationError, anchor_access_configured,
+                                      anchor_base, validated_anchor_pair)
+        if not anchor_access_configured(env=env):
+            missing_secrets.difference_update({ANCHOR_ID_ENV, ANCHOR_SECRET_ENV})
+        else:
+            if not anchor_base(env=env):
+                configuration_incomplete.append("A11OY_OMEN_BASE_URL")
+            if not _present(env, ANCHOR_ORIGIN_ENV):
+                configuration_incomplete.append(ANCHOR_ORIGIN_ENV)
+            try:
+                validated_anchor_pair(env=env)
             except ModelAccessConfigurationError as exc:
                 configuration_error = str(exc)
     for alternatives in _CREDENTIAL_ALTERNATIVES.get(subsystem, ()):

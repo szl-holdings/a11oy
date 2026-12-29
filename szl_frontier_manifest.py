@@ -316,6 +316,27 @@ def _last_energy_probe_failures(status: dict) -> list[str]:
     return sorted(codes)
 
 
+def _last_energy_dispatch_blocks(status: dict) -> list[str]:
+    """Explain pre-dispatch skips without turning past POST failures into evidence."""
+    codes = set()
+    probes = status.get("lung_probe")
+    if isinstance(probes, dict) and any(
+        isinstance(row, dict) and row.get("reachable") is False
+        and row.get("reason") == "metered_endpoint_excluded"
+        for row in probes.values()
+    ):
+        codes.add("last_energy_metered_endpoint_excluded")
+    blocks = status.get("catalog_blocks")
+    if isinstance(blocks, list):
+        for row in blocks:
+            if not isinstance(row, dict):
+                continue
+            kind, reason = row.get("kind"), row.get("reason")
+            if kind in ("generate", "embed") and reason in ("catalog_unavailable", "model_not_advertised"):
+                codes.add(f"last_energy_{kind}_{reason}")
+    return sorted(codes)
+
+
 def _tile_energy_operator() -> dict:
     import szl_energy_operator as eo
     st = eo.handle_status()
@@ -401,7 +422,8 @@ def _tile_energy_operator() -> dict:
                     (total_invalid, "invalid_window_joules_total"),
                     (stale, "measured_energy_window_stale"),
                 ) if failed
-            ] + (_last_energy_probe_failures(st) if not gpu_reachable else []),
+            ] + (_last_energy_probe_failures(st) + _last_energy_dispatch_blocks(st)
+                 if not gpu_reachable else []),
         },
     )
 
@@ -1171,6 +1193,20 @@ def _fabric_window_elapsed(snapshot: dict) -> bool:
     return False
 
 
+def _refresh_cached_inventory(cache, pin) -> None:
+    # A manifest hit skips the compute tile. Let the inventory cache decide
+    # whether its remaining lifetime warrants a single background refresh.
+    # The hint is optional. Normal expiry and every readiness check still apply.
+    try:
+        peek = getattr(cache, "peek", None)
+        if not callable(peek) or peek() is None:
+            return
+        from szl_backend_hardening import refresh_fabric_if_due
+        refresh_fabric_if_due(pin)
+    except Exception:  # noqa: BLE001
+        return
+
+
 def build_manifest(app=None) -> dict:
     """Cached entrypoint: serve the last real composition for _MANIFEST_TTL seconds.
 
@@ -1184,6 +1220,7 @@ def build_manifest(app=None) -> dict:
             cache = _manifest_cache(app)
             if getattr(cache, "_frontier_pin", None) != pin:
                 continue
+            _refresh_cached_inventory(cache, pin)
             snapshot = cache.get_or_compute(compose)
             signer_changed = False
             if app is not None:
