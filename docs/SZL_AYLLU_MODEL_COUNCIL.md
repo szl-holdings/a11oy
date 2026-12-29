@@ -25,7 +25,7 @@ independently. ReceiptAgent is now
 qualification binds the raw model and adapter bytes separately from the
 original signer's basename-plus-bytes digest domain, and all 12
 inference-bearing Git blobs at frozen public head
-`ef4846e52ee8b9a9e4d2014a1339fb14781e54c8` equal the qualified revision.
+`271875c2751425ed91a1169cf92dadcd079ef9c1` equal the qualified revision.
 On 2026-12-01 UTC, Hugging Face resolved the `SZLHOLDINGS/SZL-Khipu-1.5B-BrainNavigator`
 handle to `SZLHOLDINGS/SZL-Khipu-1.5B`. We replayed the canonical repository's
 original merged checkpoint and LoRA adapter at [revision `8e934595`](https://huggingface.co/api/models/SZLHOLDINGS/SZL-Khipu-1.5B-BrainNavigator/revision/8e93459585d75908b78e6eff181d6d396542d835). The raw hashes matched their
