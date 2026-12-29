@@ -142,7 +142,7 @@ def _fetch(path, token, timeout):
     with opener.open(request, timeout=timeout) as response:
         status = response.status
         lengths = response.headers.get_all("Content-Length", [])
-        if len(lengths) > 1 or (lengths and response.headers.get("Transfer-Encoding")):
+        if len(lengths) > 1 or (lengths and "Transfer-Encoding" in response.headers):
             raise ValueError("AMBIGUOUS_CONTENT_LENGTH")
         declared = None
         if lengths:

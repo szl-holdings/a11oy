@@ -215,7 +215,7 @@ class Response:
         self.headers = Message()
         for length in lengths:
             self.headers["Content-Length"] = length
-        if transfer:
+        if transfer is not None:
             self.headers["Transfer-Encoding"] = transfer
         self.body = body
         self.read_sizes = []
@@ -243,7 +243,7 @@ def install_response(monkeypatch, response):
 
 @pytest.mark.parametrize("lengths,transfer", [
     (("3",), None), (("1",), None), (("not-a-length",), None),
-    (("-1",), None), (("2", "2"), None), (("2",), "chunked"),
+    (("-1",), None), (("2", "2"), None), (("2",), "chunked"), (("2",), ""),
     ((str(canary.MAX_BYTES + 1),), None),
 ])
 def test_incomplete_oversized_or_ambiguous_response_is_refused(monkeypatch, lengths, transfer):
@@ -269,3 +269,11 @@ def test_public_fetch_has_no_authorization(monkeypatch):
     calls = install_response(monkeypatch, Response())
     canary._fetch(canary.BUILD, None, 1)
     assert calls[0][0].get_header("Authorization") is None
+
+
+def test_empty_first_transfer_encoding_cannot_hide_second_header(monkeypatch):
+    response = Response(("2",), transfer="")
+    response.headers["Transfer-Encoding"] = "chunked"
+    install_response(monkeypatch, response)
+    with pytest.raises(ValueError, match="AMBIGUOUS_CONTENT_LENGTH"):
+        canary._fetch(canary.BUILD, None, 1)
