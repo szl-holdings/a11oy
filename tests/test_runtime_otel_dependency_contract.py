@@ -56,8 +56,10 @@ class SourceContractTests(unittest.TestCase):
 class InstalledRuntimeTests(unittest.TestCase):
     def test_installed_versions_match_runtime_pins(self):
         pins = runtime_pins()
-        for name in NAMES:
-            self.assertEqual(importlib.metadata.version(name), pins[name])
+        for name, version in pins.items():
+            with self.subTest(name=name):
+                self.assertEqual(importlib.metadata.version(name), version)
+        self.assertEqual(importlib.metadata.version("psycopg-binary"), pins["psycopg"])
         self.assertEqual(importlib.metadata.version("opentelemetry-exporter-otlp-proto-grpc"), pins[NAMES[1]])
 
     def test_no_exporter_without_an_admitted_endpoint(self):

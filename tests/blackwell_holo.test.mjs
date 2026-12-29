@@ -170,6 +170,91 @@ for (const [name, mutate] of Object.entries({
   });
 }
 
+// Use an independent DOM and fake timer queue, leaving the existing viewer tests unchanged.
+function routePanel(fetch) {
+  const nodes = new Map();
+  const document = {
+    getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, { getContext: () => null, dataset: {} });
+      return nodes.get(id);
+    },
+  };
+  let now = Date.now();
+  const api = runInNewContext(
+    script.slice(0, script.indexOf('new ResizeObserver')) +
+      '\n({ refreshRoute, snapshot, validateRoute, expireRoute });',
+    {
+      document, location: { origin: 'https://example.test', protocol: 'https:' }, fetch, URL,
+      AbortController, setTimeout: () => 1, clearTimeout() {},
+      Date: class extends Date { static now() { return now; } },
+    },
+    { timeout: 1500 },
+  );
+  return { ...api, nodes, advance(ms) { now += ms; } };
+}
+const routeResponse = (url, result, checked_at = stamp()) => ({
+  url, ok: true, redirected: false, headers: { get: () => 'application/json' },
+  json: () => ({ schema: 'szl.blackwell-route/v1', result, checked_at, model: 'omit-private-id' }),
+});
+
+test('Space route selection stays distinct from pool and never grants release authority', async () => {
+  const { m, p } = fixture();
+  const data = inspect(m, p);
+  const panel = routePanel((url, options) => {
+    assert.equal(url, 'https://example.test/api/a11oy/v1/energy/operator/blackwell-route');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.cache, 'no-store');
+    return routeResponse(url, 'ROUTE_MATCH_ONLY');
+  });
+  await panel.refreshRoute();
+  const exported = panel.snapshot(data);
+  assert.equal(exported.route_configuration.result, 'ROUTE_MATCH_ONLY');
+  assert.equal(exported.release_authorized, false);
+  assert.ok(!JSON.stringify(exported).includes('omit-private-id'));
+  assert.equal(panel.snapshot({ ...data, pool_at: stamp(65000) }).route_configuration, null);
+  panel.advance(121000);
+  panel.expireRoute();
+  assert.equal(panel.nodes.get('routeState').textContent, 'Unverified');
+  assert.equal(panel.snapshot(data).route_configuration, null);
+});
+
+test('old route response cannot overwrite a newer mismatch', async () => {
+  let resolve;
+  const panel = routePanel((url) => {
+    if (!resolve) return new Promise((done) => { resolve = () => done(routeResponse(url, 'ROUTE_MATCH_ONLY')); });
+    return routeResponse(url, 'ROUTE_MODEL_MISMATCH');
+  });
+  const older = panel.refreshRoute();
+  await panel.refreshRoute();
+  resolve();
+  await older;
+  assert.equal(panel.nodes.get('routeState').textContent, 'Model mismatch');
+});
+
+test('missing configuration, malformed payload and transport failure stay distinct', async () => {
+  let send = (url) => routeResponse(url, 'MODEL_ID_MISSING');
+  const panel = routePanel((url) => send(url));
+  await panel.refreshRoute();
+  assert.equal(panel.nodes.get('routeState').textContent, 'Not configured');
+  const { m, p } = fixture();
+  const data = inspect(m, p);
+  for (send of [
+    (url) => routeResponse(url, 'unknown value'),
+    (url) => routeResponse(url, 'ROUTE_MATCH_ONLY', stamp(121000)),
+    (url) => routeResponse(url, 'ROUTE_MATCH_ONLY', stamp(-60000)),
+    (url) => ({ ...routeResponse(url, 'ROUTE_MATCH_ONLY'), redirected: true }),
+    () => routeResponse('https://other.test', 'ROUTE_MATCH_ONLY'),
+    () => { throw Error('unavailable'); },
+  ]) {
+    await panel.refreshRoute();
+    assert.equal(panel.nodes.get('routeState').textContent, 'Unverified');
+    const result = panel.snapshot(data);
+    assert.equal(result.route_configuration, null);
+    assert.equal(result.pool.node, 'Qualified');
+  }
+});
+
 // Drive the shipped handlers with a manually advanced clock. The fetch stub
 // deliberately ignores cancellation so the deadline must stand on its own.
 function deadlineViewer() {
@@ -178,8 +263,10 @@ function deadlineViewer() {
   const timers = new Map();
   const nodes = new Map();
   const pending = [];
+  const routes = [];
   const snapshots = [];
   const element = () => ({
+    dataset: {},
     getContext: () => null,
     getBoundingClientRect: () => ({ width: 0, height: 0 }),
     classList: { toggle(_key, value) { this.active = value; } },
@@ -206,7 +293,8 @@ function deadlineViewer() {
     setTimeout(fn, delay) { timers.set(fn, delay); return fn; },
     clearTimeout(fn) { timers.delete(fn); },
     fetch(url, { signal }) {
-      return new Promise((resolve) => pending.push({
+      const queue = url.endsWith('/blackwell-route') ? routes : pending;
+      return new Promise((resolve) => queue.push({
         signal,
         finish: (data) => resolve({
           ok: true, url, redirected: false,
@@ -218,10 +306,10 @@ function deadlineViewer() {
   };
   return {
     loaded: runInNewContext(script, context, { timeout: 1500 }),
-    get, pending, snapshots,
+    get, pending, routes, snapshots,
     advance(ms, wallMs = ms) { elapsed += ms; wall += wallMs; },
-    deadline() {
-      const active = [...timers].filter(([, delay]) => delay === 18000);
+    deadline(budget = 18000) {
+      const active = [...timers].filter(([, delay]) => delay === budget);
       assert.equal(active.length, 1);
       active[0][0]();
     },
@@ -300,4 +388,47 @@ test('timer delay, wall clock rollback and suspension cannot revive late evidenc
     assert.equal(h.get('save').disabled, true);
     assert.equal(h.get('reload').disabled, false);
   }
+});
+
+test('route timeout leaves pool evidence usable but cannot enter a later export', async () => {
+  const h = deadlineViewer();
+  const { m, p } = fixture();
+  assert.equal(h.routes.length, 1);
+  h.advance(4000);
+  h.deadline(4000);
+  h.pending[0].finish(m);
+  h.pending[1].finish(p);
+  await h.loaded;
+  assert.equal(h.routes[0].signal.aborted, true);
+  assert.equal(h.get('routeState').textContent, 'Unverified');
+  h.routes[0].finish({ schema: 'szl.blackwell-route/v1', result: 'ROUTE_MATCH_ONLY', checked_at: stamp() });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.get('routeState').textContent, 'Unverified');
+  assert.equal(h.get('poolState').textContent, 'Qualified');
+  h.get('save').onclick();
+  const saved = JSON.parse(await h.snapshots[0].text());
+  assert.equal(saved.pool.serving, 0);
+  assert.equal(saved.route_configuration, null);
+  assert.equal(saved.release_authorized, false);
+});
+
+test('route configuration can expire independently of a healthy pool', async () => {
+  const h = deadlineViewer();
+  const { m, p } = fixture();
+  h.routes[0].finish({ schema: 'szl.blackwell-route/v1', result: 'ROUTE_MATCH_ONLY', checked_at: stamp(20000) });
+  h.pending[0].finish(m);
+  h.pending[1].finish(p);
+  await h.loaded;
+  await new Promise((resolve) => setImmediate(resolve));
+  h.get('save').onclick();
+  const first = JSON.parse(await h.snapshots[0].text());
+  assert.equal(first.route_configuration.result, 'ROUTE_MATCH_ONLY');
+  assert.equal(first.pool.serving, 0);
+  h.advance(105000);
+  h.get('save').onclick();
+  const second = JSON.parse(await h.snapshots[1].text());
+  assert.equal(h.get('routeState').textContent, 'Unverified');
+  assert.equal(second.route_configuration, null);
+  assert.equal(second.pool.node, 'Qualified');
+  assert.equal(second.release_authorized, false);
 });

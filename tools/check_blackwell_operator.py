@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 
 import szl_energy_operator as operator
 from szl_meter_access import MeterAuthConfigurationError
@@ -24,22 +23,11 @@ def check(*, probe=False):
         return {**result, "result": code}
 
     model = os.getenv("A11OY_BLACKWELL_MODEL_ID", "")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", model):
-        return finish("MODEL_ID_INVALID")
-    try:
-        # Route only the operator's fixed prompt. No caller-controlled prompt or URL.
-        from szl_governance_gateway import route
-        selection = route(operator._BLACKWELL_PROMPT, classification="RESTRICTED",
-                          min_tier="T1", task="energy-operator")
-        chosen = selection["chosen"]
-        if (selection["airgap_required"] is not True or selection["sensitivity"]["class"] != "RESTRICTED"
-                or not isinstance(chosen, dict) or chosen.get("zone") != "AIRGAP"):
-            return finish("PRIVATE_ROUTE_UNAVAILABLE")
-        if chosen.get("id") != model:
+    code = operator._blackwell_route_check(model)
+    if code != "ROUTE_MATCH_ONLY":
+        if code == "ROUTE_MODEL_MISMATCH":
             result["route"] = "MISMATCH"
-            return finish("ROUTE_MODEL_MISMATCH")
-    except Exception:
-        return finish("PRIVATE_ROUTE_UNAVAILABLE")
+        return finish(code)
     result["route"] = "MATCH"
     if not probe:
         return finish("ROUTE_MATCH_ONLY")
