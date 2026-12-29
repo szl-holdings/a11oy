@@ -32,7 +32,8 @@ unparseable reader output are UNAVAILABLE or BLOCKED, never a score of zero
 presented as a measurement.
 
 The operator library registers Kimi K3.1 Pro and Nemotron 3.5 Super.
-The Ollama voters require A11OY_OLLAMA_URL and explicit cloud opt-in.
+The Ollama voters require A11OY_OLLAMA_URL or OLLAMA_API_KEY, and explicit
+cloud opt-in.
 coding_review_sync uses this pair with fixed checks and returns a proposal
 only after the advisory scoring record replays. No generated code is run.
 

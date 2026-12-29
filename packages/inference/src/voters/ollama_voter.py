@@ -4,26 +4,36 @@
 """
 ollama_voter.py — ensemble voters served by an operator-configured Ollama endpoint.
 
-Kimi K3.1 Pro and Nemotron 3.5 Super run as Ollama cloud models
-(``kimi-k3.1-pro:cloud`` and ``nemotron-3.5-super:cloud``) behind an Ollama
-server the operator runs, usually reached over the operator's tailnet. The
-endpoint comes only from ``A11OY_OLLAMA_URL``; no address is built into served
-code.
+Kimi K3.1 Pro and Nemotron 3.5 Super run as Ollama cloud models. Two routes,
+checked in this order:
 
-A11OY_OLLAMA_ALLOW_CLOUD must be exactly "1" before any request. An endpoint
-alone grants no cloud budget. These voters remain BLOCKED through a11oy. The served
-``/api/a11oy/v4/agent/ask`` route refuses every non-sovereign voter until hard
-budget and concurrency admission exists. Calling ``vote()`` directly is an
-operator-side library path. The hosted Space joins no tailnet, so an endpoint
-reachable only over the tailnet is UNAVAILABLE there.
+``A11OY_OLLAMA_URL``  an Ollama server the operator runs, usually reached over
+                      the operator's tailnet (``kimi-k3.1-pro:cloud``,
+                      ``nemotron-3.5-super:cloud``).
+``OLLAMA_API_KEY``    the Ollama Cloud API at ``https://ollama.com`` with the
+                      plain model names, for a host off the tailnet such as the
+                      hosted Space. The key is sent only to that origin, never
+                      to the operator URL.
+
+No other address is built into served code. The operator URL wins whenever
+``BaseVoter`` counts it as set, so the route taken matches the ``env_var_used``
+a vote records; a blank or malformed one is an error, not a switch to the key.
+
+A11OY_OLLAMA_ALLOW_CLOUD must be exactly "1" before any request on either
+route. An endpoint or a key alone grants no cloud budget. These voters remain
+BLOCKED through a11oy. The served ``/api/a11oy/v4/agent/ask`` route refuses
+every non-sovereign voter until hard budget and concurrency admission exists.
+Calling ``vote()`` directly is an operator-side library path. The hosted Space
+joins no tailnet, so there only the ``OLLAMA_API_KEY`` route can reach a model.
 
 It never fabricates text. An empty, cut-off or non-final answer, a reply naming a
 different model, a redirect, a non-200 status, a compressed, oversized or
 malformed body, a JSON object with duplicate keys, or a reply that does not
-finish within ``TIMEOUT_SECONDS`` is an error, not a vote. The size bound is
-enforced while the body streams in, and proxy environment variables are not
-used. A literal link-local, unspecified or multicast address is refused; a host
-name is not resolved here, because only the operator sets the endpoint.
+finish within ``TIMEOUT_SECONDS`` is an error, not a vote, on either route.
+The size bound is enforced while the body streams in, and proxy environment
+variables are not used. A literal link-local, unspecified or multicast operator
+address is refused; a host name is not resolved here, because only the
+operator sets the endpoint.
 
 Request answer-only generation from both cloud models. Ollama counts thinking
 against ``num_predict``. Providers may ignore the request, so an empty or
@@ -35,7 +45,7 @@ import asyncio
 import ipaddress
 import json
 import os
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 import httpx
@@ -43,6 +53,9 @@ import httpx
 from .base_voter import BaseVoter, token_usage
 
 OLLAMA_URL_ENV = "A11OY_OLLAMA_URL"
+OLLAMA_API_KEY_ENV = "OLLAMA_API_KEY"
+OLLAMA_CLOUD_CHAT_URL = "https://ollama.com/api/chat"
+CLOUD_SUFFIX = ":cloud"
 MAX_RESPONSE_BYTES = 1_000_000
 
 # /api/chat returns a single assistant message. A second result envelope
@@ -105,10 +118,10 @@ def _object_without_duplicate_keys(pairs: List[Any]) -> Dict[str, Any]:
 class OllamaChatVoter(BaseVoter):
     """Shared transport for voters whose model is served by Ollama ``/api/chat``."""
 
-    ENV_VARS = [OLLAMA_URL_ENV]
-    PROVIDER = "Ollama (operator-configured endpoint)"
+    ENV_VARS = [OLLAMA_URL_ENV, OLLAMA_API_KEY_ENV]
+    PROVIDER = "Ollama (operator endpoint or Ollama Cloud)"
     LICENSE = "UNVERIFIED: see the model's own card"
-    CONTEXT_WINDOW = None  # UNKNOWN: not published in this registry
+    CONTEXT_WINDOW = None  # set per voter from a measured /api/show reading
     TIMEOUT_SECONDS = 120.0
 
     # Test seam: when set, requests go through this transport instead of the network.
@@ -126,9 +139,23 @@ class OllamaChatVoter(BaseVoter):
     def accepted_model_names(self) -> Set[str]:
         """Model names Ollama may report for this voter's request."""
         names = {self.MODEL_ID}
-        if self.MODEL_ID.endswith(":cloud"):
-            names.add(self.MODEL_ID[: -len(":cloud")])
+        if self.MODEL_ID.endswith(CLOUD_SUFFIX):
+            names.add(self.MODEL_ID.removesuffix(CLOUD_SUFFIX))
         return names
+
+    def route(self) -> Tuple[str, Dict[str, str], str]:
+        """Return (url, headers, model) for the first configured route.
+
+        "Set" means what ``BaseVoter`` means, a non-empty value. The API key is
+        only ever sent to ``OLLAMA_CLOUD_CHAT_URL``.
+        """
+        if os.environ.get(OLLAMA_URL_ENV):
+            return ollama_chat_url(os.environ[OLLAMA_URL_ENV]), {}, self.MODEL_ID
+        key = (os.environ.get(OLLAMA_API_KEY_ENV) or "").strip()
+        if not key:
+            raise RuntimeError(f"{OLLAMA_API_KEY_ENV} is blank")
+        model = self.MODEL_ID.removesuffix(CLOUD_SUFFIX)
+        return OLLAMA_CLOUD_CHAT_URL, {"Authorization": f"Bearer {key}"}, model
 
     async def _call(
         self,
@@ -151,9 +178,9 @@ class OllamaChatVoter(BaseVoter):
         temperature: float = 0.7,
         **kwargs: Any,
     ) -> tuple[str, Optional[Dict[str, int]]]:
-        url = ollama_chat_url(os.environ.get(OLLAMA_URL_ENV, ""))
         if os.environ.get("A11OY_OLLAMA_ALLOW_CLOUD") != "1":
             raise RuntimeError("Cloud model requests are disabled by operator policy")
+        url, headers, model = self.route()
         # Enforce VOTER_INPUT_SCHEMA at the direct caller boundary as well.
         if not isinstance(prompt, str) or not 1 <= len(prompt) <= 4096:
             raise ValueError("Invalid prompt length")
@@ -168,7 +195,7 @@ class OllamaChatVoter(BaseVoter):
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": prompt})
         payload = {
-            "model": self.MODEL_ID,
+            "model": model,
             "messages": messages,
             "stream": False,
             "think": False,
@@ -176,7 +203,9 @@ class OllamaChatVoter(BaseVoter):
         }
 
         try:
-            raw = await asyncio.wait_for(self._post(url, payload), timeout=self.TIMEOUT_SECONDS)
+            raw = await asyncio.wait_for(
+                self._post(url, payload, headers), timeout=self.TIMEOUT_SECONDS
+            )
         except asyncio.TimeoutError:
             raise TimeoutError(
                 f"Ollama gave no complete reply within {self.TIMEOUT_SECONDS:g} s"
@@ -224,9 +253,12 @@ class OllamaChatVoter(BaseVoter):
         # Keep counters with this response. Registry voters are shared between requests.
         return content.strip(), token_usage(body.get("prompt_eval_count"), body.get("eval_count"))
 
-    async def _post(self, url: str, payload: Dict[str, Any]) -> bytes:
-        # trust_env=False: the endpoint is the operator's own server, so proxy
-        # variables in the process environment must not reroute the prompt.
+    async def _post(
+        self, url: str, payload: Dict[str, Any], headers: Optional[Dict[str, str]] = None
+    ) -> bytes:
+        # trust_env=False: the endpoint is the operator's own server or Ollama
+        # Cloud, so proxy variables in the process environment must not reroute
+        # the prompt or the key.
         async with httpx.AsyncClient(
             timeout=self.TIMEOUT_SECONDS,
             follow_redirects=False,
@@ -234,7 +266,7 @@ class OllamaChatVoter(BaseVoter):
             transport=self._transport,
         ) as client:
             async with client.stream(
-                "POST", url, json=payload, headers={"Accept-Encoding": "identity"}
+                "POST", url, json=payload, headers={**(headers or {}), "Accept-Encoding": "identity"}
             ) as resp:
                 if resp.status_code != 200:
                     raise RuntimeError(f"Ollama returned HTTP {resp.status_code}")
@@ -261,6 +293,7 @@ class KimiK31ProVoter(OllamaChatVoter):
 
     VOTER_ID = "kimi-k3.1-pro"
     MODEL_ID = "kimi-k3.1-pro:cloud"
+    CONTEXT_WINDOW = 1048576  # MEASURED 2026-12-28: Ollama 0.40.11 /api/show
 
 
 class Nemotron35SuperVoter(OllamaChatVoter):
@@ -268,3 +301,4 @@ class Nemotron35SuperVoter(OllamaChatVoter):
 
     VOTER_ID = "nemotron-3.5-super"
     MODEL_ID = "nemotron-3.5-super:cloud"
+    CONTEXT_WINDOW = 262144  # MEASURED 2026-12-28: Ollama 0.40.11 /api/show
