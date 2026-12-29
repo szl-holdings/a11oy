@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 BOX = Path(__file__).resolve().parents[1] / "box-scripts"
 sys.path.insert(0, str(BOX))
+import check_blackwell_meter_host as host
 import run_blackwell_meter as launcher
 import szl_meter_access as auth
 
@@ -207,6 +208,98 @@ class BlackwellMeterService(unittest.TestCase):
                 worker.join(3)
                 server.server_close()
             self.assertFalse(worker.is_alive())
+
+
+class HostListenerCheck(unittest.TestCase):
+    absent = ("not-found", "inactive", "dead", "")
+    running = ("loaded", "active", "running", "enabled")
+    stopped = ("loaded", "inactive", "dead", "enabled")
+    service = running + ("4521", "a" * 32, "0")
+    missing = absent + ("0", "", "0")
+    sock = 'LISTEN 0 5 127.0.0.1:9471 0.0.0.0:* users:(("python3",pid=4521,fd=7))'
+
+    def test_choose_scope(self):
+        choose = host.choose_scope
+        self.assertEqual(choose(self.running, self.absent), "SYSTEM")
+        self.assertEqual(choose(self.absent, self.running), "USER")
+        self.assertEqual(choose(self.absent, self.absent), "ABSENT")
+        self.assertEqual(choose(self.running, self.stopped), "AMBIGUOUS")
+        self.assertEqual(choose(self.running, self.running), "AMBIGUOUS")
+        self.assertEqual(choose(self.absent, self.stopped), "INACTIVE")
+        self.assertEqual(choose(self.running[:3] + ("disabled",), self.absent), "INACTIVE")
+        for missing in (None, (), "absent", ("", "", "", False)):
+            self.assertEqual(choose(missing, self.running), "UNKNOWN")
+            self.assertEqual(choose(self.running, missing), "UNKNOWN")
+
+    def test_query_must_be_complete_and_unique(self):
+        text = "\n".join(f"{k}={v}" for k, v in zip(host.PROPS, self.service))
+        with patch.object(host, "_run", return_value=text) as call:
+            self.assertEqual(host._unit("--user"), self.service)
+            self.assertEqual(call.call_args.args[0][1:3], ["--user", "show"])
+        for invalid in ("", text + "\nMainPID=1", text.replace("MainPID", "Other"), "garbage"):
+            with patch.object(host, "_run", return_value=invalid):
+                self.assertIsNone(host._unit("--user"))
+        with patch.object(host, "_run", side_effect=OSError("unavailable")):
+            self.assertEqual(host.inspect(), ("UNKNOWN", "UNIT_UNCONFIRMED"))
+
+    def test_listener_requires_exact_address_and_one_owner(self):
+        for row in ("", self.sock * 2, self.sock + "\n" + self.sock,
+                    self.sock.replace("4521", "14521"), self.sock.replace("127.0.0.1", "0.0.0.0"),
+                    self.sock.replace("127.0.0.1", "[::]"), self.sock.split(" users")[0]):
+            with patch.object(host, "_run", return_value=row):
+                self.assertFalse(host._owns_only_loopback("4521"))
+        with patch.object(host, "_run", return_value=self.sock):
+            self.assertTrue(host._owns_only_loopback("4521"))
+
+    def test_no_read_on_ambiguous_service_or_owner(self):
+        with patch.object(host, "_denies_anonymous") as call:
+            for units in ((None, self.service), (self.service, self.service),
+                          (self.missing, self.missing),
+                          (self.missing, self.service[:4] + ("0", "", "0"))):
+                with patch.object(host, "_snapshot", return_value=units):
+                    self.assertNotEqual(host.inspect()[1], "HOST_LISTENER_ONLY")
+            with patch.object(host, "_snapshot", return_value=(self.missing, self.service)), \
+                    patch.object(host, "_owns_only_loopback", return_value=False):
+                self.assertEqual(host.inspect()[1], "LISTENER_UNCONFIRMED")
+            call.assert_not_called()
+
+    def test_denial_requires_403_with_no_redirect_or_credentials(self):
+        for status in (200, 302, 401, 403, 500):
+            with patch.object(host.http.client, "HTTPConnection") as connect:
+                client = connect.return_value
+                client.getresponse.return_value.__enter__.return_value.status = status
+                self.assertEqual(host._denies_anonymous(), status == 403)
+                connect.assert_called_once_with("127.0.0.1", 9471, timeout=2)
+                client.request.assert_called_once_with("GET", "/", headers={"Connection": "close"})
+                client.close.assert_called_once()
+
+    def test_stable_pid_alone_is_insufficient(self):
+        old = (self.missing, self.service)
+        for changed in (self.service[:5] + ("b" * 32, "0"), self.service[:-1] + ("1",), None):
+            with patch.object(host, "_snapshot", side_effect=[old, (self.missing, changed)]), \
+                    patch.object(host, "_owns_only_loopback", return_value=True), \
+                    patch.object(host, "_denies_anonymous", return_value=True):
+                self.assertEqual(host.inspect(), ("UNKNOWN", "OBSERVATION_CHANGED"))
+        with patch.object(host, "_snapshot", return_value=old), \
+                patch.object(host, "_owns_only_loopback", side_effect=[True, False]), \
+                patch.object(host, "_denies_anonymous", return_value=True):
+            self.assertEqual(host.inspect()[1], "OBSERVATION_CHANGED")
+
+    def test_diagnostic_is_redacted_and_never_grants_authority(self):
+        for outcome, code in ((True, 0), (False, 2), (TimeoutError("private"), 2)):
+            out = io.StringIO()
+            with patch.object(host, "_snapshot", return_value=(self.missing, self.service)), \
+                    patch.object(host, "_owns_only_loopback", return_value=True), \
+                    patch.object(host, "_denies_anonymous", side_effect=[outcome]), \
+                    patch.object(sys, "argv", ["check"]), patch.object(sys, "stdout", out):
+                self.assertEqual(host.main(), code)
+            doc = json.loads(out.getvalue())
+            self.assertEqual(doc["result"] == "HOST_LISTENER_ONLY", code == 0)
+            for name in ("authenticated_read", "counter_verified", "inference_requested",
+                         "execution_authority", "production_ready", "billable"):
+                self.assertIs(doc[name], False)
+            for private in ("private", "4521", "a" * 32):
+                self.assertNotIn(private, str({k: v for k, v in doc.items() if k != "observed_at"}))
 
 
 if __name__ == "__main__":
