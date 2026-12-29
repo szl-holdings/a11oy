@@ -80,6 +80,16 @@ def _relock():
     return module
 
 
+def _rate_limit_reason(status, *, hub_metadata, authenticated_export):
+    if not isinstance(status, int) or status != 429:
+        return None
+    if hub_metadata:
+        return "HF_METADATA_RATE_LIMITED"
+    if authenticated_export:
+        return "EXPORT_RATE_LIMITED"
+    return "READ_RATE_LIMITED"
+
+
 def fetch_json(client, url, *, authorization=None, tenant=None, hf_token=None):
     allowed = {HF_INFO, ORIGIN + "/api/build-info", ORIGIN + "/api/a11oy/v1/series-a/status",
                ORIGIN + "/api/a11oy/v1/storage/status"}
@@ -102,19 +112,29 @@ def fetch_json(client, url, *, authorization=None, tenant=None, hf_token=None):
     # while the runtime remains unchanged. Retry only that sanitized condition;
     # response, identity, size, encoding, and JSON failures remain fail-closed.
     for attempt in range(3):
-        export_conflict = False
+        # Closing a refused stream can itself fail. Preserve the decision before
+        # letting the context manager unwind, so cleanup cannot cause a replay.
+        refusal = None
         deadline = time.monotonic() + 60
         try:
             with client.stream("GET", url, headers=headers, follow_redirects=False) as response:
+                refusal = _rate_limit_reason(
+                    response.status_code, hub_metadata=url == HF_INFO,
+                    authenticated_export=export and authorization is not None,
+                )
+                if refusal is not None:
+                    raise CollectionBlocked(refusal)
                 require(str(response.url) == url, "READ_RESPONSE_UNAVAILABLE")
                 if url == HF_INFO and response.status_code in (401, 403):
-                    raise CollectionBlocked("HF_METADATA_CREDENTIALS_REQUIRED" if hf_token is None
-                                            else "HF_METADATA_ACCESS_DENIED")
+                    refusal = ("HF_METADATA_CREDENTIALS_REQUIRED" if hf_token is None
+                               else "HF_METADATA_ACCESS_DENIED")
+                    raise CollectionBlocked(refusal)
                 if export and authorization is not None:
-                    require(response.status_code not in (401, 403), "EXPORT_ACCESS_DENIED")
-                    require(response.status_code != 404, "EXPORT_NOT_FOUND")
+                    if response.status_code in (401, 403, 404):
+                        refusal = "EXPORT_NOT_FOUND" if response.status_code == 404 else "EXPORT_ACCESS_DENIED"
+                        raise CollectionBlocked(refusal)
                     if response.status_code == 409:
-                        export_conflict = True
+                        refusal = "EXPORT_CONFLICT"
                         content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
                         encoding = response.headers.get("content-encoding", "identity").lower()
                         declared = response.headers.get("content-length")
@@ -132,7 +152,8 @@ def fetch_json(client, url, *, authorization=None, tenant=None, hf_token=None):
                                     conflict = None
                                 code = conflict.get("error") if type(conflict) is dict else None
                                 if type(code) is str and code in NAMED_EXPORT_CONFLICTS:
-                                    raise CollectionBlocked(code)
+                                    refusal = code
+                                    raise CollectionBlocked(refusal)
                         # An authenticated export conflict is a refusal, even if
                         # its diagnostic is unavailable or unsafe to relay.
                         raise CollectionBlocked("EXPORT_CONFLICT")
@@ -156,15 +177,15 @@ def fetch_json(client, url, *, authorization=None, tenant=None, hf_token=None):
         except CollectionBlocked:
             raise
         except httpx.RequestError as exc:
-            # Once the authenticated endpoint refused the request, losing the
-            # optional diagnostic body cannot justify another export read.
-            if export_conflict:
-                raise CollectionBlocked("EXPORT_CONFLICT") from None
+            if refusal is not None:
+                raise CollectionBlocked(refusal) from None
             if isinstance(exc, httpx.ReadTimeout) or attempt == 2:
                 # Never copy URLs containing signed material, bodies, tokens or
                 # provider exception text into logs or a shared artifact.
                 raise CollectionBlocked("READ_TRANSPORT_OR_BODY_UNAVAILABLE") from None
         except Exception:
+            if refusal is not None:
+                raise CollectionBlocked(refusal) from None
             # Non-transport failures are semantic or fixture failures. Preserve
             # the original single-shot fail-closed behavior for those paths.
             raise CollectionBlocked("READ_TRANSPORT_OR_BODY_UNAVAILABLE") from None

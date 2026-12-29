@@ -179,3 +179,176 @@ def test_export_409_valid_error_json_maps_to_export_unavailable(collector):
 
     assert blocked_code(excinfo) == "OBSERVATION_EXPORT_UNAVAILABLE"
     assert len(requests) == 1
+
+
+@pytest.mark.parametrize("kind,code", [
+    ("metadata", "HF_METADATA_RATE_LIMITED"),
+    ("build", "READ_RATE_LIMITED"),
+    ("export", "EXPORT_RATE_LIMITED"),
+])
+def test_rate_limited(collector, kind, code, monkeypatch):
+    calls = []
+
+    class NeverRead(httpx.SyncByteStream):
+        def __iter__(self):
+            pytest.fail("stream should not be read")
+
+    def handler(request):
+        calls.append(request.url)
+        return httpx.Response(429, headers={"Retry-After": "60"}, stream=NeverRead())
+
+    if kind == "metadata":
+        url = collector.HF_INFO
+    elif kind == "build":
+        url = collector.ORIGIN + "/api/build-info"
+    else:
+        url = EXPORT_URL
+
+    kwargs = {"authorization": "fixture", "tenant": "fixture"} if kind == "export" else {}
+
+    monkeypatch.setattr(collector.time, "sleep", lambda *_: pytest.fail("unexpected retry"))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(collector.CollectionBlocked) as exc:
+            collector.fetch_json(client, url, **kwargs)
+
+    assert str(exc.value) == code
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("close_error", [httpx.ReadError, RuntimeError])
+@pytest.mark.parametrize("retry_after", [None, "invalid", "9" * 256])
+def test_429_survives_stream_close_failure(collector, monkeypatch, close_error, retry_after):
+    calls = []
+
+    class BrokenClose(httpx.SyncByteStream):
+        def __iter__(self):
+            pytest.fail("a throttled response must never be consumed")
+
+        def close(self):
+            raise close_error("fixture-private-detail")
+
+    def handler(request):
+        calls.append(request.method)
+        headers = {} if retry_after is None else {"Retry-After": retry_after}
+        return httpx.Response(429, headers=headers, stream=BrokenClose())
+
+    monkeypatch.setattr(collector.time, "sleep", lambda *_: pytest.fail("unexpected retry"))
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(collector.CollectionBlocked) as exc:
+            collector.fetch_json(client, EXPORT_URL, authorization="fixture-auth", tenant="fixture-tenant")
+    assert str(exc.value) == "EXPORT_RATE_LIMITED"
+    assert collector._safe_reason(exc.value) == "EXPORT_RATE_LIMITED"
+    assert calls == ["GET"]
+
+
+@pytest.mark.parametrize("failure_at,code,expected", [
+    ("before", "HF_METADATA_RATE_LIMITED", ["metadata"]),
+    ("export", "EXPORT_RATE_LIMITED", ["metadata", "export"]),
+    ("after", "READ_RATE_LIMITED", ["metadata", "export", "build"]),
+])
+def test_rate_limited_collection_never_replays_export(collector, monkeypatch, failure_at, code, expected):
+    from types import SimpleNamespace
+
+    routes = {"metadata": collector.HF_INFO, "export": EXPORT_URL,
+              "build": collector.ORIGIN + "/api/build-info"}
+    calls = []
+    throttle = {"before": "metadata", "export": "export", "after": "build"}[failure_at]
+
+    def handler(request):
+        route = next(key for key, url in routes.items() if url == str(request.url))
+        calls.append(route)
+        if route == throttle:
+            return httpx.Response(429, json={"error": "OPERATOR_REQUIRED"})
+        return httpx.Response(200, json={"fixture": True})
+
+    def bracket(client, context, **kwargs):
+        return collector.fetch_json(client, routes["metadata" if not calls else "build"])
+
+    monkeypatch.setattr(collector.gate, "_context", lambda *_: None)
+    monkeypatch.setattr(collector.gate, "canonical_matrix", lambda: None)
+    monkeypatch.setattr(collector, "bracket", bracket)
+    monkeypatch.setattr(collector, "validate_current_export", lambda *a, **k: ({}, {}))
+    monkeypatch.setattr(collector.time, "sleep", lambda *_: pytest.fail("unexpected retry"))
+    context = SimpleNamespace(run_nonce="a" * 64, source_revision="b" * 40)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(collector.CollectionBlocked) as exc:
+            collector.collect(client, context, operator_token="fixture-auth", tenant="fixture-tenant")
+    assert str(exc.value) == code
+    assert code not in collector.SERVING_RETRY_CODES
+    assert calls == expected
+
+
+@pytest.mark.parametrize("status,code", [
+    (401, "EXPORT_ACCESS_DENIED"), (403, "EXPORT_ACCESS_DENIED"),
+    (404, "EXPORT_NOT_FOUND"), (409, "EXPORT_CONFLICT"),
+])
+def test_export_refusal_survives_broken_close(collector, monkeypatch, status, code):
+    calls = []
+
+    class BrokenClose(httpx.SyncByteStream):
+        def __iter__(self):
+            pytest.fail("no diagnostic body was declared")
+
+        def close(self):
+            raise httpx.ReadError("fixture-private-detail")
+
+    def handler(request):
+        calls.append(request.method)
+        return httpx.Response(status, stream=BrokenClose())
+
+    monkeypatch.setattr(collector.time, "sleep", lambda *_: pytest.fail("unexpected retry"))
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(collector.CollectionBlocked) as exc:
+            collector.fetch_json(client, EXPORT_URL, authorization="fixture-auth", tenant="fixture-tenant")
+    assert str(exc.value) == code
+    assert calls == ["GET"]
+
+
+@pytest.mark.parametrize("token,code", [
+    (None, "HF_METADATA_CREDENTIALS_REQUIRED"),
+    ("fixture-reader", "HF_METADATA_ACCESS_DENIED"),
+])
+@pytest.mark.parametrize("status", [401, 403])
+def test_hub_denial_survives_broken_close(collector, monkeypatch, status, token, code):
+    calls = []
+
+    class BrokenClose(httpx.SyncByteStream):
+        def __iter__(self):
+            pytest.fail("denial body must not be read")
+
+        def close(self):
+            raise httpx.ReadError("fixture-private-detail")
+
+    def handler(request):
+        calls.append(request.method)
+        return httpx.Response(status, stream=BrokenClose())
+
+    monkeypatch.setattr(collector.time, "sleep", lambda *_: pytest.fail("unexpected retry"))
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(collector.CollectionBlocked) as exc:
+            collector.fetch_json(client, collector.HF_INFO, hf_token=token)
+    assert str(exc.value) == code
+    assert calls == ["GET"]
+
+
+def test_interrupted_named_refusal_stays_generic_until_complete(collector, monkeypatch):
+    calls = []
+
+    class BrokenBody(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b'{"error":"OPERATOR_REQUIRED"}'
+            raise httpx.ReadError("fixture-private-detail")
+
+    def handler(request):
+        calls.append(request.method)
+        return httpx.Response(409, stream=BrokenBody(), headers={
+            "Content-Type": "application/json", "Content-Length": "30",
+        })
+
+    monkeypatch.setattr(collector.time, "sleep", lambda *_: pytest.fail("unexpected retry"))
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(collector.CollectionBlocked) as exc:
+            collector.fetch_json(client, EXPORT_URL, authorization="fixture-auth", tenant="fixture-tenant")
+    assert str(exc.value) == "EXPORT_CONFLICT"
+    assert calls == ["GET"]
