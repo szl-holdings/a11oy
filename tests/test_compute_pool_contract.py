@@ -430,6 +430,12 @@ def test_rental_cannot_claim_home_identity(home_pin, monkeypatch, name):
 
 @pytest.mark.parametrize("status,body,expected", [
     (200, b'{"data":[{"id":"szl-test:exact"}]}', True),
+    (200, b'{"data":[{"id":"szl-test:exact","aliases":[]}]}', True),
+    (200, b'{"data":[{"id":"szl-test:exact","aliases":["szl-test:exact"]}]}', True),
+    (200, b'{"data":[{"id":"szl-test:exact","aliases":["other"]}]}', False),
+    (200, b'{"data":[{"id":"szl-test:exact","aliases":["szl-test:exact","other"]}]}', False),
+    (200, b'{"data":[{"id":"szl-test:exact","aliases":null}]}', False),
+    (200, b'{"data":[{"id":"szl-test:exact"}],"error":"unavailable"}', False),
     (200, b'{"data":[{"id":"wrong"}]}', False),
     (200, b'{"data":[{"id":"szl-test:exact"},{"id":"wrong"}]}', False),
     (200, b'{"data":[]}', False),

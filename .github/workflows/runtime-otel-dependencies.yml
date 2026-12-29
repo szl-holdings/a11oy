@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - 'requirements-runtime.txt'
+      - 'requirements-runtime-lock.txt'
       - 'requirements-audit.txt'
       - 'Dockerfile'
       - 'vsp_otel/**'
@@ -15,6 +16,7 @@ on:
     branches: [main]
     paths:
       - 'requirements-runtime.txt'
+      - 'requirements-runtime-lock.txt'
       - 'requirements-audit.txt'
       - 'Dockerfile'
       - 'vsp_otel/**'
@@ -76,6 +78,7 @@ jobs:
                           '--disable-pip-version-check', '--require-hashes',
                           '-r', 'requirements-runtime-lock.txt'], check=True)
           PY
+          python -m pip check
       - name: Verify source closure and native loopback delivery
         shell: bash
         run: |
