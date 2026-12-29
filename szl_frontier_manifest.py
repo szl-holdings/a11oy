@@ -316,6 +316,27 @@ def _last_energy_probe_failures(status: dict) -> list[str]:
     return sorted(codes)
 
 
+def _last_energy_dispatch_blocks(status: dict) -> list[str]:
+    """Explain pre-dispatch skips without turning past POST failures into evidence."""
+    codes = set()
+    probes = status.get("lung_probe")
+    if isinstance(probes, dict) and any(
+        isinstance(row, dict) and row.get("reachable") is False
+        and row.get("reason") == "metered_endpoint_excluded"
+        for row in probes.values()
+    ):
+        codes.add("last_energy_metered_endpoint_excluded")
+    blocks = status.get("catalog_blocks")
+    if isinstance(blocks, list):
+        for row in blocks:
+            if not isinstance(row, dict):
+                continue
+            kind, reason = row.get("kind"), row.get("reason")
+            if kind in ("generate", "embed") and reason in ("catalog_unavailable", "model_not_advertised"):
+                codes.add(f"last_energy_{kind}_{reason}")
+    return sorted(codes)
+
+
 def _tile_energy_operator() -> dict:
     import szl_energy_operator as eo
     st = eo.handle_status()
@@ -401,7 +422,8 @@ def _tile_energy_operator() -> dict:
                     (total_invalid, "invalid_window_joules_total"),
                     (stale, "measured_energy_window_stale"),
                 ) if failed
-            ] + (_last_energy_probe_failures(st) if not gpu_reachable else []),
+            ] + (_last_energy_probe_failures(st) + _last_energy_dispatch_blocks(st)
+                 if not gpu_reachable else []),
         },
     )
 
