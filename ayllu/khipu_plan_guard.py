@@ -8,6 +8,7 @@ truth, serving weights, independent evaluation, or execution authorization.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import re
 from typing import Any
 
@@ -41,6 +42,46 @@ def _refuse(code: str) -> PlanCheck:
 
 def _nonempty(value: Any, *, limit: int = 8192) -> bool:
     return isinstance(value, str) and bool(value.strip()) and len(value) <= limit
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("ambiguous object")
+    return value
+
+
+def parse_navigator_answer(answer: Any) -> dict[str, Any] | None:
+    """Parse once without silently choosing between competing declarations."""
+    if not isinstance(answer, str):
+        return None
+    candidate = answer.strip()
+    if candidate.startswith("```") and candidate.endswith("```"):
+        candidate = candidate[3:-3].strip()
+        if candidate.lower().startswith("json"):
+            candidate = candidate[4:].lstrip()
+    try:
+        plan = json.loads(candidate, object_pairs_hook=_unique_object)
+        # Refuse non-finite numbers and invalid decoded Unicode before hashing.
+        json.dumps(plan, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    except (ValueError, RecursionError, OverflowError):
+        return None
+    return plan if type(plan) is dict else None
+
+
+def legacy_plan_citations(plan: dict[str, Any]) -> tuple[str, ...] | None:
+    """The legacy contract only proposes IDs. Extra fields have no authority."""
+    if plan.get("decision") != "PLAN":
+        return None
+    field = "citedNodeIds" if "citedNodeIds" in plan else "cited_node_ids"
+    if set(plan) != {"decision", field}:
+        return None
+    cited = plan[field]
+    if (type(cited) is not list or not 0 < len(cited) <= 64
+            or not all(_nonempty(node, limit=256) for node in cited)
+            or len(set(cited)) != len(cited)):
+        return None
+    return tuple(cited)
 
 
 def validate_khipu_plan(

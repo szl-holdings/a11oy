@@ -46,6 +46,19 @@ VOTER_INPUT_SCHEMA: Dict[str, Any] = {
     },
 }
 
+# Per-counter bound in szl_spend_admission. Keep the voter package standalone.
+MAX_USAGE_TOKENS = 10_000_000
+
+
+def token_usage(input_tokens: Any, output_tokens: Any) -> Optional[Dict[str, int]]:
+    """A complete pair of provider counters or unknown. Never estimate missing usage."""
+    if (type(input_tokens) is not int or type(output_tokens) is not int
+            or not 0 <= input_tokens <= MAX_USAGE_TOKENS
+            or not 0 <= output_tokens <= MAX_USAGE_TOKENS):
+        return None
+    return {"input_tokens": input_tokens, "output_tokens": output_tokens}
+
+
 VOTER_OUTPUT_SCHEMA: Dict[str, Any] = {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
@@ -57,6 +70,15 @@ VOTER_OUTPUT_SCHEMA: Dict[str, Any] = {
         "text": {"type": ["string", "null"]},
         "reason": {"type": ["string", "null"]},
         "latency_ms": {"type": ["number", "null"]},
+        "usage": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["input_tokens", "output_tokens"],
+            "properties": {
+                key: {"type": "integer", "minimum": 0, "maximum": MAX_USAGE_TOKENS}
+                for key in ("input_tokens", "output_tokens")
+            },
+        },
         "provenance": {
             "type": "object",
             "additionalProperties": False,
@@ -88,6 +110,16 @@ class BaseVoter(abc.ABC):
         """True iff at least one required env var is present."""
         return any(os.environ.get(v) for v in self.ENV_VARS)
 
+    def unavailable_reason(self) -> str:
+        """Why is_available() is False. Name env vars only, never their values.
+
+        Override when is_available() checks more than ENV_VARS.
+        """
+        return (
+            f"token_not_present — none of {self.ENV_VARS} found in runtime env; "
+            "set the env var to activate this voter."
+        )
+
     def _active_env_var(self) -> Optional[str]:
         """Return the first present env var name (not the value)."""
         for v in self.ENV_VARS:
@@ -108,6 +140,10 @@ class BaseVoter(abc.ABC):
         Raise any exception on failure; the wrapper handles it.
         """
         ...
+
+    async def _call_with_usage(self, **kwargs: Any) -> tuple[str, Optional[Dict[str, int]]]:
+        """Keep the text-only contract for providers without usage data."""
+        return await self._call(**kwargs), None
 
     async def vote(
         self,
@@ -139,17 +175,14 @@ class BaseVoter(abc.ABC):
                 "voter_id": self.VOTER_ID,
                 "status": "unavailable",
                 "text": None,
-                "reason": (
-                    f"token_not_present — none of {self.ENV_VARS} found in runtime env; "
-                    "set the env var to activate this voter."
-                ),
+                "reason": self.unavailable_reason(),
                 "latency_ms": None,
                 "provenance": provenance,
             }
 
         t0 = time.monotonic()
         try:
-            text = await self._call(
+            text, usage = await self._call_with_usage(
                 prompt=prompt,
                 system=system,
                 max_tokens=max_tokens,
@@ -160,6 +193,7 @@ class BaseVoter(abc.ABC):
                 "voter_id": self.VOTER_ID,
                 "status": "ok",
                 "text": text,
+                **({"usage": usage} if usage is not None else {}),
                 "reason": None,
                 "latency_ms": round((time.monotonic() - t0) * 1000, 1),
                 "provenance": provenance,

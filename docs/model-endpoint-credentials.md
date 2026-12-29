@@ -168,3 +168,11 @@ but only a successful job can clear a matching `dispatch_failures` row.
 The list is scoped to one sweep and limited to 64 KiB. Check the serving
 contract separately. An advertised model does not guarantee a native
 embedding route, an authorized inference result, or a measured GPU window.
+
+The unattended worker excludes the public metered inference gateway before
+opening a connection. This also clears any model inventory supplied by an
+earlier probe. In a blocked sweep with no computing GPU, the Frontier
+manifest and page show this exclusion separately from network errors.
+They report skipped generation and embedding by operation and reason only.
+The last observations cannot establish freshness or override verified work
+on another node. Inspect operator status for timestamps and previous requests.
