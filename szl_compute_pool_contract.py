@@ -486,7 +486,7 @@ def _receipt_summary(receipt: Optional[Dict[str, Any]], now: datetime, max_age_s
         )
     observed = _iso(receipt["observed_at"])
     age = (now - observed).total_seconds() if observed else float("inf")
-    fresh = -_RECEIPT_FUTURE_SKEW_S <= age < max_age_s
+    fresh = -_RECEIPT_FUTURE_SKEW_S <= age <= max_age_s
     return ReceiptSummary(
         evidence_class=EvidenceClass.MEASURED,
         verified=True,
@@ -500,14 +500,18 @@ def _receipt_summary(receipt: Optional[Dict[str, Any]], now: datetime, max_age_s
     )
 
 
+def _transport_current(observed: Optional[datetime], now: datetime) -> bool:
+    return observed is not None and (
+        -_RECEIPT_FUTURE_SKEW_S <= (now - observed).total_seconds() < _PROBE_MAX_AGE_S
+    )
+
+
 def build_compute_pool_contract(pool: Optional[Dict[str, Any]] = None, now: Optional[datetime] = None) -> Dict[str, Any]:
     pool = pool if pool is not None else szl_backend_hardening.probe_fabric_pool()
     generated = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     max_age = _freshness_seconds()
     observed = _iso(pool.get("cached_at")) if isinstance(pool, dict) else None
-    probe_current = observed is not None and (
-        -_RECEIPT_FUTURE_SKEW_S <= (generated - observed).total_seconds() < _PROBE_MAX_AGE_S
-    )
+    probe_current = _transport_current(observed, generated)
     receipts = _verified_receipts(generated)
     nodes: List[PoolNode] = []
     seen_node_ids: set[str] = set()

@@ -751,7 +751,7 @@ def test_probe_deadline_does_not_extend_receipt(tmp_path, monkeypatch, age):
     monkeypatch.setenv("A11OY_POOL_RECEIPT_MAX_AGE_S", "60")
     pool = _pool()
     pool["cached_at"] = (now - timedelta(seconds=age)).isoformat()
-    _write_signed(tmp_path, monkeypatch, _payload(now - timedelta(seconds=60), serving=True))
+    _write_signed(tmp_path, monkeypatch, _payload(now - timedelta(seconds=60, microseconds=1), serving=True))
     node, = contract.build_compute_pool_contract(pool, now)["nodes"]
     assert node["reachability"]["value"] is True
     assert node["inference_receipt"]["fresh"] is False

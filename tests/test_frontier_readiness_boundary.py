@@ -170,6 +170,7 @@ def test_cached_fabric_tracks_pool_receipt_window(
     monkeypatch.setenv(bh.BLACKWELL_MODEL_ENV, model)
     monkeypatch.setenv(bh.BLACKWELL_DIGEST_ENV, "a" * 64)
     fabric = {
+        "cached_at": start.isoformat(),
         "nodes": [{"name": node, "kind": "sovereign-gpu", "reachable": True,
                    "sovereign": True, "endpoint": "fixture"}],
         "counts": {"nodes_total": 1, "nodes_reachable": 1, "gpu_nodes_reachable": 1,
@@ -285,6 +286,7 @@ def test_cached_fabric_checks_every_receipt(monkeypatch, second, elapsed):
                 if isinstance(second, int) else second)
     evidence = [{"observed_at": now.isoformat()}, {"observed_at": observed}]
     cached = {"capabilities": [{"category": "compute", "inference_verified": True,
+                                "provenance": {"cached_at": now.isoformat()},
                                 "inference_evidence": evidence}]}
     assert manifest._fabric_window_elapsed(cached) is elapsed
 
@@ -318,6 +320,7 @@ def test_receipts_at_manifest_return(monkeypatch, path, age_us, valid):
             clock[0] += timedelta(microseconds=delta)
         evidence = [{"observed_at": clock[0].isoformat()}, {"observed_at": observed.isoformat()}]
         return {"ok": True, "capabilities": [{"category": "compute", "inference_verified": True,
+                                             "provenance": {"cached_at": observed.isoformat()},
                                              "inference_evidence": evidence}]}
 
     def pin():
@@ -406,3 +409,20 @@ def test_repeated_rotation_is_bounded_and_discloses_no_binding(monkeypatch):
     assert "compute inventory changed" in result["error"]
     assert len(reads) == 2
     assert "fixture:1" not in json.dumps(result) and "1976" not in result["error"]
+
+
+@pytest.mark.parametrize("age,elapsed", [
+    (-30, False), (-30.001, True), (119.999, False), (120, True), (None, True),
+])
+def test_cached_compute_card_rechecks_transport_before_return(monkeypatch, age, elapsed):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    clock = SimpleNamespace(now=lambda tz: now)
+    monkeypatch.setattr(manifest, "datetime", SimpleNamespace(datetime=clock, timezone=timezone))
+    stamp = (now - timedelta(seconds=age)).isoformat() if age is not None else None
+    card = {"category": "compute", "inference_verified": True,
+            "inference_evidence": [{"observed_at": now.isoformat()}],
+            "provenance": {"cached_at": stamp}}
+    assert manifest._fabric_window_elapsed({"capabilities": [card]}) is elapsed
