@@ -499,3 +499,120 @@ def test_reader_length_counts_entire_composed_message():
     out, _, reader, _ = _run(proposer=StubVoter("p", "x" * available))
     assert len(reader.calls[0]["prompt"]) == sr.MAX_PROMPT_CHARS
     assert out["status"] == "ADMITTED"
+
+
+# ------------------------------------------------------------- replay + coding pair
+def test_weight_overflow_and_non_numeric_inputs_are_refused_before_voting():
+    # An individual integer and a sum of finite floats overflow differently.
+    with pytest.raises(ValueError):
+        sr._weights([10 ** 400, 1], 2)
+    for values in ([1e308, 1e308, 1, 1], [5e-324] * 4, [1e307] * 4,
+                   [True] * 4, ["1"] * 4,
+                   [float("nan")] * 4, [float("inf")] * 4, [1, 2, 3, 4, 5]):
+        p = StubVoter("p", ANSWER)
+        with pytest.raises(ValueError):
+            _run(proposer=p, weights=values)
+        assert not p.calls
+    for tau in (True, float("nan"), float("inf"), 1.01, "0.9"):
+        with pytest.raises(ValueError):
+            _run(tau=tau)
+
+
+def test_weight_generator_is_bounded():
+    def values():
+        yield from (1, 2, 3, 4, 5)
+        pytest.fail("read beyond the first unexpected weight")
+
+    with pytest.raises(ValueError):
+        _run(weights=values())
+
+
+@pytest.mark.parametrize("scores,expected,reason", [
+    ((0.79999,) * 4, "DENY", "BELOW_TAU"),
+    ((0.80001,) * 4, "ADMITTED", None),
+    ((1.0,) * 4, "ADMITTED", None),
+    ((0.95, 0.95, 0.95, 0.4), "DENY", "HIDDEN_WEAK"),
+    ((0.9, 0.9, 0.0, 0.9), "DENY", "BELOW_TAU"),
+])
+def test_offline_replay_uses_capped_scores_before_rounding(scores, expected, reason):
+    out, p, r, dag = _run(reader=StubVoter("reader", _scores_text(scores)))
+    retained = dag.tail(1)[0]["payload_digest"]
+    evidence = json.loads(json.dumps(out["replay"], sort_keys=True))
+    assert evidence["weights"] == [1.0] * 4
+    assert evidence["scores"] == out["scores"]
+    assert evidence["proposer_model"] == p.MODEL_ID
+    assert evidence["reader_model"] == r.MODEL_ID
+    assert retained == out["receipt"]["payload_digest"]
+    again = sr.replay_decision(evidence, payload_digest=retained)
+    assert again == {"advisory": True, "status": expected, "reason": reason,
+                     "admit": out["admit"]}
+    assert dag.depth() == len(p.calls) == len(r.calls) == 1
+    assert QUESTION not in json.dumps(evidence) and ANSWER not in json.dumps(evidence)
+    assert all(c["text"] not in json.dumps(evidence) for c in sr.DEFAULT_CHECKS)
+    if scores[0] in (0.79999, 0.80001):
+        assert evidence["gm"] == 0.8
+    _assert_never_allows(again)
+
+
+def test_equal_scores_bind_ordered_weights_and_policy():
+    left, _, _, dag = _run(weights=iter((1, 2, 3, 4)))
+    right, _, _, other = _run(weights=(4, 3, 2, 1))
+    assert left["admit"]["gm"] == right["admit"]["gm"]
+    retained = dag.tail(1)[0]["payload_digest"]
+    assert retained != other.tail(1)[0]["payload_digest"]
+    assert sr.replay_decision(left["replay"], payload_digest=retained)["status"] == "ADMITTED"
+    record = left["replay"]
+    for change in ({"weights": [4, 3, 2, 1]}, {"tau": 0.9},
+                   {"check_ids": record["check_ids"][::-1]},
+                   {"reader_model": "other"}, {"answer_sha256": "0" * 64},
+                   {"scores": {**record["scores"], "answers_question": 0.1}}):
+        with pytest.raises(ValueError):
+            sr.replay_decision({**record, **change}, payload_digest=retained)
+    left["scores"]["answers_question"] = 0
+    left["weights"][0] = 9
+    assert record["scores"]["answers_question"] == 0.9
+    assert record["weights"][0] == 1
+
+
+def test_replay_refuses_inconsistent_policy_even_when_digest_matches():
+    out, _, _, _ = _run()
+    record = out["replay"]
+    for change in ({"status": "DENY"}, {"gm": 0.0}, {"gm": True},
+                   {"check_ids": record["check_ids"][::-1]}, {"trust_ceiling": 1.0},
+                   {"weights": None}, {"scores": {"invented": 0.9}},
+                   {"scores": {**record["scores"], "answers_question": 1.0}}):
+        altered = {**record, **change}
+        with pytest.raises(ValueError):
+            sr.replay_decision(altered, payload_digest=szl_khipu.KhipuDAG._digest(altered))
+    with pytest.raises(ValueError):
+        sr.replay_decision(record, payload_digest=out["receipt"]["payload_digest"],
+                           checks=[{**c, "text": "different"} for c in sr.DEFAULT_CHECKS])
+
+
+def test_coding_pair_withholds_unreviewed_or_rejected_text(monkeypatch):
+    ids = [c["id"] for c in sr.CODING_CHECKS]
+    ok = _scores_text((0.95,) * 4, ids)
+    deny = _scores_text((0.95, 0.95, 0, 0.95), ids)
+    for response, status in ((ok, "ADMITTED"), (deny, "DENY"),
+                             ("", "UNAVAILABLE"), (ok + deny, "UNAVAILABLE"),
+                             ('{"wrapped":' + ok + '}', "UNAVAILABLE")):
+        p = StubVoter(sr.DEFAULT_PROPOSER_ID, ANSWER)
+        r = StubVoter(sr.DEFAULT_READER_ID, response)
+        monkeypatch.setattr(sr, "_default_lookup", {p.VOTER_ID: p, r.VOTER_ID: r}.get)
+        out = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+        assert out["status"] == status
+        assert len(p.calls) == len(r.calls) == 1
+        assert ANSWER in r.calls[0]["prompt"]
+        assert out["proposal"] == (ANSWER if status == "ADMITTED" else None)
+        if status != "ADMITTED":
+            assert ANSWER not in json.dumps(out)
+        assert (out["replay"] is None) == (status == "UNAVAILABLE")
+        _assert_never_allows(out)
+
+
+def test_coding_pair_blocks_restricted_input_before_lookup(monkeypatch):
+    monkeypatch.setattr(sr, "_default_lookup", lambda _: pytest.fail("unexpected lookup"))
+    out = sr.coding_review_sync(QUESTION, declared="RESTRICTED")
+    assert out["status"] == "BLOCKED" and out["proposal"] is None
+    assert out["replay"] is None
+    assert out["public_route"] == "BLOCKED"
