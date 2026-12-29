@@ -471,6 +471,29 @@ def _read_response_bounded(
     return bytes(raw), None
 
 
+def completed_generation_text(doc: Any, *, native: bool, model: str) -> str | None:
+    """Accept one final text answer. Never promote a partial/error body to a receipt."""
+    if (not isinstance(doc, dict) or "error" in doc or doc.get("model", model) != model
+            or doc.get("done", True) is not True or doc.get("done_reason", "stop") != "stop"):
+        return None
+    if native:
+        text = doc.get("response")
+    else:
+        choices = doc.get("choices")
+        if not isinstance(choices, list) or len(choices) != 1:
+            return None
+        choice = choices[0]
+        if not isinstance(choice, dict) or choice.get("finish_reason", "stop") != "stop":
+            return None
+        message = choice.get("message")
+        if not isinstance(message, dict) or message.get("refusal") or message.get("tool_calls"):
+            return None
+        text = message.get("content")
+    # Older compatible servers omit finish metadata. Preserve the original
+    # answer bytes for replay when no explicit terminal signal contradicts it.
+    return text if isinstance(text, str) and text.strip() else None
+
+
 def http_json(
     url: str,
     *,

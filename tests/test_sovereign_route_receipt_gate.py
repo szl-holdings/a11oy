@@ -162,3 +162,157 @@ def test_generated_text_is_withheld_when_receipt_cannot_verify(
     assert private_text not in json.dumps(registry._FORUM_LOG[-1])
     assert private_url not in json.dumps(registry._FORUM_LOG[-1])
     assert private_token not in json.dumps(registry._FORUM_LOG[-1])
+
+
+@pytest.mark.parametrize("native, reply, error", [
+    (True, {"response": " \t\n", "done": True}, None),
+    (True, {"response": 42}, None),
+    (True, {"response": "PARTIAL", "done": False}, None),
+    (True, {"response": "PARTIAL", "done": 1}, None),
+    (True, {"response": "PARTIAL", "done": True, "done_reason": "length"}, None),
+    (True, {"response": "PARTIAL", "error": "PRIVATE_DIAGNOSTIC"}, None),
+    (True, {"response": "PARTIAL", "model": "wrong-model"}, None),
+    (True, {"thinking": "PARTIAL", "done": True}, None),
+    (True, None, "TIMEOUT"),
+    (True, None, "NETWORK_FAILURE"),
+    (True, None, "INVALID_JSON"),
+    (False, {"choices": []}, None),
+    (False, {"choices": [None]}, None),
+    (False, {"choices": [{"message": {"content": "   "}}]}, None),
+    (False, {"choices": [{"message": {"content": ["PARTIAL"]}}]}, None),
+    (False, {"choices": [{"message": {"content": "PARTIAL"},
+                          "finish_reason": "length"}]}, None),
+    (False, {"choices": [{"message": {"content": "PARTIAL"},
+                          "finish_reason": None}]}, None),
+    (False, {"choices": [{"message": {"content": "PARTIAL", "refusal": "no"}}]}, None),
+    (False, {"choices": [{"message": {"content": "PARTIAL"}}],
+             "error": "PRIVATE_DIAGNOSTIC"}, None),
+    (False, {"choices": [{"message": {"content": "PARTIAL"}}],
+             "model": "wrong-model"}, None),
+    (False, None, "TIMEOUT"),
+])
+def test_unverified_generation_never_replays_or_writes_receipt(
+        monkeypatch, native, reply, error):
+    model = registry._SOVEREIGN_MODEL_TAG
+    base = "https://private-generation.example.invalid"
+    monkeypatch.setenv("SZL_LOCAL_LLM_MODEL", model)
+    monkeypatch.setattr(registry, "_FORUM_LOG", [])
+    monkeypatch.setattr(registry, "sovereign_mesh_matrix", lambda: {
+        "any_reachable": True, "node_count": 1, "reachable_count": 1,
+        "selected": {"base_url": base, "served_models": [model],
+                     "api_style": "ollama /api" if native else "openai /v1"},
+    })
+    calls, receipts = [], []
+
+    def provider(url, *, method="GET", body=None, timeout=4.0):
+        calls.append((method, url))
+        return reply, error
+
+    monkeypatch.setattr(registry, "_http_json", provider)
+    monkeypatch.setattr(governed, "record_provider_generation",
+                        lambda *a, **kw: receipts.append(True))
+    response = _client().post(
+        "/api/a11oy/v1/llm/route",
+        json={"prompt": "PRIVATE_PROMPT", "model_id": registry._SOVEREIGN_BACKEND_ID},
+    )
+    path = "/api/generate" if native else "/v1/chat/completions"
+    assert calls == [("POST", base + path)]
+    assert receipts == []
+    assert response.status_code == 503
+    body = response.json()
+    assert body["reachable"] is True
+    assert body["generated"] is body["operational"] is body["inference_receipted"] is False
+    assert body["response"].startswith("[UNAVAILABLE]")
+    for marker in ("PARTIAL", "PRIVATE_DIAGNOSTIC", "PRIVATE_PROMPT", base):
+        assert marker not in response.text
+        assert marker not in json.dumps(registry._FORUM_LOG[-1])
+
+
+@pytest.mark.parametrize("native", [True, False])
+@pytest.mark.parametrize("terminal", [True, False])
+def test_generate_uses_catalog_dialect_once_and_preserves_text(monkeypatch, native, terminal):
+    model = registry._SOVEREIGN_MODEL_TAG
+    base = "https://generation.example.invalid"
+    text = "  real fixture output\n"
+    calls = []
+
+    def provider(url, *, method="GET", body=None, timeout=4.0):
+        calls.append((method, url))
+        if url.endswith("/api/tags"):
+            if native:
+                return {"models": [{"name": model}]}, None
+            return None, "HTTP_STATUS:404"
+        if url.endswith("/v1/models"):
+            return {"data": [{"id": model}]}, None
+        request = json.loads(body)
+        assert request["model"] == model and request["stream"] is False
+        if native:
+            assert request["prompt"] == "test"
+            response = {"model": model, "response": text, "eval_count": 7}
+            if terminal:
+                response.update(done=True, done_reason="stop")
+            return response, None
+        assert request["messages"] == [{"role": "user", "content": "test"}]
+        choice = {"message": {"content": text}}
+        if terminal:
+            choice["finish_reason"] = "stop"
+        return {"model": model, "choices": [choice], "usage": {"completion_tokens": 7}}, None
+
+    monkeypatch.setenv("SZL_LOCAL_LLM_MODEL", model)
+    monkeypatch.setattr(registry, "_http_json", provider)
+    result = registry.sovereign_generate("test", base=base)
+    expected = [("GET", base + "/api/tags")]
+    if not native:
+        expected.append(("GET", base + "/v1/models"))
+    expected.append(("POST", base + ("/api/generate" if native else "/v1/chat/completions")))
+    assert calls == expected
+    assert result["live"] is result["wired"] is result["generated"] is True
+    assert result["inference_receipted"] is False
+    assert result["text"] == text
+    assert result["raw"] == ({"eval_count": 7} if native else {"usage": {"completion_tokens": 7}})
+
+
+@pytest.mark.parametrize("reply, valid", [
+    ({"response": "PARTIAL", "done": False}, False),
+    ({"response": "PARTIAL", "done_reason": "length"}, False),
+    ({"response": "PARTIAL", "error": "PRIVATE_DIAGNOSTIC"}, False),
+    ({"response": "PARTIAL", "model": "unexpected"}, False),
+    ({"response": "   "}, False),
+    ({"response": " complete ", "done": True, "eval_count": 5}, True),
+])
+def test_grounded_inference_requires_complete_native_text(monkeypatch, reply, valid):
+    import szl_provider_http as transport
+
+    base = "https://generation.example.invalid"
+    monkeypatch.setenv("SZL_LOCAL_LLM_URL", base)
+    monkeypatch.setenv("SZL_LOCAL_LLM_MODEL", registry._SOVEREIGN_MODEL_TAG)
+    calls = []
+
+    def send(url, **kwargs):
+        calls.append((url, kwargs["method"], kwargs["max_redirects"]))
+        return reply, None
+
+    monkeypatch.setattr(transport, "http_json", send)
+    answer = governed._sovereign_answer("query", [])
+    assert calls == [(base + "/api/generate", "POST", 0)]
+    assert answer["available"] is valid
+    assert answer["text"] == ("complete" if valid else None)
+    assert answer["tokens"] == (5 if valid else 0)
+    assert "PARTIAL" not in json.dumps(answer)
+    assert "PRIVATE_DIAGNOSTIC" not in json.dumps(answer)
+
+
+def test_registry_never_follows_generation_redirects(monkeypatch):
+    calls = []
+
+    def send(url, **kwargs):
+        calls.append((kwargs["method"], kwargs["max_redirects"]))
+        return None, "REDIRECT_LIMIT_EXCEEDED"
+
+    monkeypatch.setattr(registry, "_bounded_http_json", send)
+    result = registry.sovereign_generate(
+        "test", base="https://generation.example.invalid",
+        model=registry._SOVEREIGN_MODEL_TAG, api_style="ollama /api")
+    assert calls == [("POST", 0)]
+    assert result["generated"] is result["live"] is False
+    assert result["text"] is None
