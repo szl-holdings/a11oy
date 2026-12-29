@@ -1095,25 +1095,19 @@ def _anchor_access_headers(url: str) -> dict:
     from urllib.parse import urlsplit
 
     from szl_model_access import (
-        ACCESS_ID_ENV, ACCESS_ORIGIN_ENV, ACCESS_SECRET_ENV,
-        ModelAccessConfigurationError, model_access_headers,
+        ANCHOR_ORIGIN_ENV, ModelAccessConfigurationError,
+        anchor_access_configured, anchor_base, validated_anchor_pair,
     )
-    config = {
-        ACCESS_ORIGIN_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_ORIGIN"),
-        ACCESS_ID_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_CLIENT_ID"),
-        ACCESS_SECRET_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_CLIENT_SECRET"),
-    }
-    if all(v is None for v in config.values()):
+    if not anchor_access_configured(env=os.environ):
         return {}
-    base = (os.environ.get("A11OY_OMEN_BASE_URL")
-            or os.environ.get("A11OY_ENERGY_OMEN_URL") or "").strip().rstrip("/")
+    base = anchor_base(env=os.environ)
     # Match _default_nodes' fallback for classification only. Never authorize
     # credentials from the fallback or from the declared origin alone.
     root = (base or _OMEN_HARDENED_ENDPOINT.strip().rstrip("/")).removesuffix("/v1")
     matches_route = url in (root + "/v1", root + "/v1/chat/completions", root + "/api/embeddings")
     if not base:
         try:
-            declared = urlsplit(config[ACCESS_ORIGIN_ENV] or "")
+            declared = urlsplit(os.environ.get(ANCHOR_ORIGIN_ENV) or "")
             target = urlsplit(url)
             same_origin = (declared.hostname and declared.hostname == target.hostname
                            and declared.scheme == target.scheme == "https"
@@ -1125,14 +1119,7 @@ def _anchor_access_headers(url: str) -> dict:
         return {}
     if not matches_route:
         return {}
-    pair = model_access_headers(root, env=config)
-    if urlsplit(root).path:
-        raise ModelAccessConfigurationError("ENERGY_ACCESS_BASE_INVALID")
-    for header, key in (("CF-Access-Client-Id", ACCESS_ID_ENV),
-                        ("CF-Access-Client-Secret", ACCESS_SECRET_ENV)):
-        if pair[header] == os.environ.get(key):
-            raise ModelAccessConfigurationError("ENERGY_ACCESS_PAIR_REUSED")
-    return pair
+    return validated_anchor_pair(env=os.environ)
 
 
 def _dispatch_http_status(exc: Exception) -> dict[str, int]:
