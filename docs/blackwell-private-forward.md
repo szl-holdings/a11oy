@@ -38,6 +38,29 @@ namespace. A forward on a separate control host is insufficient.
    reading the served artifact. Never send a gateway bearer to a bare model
    listener. Only set `serving` for a probe through the deployed serving path.
 
+## Check an occupied host without generating tokens
+
+Use the same independent pin and exact first-shard path as in enrollment.
+Run the following command on the listener host during an acceptable I/O window.
+
+```sh
+python3 tools/mint_pool_receipt.py check-split-inventory \
+  --first "$FIRST_SHARD" --expected "$APPROVED_MANIFEST_SHA256" \
+  --port "$LOCAL_LLAMA_PORT" --model "$EXACT_MODEL_ID"
+```
+
+It reads the model inventory and listener properties before and after hashing
+the complete shard set once. A conflicting shard count or extra numbered part
+for that prefix fails verification. Keep separate releases in separate directories.
+It performs no chat, signing or upload. Success means the files matched the
+supplied pin and the listener reported the expected path and ID at both checks.
+This cannot prove the source of the pin, GPU residency or serving authorization.
+
+The private pool and energy operator accept one model ID with aliases absent,
+empty or equal to that same ID alone. The energy operator checks inventory
+again after the closing counter sample. A model change or a reply containing
+a refusal or a tool or function call prevents recording a successful job.
+
 ## Check the split GGUF on the serving host
 
 Run this one-shot diagnostic on the host that owns the dedicated llama.cpp

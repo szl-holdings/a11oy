@@ -61,13 +61,16 @@ An unavailable GPU returns 503 `GPU_UNAVAILABLE` and records that state.
 ## Tests
 
 ```bash
-PYTHONPATH=/tmp/p4-pylib python3 -m pytest -q tests/test_p4_release_lifecycle.py
+python3 -m pytest -q tests/test_p4_release_lifecycle.py tests/test_p4_runtime_gaps.py
 node tests/p4_release_lifecycle_ui.test.js
 ```
 
-The tests need PostgreSQL and `psycopg`. `psycopg` is not in
-`requirements-runtime.txt`, so the deployed image reports `DB_UNAVAILABLE`
-until the database lane adds the driver.
+Set `A11OY_P4_TEST_DATABASE_URL` to an empty disposable PostgreSQL database
+on loopback or a local socket. Install the pinned psycopg driver. The fixture
+refuses an existing lifecycle schema and never drops it. Use a fresh disposable
+database for each run. Both HTML pages use the first
+16 hexadecimal digits of the script SHA-256 as a version in the URL. Update
+both references after changing the script and run the renderer tests.
 
 ## Coordination with open platform PRs
 
@@ -104,3 +107,51 @@ Money stages are separate fields: `price_quote`, `payment_request`,
   fenced completion with outcome `COMPLETED`, bound to the current source
   revision, sets `RUNNING`. A failed completion of a queued run sets `STOPPED`.
   Verification refuses a merely queued run.
+
+## Runtime gaps follow-up
+
+- `requirements-runtime.txt` pins `psycopg[binary]==3.3.11` (cp314 manylinux
+  wheels for x86_64 and aarch64), so the image can reach PostgreSQL.
+- `routers/p4_outbox_dispatcher.py` claims due `PENDING` rows and expired
+  `LEASED` rows with `FOR UPDATE SKIP LOCKED`, a lease owner, lease expiry and
+  an increasing fence. Delivery carries the idempotency key
+  `p4:<tenant>:<idempotency_key>:<event_type>`. Outcomes are `DISPATCHED`,
+  retry (`PENDING` with backoff) or `DEAD_LETTER`. A stale worker whose lease
+  expired cannot record an outcome. With no `A11OY_P4_OUTBOX_SINK_URL`, the
+  sink fails closed and nothing is marked `DISPATCHED`.
+  Run `python -m routers.p4_outbox_dispatcher --once` for a single batch.
+  The CLI refuses missing sink configuration before claiming rows. A second
+  ownership check before delivery skips rows reclaimed during earlier sends.
+  Consumers must deduplicate by delivery key across timeouts and lease loss
+  during a send. Redirects fail. An HTTP 202 needs one nonblank
+  `X-Dispatch-Receipt` up to 256 characters to record acceptance. This
+  acknowledgment gives no assurance of processing or settlement.
+- `REAL_EXECUTION` requires `governed_export`: the `#4825` runtime-signed
+  outer DSSE envelope whose payload is a `szl.governed-operator-export/v1`
+  record. The outer signature is verified against the pinned runtime key
+  before the inner export is unwrapped. The custodian `approval_key_id`
+  (`A11OY_P4_GOVERNED_EXPORT_PUBKEY_PEM` / `A11OY_P4_GOVERNED_EXPORT_KEY_ID`)
+  and the runtime `runtime_key_id` (`A11OY_P4_RUNTIME_PUBKEY_PEM` /
+  `A11OY_P4_RUNTIME_KEY_ID`) must be distinct. Nested `authorization` must be
+  a custodian-signed DSSE envelope; unsigned dicts or strings are refused.
+  Observation receipts must be runtime-signed and bound to the same nonce and
+  boot ID. Response and readback bytes must match the receipt hashes. Native
+  `execution_authorized`, `publication_eligible` and `passive_probe_modified`
+  must stay false, and `storage_acknowledgment` must not be false.
+  PRODUCTION requires `A11OY_P4_RUNTIME_BOOT_ID`, a qualification no older
+  than 24 h and no more than 5 min in the future, and an approved
+  infrastructure target (`hf-space:SZLHOLDINGS/a11oy` or
+  `tailscale:forever-home/100.113.110.60`). Signed revocations in
+  `A11OY_P4_GOVERNED_REVOCATIONS` refuse a matching authorization. Synthetic
+  exports (`execution_mode: SYNTHETIC_FIXTURE`) are refused. The stored
+  export is re-verified at `verify`, so a revoked key blocks VERIFIED. No
+  live governed export exists yet, so VERIFIED stays unreachable in
+  production.
+- GPU availability: `A11OY_P4_GPU_AVAILABLE` is honored only while pytest is
+  running a unit test. Omitting `A11OY_P4_PRODUCTION` or setting it to `0`
+  does not enable the override. `A11OY_P4_GPU_PROBE_URL` must be
+  `forever-home`, `forever-home.tail0b9937.ts.net`, `100.113.110.60`,
+  `127.0.0.1`, or `localhost`. The GET uses `follow_redirects=False` and
+  `A11OY_P4_GPU_PROBE_TIMEOUT` (default 2 s). Unconfigured, disallowed
+  origin, redirect, unreachable, timed out, non-200, malformed, or not
+  `gpu_available: true` means `GPU_UNAVAILABLE`.

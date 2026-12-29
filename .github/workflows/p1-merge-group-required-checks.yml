@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: Apache-2.0
+# P1: run the required status checks of main on merge_group events.
+#
+# Audit at 6bcf420: the seven required contexts on main are produced by
+# tests.yml, public-estate-contract.yml, hf-module-drift.yml,
+# doctrine-grep.yml, overclaim-guard.yml and wave4-trusted-contract-pr-v1.yml.
+# None of those workflows listens to merge_group, and several are pinned by
+# lifecycle contract tests (for example hf-module-drift must keep
+# "if: github.event_name == 'pull_request'"). This companion workflow is
+# merge_group-only and reproduces each required check under its exact context
+# name, so per-workflow checks are retained on the merge group instead of being
+# replaced by one aggregate. It performs no writes.
+name: P1 merge-group required checks
+
+on:
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p1-merge-group-required-${{ github.event.merge_group.head_sha || github.run_id }}
+  cancel-in-progress: ${{ github.event_name != 'merge_group' }}
+
+jobs:
+  python-frontier-model-admission:
+    name: Frontier model admission + HF estate honesty (pytest, offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Install scoped test dependencies
+        run: pip install --require-hashes -r .github/requirements/ci-core.txt
+      - name: Verify signed-evidence admission and fail-closed estate surfaces
+        run: |
+          pytest tests/test_frontier_model_admission.py tests/test_model_intel_frontier_estate.py tests/test_model_inference_support.py tests/test_model_inference_inventory_failures.py tests/test_demo_critical_routes.py tests/test_series_a_estate.py tests/test_holographic_command_bar.py tests/test_console_truth_relock.py tests/test_investor_series_a_surface.py -q
+          python -B scripts/collect_model_inference_support.py --check
+          python model_release/frontier-qualification/frontier_admission_guard.py audit
+
+  proof-to-discovery:
+    name: Proof-to-Discovery engine (pytest, offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install hash-locked core test dependencies
+        run: python -m pip install --require-hashes -r .github/requirements/ci-core.txt
+      - name: Verify the proof-to-discovery engine acceptance suite
+        run: |
+          python -B -m pytest -q -p no:cacheprovider tests/test_proof_to_discovery.py
+          python -B -m proof_to_discovery --check
+
+  public-estate-contract:
+    name: Product, GitHub, Hub, and proof topology
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.merge_group.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Render deterministic consumers and prove they are committed
+        run: |
+          set -euo pipefail
+          python scripts/render_public_estate_alignment.py
+          python scripts/build_ecosystem_stage_matrix.py
+          python scripts/render_public_estate_alignment.py --check
+          python scripts/build_ecosystem_stage_matrix.py --check
+          git diff --check
+          git diff --exit-code -- \
+            docs/generated/github-org-public-estate.md \
+            docs/generated/huggingface-org-card.md \
+            docs/generated/a11oy-net-public-estate.md \
+            docs/ecosystem-stage-matrix.json
+      - name: Prove topology, truth, and authority
+        run: >-
+          python -m unittest -v tests.test_public_estate_alignment
+          tests.test_hf_keep_policy_continuations tests.test_confirmation_retention_policy
+
+  protected-base-parity:
+    name: Protected base matches immutable HF repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Checkout exact merge-group base verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: baseline
+          ref: ${{ github.event.merge_group.base_sha }}
+          persist-credentials: false
+      - name: Checkout exact reusable tools revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: szl-holdings/.github
+          ref: 0816263f1e83734658d6e5a8a7cd3834f36a2054
+          path: tools
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Prove stable immutable deployed-base repository parity
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_REF: ${{ github.event.merge_group.base_sha }}
+        run: |
+          "$pythonLocation/bin/python3" -I -B baseline/.github/scripts/verify_hf_repository_parity.py \
+            --tools-script tools/.github/scripts/hf_module_drift_check.py \
+            --github-repo "$GITHUB_REPOSITORY" \
+            --github-ref "$SOURCE_REF" \
+            --hf-repo SZLHOLDINGS/a11oy \
+            --report-out hf-current-base-parity.out.json
+
+  banned-token-grep:
+    name: Banned-token scan (Doctrine v7 §1)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Self-test the banned-token guard (negative fixtures)
+        run: bash scripts/check_banned_tokens.test.sh
+      - name: Robust banned-token scan (full tree)
+        run: python3 scripts/check_banned_tokens.py --root . --allowlist .doctrine-allowlist
+
+  overclaim:
+    uses: szl-holdings/.github/.github/workflows/reusable-overclaim-guard.yml@79cb06b79d6a3156a5796948295617ff6b207683
+
+  trusted-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned focused-test dependencies
+        run: python3 -m pip install --disable-pip-version-check --require-hashes -r .github/requirements/ci-core.txt
+      - name: Verify live-canary logic offline
+        run: |
+          python3 -m py_compile scripts/audit_hf_frontend_live_canary_v1.py
+          python3 -m pytest -q tests/test_hf_frontend_live_canary_v1.py
