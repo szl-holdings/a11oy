@@ -34,6 +34,7 @@ import a11oy_code_as_action as gcak  # noqa: E402
 import a11oy_code_engine as engine  # noqa: E402
 import a11oy_code_orchestrator as orchestrator  # noqa: E402
 import a11oy_governed_kernel as gk  # noqa: E402
+import szl_agent_operate as agent_operate  # noqa: E402
 import szl_operator_auth as opauth  # noqa: E402
 
 OPERATOR = "op-test-secret-not-real"
@@ -555,6 +556,45 @@ class ReactWriteRoutes(unittest.TestCase):
             self.assertEqual(r.status_code, 200, r.text[:300])
 
 
+OPERATE_PATH = "/api/a11oy/v1/agent/operate"
+OPERATE_RESULT = {"ok": True, "status_code": 200, "schema": agent_operate.SCHEMA,
+                  "final_status": "EXHAUSTED"}
+
+
+class AgentOperateLoop(unittest.TestCase):
+    """One POST can drive up to STEP_CAP * (1 + RETRY_CAP) brain-grounded model
+    steps, so the handler itself refuses a caller without the operator Bearer."""
+
+    def setUp(self):
+        self.env = patch.dict(os.environ, SECRETS)
+        self.env.start()
+        # No OperatorGateMiddleware here: this exercises the handler's own check.
+        app = Starlette()
+        agent_operate.register(app, ns="a11oy")
+        self.client = TestClient(app)
+
+    def tearDown(self):
+        self.env.stop()
+
+    def test_anonymous_and_wrong_bearer_never_start_the_loop(self):
+        with patch.object(agent_operate, "operate", return_value=dict(OPERATE_RESULT)) as run:
+            for headers in ({}, {"Authorization": "Bearer wrong"}):
+                with self.subTest(headers=sorted(headers)):
+                    r = self.client.post(OPERATE_PATH + "?goal=inspect", headers=headers,
+                                         json={"goal": "inspect", "two_person_attested": True})
+                    self.assertEqual(r.status_code, 401, r.text[:300])
+                    self.assertEqual(r.json()["status"], "BLOCKED")
+        run.assert_not_called()
+
+    def test_operator_bearer_reaches_the_loop_with_its_goal(self):
+        with patch.object(agent_operate, "operate", return_value=dict(OPERATE_RESULT)) as run:
+            r = self.client.post(OPERATE_PATH, headers=OPERATOR_ONLY, json={"goal": "inspect"})
+        self.assertEqual(r.status_code, 200, r.text[:300])
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args, ("inspect",))
+        self.assertEqual(run.call_args.kwargs["ns"], "a11oy")
+
+
 class KenMcpCall(unittest.TestCase):
     def test_body_cannot_assert_two_person(self):
         import szl_ken as ken
@@ -752,7 +792,6 @@ REVIEWED_PUBLIC_WRITE_ROUTES = {
     "/api/a11oy/code/chat/stream": "anonymous: model-only, tools disabled, never persisted",
     "/api/a11oy/v3/brain/chat/stream": "anonymous: model-only (Anthropic flagship router), tools never dispatched, never persisted (metadata-only in-memory ledger)",
     "/api/a11oy/v1/agent/cycle": "own credential registry (gdw_auth) + A11OY_OUROBOROS flag",
-    "/api/a11oy/v1/agent/operate": "bounded model proposals over the brain; no tool dispatch",
     "/api/a11oy/v1/agent/react/memory/search": "read-only memory search",
     "/api/a11oy/v1/agent/run": "oversight simulation; no tool dispatch",
     "/api/a11oy/v1/agent/verify-chain": "verification of a caller-supplied chain",
@@ -975,9 +1014,23 @@ class ServeAppGate(unittest.TestCase):
         self.assertEqual(unreviewed, [], "gate these in PROTECTED_ROUTES or review them")
 
     def test_public_reads_still_work(self):
-        for path in ("/api/a11oy/v1/honest", "/api/a11oy/v1/constitution/memory", "/mcp"):
+        for path in ("/api/a11oy/v1/honest", "/api/a11oy/v1/constitution/memory", "/mcp",
+                     "/api/a11oy/v1/agent/status"):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 200)
+
+    def test_operate_loop_refuses_anonymous_and_admits_the_operator(self):
+        with patch.object(agent_operate, "operate", return_value=dict(OPERATE_RESULT)) as run:
+            for headers in ({}, {"Authorization": "Bearer wrong"}):
+                with self.subTest(headers=sorted(headers)):
+                    r = self.client.post(OPERATE_PATH + "?goal=inspect", headers=headers,
+                                         json={"goal": "inspect", "two_person_attested": True})
+                    self.assertEqual(r.status_code, 401, r.text[:200])
+                    self.assertEqual(r.json()["status"], "BLOCKED")
+            run.assert_not_called()
+            r = self.client.post(OPERATE_PATH, headers=OPERATOR_ONLY, json={"goal": "inspect"})
+        self.assertEqual(r.status_code, 200, r.text[:200])
+        run.assert_called_once()
 
     def test_operator_reaches_the_engine_but_only_two_person_executes(self):
         calls = []

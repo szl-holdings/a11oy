@@ -31,6 +31,11 @@ GENERATION_FILES = {
     "szl_governed_infer.py": "5ff651603b78f378a2e88c68690bc80d8cd1dc88013a522c1a89c196847d6174",
     "szl_provider_http.py": "d04300e39dc5d540b2463fcd8ad5aa8ceadac9c902da9ec1f890e552745302b2",
 }
+SOVEREIGN_HISTORY = ".github/shared-source-payloads/sovereign-completion-20261229-v1.json"
+SOVEREIGN_HISTORY_SHA256 = "1749c21260d74324e87bbe15f9c0396699113599b8dc12cc5d49d84f6c7c213a"
+OPERATE_GATE_FILES = {
+    "szl_operator_auth.py": "74c6426685d0887313c174508dae90aabdb4163a4f5645da3770b59e8dab5320",
+}
 STRICT_KEYID = ".github/shared-source-payloads/dsse-strict-keyid-20261214-v1.json"
 
 PREVIOUS_ACTIVE = ".github/shared-source-payloads/dsse-strict-keyid-20261214-v1-active-7a3857207ea9.json"
@@ -302,12 +307,25 @@ def _assert_current_shared_payload(root):
         _retained_vendor_bytes(root, relative, digest)
     # Preserve the full vendor lineage when admitting the shared provider boundary.
     previous = manifest
-    manifest = json.loads((root / ACTIVE).read_bytes())
+    sovereign_raw = (root / SOVEREIGN_HISTORY).read_bytes()
+    assert hashlib.sha256(sovereign_raw).hexdigest() == SOVEREIGN_HISTORY_SHA256
+    manifest = json.loads(sovereign_raw)
     assert manifest["schema"] == previous["schema"]
     assert manifest["payload_id"] == "sovereign-completion-20261229-v1"
     assert set(manifest["files"]) == set(previous["files"]) | {VENDOR_HISTORY, *GENERATION_FILES}
     assert manifest["files"][VENDOR_HISTORY] == VENDOR_HISTORY_SHA256
     for relative, expected in {**previous["files"], **GENERATION_FILES}.items():
+        if relative != "tests/test_replication_shared_payload.py":
+            assert manifest["files"][relative] == expected
+    # The shared operator gate table gains the bounded operate loop; the sovereign
+    # generation is retained byte-for-byte as this payload's predecessor.
+    previous = manifest
+    manifest = json.loads((root / ACTIVE).read_bytes())
+    assert manifest["schema"] == previous["schema"]
+    assert manifest["payload_id"] == "operate-loop-operator-gate-20261229-v1"
+    assert set(manifest["files"]) == set(previous["files"]) | {SOVEREIGN_HISTORY}
+    assert manifest["files"][SOVEREIGN_HISTORY] == SOVEREIGN_HISTORY_SHA256
+    for relative, expected in {**previous["files"], **OPERATE_GATE_FILES}.items():
         if relative != "tests/test_replication_shared_payload.py":
             assert manifest["files"][relative] == expected
     # Verify all current bytes; predecessor receipts above stay immutable.
@@ -341,6 +359,7 @@ def test_current_shared_payload_manifest_matches_current_peer():
     "script_fixture_bytes_and_digest", "test_fixture_bytes_and_digest",
     "missing_script_fixture_entry", "missing_test_fixture_entry",
     "vendor_rollback", "vendor_rewrite", "grounded_rewrite", "transport_rewrite",
+    "sovereign_rollback", "sovereign_rewrite", "missing_sovereign_entry",
 ])
 def test_current_payload_rejects_tampering(tmp_path, change):
     manifest = json.loads((ROOT / ACTIVE).read_bytes())
@@ -377,6 +396,14 @@ def test_current_payload_rejects_tampering(tmp_path, change):
         source = tmp_path / relative
         source.write_bytes(source.read_bytes() + b"\n")
         manifest["files"][relative] = hashlib.sha256(source.read_bytes()).hexdigest()
+    elif change == "sovereign_rollback":
+        manifest["payload_id"] = "sovereign-completion-20261229-v1"
+    elif change == "sovereign_rewrite":
+        source = tmp_path / SOVEREIGN_HISTORY
+        source.write_bytes(source.read_bytes() + b"\n")
+        manifest["files"][SOVEREIGN_HISTORY] = hashlib.sha256(source.read_bytes()).hexdigest()
+    elif change == "missing_sovereign_entry":
+        del manifest["files"][SOVEREIGN_HISTORY]
     elif change in {"source", "source_and_digest"}:
         source = tmp_path / "szl_operator_auth.py"
         source.write_bytes(source.read_bytes() + b"\n")
