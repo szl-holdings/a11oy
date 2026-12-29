@@ -9,6 +9,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - Dispatch-only keyless signer for Hugging Face receipt files (no signature minted yet)
+- `.github/workflows/sign-hf-receipt.yml` signs one file per manual dispatch on `main`. The
+  dispatch names an `SZLHOLDINGS` repository, a full 40-character revision, a path and the
+  expected sha256. `scripts/sign_hf_receipt.py` refuses any mismatch, then signs a canonical
+  subject naming that location, the file hash and the workflow, using GitHub OIDC with a
+  Fulcio certificate and a Rekor entry. It re-verifies the signature and the exact signed
+  subject, then appends the envelope to `governance-receipts` under `attestations/hf-receipts/`.
+- A signature attests only that this workflow fetched those bytes from that revision, not that
+  the file's contents are true. SLSA stays L1. Outside CI the signer refuses and writes no
+  placeholder. `rekor-recheck.yml` does not yet re-check `attestations/hf-receipts/`. Files in
+  private repositories cannot be fetched because the workflow uses no secrets.
+- Pull requests touching the signer run its 44 tests only; nothing is signed from a PR.
+
+### Fixed - second reader refuses proposer answers that carry leaked reasoning
+- A live second read on 2026-12-28 (forever-home Ollama, `kimi-k3.1-pro:cloud`, with
+  `think=false`) returned Kimi's chain of thought inside the answer, wrapped in
+  chat-template control tokens (`<|close|>think<|sep|><|open|>response<|sep|>`).
+  Nemotron still scored that text 0.97 and the read was ADMITTED.
+- `szl_second_reader` now refuses an answer that contains chat-template control
+  tokens (`<|name|>`) or think tags. The result is UNAVAILABLE with reason
+  `PROPOSER_REASONING_LEAKED`, and the reader is not called. The answer is never
+  trimmed or spliced. Ordinary angle brackets in an answer are unaffected.
+
+### Added - Ollama Cloud route for the Kimi and Nemotron voters (still BLOCKED through a11oy)
+- The two voters also accept `OLLAMA_API_KEY`, which posts to `https://ollama.com/api/chat`
+  with the plain model names, so `vote()` can reach a model from a host off the tailnet,
+  such as the hosted Space. `A11OY_OLLAMA_ALLOW_CLOUD=1` is still required before any
+  request on either route, and is now checked before the endpoint or key is read.
+  `A11OY_OLLAMA_URL` still wins when set; a blank or malformed one is an error rather than
+  a switch to the key, and the key is never sent to it. Every existing reply check applies
+  on both routes. `/api/a11oy/v4/agent/ask` still returns BLOCKED for every non-sovereign
+  voter: this changes only which hosts the library path can reach. No live call to
+  `ollama.com` is recorded in the tree.
+- Context windows are the values Ollama 0.40.11 `/api/show` reported on 2026-12-28 on the
+  operator laptop (1,048,576 and 262,144) instead of unknown.
+
 ### Added - Spend admission ledger (ROADMAP, library only)
 - `szl_spend_admission.py` is a durable, fail-closed spend ledger for paid
   model calls (ADR-0020): reserve the worst-case cost before a call, then
@@ -39,6 +75,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   additive field distinguishes a rate-limit wait from exhausted or terminal
   recovery. Readers that validate exact field sets should accept the new object.
   Verification, fixed retry bounds, and execution authority remain unchanged.
+
+### Fixed - Ollama voters name the missing cloud opt-in when unavailable
+- With `A11OY_OLLAMA_URL` set and `A11OY_OLLAMA_ALLOW_CLOUD` not exactly `"1"`,
+  `kimi-k3.1-pro` and `nemotron-3.5-super` were unavailable for the right
+  reason but reported `token_not_present — none of ['A11OY_OLLAMA_URL'] found`,
+  so `szl_second_reader` showed that text in `result["proposer"]["reason"]`.
+  They now report `cloud_opt_in_absent`, naming `A11OY_OLLAMA_ALLOW_CLOUD` and
+  whichever route variable is set (`A11OY_OLLAMA_URL` or `OLLAMA_API_KEY`).
+  With no route variable and no opt-in, the `token_not_present` reason names
+  the route variables and the opt-in; with only the opt-in set it names only
+  the route variables, as before. `BaseVoter` gains an overridable `unavailable_reason()` whose default is the
+  old text. Reasons name variables, never their values. The voters stay
+  unavailable and send no request; the public agent route remains BLOCKED.
 
 ### Fixed - second reader sends only PUBLIC and INTERNAL text to a model
 - `szl_second_reader` gated text with the Colang flows and the codename scan
