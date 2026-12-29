@@ -539,6 +539,58 @@ def test_http_503_holds_other_callers_until_retry_after(world, lifecycle, monkey
     assert world.subject.snapshot()["execution_authority"] is False
 
 
+@pytest.mark.parametrize("code", ["GITHUB_READ_RATE_LIMITED", "ARTIFACT_DOWNLOAD_RATE_LIMITED"])
+def test_reset_just_before_cutoff_can_finish_verification(world, lifecycle, code):
+    world.fetch.side_effect = [identity.EvidenceBlocked(code, retry_after=3599), canonical(world.body)]
+
+    def verify(*args, **kwargs):
+        assert kwargs["deadline"] == 3900
+        lifecycle.clock.now += 2
+
+    world.verifier.side_effect = verify
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert lifecycle.clock.waits == [3599]
+    assert lifecycle.clock.now == 3601
+    assert world.fetch.call_count == 2
+    world.verifier.assert_called_once()
+    assert world.subject.admitted().runtime_boot_id == "boot-one"
+    assert world.subject.snapshot()["execution_authority"] is False
+
+
+@pytest.mark.parametrize("code,remaining,extended", [
+    ("GITHUB_READ_RATE_LIMITED", 75, True),
+    ("GITHUB_READ_RATE_LIMITED", 76, False),
+    ("GITHUB_READ_UPSTREAM_UNAVAILABLE", 1, False),
+    ("ARTIFACT_DOWNLOAD_UPSTREAM_UNAVAILABLE", 1, False),
+])
+def test_only_a_rate_reset_short_on_verification_time_uses_grace(
+        world, lifecycle, code, remaining, extended):
+    delay = identity.RECOVERY_WINDOW - remaining
+    world.fetch.side_effect = [identity.EvidenceBlocked(code, retry_after=delay), canonical(world.body)]
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert lifecycle.clock.waits == [delay]
+    assert world.subject._deadline == (3900 if extended else 3600)
+    assert world.subject.admitted().runtime_boot_id == "boot-one"
+
+
+def test_rate_reset_cannot_admit_a_late_verification(world, lifecycle):
+    world.fetch.side_effect = [identity.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=3599),
+                               canonical(world.body)]
+
+    def verify(*args, **kwargs):
+        lifecycle.clock.now = 3900
+
+    world.verifier.side_effect = verify
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert lifecycle.clock.waits == [3599]
+    world.verifier.assert_called_once()
+    assert world.subject._deadline == 3900
+    assert world.subject.snapshot()["status"] == "BLOCKED"
+
+
 def test_reset_grace_is_fixed_and_cannot_roll_forward(world, lifecycle):
     world.fetch.side_effect = [identity.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=3600),
                                identity.EvidenceBlocked("ARTIFACT_DOWNLOAD_RATE_LIMITED", retry_after=300)]
