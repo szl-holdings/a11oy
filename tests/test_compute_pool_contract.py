@@ -459,6 +459,10 @@ def test_home_checks_upstream_model_and_is_never_an_ollama_anchor(
     bh = home_pin
     monkeypatch.delenv("A11OY_COMPUTE_POOL_RECEIPT_DIR", raising=False)
     monkeypatch.setenv("A11OY_GPU_NODE_BLACKWELL_PRIMARY_IP", "example.invalid")
+    # Real fractional seconds can contain the port digits (e.g. .919765).
+    # Control only the display timestamp so the entire response stays in scope.
+    cached_at = "2026-07-16T20:00:00.123456+00:00"
+    monkeypatch.setattr(bh, "_now_iso", lambda: cached_at)
     connection = MagicMock()
     monkeypatch.setattr(bh.http.client, "HTTPConnection", connection)
     conn = connection.return_value
@@ -471,6 +475,7 @@ def test_home_checks_upstream_model_and_is_never_an_ollama_anchor(
     response.read.return_value = body
     cache = bh.TTLCache()
     pool = bh.probe_fabric_pool(cache=cache, timeout=0.4)
+    assert pool["cached_at"] == cached_at
     connection.assert_called_once_with("127.0.0.1", 19765, timeout=0.4)
     conn.request.assert_called_once_with("GET", "/v1/models", headers={"Accept": "application/json"})
     conn.close.assert_called_once()
