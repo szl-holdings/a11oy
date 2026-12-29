@@ -457,6 +457,8 @@ def test_home_checks_upstream_model_and_is_never_an_ollama_anchor(
     from unittest.mock import MagicMock
 
     bh = home_pin
+    # A real timestamp can contain the private port digits in its microseconds.
+    monkeypatch.setattr(bh, "_now_iso", lambda: "2026-07-16T20:00:00+00:00")
     monkeypatch.delenv("A11OY_COMPUTE_POOL_RECEIPT_DIR", raising=False)
     monkeypatch.setenv("A11OY_GPU_NODE_BLACKWELL_PRIMARY_IP", "example.invalid")
     connection = MagicMock()
