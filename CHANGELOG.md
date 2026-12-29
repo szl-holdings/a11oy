@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - deploy checks accept the spend store (no runtime change)
+- ADR-0021, PR A. Six deploy checks treat `spend` as the one optional store,
+  of kind `sqlite`. The reported stores and HEAD's snapshots must be the seven
+  existing stores, or the seven plus `spend`. The seven keep exactly today's
+  rules, and any other extra store is still refused.
+- A `spend` row that nothing has written must be FRESH and healthy, with every
+  snapshot field null. After a restart, `spend` may come back FRESH only when
+  HEAD names no spend snapshot from an earlier epoch. Otherwise the deploy
+  holds.
+- No runtime change: no served module, image or route changes, nothing calls
+  the spend ledger, and spending stays blocked. The four pinned deploy helpers
+  carry new SHA-256 pins in `tools/check_copy_sync_lockstep.py`. Registering
+  the store follows in a separate PR, after this one has deployed.
+
 ### Added - Spend admission ledger (ROADMAP, library only)
 - `szl_spend_admission.py` is a durable, fail-closed spend ledger for paid
   model calls (ADR-0020): reserve the worst-case cost before a call, then
