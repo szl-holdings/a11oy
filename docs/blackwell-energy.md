@@ -63,6 +63,21 @@ fresh check. Never derive the expected digest from the file under test. The
 supports configurable aliases. Separate the byte comparison from the
 [release provenance check](https://slsa.dev/spec/v1.2/verifying-artifacts).
 
+Before testing the forwards, run
+`python -B -m tools.check_blackwell_operator --preflight` in the operator
+environment. This offline check reports configuration errors, the restricted
+route, dedicated trust root, governance switch and meter client configuration.
+It prepares and discards a local GET signature for the exact meter origin.
+Invalid or shared meter ports skip that step. No header leaves the process.
+The setting `ENABLED` describes the governance switch only. The full policy
+decision, inventory and live meter remain `NOT_CHECKED`.
+
+Exit 0 with `PREFLIGHT_ONLY` means the local checks passed. Exit 2 reports
+the first blocker alongside the individual observations. Resolve those
+blockers before proceeding. Both network probes check local signing before
+contacting inventory and discard observations on detected configuration
+changes. A local signature cannot prove that the exporter accepts the key.
+
 After independently verifying the artifact and both forwards, use
 `python -B -m tools.check_blackwell_operator --probe`. It requires the explicit
 configuration below, runs the full governance decision without emitting a
@@ -76,7 +91,9 @@ transport errors. The probe cannot certify a remote artifact or deployment.
 
 After verifying the release and private forwards, run
 `python -B -m tools.check_blackwell_operator --enrollment-probe` from
-the **operator's network namespace**. A successful probe on a workstation
+the **operator's network namespace**. The runtime image includes the CLI in
+`/app/tools` for an authorized operator shell. No HTTP endpoint runs it.
+A successful probe on a workstation
 only describes that workstation. The command uses the existing trust map
 validator and requires at least one pinned public key scoped solely to
 `blackwell-primary`. A shared or legacy key alone cannot pass. It checks

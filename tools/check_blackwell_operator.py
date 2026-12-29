@@ -80,9 +80,13 @@ def check(*, probe=False, configuration=False, model_file=None):
         "inference_requested": False, "receipt_emitted": False, "billable": False,
     }
 
-    env = operator._blackwell_config() if configuration or probe or model_file is not None else None
+    snapshot = _enrollment_inputs() if probe else None
+    env = snapshot[0] if probe else (
+        operator._blackwell_config() if configuration or model_file is not None else None)
 
     def changed():
+        if probe:
+            return _enrollment_inputs() != snapshot
         return env is not None and operator._blackwell_config() != env
 
     def finish(code):
@@ -128,12 +132,24 @@ def check(*, probe=False, configuration=False, model_file=None):
     if changed():
         return finish("CONFIGURATION_CHANGED")
     result["policy"] = "PASSED"
+    if not _meter_binding(node.meter_port):
+        return finish("METER_AUTH_CONFIGURATION_INVALID")
+    if changed():
+        return finish("CONFIGURATION_CHANGED")
     try:
-        node.probe()
+        node.check_inventory()
+        if changed():
+            return finish("CONFIGURATION_CHANGED")
+        node.sample()
     except MeterAuthConfigurationError:
         return finish("METER_AUTH_CONFIGURATION_INVALID")
     except Exception:
         return finish("INVENTORY_OR_METER_UNAVAILABLE")
+    if changed():
+        return finish("CONFIGURATION_CHANGED")
+    if operator._blackwell_route_check(model) != "ROUTE_MATCH_ONLY":
+        result["route"] = "NOT_CHECKED"
+        return finish("ROUTE_CHANGED")
     result["meter_and_inventory"] = "OBSERVED"
     return finish("PROBE_ONLY")
 
@@ -184,12 +200,37 @@ def _check_meter_progress(node, snapshot):
     return "NO_COUNTER_PROGRESS"
 
 
-def check_enrollment():
-    """Operator-only GETs. Never launch a job or grant execution authority."""
+def _meter_binding(port):
+    """Exercise the actual loopback signer locally. Never send or return its headers."""
+    from szl_meter_access import meter_request_headers
+
+    try:
+        headers = meter_request_headers(f"http://127.0.0.1:{port}/")
+        return _valid_digest(headers.get("X-SZL-Meter-Signature"))
+    except Exception:
+        # Parse errors and an unavailable signer must both block outbound requests.
+        return False
+
+
+def _preflight_result(configuration, dedicated, enabled, bound):
+    if configuration != "CONFIGURATION_ONLY":
+        return configuration
+    if dedicated is not True:
+        return "DEDICATED_ROOT_UNAVAILABLE"
+    if enabled is not True:
+        return "GOVERNANCE_DENIED"
+    if bound is not True:
+        return "METER_AUTH_CONFIGURATION_INVALID"
+    return "PREFLIGHT_ONLY"
+
+
+def check_enrollment(*, preflight=False):
+    """Check local prerequisites and optionally perform the operator-only GETs."""
     snapshot = _enrollment_inputs()
     result = check(configuration=True)
-    result.update(mode="enrollment_probe", trust="NOT_CHECKED", meter="NOT_CHECKED",
-                  inventory="NOT_CHECKED")
+    result.update(mode="preflight" if preflight else "enrollment_probe",
+                  trust="NOT_CHECKED", meter="NOT_CHECKED", inventory="NOT_CHECKED",
+                  governance_setting="NOT_CHECKED", meter_auth="NOT_CHECKED")
 
     def finish(code):
         if (code == "CONFIGURATION_CHANGED" or _enrollment_inputs() != snapshot
@@ -198,6 +239,7 @@ def check_enrollment():
                     "configuration_errors": ["CONFIGURATION_CHANGED"],
                     "route_result": "NOT_CHECKED", "route": "NOT_CHECKED", "trust": "NOT_CHECKED",
                     "policy": "NOT_CHECKED", "meter": "NOT_CHECKED", "inventory": "NOT_CHECKED",
+                    "governance_setting": "NOT_CHECKED", "meter_auth": "NOT_CHECKED",
                     "meter_and_inventory": "NOT_CHECKED"}
         return {**result, "result": code}
 
@@ -209,10 +251,22 @@ def check_enrollment():
         roots = None
     dedicated = dedicated_root_configured(roots, operator._BLACKWELL)
     result["trust"] = "DEDICATED_ROOT" if dedicated else "DEDICATED_ROOT_UNAVAILABLE"
-    if result["result"] != "CONFIGURATION_ONLY":
-        return finish(result["result"])
-    if not dedicated:
-        return finish("DEDICATED_ROOT_UNAVAILABLE")
+    enabled = operator._govern_enabled()
+    result["governance_setting"] = "ENABLED" if enabled else "DISABLED"
+    if result["result"] == "CONFIGURATION_CHANGED" or _enrollment_inputs() != snapshot:
+        return finish("CONFIGURATION_CHANGED")
+
+    # Explicit offline checks report independent blockers in one pass. The live
+    # probe only exercises the local signer after prerequisites are satisfied.
+    bound = False
+    port_errors = {"METER_PORT_INVALID", "PORTS_NOT_DISTINCT"}
+    check_local = preflight and not port_errors.intersection(result["configuration_errors"])
+    if check_local or (result["result"] == "CONFIGURATION_ONLY" and dedicated and enabled):
+        bound = _meter_binding(snapshot[0]["A11OY_BLACKWELL_METER_FORWARD_PORT"])
+        result["meter_auth"] = "CONFIGURED_LOCALLY" if bound else "INVALID"
+    status = _preflight_result(result["result"], dedicated, enabled, bound)
+    if preflight or status != "PREFLIGHT_ONLY":
+        return finish(status)
     node = operator._Blackwell.configured()
     if node is None or _enrollment_inputs() != snapshot:
         return finish("CONFIGURATION_CHANGED")
@@ -241,6 +295,7 @@ def check_enrollment():
     except Exception:
         return finish(failure)
     if operator._blackwell_route_check(node.model) != "ROUTE_MATCH_ONLY":
+        result.update(route="NOT_CHECKED", route_result="ROUTE_CHANGED")
         return finish("ROUTE_CHANGED")
     result["inventory"] = "MATCHED_TWICE"
     result["meter_and_inventory"] = "OBSERVED"
@@ -254,16 +309,18 @@ def main(argv=None):
                        help="Check local configuration and route together without contacting either forward.")
     modes.add_argument("--probe", action="store_true",
                        help="Also check policy, loopback inventory and authenticated meter GET.")
+    modes.add_argument("--preflight", action="store_true",
+                       help="Check enrollment settings, node trust and local meter signing offline.")
     modes.add_argument("--enrollment-probe", action="store_true",
                        help="Check node trust, restricted policy, inventory twice and meter progress.")
     modes.add_argument("--model-file", metavar="PATH",
                        help="Compare one local file with the configured SHA-256 without probing.")
     args = parser.parse_args(argv)
-    result = (check_enrollment() if args.enrollment_probe
+    result = (check_enrollment(preflight=args.preflight) if args.preflight or args.enrollment_probe
               else check(probe=args.probe, configuration=args.configuration, model_file=args.model_file))
     print(json.dumps(result, sort_keys=True))
     passed = {"ROUTE_MATCH_ONLY", "CONFIGURATION_ONLY", "PROBE_ONLY", "ENROLLMENT_PROBE_ONLY",
-              "FILE_DIGEST_MATCH_ONLY"}
+              "FILE_DIGEST_MATCH_ONLY", "PREFLIGHT_ONLY"}
     return 0 if result["result"] in passed else 2
 
 
