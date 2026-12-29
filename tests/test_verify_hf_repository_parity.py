@@ -1337,13 +1337,46 @@ class PublicationPreflightTests(unittest.TestCase):
                 self.observe(self.lag + [self.revision(self.second)] + tail)
 
     def test_attempt_and_clock_bounds(self):
+        unchanged = self.revision(self.first)
+        items = self.lag + [unchanged] * 3 + [self.current, unchanged] * 5
         with self.assertRaisesRegex(MODULE.ParityError, "timed out"):
-            self.observe(self.lag + [self.revision(self.first)] * 8)
+            self.observe(items)
         self.assertEqual(self.pause.call_count, 8)
+        self.assertEqual(sum(call.args[0] for call in self.pause.call_args_list), 450)
         self.pause.reset_mock()
         with self.assertRaisesRegex(MODULE.ParityError, "timed out"):
-            self.observe(self.lag, clock=mock.Mock(side_effect=[0, 118]))
+            self.observe(self.lag, clock=mock.Mock(side_effect=[0, 478]))
         self.pause.assert_not_called()
+
+    def test_queued_exact_publication_after_two_minutes(self):
+        now = [0]
+        def advance(seconds):
+            now[0] += seconds
+
+        self.pause.side_effect = advance
+        unchanged = self.revision(self.first)
+        items = self.lag + [unchanged] * 3 + [self.current, unchanged] * 3
+        items += [self.current, self.revision(self.second), self.manifest(self.base), self.current]
+        self.assertEqual(self.observe(items, clock=lambda: now[0]), self.second)
+        self.assertEqual(now[0], 360)
+
+    def test_superseded_while_waiting_stops_before_next_space_read(self):
+        moved = self.current.replace(self.base.encode(), self.old.encode())
+        items = self.lag + [self.revision(self.first)] * 3 + [moved]
+        with self.assertRaisesRegex(MODULE.ParityError, "cannot confirm PR base"):
+            self.observe(items)
+        self.assertEqual(self.pause.call_count, 4)
+
+    def test_oversleep_cannot_start_a_late_probe(self):
+        with self.assertRaisesRegex(MODULE.ParityError, "timed out"):
+            self.observe(self.lag, clock=mock.Mock(side_effect=[0, 0, 480]))
+        self.pause.assert_called_once_with(15)
+
+    def test_late_exact_successor_still_requires_current_main(self):
+        items = self.lag + [self.revision(self.first)] * 3
+        items += [self.current, self.revision(self.second), self.manifest(self.base), b"{}"]
+        with self.assertRaisesRegex(MODULE.ParityError, "cannot confirm PR base"):
+            self.observe(items)
 
     def test_only_pr_base_waits_and_stable_read_is_still_mandatory(self):
         args = MODULE.argparse.Namespace(github_repo=GITHUB_REPO, github_ref=self.base,
