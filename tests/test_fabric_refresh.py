@@ -256,3 +256,32 @@ def test_refresh_hint_failure_does_not_retry_or_extend_manifest(pool, monkeypatc
     clock.now = 20
     assert manifest.build_manifest(app)["sequence"] == 2
     assert len(calls) == 2
+
+@pytest.mark.parametrize("broken_peek", [False, True])
+def test_optional_peek_cannot_disable_manifest_reuse(pool, monkeypatch, broken_peek):
+    import szl_frontier_manifest as manifest
+
+    class Cache:
+        value = None
+
+        def get_or_compute(self, producer):
+            if self.value is None:
+                self.value = producer()
+            return self.value
+
+        def invalidate(self):
+            self.value = None
+
+    def unavailable():
+        raise RuntimeError("optional lookup unavailable")
+
+    cache = Cache()
+    if broken_peek:
+        cache.peek = unavailable
+    app = SimpleNamespace(state=SimpleNamespace(szl_frontier_manifest_cache=cache))
+    monkeypatch.setattr(bh, "blackwell_pin", lambda: None)
+    monkeypatch.setattr(manifest, "_tile_governance", lambda app: {})
+    monkeypatch.setattr(manifest, "_build_manifest", lambda app: {"capabilities": []})
+    initial = manifest.build_manifest(app)
+    assert initial is cache.value
+    assert manifest.build_manifest(app) is initial
