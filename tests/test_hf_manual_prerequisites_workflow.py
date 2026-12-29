@@ -436,16 +436,15 @@ def assert_execution_evidence_contract(jobs, source):
                 '--boot-id "$EXPECTED_EXECUTION_BOOT_ID" --run-nonce "$EXPECTED_EXECUTION_RUN_NONCE" '
                 '--out-dir "$EXECUTION_EVIDENCE_DIR"'},
         {"name": "Stage unchanged passive evidence beside the execution export",
-         "if": "always()",
+         "if": "success()",
          "env": {"VERDICT_PATH": "${{ runner.temp }}/passive-evidence/readiness-verdict.json",
                  "EXECUTION_EVIDENCE_DIR": "${{ runner.temp }}/execution-evidence"},
-         "run": 'mkdir -p -- "$EXECUTION_EVIDENCE_DIR"\n'
-                'cp -- "$VERDICT_PATH" "$EXECUTION_EVIDENCE_DIR/readiness-verdict.json"'},
-        {"name": "Upload immutable full probe evidence", "if": "always()", "uses": UPLOAD,
+         "run": "bash .github/scripts/stage_execution_evidence.sh"},
+        {"name": "Upload immutable full probe evidence", "if": "success()", "uses": UPLOAD,
          "with": {"name": "canonical-a11oy-readiness-${{ github.run_id }}-${{ github.run_attempt }}",
                   "path": "${{ runner.temp }}/execution-evidence/readiness-verdict.json\n${{ runner.temp }}/execution-evidence/execution-observations.json",
                   "if-no-files-found": "error", "retention-days": "90"}},
-        {"name": "Maintain current readiness evidence alias for reruns", "if": "always()", "uses": UPLOAD,
+        {"name": "Maintain current readiness evidence alias for reruns", "if": "success()", "uses": UPLOAD,
          "with": {"name": "canonical-a11oy-readiness-${{ github.run_id }}-current",
                   "path": "${{ runner.temp }}/execution-evidence/readiness-verdict.json\n${{ runner.temp }}/execution-evidence/execution-observations.json",
                   "if-no-files-found": "error", "overwrite": True, "retention-days": "90"}},
@@ -1344,6 +1343,53 @@ class DeployPathWorkflowTests(unittest.TestCase):
                 changed = self.source.replace(block, block.replace(original, replacement, 1), 1)
                 with self.assertRaisesRegex(WorkflowContractError, "execution collection"):
                     assert_deploy_path_contract(changed)
+
+    def test_failed_collection_cannot_publish_either_readiness_name(self):
+        block = re.search(r"(?ms)^  execution-readiness:\n.*?(?=^  relock:\n)", self.source).group(0)
+        for name in ("Stage unchanged passive evidence beside the execution export",
+                     "Upload immutable full probe evidence",
+                     "Maintain current readiness evidence alias for reruns"):
+            with self.subTest(step=name):
+                guard = f"- name: {name}\n        if: success()"
+                self.assertIn(guard, block)
+                mutation = block.replace(guard, guard.replace("success()", "always()"), 1)
+                with self.assertRaisesRegex(WorkflowContractError, "execution collection"):
+                    assert_deploy_path_contract(self.source.replace(block, mutation, 1))
+
+    @unittest.skipUnless(os.name == "posix", "the publisher runs bash on Linux")
+    def test_staging_requires_both_nonempty_files_and_preserves_bytes(self):
+        import subprocess
+
+        # Confirm the exact script and step context before using temporary fixtures.
+        assert_deploy_path_contract(self.source)
+        job = workflow_document(self.source)["jobs"]["execution-readiness"]
+        stage = named_step(job, "Stage unchanged passive evidence beside the execution export")
+        self.assertEqual(stage["run"], "bash .github/scripts/stage_execution_evidence.sh")
+        for passive in (None, b"", b'{"passive":true}\n'):
+            for bundle in (None, b"", b'{"execution":true}\n'):
+                with self.subTest(passive=passive, bundle=bundle), tempfile.TemporaryDirectory() as folder:
+                    verdict = Path(folder) / "passive input.json"
+                    evidence = Path(folder) / "execution evidence"
+                    evidence.mkdir()
+                    export = evidence / "execution-observations.json"
+                    staged = evidence / "readiness-verdict.json"
+                    if passive is not None:
+                        verdict.write_bytes(passive)
+                    if bundle is not None:
+                        export.write_bytes(bundle)
+                    run = subprocess.run(
+                        ["bash", ".github/scripts/stage_execution_evidence.sh"],
+                        env={"PATH": os.defpath, "VERDICT_PATH": str(verdict),
+                             "EXECUTION_EVIDENCE_DIR": str(evidence)},
+                        capture_output=True, timeout=10,
+                    )
+                    if passive and bundle:
+                        self.assertEqual(run.returncode, 0, run.stderr)
+                        self.assertEqual(staged.read_bytes(), passive)
+                        self.assertEqual(export.read_bytes(), bundle)
+                    else:
+                        self.assertNotEqual(run.returncode, 0)
+                        self.assertFalse(staged.exists())
 
     def test_runtime_paths_use_supported_step_contexts(self):
         jobs = workflow_document(self.source)["jobs"]

@@ -706,6 +706,85 @@ def _dockerfile_arg_default(dockerfile: str, name: str) -> str:
     return values.pop()
 
 
+def _published_manifest(hf_repo, hf_ref, opener):
+    raw = _read_url(f"https://huggingface.co/spaces/{hf_repo}/resolve/{hf_ref}/{RELEASE_MANIFEST}",
+                    opener=opener, max_bytes=RELEASE_MAX_BYTES)
+    document = _strict_release_document(raw)
+    if json.dumps(document, indent=2, sort_keys=True).encode() + b"\n" != raw:
+        raise ParityError("release manifest is not the publisher's canonical serialization")
+    if document.get("status") != "GENERATED":
+        raise ParityError("published release manifest is not GENERATED")
+    return raw, document
+
+
+def _await_pr_publication(github_repo, github_ref, hf_repo, *, opener=urllib.request.urlopen,
+                          pause=time.sleep, clock=time.monotonic):
+    """Preflight only. A stable revision and the full proof are still required."""
+    # Keep the eight-sample ceiling. A queued main publish can take several
+    # minutes. Reserve at least seven of the job's 15 minutes for checkout,
+    # the independent stable revision proof, full byte comparison and upload.
+    deadline = clock() + 480
+    initial = _space_revision(hf_repo, opener=opener)
+
+    def published(revision):
+        _, document = _published_manifest(hf_repo, revision, opener)
+        source = document.get("source")
+        sha = source.get("git_commit") if isinstance(source, dict) else None
+        if not isinstance(sha, str) or not SHA_RE.fullmatch(sha):
+            raise ParityError("release manifest lacks an exact source commit")
+        return sha
+
+    def require_current_base():
+        url = f"https://api.github.com/repos/{github_repo}/git/ref/heads/main"
+        ref = json.loads(_read_url(url, opener=opener, max_bytes=16 * 1024))
+        target = ref.get("object") if isinstance(ref, dict) else None
+        if (not isinstance(target, dict) or target.get("type") != "commit"
+                or target.get("sha") != github_ref or ref.get("ref") != "refs/heads/main"):
+            raise ParityError("PUBLICATION_LAG: cannot confirm PR base is still protected main")
+
+    previous = published(initial)
+    if previous == github_ref:
+        return initial
+    # A newer, unrelated or unprovable publication cannot be explained by lag.
+    require_current_base()
+    verify_ancestry(github_repo, base_ref=previous, github_ref=github_ref, opener=opener)
+    print(f"PUBLICATION_LAG: waiting for {github_ref} after {previous}", file=sys.stderr)
+    for delay in (15, 15, 30, 60, 75, 75, 90, 90):
+        if clock() + delay >= deadline:
+            break
+        pause(delay)
+        if clock() >= deadline:
+            break
+        if delay >= 60:
+            # Stop polling a superseded base even when the Space is unchanged.
+            require_current_base()
+            if clock() >= deadline:
+                break
+        current = _space_revision(hf_repo, opener=opener)
+        if current != initial:
+            if published(current) != github_ref:
+                raise ParityError("PUBLICATION_LAG: next publication is not the exact PR base")
+            require_current_base()
+            if clock() <= deadline:
+                return current
+            break
+    raise ParityError(f"PUBLICATION_LAG: timed out waiting for protected github_ref={github_ref}")
+
+
+def _admit_revision(args):
+    expected = None
+    # Only the base-controlled pull request job can wait. Post-deploy proofs,
+    # candidate comparisons and direct CLI invocations remain single-shot.
+    if (not args.base_ref and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
+            and os.environ.get("GITHUB_JOB") == "hf-module-drift"
+            and os.environ.get("SOURCE_REF") == args.github_ref):
+        expected = _await_pr_publication(args.github_repo, args.github_ref, args.hf_repo)
+    revision = resolve_stable_revision(args.hf_repo)
+    if expected is not None and revision != expected:
+        raise ParityError("Hugging Face repository moved after publication preflight")
+    return revision
+
+
 def verify_derived_release_manifest(*, github_repo, github_ref, hf_repo, hf_ref, tree, opener):
     """Re-derive every GENERATED release-manifest value from immutable bytes."""
     if not SHA_RE.fullmatch(github_ref) or not SHA_RE.fullmatch(hf_ref):
@@ -715,13 +794,7 @@ def verify_derived_release_manifest(*, github_repo, github_ref, hf_repo, hf_ref,
     require_blob_bytes(RELEASE_MANIFEST, placeholder, tree.get(RELEASE_MANIFEST))
     if _strict_release_document(placeholder).get("status") != "PLACEHOLDER_UNTIL_CI_GENERATED":
         raise ParityError("release manifest source is not the committed placeholder")
-    raw = _read_url(f"https://huggingface.co/spaces/{hf_repo}/resolve/{hf_ref}/{RELEASE_MANIFEST}",
-                    opener=opener, max_bytes=RELEASE_MAX_BYTES)
-    document = _strict_release_document(raw)
-    if json.dumps(document, indent=2, sort_keys=True).encode() + b"\n" != raw:
-        raise ParityError("release manifest is not the publisher's canonical serialization")
-    if document.get("status") != "GENERATED":
-        raise ParityError("published release manifest is not GENERATED")
+    raw, document = _published_manifest(hf_repo, hf_ref, opener)
     source = document.get("source") if isinstance(document.get("source"), dict) else {}
     if source.get("git_commit") != github_ref:
         raise ParityError(
@@ -848,7 +921,7 @@ def verify_parity(args: argparse.Namespace, evidence: dict) -> int:
 
     args.report_out.unlink(missing_ok=True)
 
-    hf_ref = resolve_stable_revision(args.hf_repo)
+    hf_ref = _admit_revision(args)
     evidence["immutable_hf_ref"] = hf_ref
     head_tree = github_blob_tree(args.github_repo, github_ref=args.github_ref)
     derived_artifacts = {}

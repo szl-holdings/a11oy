@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-12-27T00:19:27Z",
+  "observedAt": "2026-12-29T02:54:25Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
@@ -27,8 +27,8 @@
     "githubReadinessEntries": 19,
     "huggingFacePublic": {
       "models": 123,
-      "datasets": 160,
-      "spaces": 92,
+      "datasets": 155,
+      "spaces": 91,
       "kernels": 14
     },
     "huggingFaceScope": {
@@ -2558,16 +2558,6 @@
       ]
     },
     {
-      "id": "SZLHOLDINGS/governed-sft-mix-v2",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/governed-sft-mix-v2"
-      ]
-    },
-    {
       "id": "SZLHOLDINGS/high-value-systems-corpus-v1",
       "repoType": "dataset",
       "stage": "inventory",
@@ -2998,16 +2988,6 @@
       ]
     },
     {
-      "id": "SZLHOLDINGS/rag-corpus-v2",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/rag-corpus-v2"
-      ]
-    },
-    {
       "id": "SZLHOLDINGS/readiness-runs",
       "repoType": "dataset",
       "stage": "inventory",
@@ -3138,26 +3118,6 @@
       ]
     },
     {
-      "id": "SZLHOLDINGS/szl-distill-abstention-v3-calib",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/szl-distill-abstention-v3-calib"
-      ]
-    },
-    {
-      "id": "SZLHOLDINGS/szl-distill-v4-calib",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/szl-distill-v4-calib"
-      ]
-    },
-    {
       "id": "SZLHOLDINGS/szl-energy-mcp",
       "repoType": "dataset",
       "stage": "inventory",
@@ -3175,16 +3135,6 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/datasets/SZLHOLDINGS/szl-estate-graph"
-      ]
-    },
-    {
-      "id": "SZLHOLDINGS/szl-evidence",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/szl-evidence"
       ]
     },
     {
@@ -4007,16 +3957,6 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/spaces/SZLHOLDINGS/nexus"
-      ]
-    },
-    {
-      "id": "SZLHOLDINGS/oac-system-health-lab",
-      "repoType": "space",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/spaces/SZLHOLDINGS/oac-system-health-lab"
       ]
     },
     {

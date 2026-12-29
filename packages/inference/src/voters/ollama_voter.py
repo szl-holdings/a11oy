@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# (c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173
+"""
+ollama_voter.py — ensemble voters served by an operator-configured Ollama endpoint.
+
+Kimi K3.1 Pro and Nemotron 3.5 Super run as Ollama cloud models
+(``kimi-k3.1-pro:cloud`` and ``nemotron-3.5-super:cloud``) behind an Ollama
+server the operator runs, usually reached over the operator's tailnet. The
+endpoint comes only from ``A11OY_OLLAMA_URL``; no address is built into served
+code.
+
+A11OY_OLLAMA_ALLOW_CLOUD must be exactly "1" before any request. An endpoint
+alone grants no cloud budget. These voters remain BLOCKED through a11oy. The served
+``/api/a11oy/v4/agent/ask`` route refuses every non-sovereign voter until hard
+budget and concurrency admission exists. Calling ``vote()`` directly is an
+operator-side library path. The hosted Space joins no tailnet, so an endpoint
+reachable only over the tailnet is UNAVAILABLE there.
+
+It never fabricates text. An empty, cut-off or non-final answer, a reply naming a
+different model, a redirect, a non-200 status, a compressed, oversized or
+malformed body, a JSON object with duplicate keys, or a reply that does not
+finish within ``TIMEOUT_SECONDS`` is an error, not a vote. The size bound is
+enforced while the body streams in, and proxy environment variables are not
+used. A literal link-local, unspecified or multicast address is refused; a host
+name is not resolved here, because only the operator sets the endpoint.
+
+Both models reason before answering. Ollama counts that reasoning against
+``num_predict``, so a small ``max_tokens`` can end with no answer text; that is
+reported as an error naming the cause instead of being passed on as a vote.
+"""
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import json
+import os
+from typing import Any, Dict, List, Optional, Set
+from urllib.parse import urlsplit
+
+import httpx
+
+from .base_voter import BaseVoter
+
+OLLAMA_URL_ENV = "A11OY_OLLAMA_URL"
+MAX_RESPONSE_BYTES = 1_000_000
+
+# /api/chat returns a single assistant message. A second result envelope
+# must never be interpreted as a vote, even if its value is empty.
+_CONFLICTING_FIELDS = frozenset({
+    "error", "refusal", "function_call", "tool_request", "tool_requests",
+    "choices", "delta", "response", "text", "output",
+})
+_ROOT_CONFLICTS = _CONFLICTING_FIELDS | {"content", "tool_calls", "images"}
+_MESSAGE_CONFLICTS = _CONFLICTING_FIELDS | {"message"}
+
+
+def ollama_chat_url(raw: str) -> str:
+    """Return the ``/api/chat`` URL for an operator-supplied Ollama base URL.
+
+    Only http(s) with a host is accepted, and the URL may not carry
+    credentials, a query or a fragment. A path prefix (for example a
+    reverse-proxy mount) is kept.
+    """
+    value = (raw or "").strip()
+    parts = urlsplit(value)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"{OLLAMA_URL_ENV} must be an http(s) URL with a host")
+    if parts.username or parts.password or parts.query or parts.fragment:
+        raise ValueError(
+            f"{OLLAMA_URL_ENV} must not carry credentials, a query or a fragment"
+        )
+    try:
+        address = ipaddress.ip_address(parts.hostname)
+    except ValueError:
+        address = None
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    if address is not None and (
+        address.is_link_local or address.is_unspecified or address.is_multicast
+    ):
+        raise ValueError(
+            f"{OLLAMA_URL_ENV} must not name a link-local, unspecified or multicast address"
+        )
+    path = parts.path.rstrip("/")
+    if path.endswith("/api/chat"):
+        return f"{parts.scheme}://{parts.netloc}{path}"
+    return f"{parts.scheme}://{parts.netloc}{path}/api/chat"
+
+
+def _clip(value: Any, limit: int = 80) -> str:
+    text = repr(value)
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _object_without_duplicate_keys(pairs: List[Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate key {_clip(key)} in Ollama response")
+        out[key] = value
+    return out
+
+
+class OllamaChatVoter(BaseVoter):
+    """Shared transport for voters whose model is served by Ollama ``/api/chat``."""
+
+    ENV_VARS = [OLLAMA_URL_ENV]
+    PROVIDER = "Ollama (operator-configured endpoint)"
+    LICENSE = "UNVERIFIED: see the model's own card"
+    CONTEXT_WINDOW = None  # UNKNOWN: not published in this registry
+    TIMEOUT_SECONDS = 120.0
+
+    # Test seam: when set, requests go through this transport instead of the network.
+    _transport: Optional[httpx.AsyncBaseTransport] = None
+
+    def is_available(self) -> bool:
+        return super().is_available() and os.environ.get("A11OY_OLLAMA_ALLOW_CLOUD") == "1"
+
+    def metadata(self) -> Dict[str, Any]:
+        result = super().metadata()
+        if super().is_available() and not self.is_available():
+            result["status"] = "blocked"
+        return result
+
+    def accepted_model_names(self) -> Set[str]:
+        """Model names Ollama may report for this voter's request."""
+        names = {self.MODEL_ID}
+        if self.MODEL_ID.endswith(":cloud"):
+            names.add(self.MODEL_ID[: -len(":cloud")])
+        return names
+
+    async def _call(
+        self,
+        prompt: str,
+        system: Optional[str] = None,
+        max_tokens: int = 512,
+        temperature: float = 0.7,
+        **kwargs: Any,
+    ) -> str:
+        url = ollama_chat_url(os.environ.get(OLLAMA_URL_ENV, ""))
+        if os.environ.get("A11OY_OLLAMA_ALLOW_CLOUD") != "1":
+            raise RuntimeError("Cloud model requests are disabled by operator policy")
+        # Enforce VOTER_INPUT_SCHEMA at the direct caller boundary as well.
+        if not isinstance(prompt, str) or not 1 <= len(prompt) <= 4096:
+            raise ValueError("Invalid prompt length")
+        if system is not None and (not isinstance(system, str) or len(system) > 1024):
+            raise ValueError("Invalid system prompt")
+        if type(max_tokens) is not int or not 1 <= max_tokens <= 8192:
+            raise ValueError("max_tokens must be an integer from 1 to 8192")
+        if type(temperature) not in (float, int) or not 0 <= temperature <= 2:
+            raise ValueError("temperature must be a number from 0 to 2")
+        messages = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
+        payload = {
+            "model": self.MODEL_ID,
+            "messages": messages,
+            "stream": False,
+            "options": {"num_predict": max_tokens, "temperature": float(temperature)},
+        }
+        # Coding requests reserve the bounded generation budget for the answer.
+        # Preserve provider defaults for all callers that omit this option.
+        if kwargs.get("think") is False:
+            payload["think"] = False
+
+        try:
+            raw = await asyncio.wait_for(self._post(url, payload), timeout=self.TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            raise TimeoutError(
+                f"Ollama gave no complete reply within {self.TIMEOUT_SECONDS:g} s"
+            ) from None
+        body = json.loads(raw, object_pairs_hook=_object_without_duplicate_keys)
+        if not isinstance(body, dict):
+            raise ValueError("Ollama response is not a JSON object")
+
+        served = body.get("model")
+        if served not in self.accepted_model_names():
+            raise RuntimeError(f"Ollama served {_clip(served)}, not {self.MODEL_ID!r}")
+        if body.get("done") is not True:
+            raise RuntimeError("Ollama returned a non-final reply (done is not true)")
+
+        message = body.get("message")
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            raise RuntimeError("Ollama did not return an assistant message")
+        # Ollama can include empty lists and private reasoning alongside the
+        # final text. Only the assistant's content is eligible for aggregation.
+        if (not _ROOT_CONFLICTS.isdisjoint(body)
+                or not _MESSAGE_CONFLICTS.isdisjoint(message)
+                or any(message.get(key) not in (None, []) for key in ("images", "tool_calls"))):
+            raise RuntimeError("Ollama did not return a standalone text answer")
+        content = message.get("content")
+        done_reason = body.get("done_reason")
+        if not isinstance(content, str) or not content.strip():
+            raise RuntimeError(
+                "Ollama returned no answer text "
+                f"(done_reason={_clip(done_reason)}); the model may have "
+                "spent the whole token budget reasoning, so raise max_tokens"
+            )
+        if done_reason == "length":
+            raise RuntimeError(
+                "The answer was cut off at the token budget (done_reason='length'); "
+                "raise max_tokens"
+            )
+        if done_reason != "stop":
+            raise RuntimeError("Ollama did not report a normal stop")
+        # JSON escapes can encode lone surrogates that cannot be serialized
+        # by the downstream UTF-8 response or receipt writer.
+        try:
+            content.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("Ollama answer is not valid UTF-8 text") from None
+        return content.strip()
+
+    async def _post(self, url: str, payload: Dict[str, Any]) -> bytes:
+        # trust_env=False: the endpoint is the operator's own server, so proxy
+        # variables in the process environment must not reroute the prompt.
+        async with httpx.AsyncClient(
+            timeout=self.TIMEOUT_SECONDS,
+            follow_redirects=False,
+            trust_env=False,
+            transport=self._transport,
+        ) as client:
+            async with client.stream(
+                "POST", url, json=payload, headers={"Accept-Encoding": "identity"}
+            ) as resp:
+                if resp.status_code != 200:
+                    raise RuntimeError(f"Ollama returned HTTP {resp.status_code}")
+                encoding = resp.headers.get("Content-Encoding", "").strip().lower()
+                if encoding not in ("", "identity"):
+                    raise RuntimeError("Ollama reply is encoded; only identity is accepted")
+                declared = resp.headers.get("Content-Length")
+                if declared is not None:
+                    if not declared.strip().isdigit():
+                        raise RuntimeError("Ollama sent an invalid Content-Length")
+                    if int(declared) > MAX_RESPONSE_BYTES:
+                        raise RuntimeError("Ollama response exceeds the size bound")
+                raw = bytearray()
+                # Only identity reaches this point, so aiter_bytes decompresses nothing.
+                async for chunk in resp.aiter_bytes():
+                    raw.extend(chunk)
+                    if len(raw) > MAX_RESPONSE_BYTES:
+                        raise RuntimeError("Ollama response exceeds the size bound")
+                return bytes(raw)
+
+
+class KimiK31ProVoter(OllamaChatVoter):
+    """Kimi K3.1 Pro (Moonshot AI), served as an Ollama cloud model."""
+
+    VOTER_ID = "kimi-k3.1-pro"
+    MODEL_ID = "kimi-k3.1-pro:cloud"
+
+
+class Nemotron35SuperVoter(OllamaChatVoter):
+    """Nemotron 3.5 Super (NVIDIA), served as an Ollama cloud model."""
+
+    VOTER_ID = "nemotron-3.5-super"
+    MODEL_ID = "nemotron-3.5-super:cloud"
