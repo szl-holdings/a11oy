@@ -40,7 +40,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .base_voter import BaseVoter
+from .base_voter import BaseVoter, token_usage
 
 OLLAMA_URL_ENV = "A11OY_OLLAMA_URL"
 MAX_RESPONSE_BYTES = 1_000_000
@@ -138,6 +138,19 @@ class OllamaChatVoter(BaseVoter):
         temperature: float = 0.7,
         **kwargs: Any,
     ) -> str:
+        text, _ = await self._call_with_usage(
+            prompt=prompt, system=system, max_tokens=max_tokens, temperature=temperature, **kwargs
+        )
+        return text
+
+    async def _call_with_usage(
+        self,
+        prompt: str,
+        system: Optional[str] = None,
+        max_tokens: int = 512,
+        temperature: float = 0.7,
+        **kwargs: Any,
+    ) -> tuple[str, Optional[Dict[str, int]]]:
         url = ollama_chat_url(os.environ.get(OLLAMA_URL_ENV, ""))
         if os.environ.get("A11OY_OLLAMA_ALLOW_CLOUD") != "1":
             raise RuntimeError("Cloud model requests are disabled by operator policy")
@@ -161,10 +174,6 @@ class OllamaChatVoter(BaseVoter):
             "think": False,
             "options": {"num_predict": max_tokens, "temperature": float(temperature)},
         }
-        # Coding requests reserve the bounded generation budget for the answer.
-        # Preserve provider defaults for all callers that omit this option.
-        if kwargs.get("think") is False:
-            payload["think"] = False
 
         try:
             raw = await asyncio.wait_for(self._post(url, payload), timeout=self.TIMEOUT_SECONDS)
@@ -212,7 +221,8 @@ class OllamaChatVoter(BaseVoter):
             content.encode("utf-8")
         except UnicodeEncodeError:
             raise ValueError("Ollama answer is not valid UTF-8 text") from None
-        return content.strip()
+        # Keep counters with this response. Registry voters are shared between requests.
+        return content.strip(), token_usage(body.get("prompt_eval_count"), body.get("eval_count"))
 
     async def _post(self, url: str, payload: Dict[str, Any]) -> bytes:
         # trust_env=False: the endpoint is the operator's own server, so proxy

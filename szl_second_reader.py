@@ -58,6 +58,8 @@ import szl_verify_nine
 KIND = "szl.second-reader/v1"
 DEFAULT_PROPOSER_ID = "kimi-k3.1-pro"
 DEFAULT_READER_ID = "nemotron-3.5-super"
+CODING_PAIR = ((DEFAULT_PROPOSER_ID, "kimi-k3.1-pro:cloud"),
+               (DEFAULT_READER_ID, "nemotron-3.5-super:cloud"))
 RECEIPT_ORGAN = "second-reader"
 PUBLIC_ROUTE = "BLOCKED"
 MAX_PROMPT_CHARS = 4096
@@ -306,13 +308,24 @@ async def _vote(voter: Any, prompt: str, system: str, max_tokens: int,
     return out
 
 
+def _reported_usage(out: dict) -> Optional[dict]:
+    """Allow-list only complete counter pairs from successful votes."""
+    counts = out.get("usage")
+    if out.get("status") != "ok" or type(counts) is not dict:
+        return None
+    # As with the voter lookup, keep offline replay independent of provider imports.
+    from packages.inference.src.voters.base_voter import token_usage
+    return token_usage(counts.get("input_tokens"), counts.get("output_tokens"))
+
+
 def _voter_summary(voter_id: str, voter: Any, out: Optional[dict]) -> dict:
     out = out or {}
     return {"voter_id": voter_id,
             "model_id": getattr(voter, "MODEL_ID", None) if voter else None,
             "status": out.get("status"),
             "reason": out.get("reason"),
-            "latency_ms": out.get("latency_ms")}
+            "latency_ms": out.get("latency_ms"),
+            "usage": _reported_usage(out)}
 
 
 def _reader_prompt(question: str, answer: str, checks: tuple) -> str:
@@ -395,7 +408,8 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
                       timeout_s: float = DEFAULT_TIMEOUT_S,
                       max_tokens: int = DEFAULT_PROPOSER_MAX_TOKENS,
                       reader_max_tokens: int = DEFAULT_READER_MAX_TOKENS,
-                      concise: bool = False) -> dict:
+                      concise: bool = False,
+                      require_coding_pair: bool = False) -> dict:
     """Run one governed propose-then-read pass. Never raises on model failure."""
     frozen = _freeze_checks(checks)
     check_ids = [c["id"] for c in frozen]
@@ -441,6 +455,12 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
             "gm": (result["admit"] or {}).get("gm"),
             "tau": tau,
         }
+        usage = {role: (result[role] or {}).get("usage") for role in ("proposer", "reader")}
+        result["usage"] = usage
+        if any(counts is not None for counts in usage.values()):
+            # Bind observed counts to this verdict without changing unmetered payloads.
+            payload["usage"] = {role: counts.copy() if counts is not None else None
+                                for role, counts in usage.items()}
         if stage == "admit":
             # Keep the ordered rubric and effective weights alongside the digest.
             # Neither the question, proposal nor check text enters this record.
@@ -485,6 +505,13 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         return finish(szl_verify_nine.UNAVAILABLE, "proposer", problem)
     if reader_problem:
         return finish(szl_verify_nine.UNAVAILABLE, "reader", reader_problem)
+
+    if require_coding_pair:
+        # Resolve both before dispatch. A registry key alone cannot identify the model.
+        actual = tuple((getattr(obj, "VOTER_ID", None), getattr(obj, "MODEL_ID", None))
+                       for obj in (proposer_obj, reader_obj))
+        if actual != CODING_PAIR or (proposer_id, reader_id) != (DEFAULT_PROPOSER_ID, DEFAULT_READER_ID):
+            return finish(szl_verify_nine.BLOCKED, "setup", "CODING_PAIR_MISMATCH")
 
     # Registry aliases may name one object or the same Ollama model twice.
     def model_key(voter: Any) -> str:
@@ -563,15 +590,22 @@ def coding_review_sync(task: str, *, declared: str, weights=None) -> dict:
     prompt = ("Propose a concise implementation and regression tests. "
               "Do not claim to have run them.\n\n" + task)
     out = second_read_sync(prompt, checks=CODING_CHECKS, weights=weights,
-                           declared=declared, max_tokens=2048, concise=True)
+                           declared=declared, max_tokens=2048, concise=True,
+                           require_coding_pair=True)
     result = {key: out[key] for key in (
         "advisory", "public_route", "status", "reason", "stage", "receipt", "replay")}
+    result["usage"] = out["usage"]
     result["proposal"] = None
     if out["stage"] == "admit":
         try:
             replay = replay_decision(out["replay"], checks=CODING_CHECKS,
                                      payload_digest=out["receipt"]["payload_digest"])
-            if (out["status"] != replay["status"] or replay["admit"] != out["admit"]
+            record = out["replay"]
+            pair = ((record["proposer"], record["proposer_model"]),
+                    (record["reader"], record["reader_model"]))
+            if (pair != CODING_PAIR
+                    or record.get("usage", {"proposer": None, "reader": None}) != out["usage"]
+                    or out["status"] != replay["status"] or replay["admit"] != out["admit"]
                     or _sha256(prompt) != out["replay"]["prompt_sha256"]
                     or not isinstance(out["answer"], str)
                     or _sha256(out["answer"]) != out["replay"]["answer_sha256"]):
