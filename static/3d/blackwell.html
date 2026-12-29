@@ -555,7 +555,7 @@
           <h2 id="poolHeading">Blackwell <span id="node">—</span></h2>
           <span class="stamp" id="poolState" role="status">Unknown</span>
         </div>
-        <p id="poolMsg">Waiting for the Space to report its pool.</p>
+        <p id="poolMsg" role="status">Waiting for the Space to report its pool.</p>
         <div class="metrics" role="group" aria-label="Cumulative pool counts">
           <div class="metric">
             <div class="micro">Declared</div>
@@ -1010,6 +1010,48 @@
           return { name, ready: x.ready, explanation, reading: describeEvidence(i, hits[0]) };
         });
       }
+      // Preserve UTC microseconds for equality. Date.parse alone truncates them.
+      function utcKey(value) {
+        if (typeof value !== 'string') return null;
+        const m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?(?:Z|\+00:00)$/.exec(value);
+        if (!m) return null;
+        const ms = Date.parse(value);
+        if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 19) !== m[1]) return null;
+        return m[1] + '.' + (m[2] || '').padEnd(6, '0') + 'Z';
+      }
+      function receiptMatch(m, blackwell) {
+        if (!blackwell?.ready) return 'none';
+        const compute = m.capabilities.filter((c) => c?.category === 'compute');
+        const tile = compute[0];
+        if (
+          compute.length !== 1 ||
+          tile.name !== 'Sovereign compute fabric' ||
+          tile.operational_readiness?.ready !== true ||
+          tile.inference_verified !== true ||
+          tile.sovereign_inference_verified !== true ||
+          !Array.isArray(tile.inference_evidence) ||
+          tile.inference_evidence.length !== tile.inference_verified_nodes
+        ) return 'unconfirmed';
+        const ids = new Set();
+        let match = false;
+        for (const row of tile.inference_evidence) {
+          const id = row?.node;
+          if (typeof id !== 'string' || !id || id !== id.trim() || ids.has(id.toLowerCase()))
+            return 'unconfirmed';
+          ids.add(id.toLowerCase());
+          if (id !== blackwell.node_id) continue;
+          const receipt = blackwell.inference_receipt;
+          const observed = utcKey(row.observed_at);
+          match =
+            row.model_id === receipt.model_id &&
+            row.receipt_sha256 === receipt.receipt_sha256 &&
+            observed !== null &&
+            observed === utcKey(receipt.observed_at) &&
+            instant(receipt.observed_at) <= instant(m.timestamp_utc) + 30000;
+        }
+        if (!match) return 'unconfirmed';
+        return blackwell.state === 'SERVING' ? 'serving' : 'qualified';
+      }
       function inspect(m, p) {
         const mt = instant(m.timestamp_utc),
           pt = instant(p.generated_at);
@@ -1024,7 +1066,7 @@
         requireValue(Number.isInteger(age) && age >= 30 && age <= 3600);
         const names = new Set(),
           totals = levels.map(() => 0);
-        let node = 'Absent',
+        let node = 'Absent', blackwell = null,
           unknown = 0,
           reason = 'absent';
         for (const n of p.nodes) {
@@ -1075,6 +1117,7 @@
           }
           if (id.toLowerCase() === 'blackwell-primary') {
             requireValue(id === 'blackwell-primary' && n.kind === 'sovereign-gpu' && n.sovereign === true);
+            blackwell = n;
             node = n.state[0] + n.state.slice(1).toLowerCase();
             reason = [
               'unconfigured',
@@ -1104,6 +1147,7 @@
             node,
             reason,
             unknown,
+            receipt_match: receiptMatch(m, blackwell),
           },
           release_authorized: false,
         };
@@ -1222,9 +1266,15 @@
           qualified: ['Qualified', 'This Space reports a fresh successful test. Serving-path evidence is still missing.'],
           serving: ['Serving', 'This Space reports a recent serving-path success. Current load and release approval remain separate.'],
         }[reason] ?? ['Unknown', 'No verified pool reading.'];
-        by('poolState').textContent = title;
-        by('poolState').classList.toggle('ok', reason === 'serving');
-        by('poolMsg').textContent = detail;
+        const match = data?.pool.receipt_match;
+        const confirmed = match === 'serving' || match === 'qualified';
+        by('poolState').textContent = match === 'unconfirmed' ? 'Match unconfirmed' : title;
+        by('poolState').classList.toggle('ok', match === 'serving');
+        by('poolMsg').textContent = match === 'unconfirmed'
+          ? 'The pool reports a receipt. The manifest does not confirm the same Blackwell observation.'
+          : confirmed
+            ? detail + ' The model, receipt and time agree across both readings. This view does not verify signatures.'
+            : detail;
         by('coverage').textContent = data
           ? 'Configured nodes with unknown transport · ' + data.pool.unknown + '.'
           : 'Probe coverage unknown.';
