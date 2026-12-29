@@ -93,10 +93,18 @@ def test_eval_run_sovereign():
 
 def test_agentloop_run_sovereign():
     c = _build_client()
-    r = c.post(f"/api/{NS}/v1/agentloop/run", json={
+    route = f"/api/{NS}/v1/agentloop/run"
+    payload = {
         "task": "State your doctrine in one line.",
         "model_id": "szl-sovereign-local",
-    })
+    }
+    headers = {"Authorization": "Bearer agentloop-flywheel-test-only"}
+    with patch.dict(os.environ, {"A11OY_CODE_ADMIN_KEY": "agentloop-flywheel-test-only",
+                                 "A11OY_CODE_TENANT": "flywheel-fixture"}):
+        assert c.post(route, json=payload).status_code == 401
+        assert c.post(route, json=payload, headers=headers).status_code == 403
+        headers["x-a11oy-tenant"] = "flywheel-fixture"
+        r = c.post(route, json=payload, headers=headers)
     assert r.status_code == 200, r.text
     j = r.json()
     sov = _sov_block(j)
