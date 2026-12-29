@@ -122,6 +122,10 @@ def test_private_chat_measures_only_host_window(peers):
     for _, _, headers in peers.calls:
         assert not any(key.lower().startswith(("authorization", "x-szl-", "cf-")) for key in headers)
     assert peers.request["model"] == MODEL and peers.request["stream"] is False
+    assert peers.request["chat_template_kwargs"] == {"enable_thinking": False}
+    assert peers.request["chat_template_kwargs"]["enable_thinking"] is False
+    assert peers.request["messages"] == [{"role": "user", "content": op._BLACKWELL_PROMPT}]
+    assert peers.request["max_tokens"] == 64 and peers.request["temperature"] == 0
     assert job["tokens"] == 2 and job["window_joules_measured"] == 2.5
     assert job["joules_measured"] is None and job["joules_label"] == "SAMPLE"
     assert job["window_evidence"]["gpu_windows"][0]["gpu_uuid"] == GPU
@@ -188,6 +192,26 @@ def test_no_dispatch_without_verified_preflight(peers, case):
     assert peers.daemon.run_once() == []
     assert len(peers.calls) == 1 and not hasattr(peers, "request")
     assert not peers.chain and peers.daemon.status()["nodes_degraded"] == ["Sovereign GPU 4"]
+
+
+@pytest.mark.parametrize("model", ["qwen3-8b-instruct", "qwen3-4b", "qwen2.5-8b", "other"])
+def test_template_override_is_specific_to_exact_probe_model(peers, monkeypatch, model):
+    # Test request serialization only. These models do not pass the restricted route.
+    monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", model)
+    peers.completion["model"] = model
+    assert op._Blackwell.configured().generate() == 2
+    assert peers.request == {
+        "model": model, "messages": [{"role": "user", "content": op._BLACKWELL_PROMPT}],
+        "stream": False, "max_tokens": 64, "temperature": 0,
+    }
+
+
+@pytest.mark.parametrize("content", ["", "<think></think>READY", "READY later"])
+def test_probe_does_not_recover_or_retry_inexact_answers(peers, content):
+    peers.completion["choices"][0]["message"]["content"] = content
+    assert peers.daemon.run_once() == []
+    assert [p for m, p, _ in peers.calls if m == "POST"] == ["/v1/chat/completions"]
+    assert not peers.chain and peers.daemon.status()["jobs_done"] == 0
 
 
 @pytest.mark.parametrize("case", [
@@ -672,6 +696,53 @@ def test_blackwell_config_missing_keys(key, code):
     assert op._blackwell_config_errors(env) == (code,)
 
 
+@pytest.mark.parametrize("model,status,public_code", [
+    (None, "MISSING", "MODEL_ID_MISSING"),
+    ("", "MISSING", "MODEL_ID_MISSING"),
+    ("  ", "INVALID", "MODEL_ID_INVALID"),
+    ("not/a-local-alias", "INVALID", "MODEL_ID_INVALID"),
+])
+@pytest.mark.parametrize("args", [
+    [], ["--probe"], ["--model-file", "unused"],
+    ["--configuration"], ["--preflight"], ["--enrollment-probe"],
+])
+def test_operator_distinguishes_missing_from_malformed(monkeypatch, capsys, model, status, public_code, args):
+    from tools import check_blackwell_operator as check
+
+    monkeypatch.setattr(op, "_forward_json", lambda *a, **kw: pytest.fail("unexpected forward"))
+    monkeypatch.setattr(check, "_check_file", lambda *a, **kw: pytest.fail("unexpected file check"))
+    with patch.dict(os.environ, {}, clear=True):
+        if model is not None:
+            monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", model)
+        assert op._blackwell_route_snapshot()["result"] == public_code
+        assert check.main(args) == 2
+        raw = capsys.readouterr().out
+        doc = json.loads(raw)
+        assert doc["model_id_status"] == status
+        detailed = args in (["--configuration"], ["--preflight"], ["--enrollment-probe"])
+        assert doc["result"] == ("CONFIGURATION_INVALID" if detailed else "MODEL_ID_INVALID")
+        if detailed:
+            assert doc["route_result"] == "MODEL_ID_INVALID"
+            assert "MODEL_ID_INVALID" in doc["configuration_errors"]
+        assert not doc["execution_authority"] and not doc["production_ready"]
+        assert not doc["inference_requested"] and not doc["receipt_emitted"]
+        assert "not/a-local-alias" not in raw
+
+
+def test_route_only_discards_id_status_on_rotation(monkeypatch):
+    from tools import check_blackwell_operator as check
+
+    def rotate(model):
+        monkeypatch.delenv("A11OY_BLACKWELL_MODEL_ID")
+        return "ROUTE_MATCH_ONLY"
+
+    monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", MODEL)
+    monkeypatch.setattr(op, "_blackwell_route_check", rotate)
+    report = check.check()
+    assert report["result"] == "PRIVATE_ROUTE_UNAVAILABLE"
+    assert report["model_id_status"] == report["route"] == "NOT_CHECKED"
+
+
 def test_configuration_cli_reports_all_errors_and_route_independently(monkeypatch, capsys):
     from tools import check_blackwell_operator as check
 
@@ -695,6 +766,7 @@ def test_configuration_cli_reports_all_errors_and_route_independently(monkeypatc
         report = json.loads(raw)
         assert report["result"] == "CONFIGURATION_INVALID"
         assert report["route_result"] == "ROUTE_MODEL_MISMATCH"
+        assert report["model_id_status"] == "VALID_FORMAT"
         assert report["configuration_errors"] == ["DIGEST_INVALID", "GPU_UUID_INVALID", "PORTS_NOT_DISTINCT"]
         assert all(value not in raw for value in ("private-alias", "private-gpu", "65535", "F" * 64))
 
@@ -730,6 +802,7 @@ def test_configuration_change_during_route_prevents_success(monkeypatch):
     assert report["result"] == "CONFIGURATION_CHANGED"
     assert report["route"] == report["route_result"] == "NOT_CHECKED"
     assert report["configuration_errors"] == ["CONFIGURATION_CHANGED"]
+    assert report["model_id_status"] == "NOT_CHECKED"
 
 
 
@@ -831,6 +904,7 @@ def test_enrollment_refuses_configuration_rotation(enrollment, monkeypatch):
     doc = check.check_enrollment()
     assert doc["result"] == "CONFIGURATION_CHANGED"
     assert doc["policy"] == doc["trust"] == doc["meter"] == "NOT_CHECKED"
+    assert doc["model_id_status"] == "NOT_CHECKED"
     assert peers.calls == []
 
 

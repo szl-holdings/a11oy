@@ -25,9 +25,9 @@ enforced while the body streams in, and proxy environment variables are not
 used. A literal link-local, unspecified or multicast address is refused; a host
 name is not resolved here, because only the operator sets the endpoint.
 
-Both models reason before answering. Ollama counts that reasoning against
-``num_predict``, so a small ``max_tokens`` can end with no answer text; that is
-reported as an error naming the cause instead of being passed on as a vote.
+Request answer-only generation from both cloud models. Ollama counts thinking
+against ``num_predict``. Providers may ignore the request, so an empty or
+truncated reply still fails without a retry or a larger token budget.
 """
 from __future__ import annotations
 
@@ -44,6 +44,15 @@ from .base_voter import BaseVoter
 
 OLLAMA_URL_ENV = "A11OY_OLLAMA_URL"
 MAX_RESPONSE_BYTES = 1_000_000
+
+# /api/chat returns a single assistant message. A second result envelope
+# must never be interpreted as a vote, even if its value is empty.
+_CONFLICTING_FIELDS = frozenset({
+    "error", "refusal", "function_call", "tool_request", "tool_requests",
+    "choices", "delta", "response", "text", "output",
+})
+_ROOT_CONFLICTS = _CONFLICTING_FIELDS | {"content", "tool_calls", "images"}
+_MESSAGE_CONFLICTS = _CONFLICTING_FIELDS | {"message"}
 
 
 def ollama_chat_url(raw: str) -> str:
@@ -149,8 +158,13 @@ class OllamaChatVoter(BaseVoter):
             "model": self.MODEL_ID,
             "messages": messages,
             "stream": False,
+            "think": False,
             "options": {"num_predict": max_tokens, "temperature": float(temperature)},
         }
+        # Coding requests reserve the bounded generation budget for the answer.
+        # Preserve provider defaults for all callers that omit this option.
+        if kwargs.get("think") is False:
+            payload["think"] = False
 
         try:
             raw = await asyncio.wait_for(self._post(url, payload), timeout=self.TIMEOUT_SECONDS)
@@ -171,8 +185,11 @@ class OllamaChatVoter(BaseVoter):
         message = body.get("message")
         if not isinstance(message, dict) or message.get("role") != "assistant":
             raise RuntimeError("Ollama did not return an assistant message")
-        if (any(message.get(key) not in (None, []) for key in ("images", "tool_calls"))
-                or body.get("error") is not None):
+        # Ollama can include empty lists and private reasoning alongside the
+        # final text. Only the assistant's content is eligible for aggregation.
+        if (not _ROOT_CONFLICTS.isdisjoint(body)
+                or not _MESSAGE_CONFLICTS.isdisjoint(message)
+                or any(message.get(key) not in (None, []) for key in ("images", "tool_calls"))):
             raise RuntimeError("Ollama did not return a standalone text answer")
         content = message.get("content")
         done_reason = body.get("done_reason")
@@ -189,6 +206,12 @@ class OllamaChatVoter(BaseVoter):
             )
         if done_reason != "stop":
             raise RuntimeError("Ollama did not report a normal stop")
+        # JSON escapes can encode lone surrogates that cannot be serialized
+        # by the downstream UTF-8 response or receipt writer.
+        try:
+            content.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("Ollama answer is not valid UTF-8 text") from None
         return content.strip()
 
     async def _post(self, url: str, payload: Dict[str, Any]) -> bytes:

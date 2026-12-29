@@ -66,6 +66,19 @@ def test_unavailable_without_endpoint(monkeypatch):
     assert seen == []
 
 
+@pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+def test_bounded_answer_request_preserves_caps_and_rejects_exhaustion(endpoint, cls):
+    voter = cls()
+    result, calls = _vote(voter, lambda _: _reply(voter.MODEL_ID, "", "length"))
+    assert len(calls) == 1
+    body = json.loads(calls[0].content)
+    assert body["think"] is False
+    assert body["stream"] is False
+    assert body["options"]["num_predict"] == 256
+    assert result["status"] == "error"
+    assert result["text"] is None
+
+
 def test_kimi_vote_requests_cloud_model_and_returns_answer(endpoint):
     result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "  ready \n"))
     assert result["status"] == "ok"
@@ -381,3 +394,48 @@ def test_reject_malformed_or_non_text_fields(endpoint, key, value):
     body["message"][key] = value
     result, _ = _vote(KimiK31ProVoter(), lambda _: httpx.Response(200, json=body))
     assert result["status"] == "error" and result["text"] is None
+
+
+@pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+@pytest.mark.parametrize("where,field,value", [
+    ("root", "error", None), ("root", "refusal", ""),
+    ("root", "tool_calls", []), ("root", "function_call", None),
+    ("root", "choices", []), ("root", "delta", {}),
+    ("root", "response", "other answer"), ("root", "content", "another answer"),
+    ("root", "text", ""), ("root", "images", ["image"]),
+    ("message", "error", "provider detail"), ("message", "refusal", "declined"),
+    ("message", "function_call", {}), ("message", "choices", []),
+    ("message", "response", "another answer"), ("message", "delta", False),
+    ("message", "text", "alternative"), ("message", "message", {}),
+])
+def test_reject_competing_answers_at_either_level(endpoint, cls, where, field, value):
+    voter = cls()
+    data = _reply(voter.MODEL_ID, "ready").json()
+    target = data if where == "root" else data["message"]
+    target[field] = value
+    result, seen = _vote(voter, lambda _: httpx.Response(200, json=data))
+    assert len(seen) == 1
+    assert result["status"] == "error" and result["text"] is None
+    assert "provider detail" not in result["reason"]
+
+
+@pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+@pytest.mark.parametrize("empty", [None, []])
+def test_reasoning_and_empty_optional_lists_keep_only_the_answer(endpoint, cls, empty):
+    voter = cls()
+    data = _reply(voter.MODEL_ID.removesuffix(":cloud"), "  café ☕  ").json()
+    data.update(eval_count=8, total_duration=321)
+    data["message"].update(images=empty, tool_calls=empty)
+    result, _ = _vote(voter, lambda _: httpx.Response(200, json=data))
+    assert result["status"] == "ok" and result["text"] == "café ☕"
+    assert "private reasoning" not in json.dumps(result)
+
+
+def test_invalid_unicode_cannot_become_a_vote(endpoint):
+    voter = KimiK31ProVoter()
+    data = _reply(voter.MODEL_ID, "ok").json()
+    data["message"]["content"] = "unserializable \ud800"
+    raw = json.dumps(data).encode()
+    result, _ = _vote(voter, lambda _: httpx.Response(200, content=raw))
+    assert result["status"] == "error" and result["text"] is None
+    assert "unserializable" not in result["reason"]
