@@ -352,8 +352,11 @@ console.log('operator polling and dispatch diagnostics passed');
 // Start the complete operator script. Extracting functions alone cannot detect
 // references crossing the page's separate telemetry and operator closures.
 {
-  const script = Array.from(page.matchAll(/<script>([\s\S]*?)<\/script>/g))
-    .find(match => match[1].includes('function tickSlow()'))[1];
+  const tick = page.indexOf('function tickSlow()');
+  const start = page.lastIndexOf('<script>', tick);
+  const end = page.indexOf('</script>', tick);
+  assert.ok(start >= 0 && start < tick && end > tick);
+  const script = page.slice(start + '<script>'.length, end);
   const reads = [];
   const intervals = new Map();
   const api = '/api/a11oy/v1';

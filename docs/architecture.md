@@ -160,7 +160,7 @@ Honesty is structural here: a defense buyer's first question is *what actually w
 
 | Capability | Status | Evidence |
 |---|---|---|
-| Signed provenance per action | **HAVE** | `szl_provenance`, `szl_dsse`, `szl_khipu*`; `POST /khipu/verify` |
+| Signed provenance per action | **UNKNOWN** | hash-chained receipts (`szl_provenance`, `szl_khipu*`; `POST /khipu/verify`); DSSE/ECDSA signature (`szl_dsse`) only when `SZL_COSIGN_PRIVATE_PEM` is set, otherwise UNSIGNED; no signed action envelope has been independently verified, matching the README *Honest status* row |
 | Energy / joule per job | **MODELED / MEASURED** | `szl_energy_operator` → `szl_energy_ledger`; externally observed telemetry is environment-dependent, otherwise values are **SAMPLE/DEGRADED** |
 | Doctrine gate before act | **HAVE** | `a11oy_constitution`, `szl_governance_gateway`, `szl_lambda_tripwire` |
 | Honest labels (MEASURED/SAMPLE/ROADMAP) | **HAVE** | `.doctrine-allowlist` + doctrine-grep CI gate; `szl_joules_truth` |

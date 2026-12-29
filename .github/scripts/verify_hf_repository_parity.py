@@ -720,7 +720,10 @@ def _published_manifest(hf_repo, hf_ref, opener):
 def _await_pr_publication(github_repo, github_ref, hf_repo, *, opener=urllib.request.urlopen,
                           pause=time.sleep, clock=time.monotonic):
     """Preflight only. A stable revision and the full proof are still required."""
-    deadline = clock() + 120
+    # Keep the eight-sample ceiling. A queued main publish can take several
+    # minutes. Reserve at least seven of the job's 15 minutes for checkout,
+    # the independent stable revision proof, full byte comparison and upload.
+    deadline = clock() + 480
     initial = _space_revision(hf_repo, opener=opener)
 
     def published(revision):
@@ -746,10 +749,17 @@ def _await_pr_publication(github_repo, github_ref, hf_repo, *, opener=urllib.req
     require_current_base()
     verify_ancestry(github_repo, base_ref=previous, github_ref=github_ref, opener=opener)
     print(f"PUBLICATION_LAG: waiting for {github_ref} after {previous}", file=sys.stderr)
-    for _ in range(8):
-        if clock() + 15 > deadline:
+    for delay in (15, 15, 30, 60, 75, 75, 90, 90):
+        if clock() + delay >= deadline:
             break
-        pause(15)
+        pause(delay)
+        if clock() >= deadline:
+            break
+        if delay >= 60:
+            # Stop polling a superseded base even when the Space is unchanged.
+            require_current_base()
+            if clock() >= deadline:
+                break
         current = _space_revision(hf_repo, opener=opener)
         if current != initial:
             if published(current) != github_ref:
