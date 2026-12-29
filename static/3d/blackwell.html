@@ -551,8 +551,8 @@
             <strong id="reachable">—</strong><small>Configured routes</small>
           </div>
           <div class="metric">
-            <div class="micro">Pool ready</div>
-            <strong id="qualified">—</strong><small>Qualified or serving</small>
+            <div class="micro">Pool qualified</div>
+            <strong id="qualified">—</strong><small>Serving <span id="serving">—</span> of these</small>
           </div>
           <div class="metric">
             <div class="micro">Blackwell</div>
@@ -1020,7 +1020,7 @@
           pool_at: p.generated_at,
           expires_at: new Date(end).toISOString(),
           checks: checks(m),
-          pool: { declared: totals[0], reachable: totals[2], qualified: totals[4], node },
+          pool: { declared: totals[0], reachable: totals[2], qualified: totals[4], serving: totals[5], node },
           release_authorized: false,
         };
       }
@@ -1074,18 +1074,38 @@
           routeTimer = setTimeout(expireRoute, left);
         }
       }
-      async function refreshRoute() {
-        const id = ++routeRequest;
+      // Bound both network and body reads. A suspended tab can delay its timer,
+      // and a body reader can ignore abort. Never publish a late result.
+      async function withinDeadline(budget, readValue) {
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 4000);
-        showRoute(null, true);
+        const elapsed = () => globalThis.performance?.now() ?? Date.now();
+        const wallEnd = Date.now() + budget;
+        const elapsedEnd = elapsed() + budget;
+        const late = () => Date.now() >= wallEnd || elapsed() >= elapsedEnd;
+        let timer;
         try {
-          const value = await readRoute(ctrl.signal);
-          if (id === routeRequest) showRoute(ctrl.signal.aborted ? null : value);
-        } catch {
-          if (id === routeRequest) showRoute(null);
+          const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(Error('Deadline exceeded')), budget);
+          });
+          const result = await Promise.race([readValue(ctrl.signal), timeout]);
+          if (late()) return null;
+          return result;
+        } catch (error) {
+          if (late()) return null;
+          throw error;
         } finally {
           clearTimeout(timer);
+          ctrl.abort();
+        }
+      }
+      async function refreshRoute() {
+        const id = ++routeRequest;
+        showRoute(null, true);
+        try {
+          const value = await withinDeadline(4000, readRoute);
+          if (id === routeRequest) showRoute(value);
+        } catch {
+          if (id === routeRequest) showRoute(null);
         }
       }
       function snapshot(data) {
@@ -1104,25 +1124,23 @@
         by('stamp').textContent = data
           ? new Date(data.manifest_at).toISOString().slice(0, 19).replace('T', ' ') + ' UTC'
           : 'Unverified';
-        for (const k of ['declared', 'reachable', 'qualified', 'node'])
+        for (const k of ['declared', 'reachable', 'qualified', 'serving', 'node'])
           by(k).textContent = data?.pool[k] ?? '—';
-        const node = data?.pool.node,
-          ready = ['Qualified', 'Serving'].includes(node);
-        by('poolState').textContent = !data
-          ? 'Unknown'
-          : node === 'Absent'
-            ? 'Not listed'
-            : ready
-              ? 'Receipt reported'
-              : 'Awaiting qualification';
-        by('poolState').classList.toggle('ok', ready);
-        by('poolMsg').textContent = !data
-          ? 'No verified pool reading.'
-          : node === 'Absent'
-            ? 'The Space does not list Blackwell. Reachability on another machine cannot prove enrollment here.'
-            : ready
-              ? 'The Space reports a fresh, verified inference receipt for Blackwell. This view does not verify signatures independently.'
-              : 'Blackwell is listed. The Space has yet to report a qualifying request with a fresh, verified receipt.';
+        const node = data?.pool.node;
+        const status = {
+          Absent: ['Not listed', 'The Space does not list Blackwell. A reachable host alone cannot prove enrollment.'],
+          Qualified: ['Qualified', 'Blackwell has a qualifying receipt. A request on the serving path remains unconfirmed.'],
+          Serving: [
+            'Serving',
+            'The Space reports a Blackwell receipt from the serving path. This view does not verify signatures independently.',
+          ],
+        };
+        const [label, detail] = data
+          ? status[node] ?? ['Awaiting qualification', 'Blackwell is listed without a fresh qualifying receipt.']
+          : ['Unknown', 'No verified pool reading.'];
+        by('poolState').textContent = label;
+        by('poolState').classList.toggle('ok', node === 'Serving');
+        by('poolMsg').textContent = detail;
         if (data) {
           expiry = Date.parse(data.expires_at);
           expiration = setTimeout(expire, Math.max(0, expiry - Date.now()));
@@ -1161,11 +1179,15 @@
         by('reload').textContent = 'Checking…';
         void refreshRoute();
         update(null, 'Requesting the manifest and compute pool…');
-        const ctrl = new AbortController(),
-          timer = setTimeout(() => ctrl.abort(), 18000);
         try {
-          const [m, p] = await Promise.all(['manifest', 'pool'].map((id) => read(id, ctrl.signal)));
-          const data = inspect(m, p);
+          const data = await withinDeadline(18000, async (signal) => {
+            const [m, p] = await Promise.all(['manifest', 'pool'].map((id) => read(id, signal)));
+            return inspect(m, p);
+          });
+          if (!data) {
+            update(null, 'The 18-second check timed out. Refresh to try again.');
+            return;
+          }
           update(
             data,
             'Space readings expire at ' + data.expires_at.slice(11, 19) + ' UTC. Refresh to check again.',
@@ -1176,8 +1198,6 @@
             'Could not confirm two fresh, consistent readings. Check the source links and refresh.',
           );
         } finally {
-          clearTimeout(timer);
-          ctrl.abort();
           by('reload').disabled = false;
           by('reload').textContent = 'Refresh Space ↻';
         }
@@ -1198,8 +1218,12 @@
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) stop();
         expire();
+        expireRoute();
       });
-      window.addEventListener('pageshow', expire);
+      window.addEventListener('pageshow', () => {
+        expire();
+        expireRoute();
+      });
       refresh();
     </script>
   </body>
