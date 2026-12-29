@@ -1154,18 +1154,38 @@
           routeTimer = setTimeout(expireRoute, left);
         }
       }
-      async function refreshRoute() {
-        const id = ++routeRequest;
+      // Bound both network and body reads. A suspended tab can delay its timer,
+      // and a body reader can ignore abort. Never publish a late result.
+      async function withinDeadline(budget, readValue) {
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 4000);
-        showRoute(null, true);
+        const elapsed = () => globalThis.performance?.now() ?? Date.now();
+        const wallEnd = Date.now() + budget;
+        const elapsedEnd = elapsed() + budget;
+        const late = () => Date.now() >= wallEnd || elapsed() >= elapsedEnd;
+        let timer;
         try {
-          const value = await readRoute(ctrl.signal);
-          if (id === routeRequest) showRoute(ctrl.signal.aborted ? null : value);
-        } catch {
-          if (id === routeRequest) showRoute(null);
+          const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(Error('Deadline exceeded')), budget);
+          });
+          const result = await Promise.race([readValue(ctrl.signal), timeout]);
+          if (late()) return null;
+          return result;
+        } catch (error) {
+          if (late()) return null;
+          throw error;
         } finally {
           clearTimeout(timer);
+          ctrl.abort();
+        }
+      }
+      async function refreshRoute() {
+        const id = ++routeRequest;
+        showRoute(null, true);
+        try {
+          const value = await withinDeadline(4000, readRoute);
+          if (id === routeRequest) showRoute(value);
+        } catch {
+          if (id === routeRequest) showRoute(null);
         }
       }
       function snapshot(data) {
@@ -1195,8 +1215,8 @@
           unverified: ['Probe passed', 'No verified inference receipt. Check the node binding and model digest.'],
           expired: ['Outside time window', 'The verified receipt is stale or future-dated. Check clocks and collect a fresh receipt.'],
           unsuccessful: ['Inference failed', 'The latest verified receipt did not report success. Review the bounded request.'],
-          qualified: ['Qualified only', 'This Space reports a fresh successful test. Serving-path evidence is still missing.'],
-          serving: ['Serving receipt', 'This Space reports a recent serving-path success. Current load and release approval remain separate.'],
+          qualified: ['Qualified', 'This Space reports a fresh successful test. Serving-path evidence is still missing.'],
+          serving: ['Serving', 'This Space reports a recent serving-path success. Current load and release approval remain separate.'],
         }[reason] ?? ['Unknown', 'No verified pool reading.'];
         const match = data?.pool.receipt_match;
         const confirmed = match === 'serving' || match === 'qualified';
@@ -1248,11 +1268,15 @@
         by('reload').textContent = 'Checking…';
         void refreshRoute();
         update(null, 'Requesting the manifest and compute pool…');
-        const ctrl = new AbortController(),
-          timer = setTimeout(() => ctrl.abort(), 18000);
         try {
-          const [m, p] = await Promise.all(['manifest', 'pool'].map((id) => read(id, ctrl.signal)));
-          const data = inspect(m, p);
+          const data = await withinDeadline(18000, async (signal) => {
+            const [m, p] = await Promise.all(['manifest', 'pool'].map((id) => read(id, signal)));
+            return inspect(m, p);
+          });
+          if (!data) {
+            update(null, 'The 18-second check timed out. Refresh to try again.');
+            return;
+          }
           update(
             data,
             'Space readings expire at ' + data.expires_at.slice(11, 19) + ' UTC. Refresh to check again.',
@@ -1263,8 +1287,6 @@
             'Could not confirm two fresh, consistent readings. Check the source links and refresh.',
           );
         } finally {
-          clearTimeout(timer);
-          ctrl.abort();
           by('reload').disabled = false;
           by('reload').textContent = 'Refresh Space ↻';
         }
@@ -1285,8 +1307,12 @@
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) stop();
         expire();
+        expireRoute();
       });
-      window.addEventListener('pageshow', expire);
+      window.addEventListener('pageshow', () => {
+        expire();
+        expireRoute();
+      });
       refresh();
     </script>
   </body>
