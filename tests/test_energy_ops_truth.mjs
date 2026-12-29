@@ -3,6 +3,79 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const page = readFileSync(new URL('../pages/energy-ops.html', import.meta.url), 'utf8');
+
+// Run the page's own banner against a deterministic clock. A timer ID of zero
+// must behave like any other ID, including when a later success replaces it.
+function testLinkExpiry(bannerSource) {
+  let now = 0;
+  const timers = [];
+  const classes = new Set();
+  const elements = {
+    'conn': { classList: { add: c => classes.add(c), remove: c => classes.delete(c) } },
+    'conn-state': { textContent: '' }, 'conn-ts': { textContent: '' },
+  };
+  const ctx = {
+    document: { getElementById: id => elements[id] },
+    Date: class { toLocaleTimeString() { return String(now); } },
+    setTimeout(fn, ms) { return timers.push({ fn, due: now + ms }) - 1; },
+    clearTimeout(id) { timers[id] = null; },
+  };
+  vm.runInNewContext(bannerSource, ctx);
+  function advance(ms) {
+    now += ms;
+    timers.forEach((timer, id) => {
+      if (timer && timer.due <= now) {
+        timers[id] = null;
+        timer.fn();
+      }
+    });
+  }
+  function check(live, stamp) {
+    assert.equal(elements['conn-state'].textContent, live ? 'LIVE' : 'NO-LIVE-DATA');
+    assert.equal(classes.has('degraded'), !live);
+    assert.equal(elements['conn-ts'].textContent, live ? String(stamp) : '—');
+    assert.equal(timers.filter(Boolean).length, live ? 1 : 0);
+  }
+  ctx.markLive(false);
+  check(false);
+  ctx.markLive(true);
+  advance(1000);
+  ctx.markLive(false);
+  check(true, 0);
+  ctx.markLive(true);
+  advance(15000);
+  check(true, 1000);
+  ctx.markLive(false);
+  advance(999);
+  check(true, 1000);
+  advance(1);
+  check(false);
+  ctx.markLive(true);
+  check(true, 17000);
+  advance(16000);
+  check(false);
+}
+const bannerStart = page.indexOf('var linkExpiry = null;');
+assert.ok(bannerStart >= 0);
+testLinkExpiry(page.slice(bannerStart, page.indexOf('</script>', bannerStart)));
+
+// Bound telemetry reads so a stalled fetch also clears the last operator state.
+// Leave the lifecycle POST alone. An aborted write might have been applied.
+const calls = [];
+const pollRead = vm.runInNewContext(
+  page.slice(page.indexOf('function poll(url, opts)'), bannerStart) + '\npoll;',
+  { AbortSignal: { timeout: ms => ({ ms }) }, fetch: async (_url, opts) => {
+    calls.push(opts);
+    throw new Error('offline fixture');
+  } },
+);
+assert.equal((await pollRead('/read')).__error, true);
+assert.equal(calls[0].signal.ms, 12000);
+assert.equal(calls[0].cache, 'no-store');
+await pollRead('/write', { method: 'POST', body: '{}' });
+assert.equal(calls[1].signal, undefined);
+assert.equal(calls[1].body, '{}');
+
 const declaration = page.match(/function renderTodayStatus\(t\) \{[\s\S]*?\n  \}/)?.[0];
 assert.ok(declaration, 'operator status renderer exists');
 assert.match(page, /id="big-joules-chip">UNAVAILABLE/);
@@ -180,12 +253,32 @@ assert.equal(totals, blocked, 'a late poll must not rewind operator state');
 await show({ running: true, node_status: blocked.node_status,
   lung_probe: { [name]: { reason: 'metered_endpoint_excluded' } } });
 assert.deepEqual(notes(), ['Metered endpoint excluded']);
+await show({ running: false, node_status: { A: 'idle', B: 'idle', C: 'idle' },
+  lung_probe: {
+    A: { reachable: false, reason: 'redirect_refused' },
+    B: { reachable: false, reason: 'dns_failure' },
+    C: { reachable: false, reason: 'metered_endpoint_excluded' },
+    unrelated: { reachable: true, reason: 'ok' },
+  } });
+assert.equal(get('probe-detail').textContent, 'Last probes · 0 reached · 2 failed · 1 excluded');
+assert.match(notes()[0], /Redirect refused/);
+for (const [reason, message] of [
+  ['auth_refused', /Authorization refused/], ['access_configuration_error', /check preflight/],
+  ['timeout', /timed out/], ['<do-not-display>', /^Probe failed$/],
+]) {
+  await show({ running: true, node_status: { A: 'idle', B: 'idle', C: 'idle' },
+    lung_probe: { A: { reachable: false, reason }, B: { reachable: true, reason: 'ok' } } });
+  assert.match(notes()[0], message);
+  assert.equal(get('probe-detail').textContent, 'Last probes · 1 reached · 1 failed · 1 unknown');
+}
 await show({ running: true, stub_mode: true, node_status: blocked.node_status });
+assert.match(get('probe-detail').textContent, /Sample mode/);
 assert.match(get('run-text').textContent, /sample mode/);
 assert.deepEqual(notes(), [], 'last poll diagnostics must clear');
 for (const invalid of [{ __error: true }, {}, { running: true, nodes_degraded: 'bad' }]) {
   await show(invalid);
   assert.equal(get('nodes').children.length, 0);
+  assert.equal(get('probe-detail').textContent, '');
   assert.equal(totals, null);
   assert.equal(get('play').disabled, true);
 }
