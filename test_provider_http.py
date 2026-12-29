@@ -88,6 +88,15 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/drip-"):
             status, phase = self.path[len("/drip-"):].split("-", 1)
             self._slow_response(int(status), phase)
+        elif self.path in ("/short-json", "/close-json"):
+            body = b'{"real":true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            if self.path == "/short-json":
+                self.send_header("Content-Length", str(len(body) + 20))
+            self.end_headers()
+            self.wfile.write(body)
+            self.close_connection = True
         elif self.path == "/chunked-json":
             self.send_response(200)
             self.send_header("Transfer-Encoding", "chunked")
@@ -430,6 +439,49 @@ class ProviderHTTPTests(unittest.TestCase):
                 provider_http.http_json(self.base + "/json", error_body_statuses=statuses),
                 (None, "INVALID_ERROR_BODY_STATUSES"),
             )
+
+    def test_truncated_body_is_not_complete_even_if_json_parses(self):
+        self.assertEqual(
+            provider_http.http_json(self.base + "/short-json", allow_private=True),
+            (None, "INCOMPLETE_RESPONSE"),
+        )
+        self.assertEqual(
+            provider_http.http_json(self.base + "/close-json", allow_private=True),
+            ({"real": True}, None),
+        )
+
+    def test_post_address_fallback_stops_before_first_possible_send(self):
+        target = provider_http._Target(
+            url="http://localhost/infer", scheme="http", hostname="localhost",
+            port=80, request_target="/infer", host_header="localhost",
+            origin=("http", "localhost", 80), addresses=("::1", "127.0.0.1"),
+        )
+        for failed_phase in ("connect", "request"):
+            with self.subTest(phase=failed_phase):
+                first, second = mock.Mock(), mock.Mock()
+                first.sock = second.sock = None
+                getattr(first, failed_phase).side_effect = ConnectionError("fixture")
+                with mock.patch.object(provider_http.http.client, "HTTPConnection",
+                                       side_effect=[first, second]) as factory:
+                    response, connection, error = provider_http._request_once(
+                        target, method="POST", body=b"{}", headers={},
+                        deadline=time.monotonic() + 5.0,
+                    )
+                first.close.assert_called_once()
+                if failed_phase == "connect":
+                    first.request.assert_not_called()
+                    self.assertEqual(factory.call_count, 2)
+                    self.assertIsNone(error)
+                    self.assertIs(connection, second)
+                    self.assertIs(response, second.getresponse.return_value)
+                    second.request.assert_called_once()
+                    second._szl_deadline_guard.cancel()
+                    second.close()
+                else:
+                    self.assertEqual((response, connection, error), (None, None, "NETWORK_FAILURE"))
+                    self.assertEqual(factory.call_count, 1)
+                    first.request.assert_called_once()
+                    second.connect.assert_not_called()
 
     def test_post_is_never_replayed_to_second_address_after_lost_acknowledgement(self):
         target = provider_http._Target(

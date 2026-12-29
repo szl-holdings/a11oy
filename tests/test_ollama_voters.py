@@ -381,3 +381,48 @@ def test_reject_malformed_or_non_text_fields(endpoint, key, value):
     body["message"][key] = value
     result, _ = _vote(KimiK31ProVoter(), lambda _: httpx.Response(200, json=body))
     assert result["status"] == "error" and result["text"] is None
+
+
+@pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+@pytest.mark.parametrize("where,field,value", [
+    ("root", "error", None), ("root", "refusal", ""),
+    ("root", "tool_calls", []), ("root", "function_call", None),
+    ("root", "choices", []), ("root", "delta", {}),
+    ("root", "response", "other answer"), ("root", "content", "another answer"),
+    ("root", "text", ""), ("root", "images", ["image"]),
+    ("message", "error", "provider detail"), ("message", "refusal", "declined"),
+    ("message", "function_call", {}), ("message", "choices", []),
+    ("message", "response", "another answer"), ("message", "delta", False),
+    ("message", "text", "alternative"), ("message", "message", {}),
+])
+def test_reject_competing_answers_at_either_level(endpoint, cls, where, field, value):
+    voter = cls()
+    data = _reply(voter.MODEL_ID, "ready").json()
+    target = data if where == "root" else data["message"]
+    target[field] = value
+    result, seen = _vote(voter, lambda _: httpx.Response(200, json=data))
+    assert len(seen) == 1
+    assert result["status"] == "error" and result["text"] is None
+    assert "provider detail" not in result["reason"]
+
+
+@pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+@pytest.mark.parametrize("empty", [None, []])
+def test_reasoning_and_empty_optional_lists_keep_only_the_answer(endpoint, cls, empty):
+    voter = cls()
+    data = _reply(voter.MODEL_ID.removesuffix(":cloud"), "  café ☕  ").json()
+    data.update(eval_count=8, total_duration=321)
+    data["message"].update(images=empty, tool_calls=empty)
+    result, _ = _vote(voter, lambda _: httpx.Response(200, json=data))
+    assert result["status"] == "ok" and result["text"] == "café ☕"
+    assert "private reasoning" not in json.dumps(result)
+
+
+def test_invalid_unicode_cannot_become_a_vote(endpoint):
+    voter = KimiK31ProVoter()
+    data = _reply(voter.MODEL_ID, "ok").json()
+    data["message"]["content"] = "unserializable \ud800"
+    raw = json.dumps(data).encode()
+    result, _ = _vote(voter, lambda _: httpx.Response(200, content=raw))
+    assert result["status"] == "error" and result["text"] is None
+    assert "unserializable" not in result["reason"]
