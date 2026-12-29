@@ -407,7 +407,7 @@ def tenant_tokens() -> dict[str, str]:
         return {}
     try:
         data = json.loads(raw)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return {}
     if not isinstance(data, dict):
         return {}
@@ -419,6 +419,13 @@ def tenant_tokens() -> dict[str, str]:
         # Reject unusable keys before they can mask a valid credential or raise.
         if token != token.strip() or not token.isascii() or not token.isprintable():
             continue
+        # PostgreSQL UTF8 text cannot contain NUL or unpaired Unicode surrogates.
+        if "\x00" in tenant:
+            continue
+        try:
+            tenant.encode("utf-8")
+        except UnicodeEncodeError:
+            continue
         out[token] = tenant
     return out
 
@@ -429,8 +436,12 @@ def resolve_tenant(authorization: str | None) -> tuple[str | None, JSONResponse 
         return None, _err(503, "TENANT_AUTH_UNCONFIGURED", "tenant token map is not configured")
     if not authorization or not authorization.startswith("Bearer "):
         return None, _err(401, "TENANT_AUTH_REQUIRED", "bearer token required")
-    token = authorization[len("Bearer ") :].strip()
-    if not token.isascii() or not token.isprintable():
+    raw_token = authorization[len("Bearer ") :]
+    if not raw_token.isascii() or not raw_token.isprintable():
+        return None, _err(401, "TENANT_AUTH_INVALID", "bearer token rejected")
+    # Preserve the existing ASCII-space normalization only after validation.
+    token = raw_token.strip(" ")
+    if not token:
         return None, _err(401, "TENANT_AUTH_INVALID", "bearer token rejected")
     tenant = None
     for known, mapped in tokens.items():
