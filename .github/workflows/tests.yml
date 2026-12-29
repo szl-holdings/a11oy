@@ -123,6 +123,10 @@ jobs:
           tests/test_second_brain_release_schema.py
           tests/test_verify_second_brain_live.py
           tests/test_forge_profile_runtime.py
+          tests/test_forge_family_artifact_layers.py
+          tests/test_receipt_agent_artifact_reconciliation.py
+          tests/test_khipu_plan_guard.py
+          tests/test_khipu_backend_plan_guard.py
           tests/test_model_catalog_observation.py
           tests/test_ayllu_routes.py
           tests/test_atelier_curated_snapshot.py
