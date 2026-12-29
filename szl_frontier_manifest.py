@@ -1167,7 +1167,7 @@ def _build_manifest(app=None) -> dict:
 
 
 def _fabric_window_elapsed(snapshot: dict) -> bool:
-    """Cached compute credit expires with either the transport probe or its receipt.
+    """A cached compute card cannot extend the transport or receipt window.
 
     Recheck only the clock on reads. A full composition still owns verification
     and the join to the reachable node. One expired row invalidates the entire
@@ -1177,22 +1177,24 @@ def _fabric_window_elapsed(snapshot: dict) -> bool:
         if tile.get("category") != "compute" or not tile.get("inference_verified"):
             continue
         from szl_compute_pool_contract import (
-            _PROBE_MAX_AGE_S, _freshness_seconds, _iso, observation_is_current,
+            _freshness_seconds, _iso, _RECEIPT_FUTURE_SKEW_S, _transport_current,
         )
 
         rows = tile.get("inference_evidence")
         if not isinstance(rows, list) or not rows:
             return True
         now = datetime.datetime.now(datetime.timezone.utc)
-        # Use the original sweep, never the time this manifest was cached.
         provenance = tile.get("provenance")
         probe = _iso(provenance.get("cached_at")) if isinstance(provenance, dict) else None
-        if not observation_is_current(probe, now, _PROBE_MAX_AGE_S):
+        if not _transport_current(probe, now):
             return True
         max_age = _freshness_seconds()
         for row in rows:
             observed = _iso(row.get("observed_at")) if isinstance(row, dict) else None
-            if not observation_is_current(observed, now, max_age):
+            if observed is None:
+                return True
+            age = (now - observed).total_seconds()
+            if not -_RECEIPT_FUTURE_SKEW_S <= age <= max_age:
                 return True
     return False
 

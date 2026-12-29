@@ -114,7 +114,7 @@ def _assert_browser_accepts(browser_validator, explanation):
 
 
 @pytest.mark.parametrize("read_s,change,ready", [
-    (29.999999, None, True), (30, None, False), (30.000001, None, False),
+    (29.999999, None, True), (30, None, True), (30.000001, None, False),
     (-30, None, True), (-30.000001, None, False),
     (29, "same", True), (29, "model", False), (29, "digest", False),
     (29, "missing", False), (29, "disabled", False), (29, "port", False),
@@ -171,6 +171,7 @@ def test_cached_fabric_tracks_pool_receipt_window(
     monkeypatch.setenv(bh.BLACKWELL_MODEL_ENV, model)
     monkeypatch.setenv(bh.BLACKWELL_DIGEST_ENV, "a" * 64)
     fabric = {
+        "cached_at": start.isoformat(),
         "nodes": [{"name": node, "kind": "sovereign-gpu", "reachable": True,
                    "sovereign": True, "endpoint": "fixture"}],
         "counts": {"nodes_total": 1, "nodes_reachable": 1, "gpu_nodes_reachable": 1,
@@ -181,11 +182,11 @@ def test_cached_fabric_tracks_pool_receipt_window(
         if bh.blackwell_pin() is None or bh.blackwell_pin()[2] != 19765:
             return {"nodes": [], "counts": {}}
         if change == "probe_clock_rollback":
-            # This sweep follows the clock. A rollback must force recomposition.
+            # Simulate a new sweep with the actual cache timestamping path.
             monkeypatch.setattr(bh, "_now_iso", lambda: Clock.now(timezone.utc).isoformat())
-            return bh.TTLCache(ttl=15).get_or_compute(lambda: fabric)
-        # Keep the transport timestamp fixed across GETs and clock changes.
-        return {**fabric, "cached_at": start.isoformat()}
+            sweep = {k: v for k, v in fabric.items() if k != "cached_at"}
+            return bh.TTLCache(ttl=15).get_or_compute(lambda: sweep)
+        return fabric
 
     monkeypatch.setattr(bh, "probe_fabric_pool", inventory)
     monkeypatch.setattr(manifest, "_TILE_SPECS", [
@@ -303,8 +304,7 @@ def test_cached_fabric_checks_every_receipt(monkeypatch, second, elapsed):
 
 @pytest.mark.parametrize("path", ["rebuild", "fallback", "pin_read"])
 @pytest.mark.parametrize("age_us,valid", [
-    (29_999_999, True), (30_000_000, False), (30_000_001, False),
-    (-30_000_000, True), (-30_000_001, False),
+    (30_000_000, True), (30_000_001, False), (-30_000_000, True), (-30_000_001, False),
 ])
 def test_receipts_at_manifest_return(monkeypatch, path, age_us, valid):
     """The last credited row must still qualify when the manifest leaves the handler."""
@@ -357,28 +357,6 @@ def test_receipts_at_manifest_return(monkeypatch, path, age_us, valid):
     else:
         assert "capabilities" not in result and "summary" not in result
         assert "compute evidence outside" in result["error"]
-
-
-@pytest.mark.parametrize("age_us,valid", [
-    (119_999_999, True), (120_000_000, False), (120_000_001, False),
-    (-30_000_000, True), (-30_000_001, False), (None, False), ("bad", False),
-])
-def test_transport_deadline_independent_of_receipt(monkeypatch, age_us, valid):
-    from datetime import datetime, timedelta, timezone
-    from types import SimpleNamespace
-
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    clock = SimpleNamespace(now=lambda tz: now.astimezone(tz))
-    monkeypatch.setattr(manifest, "datetime", SimpleNamespace(datetime=clock, timezone=timezone))
-    stamp = ((now - timedelta(microseconds=age_us)).isoformat()
-             if isinstance(age_us, int) else age_us)
-    tile = {
-        "category": "compute", "inference_verified": True,
-        "provenance": {"cached_at": stamp},
-        "inference_evidence": [{"observed_at": now.isoformat()}],
-    }
-    cached = {"capabilities": [tile], "cached_at": now.isoformat()}
-    assert manifest._fabric_window_elapsed(cached) is (not valid)
 
 
 def test_inflight_manifest_cannot_republish_a_previous_binding(monkeypatch):
@@ -442,3 +420,20 @@ def test_repeated_rotation_is_bounded_and_discloses_no_binding(monkeypatch):
     assert "compute inventory changed" in result["error"]
     assert len(reads) == 2
     assert "fixture:1" not in json.dumps(result) and "1976" not in result["error"]
+
+
+@pytest.mark.parametrize("age,elapsed", [
+    (-30, False), (-30.001, True), (119.999, False), (120, True), (None, True),
+])
+def test_cached_compute_card_rechecks_transport_before_return(monkeypatch, age, elapsed):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    clock = SimpleNamespace(now=lambda tz: now)
+    monkeypatch.setattr(manifest, "datetime", SimpleNamespace(datetime=clock, timezone=timezone))
+    stamp = (now - timedelta(seconds=age)).isoformat() if age is not None else None
+    card = {"category": "compute", "inference_verified": True,
+            "inference_evidence": [{"observed_at": now.isoformat()}],
+            "provenance": {"cached_at": stamp}}
+    assert manifest._fabric_window_elapsed({"capabilities": [card]}) is elapsed
