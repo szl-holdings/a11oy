@@ -305,13 +305,24 @@ async def _vote(voter: Any, prompt: str, system: str, max_tokens: int,
     return out
 
 
+def _reported_usage(out: dict) -> Optional[dict]:
+    """Allow-list only complete counter pairs from successful votes."""
+    counts = out.get("usage")
+    if out.get("status") != "ok" or type(counts) is not dict:
+        return None
+    # As with the voter lookup, keep offline replay independent of provider imports.
+    from packages.inference.src.voters.base_voter import token_usage
+    return token_usage(counts.get("input_tokens"), counts.get("output_tokens"))
+
+
 def _voter_summary(voter_id: str, voter: Any, out: Optional[dict]) -> dict:
     out = out or {}
     return {"voter_id": voter_id,
             "model_id": getattr(voter, "MODEL_ID", None) if voter else None,
             "status": out.get("status"),
             "reason": out.get("reason"),
-            "latency_ms": out.get("latency_ms")}
+            "latency_ms": out.get("latency_ms"),
+            "usage": _reported_usage(out)}
 
 
 def _reader_prompt(question: str, answer: str, checks: tuple) -> str:
@@ -437,6 +448,11 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
             "gm": (result["admit"] or {}).get("gm"),
             "tau": tau,
         }
+        usage = {role: (result[role] or {}).get("usage") for role in ("proposer", "reader")}
+        result["usage"] = usage
+        if any(counts is not None for counts in usage.values()):
+            # Bind observed counts to this verdict without changing unmetered payloads.
+            payload["usage"] = usage
         if stage == "admit":
             # Keep the ordered rubric and effective weights alongside the digest.
             # Neither the question, proposal nor check text enters this record.
@@ -561,6 +577,7 @@ def coding_review_sync(task: str, *, declared: str, weights=None) -> dict:
                            declared=declared, max_tokens=2048)
     result = {key: out[key] for key in (
         "advisory", "public_route", "status", "reason", "stage", "receipt", "replay")}
+    result["usage"] = out["usage"]
     result["proposal"] = None
     if out["stage"] == "admit":
         try:

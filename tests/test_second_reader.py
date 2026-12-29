@@ -626,6 +626,24 @@ def test_conflicting_score_report_has_no_verdict(conflict):
     assert out["reason"] == "READER_CONFLICT" and out["replay"] is None
 
 
+def test_usage_preserves_observed_role_on_reader_failure():
+    class Metered(StubVoter):
+        async def vote(self, **kwargs):
+            out = await super().vote(**kwargs)
+            out["usage"] = {"input_tokens": 47, "output_tokens": 9, "ignore": "untrusted"}
+            return out
+
+    dag = RecordingDag()
+    out, *_ = _run(proposer=Metered("p", ANSWER), reader=Metered("r", status="error"), dag=dag)
+    assert out["status"] == "UNAVAILABLE" and out["replay"] is None
+    assert out["usage"] == {"proposer": {"input_tokens": 47, "output_tokens": 9}, "reader": None}
+    assert dag.payloads[0]["usage"] == out["usage"]
+    assert "untrusted" not in json.dumps(out)
+    unknown, *_ = _run()
+    assert unknown["usage"] == {"proposer": None, "reader": None}
+    assert "usage" not in unknown["replay"]
+
+
 def test_registered_coding_pair_over_mock_http(monkeypatch):
     import httpx
     from packages.inference.src.voters import get_voter
@@ -640,6 +658,7 @@ def test_registered_coding_pair_over_mock_http(monkeypatch):
         return httpx.Response(200, json={
             "model": body["model"].removesuffix(":cloud"),
             "message": {"role": "assistant", "content": value},
+            "prompt_eval_count": 100 * len(sent), "eval_count": 3 * len(sent),
             "done": True, "done_reason": "stop",
         })
 
@@ -647,10 +666,20 @@ def test_registered_coding_pair_over_mock_http(monkeypatch):
         monkeypatch.setattr(get_voter(name), "_transport", httpx.MockTransport(respond))
     monkeypatch.setenv("A11OY_OLLAMA_URL", "http://ollama.test:11434")
     monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
-    assert sr.coding_review_sync(QUESTION, declared="PUBLIC")["proposal"] is None
+    unavailable = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert unavailable["proposal"] is None
+    assert unavailable["usage"] == {"proposer": None, "reader": None}
     assert not sent
     monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "1")
     out = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert out["usage"] == out["replay"]["usage"] == {
+        "proposer": {"input_tokens": 100, "output_tokens": 3},
+        "reader": {"input_tokens": 200, "output_tokens": 6},
+    }
+    tampered = {**out["replay"], "usage": {"proposer": None, "reader": None}}
+    with pytest.raises(ValueError):
+        sr.replay_decision(tampered, checks=sr.CODING_CHECKS,
+                           payload_digest=out["receipt"]["payload_digest"])
     assert out["proposal"] == ANSWER and out["status"] == "ADMITTED"
     assert [(m["model"], m["options"]["num_predict"]) for m in sent] == [
         ("kimi-k3.1-pro:cloud", 2048), ("nemotron-3.5-super:cloud", 4096)]

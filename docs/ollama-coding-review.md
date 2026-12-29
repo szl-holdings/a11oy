@@ -26,6 +26,21 @@ JSON reports and explicit reader error or refusal fields yield no proposal. The 
 retry, open a route or authorize publication. Public fan-out remains blocked.
 There is no shared spending or concurrency control in this helper.
 
+## Provider usage
+
+`review["usage"]` separates the proposer and reader. A successful text vote
+reports the [Ollama chat counters](https://docs.ollama.com/api/chat)
+`prompt_eval_count` and `eval_count` as `input_tokens` and `output_tokens`.
+Both must be integers from 0 to 10,000,000, the bounds used by
+`szl_spend_admission`. A missing, partial or malformed pair, a failed vote or
+an uncalled role yields `None`. A failed request can still incur usage.
+Never treat unknown counts as zero.
+
+When at least one pair is known, the verdict payload includes the two roles'
+usage. Counts do not affect the score, settle a charge or grant permission
+to call either model. A valid text response can still be scored without
+provider usage. An invalid score report can still consume tokens.
+
 ## What the score means
 
 The four checks cover the task, correctness, boundaries and tests. Each has
