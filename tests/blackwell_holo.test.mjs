@@ -610,3 +610,70 @@ test('late configuration and refresh cannot carry an older export into a new req
   assert.equal(current.pool.serving, 0);
   assert.equal(current.release_authorized, false);
 });
+
+test('clock rollback cannot extend an exported route or a displayed pool', async () => {
+  const { m, p } = fixture();
+  const h = deadlineViewer();
+  h.routes[0].finish({
+    schema: 'szl.blackwell-route/v1', result: 'ROUTE_MATCH_ONLY',
+    checked_at: new Date(Date.parse(m.timestamp_utc) - 20000).toISOString(),
+  });
+  h.pending[0].finish(m);
+  h.pending[1].finish(p);
+  await h.loaded;
+  await new Promise((resolve) => setImmediate(resolve));
+  const save = () => h.get('save').onclick();
+  save();
+  assert.equal(JSON.parse(await h.snapshots[0].text()).route_configuration.result, 'ROUTE_MATCH_ONLY');
+
+  // Hold timer callbacks back as they would be in a suspended tab.
+  h.advance(105000, -5000);
+  save();
+  assert.equal(h.get('routeState').textContent, 'Unverified');
+  const second = JSON.parse(await h.snapshots[1].text());
+  assert.equal(second.route_configuration, null);
+  assert.equal(second.release_authorized, false);
+  assert.equal(second.pool.node, 'Qualified');
+
+  h.advance(16000, 16000);
+  save();
+  assert.equal(h.snapshots.length, 2);
+  assert.equal(h.get('save').disabled, true);
+  assert.equal(h.get('poolState').textContent, 'Unknown');
+  assert.equal(h.get('qualified').textContent, '—');
+});
+
+test('time spent fetching counts against the shortest meter window', async () => {
+  const { m, p } = fixture();
+  const op = m.capabilities[0];
+  op.window_max_age_s = 9;
+  op.window_expires_at = new Date(Date.parse(op.window_observed_at) + 8000).toISOString();
+  const h = deadlineViewer();
+  h.pending[0].finish(m);
+  h.advance(9000, -1000);
+  h.pending[1].finish(p);
+  await h.loaded;
+  assert.match(h.get('notice').textContent, /expired/);
+  assert.equal(h.get('poolState').textContent, 'Unknown');
+  h.get('save').onclick();
+  assert.equal(h.snapshots.length, 0);
+  assert.equal(h.get('save').disabled, true);
+  assert.equal(h.get('reload').disabled, false);
+});
+
+test('sleep followed by a wall correction never restores consumed time', async () => {
+  const { m, p } = fixture();
+  const h = deadlineViewer();
+  h.pending[0].finish(m);
+  h.pending[1].finish(p);
+  await h.loaded;
+  // Some elapsed clocks pause during sleep. The next observation sees the wall jump.
+  h.advance(100, 110000);
+  h.get('save').onclick();
+  assert.equal(h.snapshots.length, 1);
+  h.advance(11000, -100000);
+  h.get('save').onclick();
+  assert.equal(h.snapshots.length, 1);
+  assert.equal(h.get('save').disabled, true);
+  assert.equal(h.get('poolState').textContent, 'Unknown');
+});
