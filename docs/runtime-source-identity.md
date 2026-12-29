@@ -38,7 +38,10 @@ wait. If a GitHub or artifact rate limit pushes the next attempt to or past
 the ordinary deadline, the worker may use the remaining time up to 65 minutes
 from the original startup. A reset at or beyond that limit leaves the boot
 blocked. Repeated refusals cannot move this limit or increase the attempt count.
-Other callers share the rate-limit wait on the same process identity.
+All callers on the same process identity share the wait for a rate limit or a
+temporary upstream failure. A 5xx response with a retry delay cannot extend
+the ordinary deadline. The held caller sees the original refusal code and the
+remaining delay without issuing another request.
 Snapshot reads cannot initiate verification. Authentication and binding
 mismatches remain terminal, and local file drift invalidates the identity.
 The worker reads the exact run attempt, validates the artifact
