@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - second reader refuses proposer answers that carry leaked reasoning
+- A live second read on 2026-12-28 (forever-home Ollama, `kimi-k3.1-pro:cloud`, with
+  `think=false`) returned Kimi's chain of thought inside the answer, wrapped in
+  chat-template control tokens (`<|close|>think<|sep|><|open|>response<|sep|>`).
+  Nemotron still scored that text 0.97 and the read was ADMITTED.
+- `szl_second_reader` now refuses an answer that contains chat-template control
+  tokens (`<|name|>`) or think tags. The result is UNAVAILABLE with reason
+  `PROPOSER_REASONING_LEAKED`, and the reader is not called. The answer is never
+  trimmed or spliced. Ordinary angle brackets in an answer are unaffected.
+
 ### Added - Ollama Cloud route for the Kimi and Nemotron voters (still BLOCKED through a11oy)
 - The two voters also accept `OLLAMA_API_KEY`, which posts to `https://ollama.com/api/chat`
   with the plain model names, so `vote()` can reach a model from a host off the tailnet,
