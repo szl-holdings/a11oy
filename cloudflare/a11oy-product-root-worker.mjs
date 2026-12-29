@@ -214,6 +214,11 @@ export async function handleRequest(request, fetchImpl = fetch) {
   }
 
   const upstream = originLocation(incoming.toString(), request.method);
+  // These fixed HTML entry points change between Space revisions. A cached
+  // miss for a newly added viewer can otherwise outlive a successful deploy.
+  const viewerDocument =
+    READ_ONLY_METHODS.has(request.method) &&
+    /^\/static\/3d\/[A-Za-z0-9_-]+\.html$/.test(upstream.pathname);
   const headers = requestHeaders(request.headers);
   let outgoing;
   try {
@@ -225,13 +230,21 @@ export async function handleRequest(request, fetchImpl = fetch) {
 
   let response;
   try {
-    response = await fetchImpl(outgoing);
+    response = viewerDocument
+      ? await fetchImpl(outgoing, { cache: "no-store" })
+      : await fetchImpl(outgoing);
   } catch (_) {
     return errorResponse(502, "origin_unavailable");
   }
 
   const output = new Headers(response.headers);
   for (const name of STRIP_RESPONSE_HEADERS) output.delete(name);
+  if (viewerDocument) {
+    output.set("cache-control", "no-store");
+    output.delete("cdn-cache-control");
+    output.delete("cloudflare-cdn-cache-control");
+    output.delete("surrogate-control");
+  }
   applyPublicCorsPolicy(output, request);
   output.set("x-szl-edge", EDGE_VERSION);
   if (upstream.pathname !== incoming.pathname) {
