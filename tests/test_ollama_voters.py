@@ -154,8 +154,8 @@ def test_endpoint_without_opt_in_names_the_opt_in(monkeypatch, cls, opt_in):
 
 
 @pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
-@pytest.mark.parametrize("opt_in", [None, "1"])
-def test_missing_endpoint_still_names_the_url(monkeypatch, cls, opt_in):
+@pytest.mark.parametrize("opt_in", [None, "0", "opt-in-value-sentinel"])
+def test_missing_endpoint_and_opt_in_names_both(monkeypatch, cls, opt_in):
     monkeypatch.delenv(OLLAMA_URL_ENV, raising=False)
     if opt_in is None:
         monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
@@ -164,9 +164,24 @@ def test_missing_endpoint_still_names_the_url(monkeypatch, cls, opt_in):
     voter = cls()
     result, seen = _vote(voter, lambda _: _reply(voter.MODEL_ID, "ready"))
     assert seen == []
+    assert result["status"] == "unavailable" and result["text"] is None
+    assert result["reason"].startswith("token_not_present")
+    assert OLLAMA_URL_ENV in result["reason"]
+    assert "A11OY_OLLAMA_ALLOW_CLOUD" in result["reason"]
+    assert "sentinel" not in result["reason"]
+
+
+@pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+def test_missing_endpoint_with_opt_in_names_only_the_url(monkeypatch, cls):
+    monkeypatch.delenv(OLLAMA_URL_ENV, raising=False)
+    monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "1")
+    voter = cls()
+    result, seen = _vote(voter, lambda _: _reply(voter.MODEL_ID, "ready"))
+    assert seen == []
     assert result["status"] == "unavailable"
     assert result["reason"].startswith("token_not_present")
     assert OLLAMA_URL_ENV in result["reason"]
+    assert "A11OY_OLLAMA_ALLOW_CLOUD" not in result["reason"]
 
 
 @pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])

@@ -119,14 +119,19 @@ class OllamaChatVoter(BaseVoter):
         return super().is_available() and os.environ.get(ALLOW_CLOUD_ENV) == "1"
 
     def unavailable_reason(self) -> str:
-        # The endpoint is present, so the generic "none of ENV_VARS found" text
-        # would send the operator after the wrong variable.
-        if super().is_available() and os.environ.get(ALLOW_CLOUD_ENV) != "1":
+        # The generic text names only ENV_VARS; setting those alone would not
+        # activate this voter, so name the opt-in whenever it is not satisfied.
+        if os.environ.get(ALLOW_CLOUD_ENV) == "1":
+            return super().unavailable_reason()
+        if super().is_available():
             return (
                 f'cloud_opt_in_absent — {ALLOW_CLOUD_ENV} is not "1"; '
                 f"{OLLAMA_URL_ENV} alone grants no cloud budget, so no request was sent."
             )
-        return super().unavailable_reason()
+        return (
+            f"token_not_present — none of {self.ENV_VARS} found in runtime env, "
+            f'and {ALLOW_CLOUD_ENV} is not "1"; set both to activate this voter.'
+        )
 
     def metadata(self) -> Dict[str, Any]:
         result = super().metadata()

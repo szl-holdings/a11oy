@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reason but reported `token_not_present — none of ['A11OY_OLLAMA_URL'] found`,
   so `szl_second_reader` showed that text in `result["proposer"]["reason"]`.
   They now report `cloud_opt_in_absent` and name `A11OY_OLLAMA_ALLOW_CLOUD`.
+  With neither set, the `token_not_present` reason names both variables
+  instead of only the URL; with only the opt-in set it names only the URL.
   `BaseVoter` gains an overridable `unavailable_reason()` whose default is the
   old text. Reasons name variables, never their values. The voters stay
   unavailable and send no request; the public agent route remains BLOCKED.
