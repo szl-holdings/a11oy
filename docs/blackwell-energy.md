@@ -59,7 +59,9 @@ transport errors. The probe cannot certify a remote artifact or deployment.
 
 After verifying the release and private forwards, run
 `python -B -m tools.check_blackwell_operator --enrollment-probe` from
-the **operator's network namespace**. A successful probe on a workstation
+the **operator's network namespace**. The runtime image includes the CLI in
+`/app/tools` for an authorized operator shell. No HTTP endpoint runs it.
+A successful probe on a workstation
 only describes that workstation. The command uses the existing trust map
 validator and requires at least one pinned public key scoped solely to
 `blackwell-primary`. A shared or legacy key alone cannot pass. It checks
