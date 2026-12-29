@@ -162,7 +162,56 @@ def test_no_secret_leaks_into_attributes():
 
 
 # ---------------------------------------------------------------------------
-# 5b. Private addresses are scrubbed from span attribute VALUES (served traces
+# 5b. Nonfinite scalar attributes stay explicit and serializable.
+# ---------------------------------------------------------------------------
+def test_nonfinite_scalar_attributes_are_explicit_and_json_safe():
+    import json
+
+    for value in (float("nan"), float("inf"), float("-inf")):
+        cleaned = obs._sanitize_attr_value("metric", value)
+        assert cleaned == "[nonfinite]"
+        assert json.dumps({"metric": cleaned}, allow_nan=False)
+        assert obs._sanitize_attr_value("api_key", value) == "[redacted]"
+
+    for value in (None, True, False, 0, 10**400, -2, 1.25, -0.5, "nan"):
+        cleaned = obs._sanitize_attr_value("metric", value)
+        assert cleaned == value
+        assert type(cleaned) is type(value)
+        assert json.dumps({"metric": cleaned}, allow_nan=False)
+
+
+def test_trace_endpoint_serves_nonfinite_attributes_without_fabricating_values():
+    import json
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    _fresh_ring()
+    tr = obs.start_trace("nonfinite-attributes")
+    with obs.span("metrics", gauge_nan=float("nan"), gauge_positive=float("inf"),
+                  finite=1.25, enabled=True, optional=None) as sp:
+        sp.set_attribute("gauge_negative", float("-inf"))
+        sp.set_attribute("api_key", float("nan"))
+    obs.finish_trace(tr, record=True)
+
+    app = FastAPI()
+    obs.register(app, ns=NS)
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.get(f"/api/{NS}/v1/observability/trace/{tr.trace_id}")
+    assert response.status_code == 200
+    body = response.json()
+    attrs = next(span["attributes"] for span in body["trace"]["spans"]
+                 if span["name"] == "metrics")
+    for name in ("gauge_nan", "gauge_positive", "gauge_negative"):
+        assert attrs[name] == "[nonfinite]"
+    assert attrs["finite"] == 1.25
+    assert attrs["enabled"] is True
+    assert attrs["optional"] is None
+    assert attrs["api_key"] == "[redacted]"
+    assert json.dumps(body, allow_nan=False)
+
+
+# ---------------------------------------------------------------------------
+# 5c. Private addresses are scrubbed from span attribute VALUES (served traces
 #     are public — same leak class as the compute-pool egress scrub).
 # ---------------------------------------------------------------------------
 def test_private_addresses_scrubbed_from_attribute_values():

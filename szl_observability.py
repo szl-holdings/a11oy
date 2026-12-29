@@ -194,6 +194,8 @@ def _sanitize_attr_value(key: str, value: Any) -> Any:
         if isinstance(value, bool) or value is None:
             return value
         if isinstance(value, (int, float)):
+            if isinstance(value, float) and not math.isfinite(value):
+                return "[nonfinite]"
             return value
         if isinstance(value, str):
             v = _PRIVATE_ADDR_RE.sub("(private)", value)
