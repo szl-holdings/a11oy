@@ -25,7 +25,7 @@ import time
 from szl_readiness_artifact import (EvidenceBlocked, Transport, REPOSITORY_ID, digest,
                                     require, strict, validate_archive, _complete,
                                     publisher_event, require_completion_admission,
-                                    COMPLETION_PUBLISHER)
+                                    COMPLETION_PUBLISHER, DEADLINE as FETCH_TIMEOUT)
 
 ROOT = Path(__file__).resolve().parent
 MARKER = ".szl-runtime-marker.json"
@@ -419,11 +419,14 @@ class ProcessIdentity:
                             or retry_after < 0):
                         return
                     delay = max(delay, retry_after)
-                # Reserve one fixed grace period from startup, never from now.
+                # A reset just before the cutoff can leave too little time for
+                # the bounded fetch and verifier. Use only the original grace
+                # from startup, never a fresh window measured from this retry.
                 resume_at = time.monotonic() + delay
                 if (isinstance(exc, EvidenceBlocked) and self.error in RATE_LIMIT_CODES
                         and retry_after is not None and retry_after > 0
-                        and self._deadline <= resume_at < self._rate_deadline):
+                        and resume_at < self._rate_deadline
+                        and self._deadline - resume_at <= FETCH_TIMEOUT + VERIFIER_TIMEOUT):
                     self._deadline = self._rate_deadline
                 # Never shorten a provider's requested wait to fit the horizon.
                 if (attempt + 1 == MAX_RECOVERY_ATTEMPTS
