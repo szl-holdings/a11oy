@@ -342,11 +342,11 @@ def parse_reader_scores(text: Any, check_ids: Iterable[str]) -> dict:
     if len(text) > MAX_ANSWER_CHARS:
         return {"ok": False, "reason": "READER_UNPARSEABLE"}
     body = text.strip()
-    # Permit one leading reasoning block and one complete JSON code fence.
+    # Permit one initial reasoning block and one complete JSON code fence.
     # Never select one of several conflicting reports or splice JSON tokens.
-    leading = _THINK.match(body)
-    if leading:
-        body = body[leading.end():].strip()
+    prefix = _THINK.match(body)
+    if prefix:
+        body = body[prefix.end():].strip()
     fence = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", body, re.DOTALL | re.IGNORECASE)
     if fence:
         body = fence.group(1)
@@ -354,6 +354,9 @@ def parse_reader_scores(text: Any, check_ids: Iterable[str]) -> dict:
         obj = json.loads(body, object_pairs_hook=_no_duplicate_keys)
     except (ValueError, RecursionError):
         return {"ok": False, "reason": "READER_UNPARSEABLE"}
+    if isinstance(obj, dict) and any(
+            key in obj for key in ("error", "refusal", "tool_calls", "function_call")):
+        return {"ok": False, "reason": "READER_CONFLICT"}
     scores_obj = obj.get("scores") if isinstance(obj, dict) else None
     if not isinstance(scores_obj, dict):
         return {"ok": False, "reason": "READER_UNPARSEABLE"}
@@ -560,10 +563,18 @@ def coding_review_sync(task: str, *, declared: str, weights=None) -> dict:
         "advisory", "public_route", "status", "reason", "stage", "receipt", "replay")}
     result["proposal"] = None
     if out["stage"] == "admit":
-        replay = replay_decision(out["replay"], checks=CODING_CHECKS,
-                                 payload_digest=out["receipt"]["payload_digest"])
-        if (out["status"] == replay["status"] == szl_verify_nine.ADMITTED
-                and replay["admit"] == out["admit"]
-                and _sha256(out["answer"]) == out["replay"]["answer_sha256"]):
+        try:
+            replay = replay_decision(out["replay"], checks=CODING_CHECKS,
+                                     payload_digest=out["receipt"]["payload_digest"])
+            if (out["status"] != replay["status"] or replay["admit"] != out["admit"]
+                    or _sha256(prompt) != out["replay"]["prompt_sha256"]
+                    or not isinstance(out["answer"], str)
+                    or _sha256(out["answer"]) != out["replay"]["answer_sha256"]):
+                raise ValueError("inconsistent coding review")
+        except (KeyError, TypeError, ValueError):
+            result.update(status=szl_verify_nine.BLOCKED, stage="replay",
+                          reason="CODING_REPLAY_MISMATCH")
+            return result
+        if replay["status"] == szl_verify_nine.ADMITTED:
             result["proposal"] = out["answer"]
     return result

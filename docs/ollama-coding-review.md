@@ -22,7 +22,7 @@ if review["proposal"] is not None:
 This is a single operator call. Kimi gets at most 2,048 generated tokens.
 Nemotron gets at most 4,096, including reasoning. The composed review prompt
 must fit 4,096 characters. Oversized proposals, missing reviewers, conflicting
-JSON reports and refusals yield no proposal. The helper does not run the code,
+JSON reports and explicit reader error or refusal fields yield no proposal. The helper does not run the code,
 retry, open a route or authorize publication. Public fan-out remains blocked.
 There is no shared spending or concurrency control in this helper.
 
@@ -61,7 +61,7 @@ their digest alone. Unscored outcomes set `replay` to `None`.
 
 The lower-level `second_read` retains its existing diagnostic answer field.
 Use the coding helper for draft selection. Reader parsing now accepts a
-single JSON document with an optional leading reasoning block and code fence.
+single JSON document with an optional initial reasoning block and code fence.
 The hosted test job runs `tests/test_second_reader.py` with offline voters.
 
 ## Design references

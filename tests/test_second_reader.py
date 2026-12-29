@@ -616,3 +616,68 @@ def test_coding_pair_blocks_restricted_input_before_lookup(monkeypatch):
     assert out["status"] == "BLOCKED" and out["proposal"] is None
     assert out["replay"] is None
     assert out["public_route"] == "BLOCKED"
+
+
+@pytest.mark.parametrize("conflict", ["error", "refusal", "tool_calls", "function_call"])
+def test_conflicting_score_report_has_no_verdict(conflict):
+    report = json.loads(_scores_text([0.95] * 4))
+    report[conflict] = "abstained"
+    out, *_ = _run(reader=StubVoter("r", json.dumps(report)))
+    assert out["reason"] == "READER_CONFLICT" and out["replay"] is None
+
+
+def test_registered_coding_pair_over_mock_http(monkeypatch):
+    import httpx
+    from packages.inference.src.voters import get_voter
+
+    sent = []
+    checks = [check["id"] for check in sr.CODING_CHECKS]
+
+    def respond(request):
+        body = json.loads(request.content)
+        sent.append(body)
+        value = ANSWER if len(sent) == 1 else _scores_text([1.0] * 4, checks)
+        return httpx.Response(200, json={
+            "model": body["model"].removesuffix(":cloud"),
+            "message": {"role": "assistant", "content": value},
+            "done": True, "done_reason": "stop",
+        })
+
+    for name in (sr.DEFAULT_PROPOSER_ID, sr.DEFAULT_READER_ID):
+        monkeypatch.setattr(get_voter(name), "_transport", httpx.MockTransport(respond))
+    monkeypatch.setenv("A11OY_OLLAMA_URL", "http://ollama.test:11434")
+    monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
+    assert sr.coding_review_sync(QUESTION, declared="PUBLIC")["proposal"] is None
+    assert not sent
+    monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "1")
+    out = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert out["proposal"] == ANSWER and out["status"] == "ADMITTED"
+    assert [(m["model"], m["options"]["num_predict"]) for m in sent] == [
+        ("kimi-k3.1-pro:cloud", 2048), ("nemotron-3.5-super:cloud", 4096)]
+    assert ANSWER in sent[1]["messages"][-1]["content"]
+    assert list(out["replay"]["scores"].values()) == [0.97] * 4
+    assert out["public_route"] == "BLOCKED"
+
+
+@pytest.mark.parametrize("field", ["prompt", "answer", "score", "digest"])
+def test_coding_pair_withholds_mismatched_replay(monkeypatch, field):
+    original = sr.second_read_sync
+    checks = [check["id"] for check in sr.CODING_CHECKS]
+
+    def change(prompt, **kwargs):
+        if field == "prompt":
+            prompt += " changed"
+        out = original(prompt, proposer=StubVoter("p", ANSWER),
+                       reader=StubVoter("r", _scores_text([0.9] * 4, checks)), **kwargs)
+        if field == "answer":
+            out["answer"] += " changed"
+        if field == "score":
+            out["replay"]["scores"]["tests"] = 0.1
+        if field == "digest":
+            out["receipt"]["payload_digest"] = None
+        return out
+
+    monkeypatch.setattr(sr, "second_read_sync", change)
+    out = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert out["status"] == "BLOCKED" and out["stage"] == "replay"
+    assert out["proposal"] is None
