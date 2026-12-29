@@ -1,0 +1,7 @@
+{
+  "state": "UNAVAILABLE",
+  "endpoint_reachable": false,
+  "model_ready": false,
+  "operational": false,
+  "inference_receipted": false
+}
