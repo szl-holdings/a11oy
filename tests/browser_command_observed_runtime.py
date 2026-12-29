@@ -97,6 +97,47 @@ class ObservedRuntimeTests(unittest.TestCase):
     def row(self, label):
         return self.page.locator("#observed-body tr", has=self.page.locator("th", has_text=label))
 
+    def test_runtime_release_check_in_chromium_without_network(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import sys
+
+        sys.path.insert(0, str(ROOT))
+        self.addCleanup(sys.path.pop, 0)
+        from scripts.witness_command_runtime import ORIGIN as public_origin, observe
+        from playwright.sync_api import APIRequestContext, Route
+
+        def response(url):
+            path = url.removeprefix(public_origin)
+            mime, raw = "application/json", b""
+            if path in ROUTES:
+                raw = (FIX / ROUTES[path]).read_bytes()
+            elif path == "/command":
+                mime, raw = "text/html; charset=utf-8", (ROOT / "pages/command-center.html").read_bytes()
+            elif path.endswith(".css"):
+                mime = "text/css"
+            elif path.endswith(".js"):
+                mime = "text/javascript"
+            else:
+                raise AssertionError("unexpected path")
+            return SimpleNamespace(status=200, headers={"content-type": mime}, body=lambda: raw)
+
+        original = Route.fulfill
+
+        def fulfill(route, *, response, body):
+            return original(route, status=response.status, headers=response.headers, body=body)
+
+        report = {"widths": [], "excluded_gets": 0}
+        revision = fixture(ROUTES["/api/build-info"])["build"]["revision"]
+        with patch.object(APIRequestContext, "get", lambda _, url, **kw: response(url)), \
+             patch.object(Route, "fetch", lambda route, **kw: response(route.request.url)), \
+             patch.object(Route, "fulfill", fulfill):
+            observe(self.browser, revision, report)
+        self.assertEqual(report["read_count"], len(ROUTES))
+        self.assertEqual(report["reported_readiness"], "NOT_READY")
+        self.assertEqual(report["before"], report["after"])
+        self.assertEqual(report["widths"], [1280, 390, 320])
+
     def test_home_shows_reported_labels_from_live_fixtures(self):
         self.open()
         self.assertEqual(self.row("Operational readiness").locator(".obs-label").text_content(), "NOT_READY")
@@ -108,6 +149,60 @@ class ObservedRuntimeTests(unittest.TestCase):
         self.assertIn("8 of 8", self.page.locator("#observed-status").text_content())
         self.assertTrue(all(m == "GET" for m, _ in self.methods), self.methods)
         self.assertEqual(self.errors, [])
+
+    def set_health(self, status, blockers, frontier):
+        body = {"status": "degraded", "operational_readiness": {
+            "status": status, "ready": False, "service_blockers": blockers, "frontier": frontier}}
+        self.overrides["/api/a11oy/healthz"] = (200, json.dumps(body), "application/json")
+
+    def test_unavailable_verdict_counts_as_read_then_503_clears_the_evidence(self):
+        self.set_health("UNAVAILABLE", ["frontier-probe-unavailable"], None)
+        self.open()
+        health = self.row("Operational readiness")
+        status = self.page.locator("#observed-status")
+        self.assertIn("8 of 8", status.text_content())
+        self.assertEqual(health.locator(".obs-label").text_content(), "UNAVAILABLE")
+        self.assertIn("frontier-probe-unavailable", health.text_content())
+        self.assertIn("blocked frontier tiles NOT SUPPLIED", health.text_content())
+        self.overrides["/api/a11oy/healthz"] = (503, '{"status":"ok"}', "application/json")
+        self.page.locator("#observed-refresh").click()
+        self.page.wait_for_function("document.querySelector('#observed-status').textContent.includes('7 of 8')")
+        self.assertEqual(health.locator(".obs-label").text_content(), "UNAVAILABLE")
+        self.assertIn("HTTP 503", health.text_content())
+        self.assertNotIn("frontier-probe-unavailable", health.text_content())
+
+    def test_service_blocker_survives_empty_frontier_blockers(self):
+        self.set_health("NOT_READY", ["storage-unavailable"], {"ready": True, "blocked_tiles": []})
+        self.open()
+        health = self.row("Operational readiness")
+        self.assertEqual(health.locator(".obs-label").text_content(), "NOT_READY")
+        self.assertIn("1 service blocker", health.text_content())
+        self.assertIn("storage-unavailable", health.text_content())
+        self.assertIn("0 blocked frontier tiles", health.text_content())
+        self.assertIn("8 of 8", self.page.locator("#observed-status").text_content())
+
+    def test_blocked_capabilities_expose_bounded_reasons_as_text(self):
+        self.set_health("NOT_READY", [PAYLOAD], {"blocked_tiles": [
+            {"name": "Energy operator", "reasons": ["operator_stopped", PAYLOAD] + ["reason"] * 8},
+            None, {"name": "Unknown", "reasons": {}}]})
+        self.open()
+        health = self.row("Operational readiness")
+        self.assertIn("3 blocked frontier tiles", health.text_content())
+        self.assertIn("Energy operator", health.text_content())
+        health.locator("summary").click()
+        self.assertTrue(health.locator("li").is_visible())
+        self.assertIn("operator_stopped", health.locator("li").text_content())
+        self.assertIn(PAYLOAD, health.locator("li").text_content())
+        self.assertIn("+2 more", health.locator("li").text_content())
+        self.assertEqual(health.locator("img").count(), 0)
+        self.assertEqual(self.errors, [])
+
+    def test_non_health_unavailable_label_does_not_reduce_read_count(self):
+        self.overrides["/api/a11oy/v1/command-centre/inventory"] = (
+            200, '{"state":"UNAVAILABLE"}', "application/json")
+        self.open()
+        self.assertEqual(self.row("Public Hub inventory").locator(".obs-label").text_content(), "UNAVAILABLE")
+        self.assertIn("8 of 8", self.page.locator("#observed-status").text_content())
 
     def test_census_marks_static_list_and_shows_inventory(self):
         self.open("/command/census")
@@ -207,6 +302,12 @@ class ObservedRuntimeTests(unittest.TestCase):
         self.open()
         width = self.page.evaluate("document.documentElement.scrollWidth")
         self.assertLessEqual(width, 320)
+        self.assertEqual(self.page.get_by_role("table", name="Reported state per source").count(), 1)
+        self.assertEqual(self.page.locator("#observed-body").get_by_role("rowheader").count(), len(ROUTES))
+        self.assertTrue(self.page.locator(".obs-scroll").evaluate("e => e.scrollWidth <= e.clientWidth"))
+        self.page.set_viewport_size({"width": 1280, "height": 900})
+        self.assertTrue(self.page.locator(".obs-label").evaluate_all(
+            "els => els.every(e => e.offsetHeight < parseFloat(getComputedStyle(e).lineHeight) * 2)"))
 
 
 if __name__ == "__main__":

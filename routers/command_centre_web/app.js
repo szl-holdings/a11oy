@@ -200,7 +200,42 @@
     };
   }
 
+  // The public observer describes a source copy set. It never gates a turn.
+  function sourceLabel(revision, result) {
+    const declared = 'Declared by this process · not independently verified';
+    if (result.status !== 'fulfilled') return declared;
+    const { status, ok, value } = result.value;
+    if (status === 401 || status === 403) return 'Source report access denied';
+    if (!ok || status !== 200 || value.schema !== 'szl.series-a-status/v1') return declared;
+    const identity = value.runtime_source_identity;
+    if (!identity || identity.method !== 'GITHUB_ATTESTED_SOURCE_COPY_SET'
+        || identity.scope !== 'FINAL_APP_SOURCE_COPY_FILES'
+        || identity.execution_authority !== false || identity.hardware_attestation !== false
+        || identity.image_attestation !== false) return declared;
+    if (value.source_revision !== revision || typeof value.runtime_boot_id !== 'string'
+        || !/^boot_[0-9a-f]{32}$/.test(value.runtime_boot_id)
+        || identity.runtime_boot_id !== value.runtime_boot_id) {
+      return 'Runtime reports disagree · refresh to check again';
+    }
+    if (identity.status === 'BLOCKED') {
+      if (identity.error === 'GITHUB_READ_RATE_LIMITED') return 'Source check blocked by GitHub read limit';
+      if (identity.error === 'ARTIFACT_DOWNLOAD_RATE_LIMITED') return 'Source check blocked by artifact download limit';
+      return 'Source check blocked · build revision only';
+    }
+    if (identity.status !== 'REPORTED' || identity.error !== null
+        || identity.local_bytes_evidence !== 'MEASURED'
+        || typeof identity.hf_revision !== 'string' || !SHA40.test(identity.hf_revision)
+        || ![identity.binding_sha256, identity.marker_sha256].every(
+          digest => typeof digest === 'string' && SHA256.test(digest))) return declared;
+    if (identity.source_revision !== revision) return 'Source report differs from build revision';
+    return 'Process reports matching source files · execution not assessed';
+  }
+
+  let refreshGeneration = 0;
   async function refresh() {
+    const generation = ++refreshGeneration;
+    el('source-state').textContent = 'Checking runtime source…';
+    el('source-sha').textContent = 'Pending';
     el('refresh').disabled = true; ready = false; localReady = false; cpuReady = false;
     laneEvidence.grok = laneEvidence.local = laneEvidence.cpu = null;
     el('send').disabled = true; el('local-send').disabled = true; el('cpu-send').disabled = true;
@@ -210,7 +245,9 @@
       json('/api/a11oy/v1/command-centre/study'),
       json('/api/a11oy/v1/atelier/local/health'),
       json('/api/a11oy/v1/atelier/cpu-lab/health'),
+      json('/api/a11oy/v1/series-a/status', {}, 4000),
     ]);
+    if (generation !== refreshGeneration) return;
     if (results[0].status === 'fulfilled' && results[0].value.ok && Array.isArray(results[0].value.value.surfaces)) {
       links(results[0].value.value.surfaces);
       if (results[0].value.value.runtime_scope === 'LOCAL_PREVIEW_STARTUP_DISABLED') el('turn-status').textContent = 'Local source preview · background startup disabled · no production deployment or inference success claimed.';
@@ -219,8 +256,8 @@
     if (build.status === 'fulfilled' && build.value.ok) {
       const value = build.value.value;
       const revision = value.build?.revision || value.git_sha || value.source_revision || value.sourceRevision || value.source_commit || value.sha;
-      const validRevision = typeof revision === 'string' && /^[a-f0-9]{40}$/.test(revision);
-      el('source-state').textContent = validRevision ? 'Declared by this process · not independently verified' : 'Runtime identity incomplete';
+      const validRevision = typeof revision === 'string' && SHA40.test(revision);
+      el('source-state').textContent = validRevision ? sourceLabel(revision, results[7]) : 'Runtime identity incomplete';
       el('source-sha').textContent = validRevision ? revision : 'No valid 40-character source revision';
     } else { el('source-state').textContent = 'Build information unavailable'; el('source-sha').textContent = 'Not observed'; }
     const health = results[2];
