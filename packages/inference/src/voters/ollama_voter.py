@@ -105,6 +105,15 @@ class OllamaChatVoter(BaseVoter):
     # Test seam: when set, requests go through this transport instead of the network.
     _transport: Optional[httpx.AsyncBaseTransport] = None
 
+    def is_available(self) -> bool:
+        return super().is_available() and os.environ.get("A11OY_OLLAMA_ALLOW_CLOUD") == "1"
+
+    def metadata(self) -> Dict[str, Any]:
+        result = super().metadata()
+        if super().is_available() and not self.is_available():
+            result["status"] = "blocked"
+        return result
+
     def accepted_model_names(self) -> Set[str]:
         """Model names Ollama may report for this voter's request."""
         names = {self.MODEL_ID}
@@ -162,7 +171,8 @@ class OllamaChatVoter(BaseVoter):
         message = body.get("message")
         if not isinstance(message, dict) or message.get("role") != "assistant":
             raise RuntimeError("Ollama did not return an assistant message")
-        if message.get("tool_calls") or body.get("error") is not None:
+        if (any(message.get(key) not in (None, []) for key in ("images", "tool_calls"))
+                or body.get("error") is not None):
             raise RuntimeError("Ollama did not return a standalone text answer")
         content = message.get("content")
         done_reason = body.get("done_reason")

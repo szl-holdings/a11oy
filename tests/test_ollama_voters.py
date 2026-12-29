@@ -153,7 +153,7 @@ def test_oversized_reply_is_rejected(endpoint):
         "not a url",
     ],
 )
-def test_bad_endpoint_is_an_error_and_sends_nothing(monkeypatch, bad):
+def test_bad_endpoint_is_an_error_and_sends_nothing(monkeypatch, bad, endpoint):
     monkeypatch.setenv(OLLAMA_URL_ENV, bad)
     result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "ready"))
     assert result["status"] == "error"
@@ -262,7 +262,7 @@ def test_chat_url_is_not_doubled():
     ["http://169.254.169.254", "http://[fe80::1]:11434", "http://0.0.0.0:11434",
      "http://[::ffff:169.254.169.254]:11434", "http://224.0.0.1:11434"],
 )
-def test_link_local_and_unspecified_endpoints_are_refused(monkeypatch, address):
+def test_link_local_and_unspecified_endpoints_are_refused(monkeypatch, address, endpoint):
     monkeypatch.setenv(OLLAMA_URL_ENV, address)
     result, seen = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", "ready"))
     assert result["status"] == "error"
@@ -348,7 +348,8 @@ def test_endpoint_alone_never_authorizes_cloud_calls(endpoint, monkeypatch):
     monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
     result, seen = _vote(KimiK31ProVoter(), lambda _: _reply("kimi-k3.1-pro", "ready"))
     assert not seen
-    assert result["status"] != "ok"
+    assert result["status"] == "unavailable"
+    assert KimiK31ProVoter().metadata()["status"] == "blocked"
 
 
 @pytest.mark.parametrize("field", ["tool_calls", "error"])
@@ -370,3 +371,13 @@ def test_exact_token_boundaries_are_preserved(endpoint, limit):
     result = asyncio.run(voter.vote("hello", max_tokens=limit))
     assert result["status"] == "ok"
     assert json.loads(calls[0].content)["options"]["num_predict"] == limit
+
+@pytest.mark.parametrize("key,value", [
+    ("tool_calls", False), ("tool_calls", {}), ("tool_calls", ""),
+    ("images", ["non-text"]), ("images", 0),
+])
+def test_reject_malformed_or_non_text_fields(endpoint, key, value):
+    body = _reply("kimi-k3.1-pro", "ready").json()
+    body["message"][key] = value
+    result, _ = _vote(KimiK31ProVoter(), lambda _: httpx.Response(200, json=body))
+    assert result["status"] == "error" and result["text"] is None
