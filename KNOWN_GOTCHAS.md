@@ -240,9 +240,13 @@ reports the latest outcome per node under its public name: `ok`, `auth_refused`,
 `network_error`, `access_configuration_error`, `probe_error` or `not_probed`. No URL, host,
 port or credential is reported.
 
-**Fix belongs in Space settings, not code:** `redirect_refused` on an origin behind an access
-gate needs `A11OY_MODEL_CF_ACCESS_ORIGIN` plus the client id/secret pair (`szl_model_access`);
-`auth_refused` needs the matching `A11OY_GPU_TOKEN`. Once a probe answers, the autostart retry
+**Check the application first.** For a separate GPU Access application, keep
+`A11OY_MODEL_CF_ACCESS_*` on the gateway. Verify the GPU application's Service Auth policy,
+its explicit base and the [dedicated anchor settings](docs/model-endpoint-credentials.md#separate-energy-operator-anchor).
+The optional trio may be entirely absent. Partial settings degrade energy preflight.
+A redirect alone cannot identify the cause. Either Access or the origin bearer can reject
+a request with 401 or 403. Check both before changing credentials. Configuration checks
+cannot prove a live generation or a measured job. Once a probe answers, the autostart retry
 (`A11OY_ENERGY_AUTOSTART_RETRY_S`, default 300 s, `0` disables) starts the loop without a
 restart. An operator's explicit `POST /energy/operator/stop` holds it off until the next
 explicit start or a process restart (the boot autostart does not inherit the hold).
