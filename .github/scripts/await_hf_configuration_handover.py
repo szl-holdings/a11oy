@@ -359,12 +359,60 @@ def pending_identity(sample):
     )
 
 
+def identity_diagnostic(sample):
+    """Describe the final public report without returning any caller-supplied text."""
+    series = sample.get("series")
+    if type(series) is not dict or not identity_scope_valid(series):
+        return "INVALID_REPORT"
+    identity = series["runtime_source_identity"]
+    boot = series.get("runtime_boot_id")
+    if (type(boot) is not str or re.fullmatch(r"boot_[0-9a-f]{32}", boot) is None
+            or identity.get("runtime_boot_id") != boot
+            or identity.get("method") != "GITHUB_ATTESTED_SOURCE_COPY_SET"):
+        return "INVALID_REPORT"
+    if identity.get("status") == "REPORTED":
+        return "REPORTED_INCONSISTENT"
+    error = identity.get("error")
+    if (identity.get("status") != "BLOCKED" or type(error) is not str or not error
+            or identity.get("local_bytes_evidence") != "UNAVAILABLE"
+            or not all(key in identity and identity[key] is None for key in
+                       ("source_revision", "hf_revision", "marker_sha256", "binding_sha256"))):
+        return "INVALID_REPORT"
+    if error in ("GITHUB_READ_RATE_LIMITED", "ARTIFACT_DOWNLOAD_RATE_LIMITED"):
+        return "RATE_LIMITED"
+    if error == "RUNTIME_IDENTITY_NOT_VERIFIED":
+        return "PENDING"
+    if error in ("RUNTIME_ATTESTATION_REJECTED", "RUNTIME_ATTESTATION_VERIFIER_UNAVAILABLE"):
+        return "ATTESTATION_UNVERIFIED"
+    if error in ("GITHUB_READ_TIMEOUT", "GITHUB_READ_TRANSPORT_UNAVAILABLE",
+                 "GITHUB_READ_UPSTREAM_UNAVAILABLE", "ARTIFACT_DOWNLOAD_TIMEOUT",
+                 "ARTIFACT_DOWNLOAD_TRANSPORT_UNAVAILABLE", "ARTIFACT_DOWNLOAD_UPSTREAM_UNAVAILABLE",
+                 "GITHUB_READ_RESOURCE_UNAVAILABLE", "RUNTIME_BINDING_ARTIFACT_UNAVAILABLE"):
+        return "SOURCE_UNAVAILABLE"
+    return "BLOCKED_OTHER"
+
+
+def capture_observation(sample, *, confirmation=False):
+    try:
+        observed = validate_sample(sample, now=time.time(), capture=True)
+        if confirmation:
+            identity = sample["series"]["runtime_source_identity"]
+            require(identity_scope_valid(sample["series"]) and "error" in identity
+                    and all(hex_value(identity.get(key), 64) for key in ("marker_sha256", "binding_sha256")),
+                    "RUNTIME_IDENTITY_UNAVAILABLE")
+        return observed
+    except Hold as exc:
+        if str(exc) == "RUNTIME_IDENTITY_UNAVAILABLE":
+            exc.identity_diagnostic = identity_diagnostic(sample)
+        raise
+
+
 def capture_baseline():
     """Allow a single full re-read while this boot verifies its source."""
     deadline = time.monotonic() + SAMPLE_SECONDS
     first = read_sample(SAMPLE_SECONDS)
     try:
-        observed = validate_sample(first, now=time.time(), capture=True)
+        observed = capture_observation(first)
     except Hold as exc:
         if str(exc) != "RUNTIME_IDENTITY_UNAVAILABLE" or not pending_identity(first):
             raise
@@ -373,11 +421,7 @@ def capture_baseline():
         remaining = deadline - time.monotonic()
         require(remaining > 0, "READ_DEADLINE_EXHAUSTED")
         second = read_sample(remaining)
-        observed = validate_sample(second, now=time.time(), capture=True)
-        identity = second["series"]["runtime_source_identity"]
-        require(identity_scope_valid(second["series"]) and "error" in identity
-                and all(hex_value(identity.get(key), 64) for key in ("marker_sha256", "binding_sha256")),
-                "RUNTIME_IDENTITY_UNAVAILABLE")
+        observed = capture_observation(second, confirmation=True)
         require(all(first[key] == second[key] for key in
                     ("provider", "head_revision", "head_sha256", "head"))
                 and observed["runtime_boot_id"] == first["series"]["runtime_boot_id"]
@@ -599,12 +643,15 @@ def main(argv=None):
     except Hold as error:
         status = "BASELINE_UNAVAILABLE" if valid_capture else "HOLD"
         report = audit(status, reason=str(error))
+        if valid_capture and hasattr(error, "identity_diagnostic"):
+            report["identity_diagnostic"] = error.identity_diagnostic
     except Exception:
         status = "BASELINE_UNAVAILABLE" if valid_capture else "HOLD"
         report = audit(status, reason="OBSERVATION_UNAVAILABLE")
     if args.output is not None:
         args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    print(json.dumps({key: report[key] for key in ("schema", "status", "provider_writes", "reason") if key in report}))
+    public_fields = ("schema", "status", "provider_writes", "reason", "identity_diagnostic")
+    print(json.dumps({key: report[key] for key in public_fields if key in report}))
     return 2 if report["status"] == "HOLD" else 0
 
 
