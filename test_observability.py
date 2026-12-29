@@ -299,6 +299,19 @@ def test_compute_pool_fanout_trace_reveals_slow_node():
 # ---------------------------------------------------------------------------
 # 8. register(app) is additive; endpoints serve real ring data.
 # ---------------------------------------------------------------------------
+def test_percentile_uses_nearest_rank_for_even_median_and_small_tail():
+    assert obs._percentile([1.0, 2.0, 3.0, 4.0], 50) == 2.0
+    assert obs._percentile(list(range(1, 13)), 95) == 12
+
+
+def test_percentile_preserves_empty_rounding_endpoints_and_ties():
+    assert obs._percentile([], 95) is None
+    assert obs._percentile([1.23456], 95) == 1.235
+    assert obs._percentile([1.0, 2.0, 3.0, 4.0], 0) == 1.0
+    assert obs._percentile([1.0, 2.0, 3.0, 4.0], 100) == 4.0
+    assert obs._percentile([1.0, 1.0, 2.0, 2.0], 50) == 1.0
+
+
 def test_register_and_endpoints():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient

@@ -88,6 +88,7 @@ Co-Authored-By: Perplexity Computer Agent <agent@perplexity.ai>
 from __future__ import annotations
 
 import contextvars
+import math
 import os
 import re
 import sys
@@ -680,7 +681,7 @@ def _percentile(sorted_vals: List[float], pct: float) -> Optional[float]:
         return None
     if len(sorted_vals) == 1:
         return round(sorted_vals[0], 3)
-    k = max(0, min(len(sorted_vals) - 1, int(round((pct / 100.0) * (len(sorted_vals) - 1)))))
+    k = max(0, min(len(sorted_vals) - 1, math.ceil(pct * len(sorted_vals) / 100.0) - 1))
     return round(sorted_vals[k], 3)
 
 
