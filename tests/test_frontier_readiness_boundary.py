@@ -115,7 +115,7 @@ def _assert_browser_accepts(browser_validator, explanation):
 
 @pytest.mark.parametrize("read_s,change,ready", [
     (29.999999, None, True), (30, None, True), (30.000001, None, False),
-    (-30, None, True), (-30.000001, None, False),
+    (-30, None, True), (-30.000001, "fresh_probe_expired_receipt", False),
     (29, "same", True), (29, "model", False), (29, "digest", False),
     (29, "missing", False), (29, "disabled", False), (29, "port", False),
     (29, "mid_read", False), (-30, "probe_clock_rollback", True),
@@ -181,8 +181,9 @@ def test_cached_fabric_tracks_pool_receipt_window(
         # The simulated transport answers only through the original forward.
         if bh.blackwell_pin() is None or bh.blackwell_pin()[2] != 19765:
             return {"nodes": [], "counts": {}}
-        if change == "probe_clock_rollback":
-            # Simulate a new sweep with the actual cache timestamping path.
+        if change in {"probe_clock_rollback", "fresh_probe_expired_receipt"}:
+            # Refresh transport independently of the signed receipt. Otherwise
+            # a rollback beyond 30s invalidates the probe and masks the receipt boundary.
             monkeypatch.setattr(bh, "_now_iso", lambda: Clock.now(timezone.utc).isoformat())
             sweep = {k: v for k, v in fabric.items() if k != "cached_at"}
             return bh.TTLCache(ttl=15).get_or_compute(lambda: sweep)
@@ -275,6 +276,11 @@ def test_cached_fabric_tracks_pool_receipt_window(
             # is now 59s in the future and cannot support a cached result.
             assert first["cached_at"] != second["cached_at"]
             assert card["provenance"]["cached_at"] == Clock.now(timezone.utc).isoformat()
+        elif change == "fresh_probe_expired_receipt":
+            assert card["provenance"]["cached_at"] == Clock.now(timezone.utc).isoformat()
+            assert card["sovereign_gpu_reachable"] == 1
+            assert "fabric_transport_observation_not_current" not in explanation["reasons"]
+            assert "sovereign_gpu_inference_not_verified" in explanation["reasons"]
         elif ready:
             assert first["cached_at"] == second["cached_at"]
         elif change in {"disabled", "missing", "port", "mid_read"}:
