@@ -67,11 +67,24 @@
       .mob.open { display:block; }
       .mob a { display:flex; min-height:2.75rem; color:var(--muted); }
     }
-    .obs-table td, .obs-table th { vertical-align:top; }
+    .obs-table td, .obs-table th { vertical-align:top; overflow-wrap:anywhere; }
+    .obs-table th:nth-child(2) { width:11rem; min-width:11rem; }
+    @media (max-width:48rem) {
+      .obs-table, .obs-table tbody, .obs-table tr, .obs-table td, .obs-table th { display:block; }
+      .obs-table caption { display:block; }
+      .obs-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+      .obs-table tbody tr { padding:.9rem 0; border-top:1px solid var(--border); }
+      .obs-table tbody th, .obs-table td { padding:.25rem 0; border:0; }
+      .obs-src { text-transform:none; }
+    }
+    .obs-table summary { cursor:pointer; color:var(--teal); padding:.4rem 0; }
+    .obs-table summary:focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
+    .obs-table ul { padding-left:1.1rem; margin:.25rem 0 .5rem; }
+    .obs-table li + li { margin-top:.5rem; }
     .obs-scroll { overflow:auto; max-width:100%; }
     .obs-scroll:focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
     footer a, #observed-runtime a, #main p a { text-decoration:underline; text-underline-offset:2px; }
-    .obs-label { display:inline-block; font-family:var(--mono); font-size:.68rem; letter-spacing:.06em; border:1px solid var(--border); border-radius:4px; padding:.15rem .4rem; color:var(--muted); background:var(--panel-2); }
+    .obs-label { display:inline-block; max-width:100%; font-family:var(--mono); font-size:.68rem; letter-spacing:.06em; border:1px solid var(--border); border-radius:4px; padding:.15rem .4rem; color:var(--muted); background:var(--panel-2); }
     .obs-label[data-tone="warn"] { color:var(--signal); border-color:rgba(228,211,165,.35); }
     .obs-label[data-tone="bad"] { color:var(--deny); border-color:rgba(226,92,92,.35); }
     .obs-src { font-family:var(--mono); font-size:.72rem; color:var(--muted); display:block; margin-top:.2rem; }
@@ -453,7 +466,18 @@ function loadObserved(force){
   });
   return OBS_LOADING;
 }
-// Each row: [source label, path, reported label, detail text]
+// Service faults and blocked capabilities are independent in the health response.
+function obsBlockers(list, noun, label){
+  if(!Array.isArray(list)) return noun + "s NOT SUPPLIED";
+  if(!list.length) return "0 " + noun + "s";
+  const labels = list.slice(0, 8).map(label);
+  if(list.length > labels.length) labels.push("+" + (list.length - labels.length) + " more");
+  return list.length + " " + noun + (list.length === 1 ? "" : "s") + " · " + labels.join(", ");
+}
+function obsName(value){
+  return typeof value === "string" && value.trim() ? obsText(value.trim()) : "NOT SUPPLIED";
+}
+// Each row carries the source, path, reported label and detail, plus optional tile reasons.
 function observedRows(){
   const rows = [];
   const get = k => OBSERVED ? OBSERVED[k] : null;
@@ -468,8 +492,17 @@ function observedRows(){
   if(res && res.ok){
     const o = obj(res.json.operational_readiness);
     const f = obj(o.frontier);
-    const blocked = Array.isArray(f.blocked_tiles) ? f.blocked_tiles.length : null;
-    rows.push(["Operational readiness", "/api/a11oy/healthz", obsText(o.status), (blocked === null ? "blocked frontier tiles NOT SUPPLIED" : blocked + " blocked frontier tiles") + " · service status " + obsText(res.json.status)]);
+    const service = obsBlockers(o.service_blockers, "service blocker", obsName);
+    const tiles = obsBlockers(f.blocked_tiles, "blocked frontier tile", t => obsName(obj(t).name));
+    const reasons = Array.isArray(f.blocked_tiles) ? f.blocked_tiles.slice(0, 8).map(t => {
+      const tile = obj(t);
+      if(!Array.isArray(tile.reasons) || !tile.reasons.length) return null;
+      const codes = tile.reasons.slice(0, 8).map(obsName);
+      if(tile.reasons.length > codes.length) codes.push("+" + (tile.reasons.length - codes.length) + " more");
+      return {name:obsName(tile.name), codes};
+    }).filter(Boolean) : [];
+    rows.push(["Operational readiness", "/api/a11oy/healthz", obsText(o.status),
+      "Service " + obsText(res.json.status) + " · " + service + " · " + tiles, reasons]);
   } else rows.push(fail("Operational readiness", "/api/a11oy/healthz", res));
   const flag = value => typeof value === "boolean" ? obsText(value) : "NOT SUPPLIED";
   const count = value => Number.isSafeInteger(value) && value >= 0 ? String(value) : "NOT SUPPLIED";
@@ -534,7 +567,7 @@ function paintObserved(){
   const received = OBS_SOURCES.filter(s => OBSERVED[s.key]?.ok === true).length;
   if(status) status.textContent = stale
     ? "Stale observations from " + OBS_LOADED_AT + ". Refresh to read current values."
-    : received + " of " + rows.length + " sources returned JSON · read at " + OBS_LOADED_AT + " · a response alone establishes no readiness.";
+    : received + " of " + rows.length + " sources returned a JSON object · read at " + OBS_LOADED_AT + " · a response alone establishes no readiness.";
   body.replaceChildren();
   rows.forEach(row => {
     const r = stale ? [row[0], row[1], "STALE", "Refresh observations to check this source."] : row;
@@ -544,7 +577,23 @@ function paintObserved(){
     const lab = document.createElement("td");
     const badge = obsCell("span", r[2], "obs-label"); badge.dataset.tone = obsTone(r[2]);
     lab.append(badge);
-    tr.append(th, lab, obsCell("td", r[3]));
+    const detail = obsCell("td", r[3]);
+    if(r[4]?.length){
+      const more = document.createElement("details");
+      const list = document.createElement("ul");
+      for(const tile of r[4]){
+        const item = document.createElement("li");
+        item.append(obsCell("strong", tile.name), obsCell("span", tile.codes.join(" · "), "obs-src"));
+        list.append(item);
+      }
+      more.append(obsCell("summary", "View reported reasons"), list);
+      detail.append(more);
+    }
+    tr.setAttribute("role", "row");
+    th.setAttribute("role", "rowheader");
+    lab.setAttribute("role", "cell");
+    detail.setAttribute("role", "cell");
+    tr.append(th, lab, detail);
     body.append(tr);
   });
 }
@@ -552,12 +601,12 @@ function observedSection(){
   return `<section class="card" id="observed-runtime" aria-labelledby="observed-heading" style="margin-top:2rem">
   <p class="kicker">Observed runtime · read only</p>
   <h2 id="observed-heading" style="font-size:1.25rem;margin:.25rem 0 .5rem">What the product backend reports right now</h2>
-  <p class="muted">Same-origin GET requests only. Nothing here signs, mints, writes or grants authority. Missing or failed sources show UNAVAILABLE.</p>
+  <p class="muted">These read-only checks count responses. Each service reports its own status. A service can respond and still report UNAVAILABLE. Failed reads show the request error.</p>
   <p class="muted mono" id="observed-status" role="status" aria-live="polite">Loading read-only observations…</p>
   <div class="obs-scroll" tabindex="0" role="region" aria-label="Reported state per source">
-  <table class="obs-table"><caption class="muted" style="text-align:left;padding:.25rem 0">Reported state per source</caption>
-  <thead><tr><th scope="col">Source</th><th scope="col">Reported label</th><th scope="col">Detail</th></tr></thead>
-  <tbody id="observed-body"><tr><td colspan="3" class="muted">Waiting for readback.</td></tr></tbody></table></div>
+  <table class="obs-table" role="table"><caption class="muted" style="text-align:left;padding:.25rem 0">Reported state per source</caption>
+  <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Source</th><th role="columnheader" scope="col">Reported label</th><th role="columnheader" scope="col">Detail</th></tr></thead>
+  <tbody id="observed-body" role="rowgroup"><tr><td colspan="3" class="muted">Waiting for readback.</td></tr></tbody></table></div>
   <p style="margin-top:.75rem"><button class="btn btn-g" type="button" id="observed-refresh">Refresh observations</button></p>
   </section>`;
 }
@@ -566,10 +615,6 @@ function bindObserved(){
   if(b) b.onclick = () => { OBSERVED = null; const s = document.getElementById("observed-status"); if(s) s.textContent = "Loading read-only observations…"; const body = document.getElementById("observed-body"); if(body) body.replaceChildren(); loadObserved(true); };
   if(document.getElementById("observed-runtime")){ paintObserved(); loadObserved(false); }
 }
-
-document.addEventListener("visibilitychange", () => {
-  if(!document.hidden) paintObserved();
-});
 
 // Explicit dispatch: URL fragments cannot select inherited object methods.
 function pageMarkup(id){

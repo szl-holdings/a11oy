@@ -8,7 +8,7 @@ tests/test_v4_agent_voters.py — pytest tests for the a11oy v4 multi-LLM ensemb
 
 Tests:
   1. Voter with missing env var returns {status: "unavailable"} — not an error.
-  2. Registry is 14 voters; sovereign-default is khipu-gguf.
+  2. Registry is 16 voters; sovereign-default is khipu-gguf.
   3. resolve_voters always prepends khipu-gguf.
 
 Hermetic: no live LLM calls. The CPU lab is never contacted.
@@ -97,16 +97,16 @@ def test_multiple_voters_missing_env_return_unavailable():
         assert "token_not_present" in result["reason"]
 
 
-def test_voter_count_is_14():
-    """Registry must contain exactly 14 voters (khipu-gguf + previous 13)."""
-    assert VOTER_COUNT == 14, f"Expected 14 voters, got {VOTER_COUNT}"
+def test_voter_count_is_16():
+    """Registry must contain exactly 16 voters (khipu-gguf + previous 13 + 2 Ollama-served)."""
+    assert VOTER_COUNT == 16, f"Expected 16 voters, got {VOTER_COUNT}"
     assert SOVEREIGN_VOTER_ID == "khipu-gguf"
 
 
 def test_all_voters_have_required_fields():
     """Every voter must expose required metadata fields."""
     voters = get_all_voters()
-    assert len(voters) == 14
+    assert len(voters) == 16
     assert voters[0].VOTER_ID == "khipu-gguf"
 
     required_fields = {"voter_id", "status", "provider", "license", "context_window", "env_vars", "model_id"}
@@ -161,8 +161,8 @@ def test_qwen_local_still_in_pool_not_sovereign():
     assert qwen.VOTER_ID != SOVEREIGN_VOTER_ID
 
 
-def test_all_14_voter_ids_present():
-    """All 14 voter IDs must be in the registry."""
+def test_all_16_voter_ids_present():
+    """All 16 voter IDs must be in the registry."""
     expected_ids = {
         "khipu-gguf",
         "qwen-local",
@@ -178,6 +178,8 @@ def test_all_14_voter_ids_present():
         "nomos-1",
         "nemotron-super-49b",
         "xiaomi-mimo",
+        "kimi-k3.1-pro",
+        "nemotron-3.5-super",
     }
     actual_ids = {v.VOTER_ID for v in get_all_voters()}
     assert actual_ids == expected_ids, (
@@ -195,9 +197,9 @@ def test_voters_endpoint_response_shape():
         "doctrine": {"version": "v11", "declarations": 749, "axioms": 14, "sorries": 163},
     }
 
-    assert response["count"] == 14
+    assert response["count"] == 16
     assert response["sovereign_default"] == "khipu-gguf"
-    assert len(response["voters"]) == 14
+    assert len(response["voters"]) == 16
     assert response["doctrine"]["declarations"] == 749
     assert response["doctrine"]["axioms"] == 14
     assert response["doctrine"]["sorries"] == 163
