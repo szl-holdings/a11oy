@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - runtime source identity recovery diagnostics
+- Source identity snapshots now include a `recovery` object describing the startup
+  worker state, attempts started, and the remaining admitted retry delay. This
+  additive field distinguishes a rate-limit wait from exhausted or terminal
+  recovery. Readers that validate exact field sets should accept the new object.
+  Verification, fixed retry bounds, and execution authority remain unchanged.
+
 ### Added - Kimi K3.1 Pro and Nemotron 3.5 Super voters (BLOCKED through a11oy)
 - Two catalogue voters, `kimi-k3.1-pro` and `nemotron-3.5-super`, call an operator's Ollama
   server (`A11OY_OLLAMA_URL`) for `kimi-k3.1-pro:cloud` and `nemotron-3.5-super:cloud`.

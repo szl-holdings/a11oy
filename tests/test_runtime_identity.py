@@ -45,6 +45,124 @@ def world(tmp_path, monkeypatch):
                            verifier=verifier, fetch=fetch, transport=transport)
 
 
+def test_recovery_snapshot_starts_without_io_and_queues_one_worker(world, lifecycle, monkeypatch):
+    expected = {"state": "NOT_STARTED", "attempts_started": 0,
+                "next_attempt_in_seconds": None}
+    assert world.subject.snapshot()["recovery"] == expected
+    world.subject.start()
+    world.subject.start()
+    assert len(lifecycle.workers) == 1
+    expected["state"] = "QUEUED"
+    forbidden = Mock(side_effect=AssertionError("snapshot started work"))
+    for name in ("regular", "measure_catalog", "Transport"):
+        monkeypatch.setattr(identity, name, forbidden)
+    assert world.subject.snapshot()["recovery"] == expected
+    assert world.subject.snapshot()["status"] == "BLOCKED"
+    forbidden.assert_not_called()
+    world.fetch.assert_not_called()
+
+
+@pytest.mark.parametrize("failure,state", [
+    (identity.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=4000), "EXHAUSTED"),
+    (identity.EvidenceBlocked("GITHUB_READ_ACCESS_DENIED"), "TERMINAL"),
+])
+def test_recovery_snapshot_explains_why_no_retry_was_scheduled(world, lifecycle, failure, state):
+    world.fetch.side_effect = failure
+    world.subject.start()
+    lifecycle.workers[0]()
+    result = world.subject.snapshot()
+    assert result["recovery"] == {"state": state, "attempts_started": 1,
+                                  "next_attempt_in_seconds": None}
+    assert result["status"] == "BLOCKED" and result["error"] == str(failure)
+    assert result["execution_authority"] is False
+    assert world.fetch.call_count == 1 and not lifecycle.clock.waits
+
+
+def test_recovery_snapshot_counts_down_without_retry_or_rearming(world, lifecycle, monkeypatch):
+    world.fetch.side_effect = [
+        identity.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=600),
+        canonical(world.body),
+    ]
+
+    def wait(delay):
+        assert delay == 600
+        assert world.subject.snapshot()["recovery"] == {
+            "state": "WAITING", "attempts_started": 1, "next_attempt_in_seconds": 600}
+        lifecycle.clock.now += 1.1
+        world.subject.start()
+        for _ in range(3):
+            result = world.subject.snapshot()
+            assert result["recovery"]["next_attempt_in_seconds"] == 599
+            assert result["status"] == "BLOCKED" and result["execution_authority"] is False
+        assert world.fetch.call_count == 1 and len(lifecycle.workers) == 1
+        lifecycle.clock.now = 600
+        return False
+
+    monkeypatch.setattr(world.subject._stop, "wait", wait)
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert world.subject.snapshot()["recovery"] == {
+        "state": "VERIFIED", "attempts_started": 2, "next_attempt_in_seconds": None}
+    assert world.fetch.call_count == 2
+    assert world.subject.snapshot()["execution_authority"] is False
+
+
+def test_recovery_snapshot_distinguishes_attempt_cap_from_active_wait(world, lifecycle, monkeypatch):
+    monkeypatch.setattr(identity, "MAX_RECOVERY_ATTEMPTS", 2)
+    world.fetch.side_effect = identity.EvidenceBlocked("GITHUB_READ_TIMEOUT")
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert world.subject.snapshot()["recovery"] == {
+        "state": "EXHAUSTED", "attempts_started": 2, "next_attempt_in_seconds": None}
+    assert lifecycle.clock.waits == [10]
+    assert world.subject.error == "GITHUB_READ_TIMEOUT"
+
+
+@pytest.mark.parametrize("invalid", ["marker", "credential", "stopped"])
+def test_recovery_snapshot_captured_startup_faults_are_not_pending(world, monkeypatch, invalid):
+    if invalid == "marker":
+        (world.root / identity.MARKER).write_bytes(b"not JSON")
+    elif invalid == "credential":
+        world.env.pop("SZL_READINESS_GH_TOKEN")
+    subject = identity.ProcessIdentity("boot", root=world.root, marker_root=world.root,
+                                       environ=world.env)
+    if invalid == "stopped":
+        subject.stop()
+    thread = Mock(side_effect=AssertionError("invalid startup spawned worker"))
+    monkeypatch.setattr(identity.threading, "Thread", thread)
+    subject.start()
+    assert subject.snapshot()["recovery"] == {
+        "state": "STOPPED" if invalid == "stopped" else "TERMINAL",
+        "attempts_started": 0, "next_attempt_in_seconds": None}
+    thread.assert_not_called()
+
+
+def test_recovery_snapshot_does_not_report_queued_after_thread_start_failure(world, monkeypatch):
+    thread = Mock()
+    thread.start.side_effect = RuntimeError("thread start failed")
+    monkeypatch.setattr(identity.threading, "Thread", lambda **kwargs: thread)
+    with pytest.raises(RuntimeError, match="thread start failed"):
+        world.subject.start()
+    assert world.subject.snapshot()["recovery"] == {
+        "state": "TERMINAL", "attempts_started": 0, "next_attempt_in_seconds": None}
+    world.subject.start()
+    thread.start.assert_called_once()
+    world.fetch.assert_not_called()
+
+
+def test_recovery_snapshot_cannot_call_a_drifted_identity_verified(world):
+    world.subject.verify_once()
+    assert world.subject.snapshot()["recovery"]["state"] == "VERIFIED"
+    (world.root / "serve.py").write_bytes(b"# changed source\n")
+    with pytest.raises(identity.EvidenceBlocked):
+        world.subject.admitted()
+    result = world.subject.snapshot()
+    assert result["status"] == "BLOCKED" and result["recovery"]["state"] == "TERMINAL"
+    assert result["recovery"]["next_attempt_in_seconds"] is None
+    world.fetch.assert_called_once()
+    world.verifier.assert_called_once()
+
+
 def test_authenticated_binding_latches_and_environment_cannot_replace_it(world):
     observed = world.subject.verify_once()
     assert observed.source_revision == "a" * 40 and observed.hf_revision == "b" * 40

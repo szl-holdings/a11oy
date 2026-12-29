@@ -312,6 +312,9 @@ class ProcessIdentity:
         self._verified = None
         self._poisoned = False
         self._raw = None
+        self._recovery_state = "NOT_STARTED"
+        self._attempts_started = 0
+        self._recovery_wait_until = None
         self.error = "RUNTIME_IDENTITY_NOT_VERIFIED"
         try:
             raw = regular(self.marker_root, MARKER, 1024 * 1024)
@@ -322,6 +325,7 @@ class ProcessIdentity:
             self._raw = raw  # immutable captured bytes; never reread the selector from env
         except Exception as exc:
             self.error = safe_error(exc)
+            self._recovery_state = "TERMINAL"
 
     def verify_once(self):
         # Only one attempt may use the captured credential or latch this boot,
@@ -398,12 +402,21 @@ class ProcessIdentity:
                 raise EvidenceBlocked(self.error) from None
             return self._verified
 
+    def _recovery_progress(self, state, *, waiting_until=None, attempt=False):
+        with self._lock:
+            self._recovery_state = state
+            self._recovery_wait_until = waiting_until
+            if attempt:
+                self._attempts_started += 1
+
     def _recover(self):
         backoff = RECOVERY_BACKOFF
         for attempt in range(MAX_RECOVERY_ATTEMPTS):
             try:
                 verification_open(self._stop, self._deadline)
+                self._recovery_progress("VERIFYING", attempt=True)
                 self.verify_once()
+                self._recovery_progress("VERIFIED")
                 return
             except Exception as exc:
                 with self._lock:
@@ -411,12 +424,16 @@ class ProcessIdentity:
                         return
                     self.error = safe_error(exc)
                 if self.error not in RECOVERABLE_ERRORS:
+                    state = ("EXHAUSTED" if self.error == "RUNTIME_IDENTITY_RECOVERY_EXHAUSTED"
+                             else "TERMINAL")
+                    self._recovery_progress(state)
                     return
                 delay = backoff
                 retry_after = getattr(exc, "retry_after", None)
                 if retry_after is not None:
                     if (type(retry_after) not in (int, float) or not math.isfinite(retry_after)
                             or retry_after < 0):
+                        self._recovery_progress("TERMINAL")
                         return
                     delay = max(delay, retry_after)
                 # Reserve one fixed grace period from startup, never from now.
@@ -428,8 +445,11 @@ class ProcessIdentity:
                 # Never shorten a provider's requested wait to fit the horizon.
                 if (attempt + 1 == MAX_RECOVERY_ATTEMPTS
                         or resume_at >= self._deadline):
+                    self._recovery_progress("EXHAUSTED")
                     return
+                self._recovery_progress("WAITING", waiting_until=resume_at)
                 if self._stop.wait(delay):
+                    self._recovery_progress("STOPPED")
                     return
                 backoff = min(backoff * 2, MAX_RECOVERY_BACKOFF)
 
@@ -444,7 +464,12 @@ class ProcessIdentity:
             self._rate_deadline = self._deadline + RATE_LIMIT_GRACE
             self._thread = threading.Thread(target=self._recover,
                 name="runtime-source-identity", daemon=True)
-            self._thread.start()
+            self._recovery_state = "QUEUED"
+            try:
+                self._thread.start()
+            except Exception:
+                self._recovery_state = "TERMINAL"
+                raise
 
     def stop(self):
         with self._lock:
@@ -453,6 +478,23 @@ class ProcessIdentity:
     def snapshot(self):
         with self._lock:
             value = self._verified
+            # Recovery diagnostics describe this worker; they never admit evidence
+            # or acquire the attempt lock held across remote verification.
+            if value is not None:
+                state = "VERIFIED"
+            elif self._poisoned:
+                state = "TERMINAL"
+            elif self._stop.is_set():
+                state = "STOPPED"
+            elif self._raw is None or not self._token:
+                state = "TERMINAL"
+            else:
+                state = self._recovery_state
+            remaining = None
+            if state == "WAITING" and self._recovery_wait_until is not None:
+                delay = self._recovery_wait_until - time.monotonic()
+                if delay > 0:
+                    remaining = math.ceil(delay)
             return {"status": "REPORTED" if value else "BLOCKED", "method": METHOD,
                     "source_revision": value.source_revision if value else None,
                     "hf_revision": value.hf_revision if value else None,
@@ -461,7 +503,9 @@ class ProcessIdentity:
                     "binding_sha256": value.binding_sha256 if value else None,
                     "local_bytes_evidence": "MEASURED" if value else "UNAVAILABLE",
                     "scope": "FINAL_APP_SOURCE_COPY_FILES", "hardware_attestation": False,
-                    "image_attestation": False, "execution_authority": False}
+                    "image_attestation": False, "execution_authority": False,
+                    "recovery": {"state": state, "attempts_started": self._attempts_started,
+                                 "next_attempt_in_seconds": remaining}}
 
 
 def safe_error(exc):
