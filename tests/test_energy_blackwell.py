@@ -480,3 +480,109 @@ def test_public_route_check_rejects_ambiguous_or_changing_selection(monkeypatch)
 
     monkeypatch.setattr(gateway, "route", change)
     assert op._blackwell_route_snapshot()["result"] == "PRIVATE_ROUTE_UNAVAILABLE"
+
+    monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", MODEL)
+    assert check.check()["result"] == "PRIVATE_ROUTE_UNAVAILABLE"
+
+
+def _local_settings():
+    return {
+        "A11OY_ENERGY_BLACKWELL_ONLY": "1",
+        "A11OY_BLACKWELL_MODEL_ID": MODEL,
+        "A11OY_BLACKWELL_MODEL_SHA256": "a" * 64,
+        "A11OY_BLACKWELL_GPU_UUID": GPU,
+        "A11OY_BLACKWELL_FORWARD_PORT": "1024",
+        "A11OY_BLACKWELL_METER_FORWARD_PORT": "65535",
+    }
+
+
+@pytest.mark.parametrize("model_port,meter_port,expected", [
+    ("1024", "65535", ()),
+    ("65535", "1024", ()),
+    ("1024", "1024", ("PORTS_NOT_DISTINCT",)),
+    ("11434", "11434", ("MODEL_PORT_INVALID", "METER_PORT_INVALID")),
+    ("01024", "65536", ("MODEL_PORT_INVALID", "METER_PORT_INVALID")),
+    ("1023", "1024", ("MODEL_PORT_INVALID",)),
+    ("1024", "\uff11\uff10\uff12\uff14", ("METER_PORT_INVALID",)),
+    pytest.param("9" * 5000, "1024", ("MODEL_PORT_INVALID",), id="oversized-port"),
+])
+def test_config_port_rules_match_node_construction(model_port, meter_port, expected):
+    env = _local_settings()
+    env.update(A11OY_BLACKWELL_FORWARD_PORT=model_port, A11OY_BLACKWELL_METER_FORWARD_PORT=meter_port)
+    assert op._blackwell_config_errors(env) == expected
+    with patch.dict(os.environ, env, clear=True):
+        assert (op._Blackwell.configured() is None) == bool(expected)
+
+
+@pytest.mark.parametrize("key,code", [
+    ("A11OY_ENERGY_BLACKWELL_ONLY", "MODE_DISABLED"),
+    ("A11OY_BLACKWELL_MODEL_ID", "MODEL_ID_INVALID"),
+    ("A11OY_BLACKWELL_MODEL_SHA256", "DIGEST_INVALID"),
+    ("A11OY_BLACKWELL_GPU_UUID", "GPU_UUID_INVALID"),
+    ("A11OY_BLACKWELL_FORWARD_PORT", "MODEL_PORT_INVALID"),
+    ("A11OY_BLACKWELL_METER_FORWARD_PORT", "METER_PORT_INVALID"),
+])
+def test_blackwell_config_missing_keys(key, code):
+    env = _local_settings()
+    del env[key]
+    assert op._blackwell_config_errors(env) == (code,)
+
+
+def test_configuration_cli_reports_all_errors_and_route_independently(monkeypatch, capsys):
+    from tools import check_blackwell_operator as check
+
+    monkeypatch.setattr(op, "_forward_json", lambda *a, **kw: pytest.fail("unexpected HTTP call"))
+    monkeypatch.setattr(op._Blackwell, "configured", lambda: pytest.fail("unexpected probe"))
+    with patch.dict(os.environ, {}, clear=True):
+        assert check.main(["--configuration"]) == 2
+        missing = json.loads(capsys.readouterr().out)
+        assert missing["configuration_errors"] == [
+            "MODE_DISABLED", "MODEL_ID_INVALID", "DIGEST_INVALID", "GPU_UUID_INVALID",
+            "MODEL_PORT_INVALID", "METER_PORT_INVALID",
+        ]
+        assert missing["route_result"] == "MODEL_ID_INVALID"
+
+    env = _local_settings()
+    env.update(A11OY_BLACKWELL_MODEL_ID="private-alias", A11OY_BLACKWELL_MODEL_SHA256="F" * 64,
+               A11OY_BLACKWELL_GPU_UUID="private-gpu", A11OY_BLACKWELL_FORWARD_PORT="65535")
+    with patch.dict(os.environ, env, clear=True):
+        assert check.main(["--configuration"]) == 2
+        raw = capsys.readouterr().out
+        report = json.loads(raw)
+        assert report["result"] == "CONFIGURATION_INVALID"
+        assert report["route_result"] == "ROUTE_MODEL_MISMATCH"
+        assert report["configuration_errors"] == ["DIGEST_INVALID", "GPU_UUID_INVALID", "PORTS_NOT_DISTINCT"]
+        assert all(value not in raw for value in ("private-alias", "private-gpu", "65535", "F" * 64))
+
+    with patch.dict(os.environ, _local_settings(), clear=True):
+        assert check.main(["--configuration"]) == 0
+        raw = capsys.readouterr().out
+        report = json.loads(raw)
+        assert report["result"] == "CONFIGURATION_ONLY" and report["configuration_errors"] == []
+        assert report["policy"] == report["meter_and_inventory"] == "NOT_CHECKED"
+        assert all(report[k] is False for k in ("production_ready", "execution_authority", "billable",
+                                                "artifact_verified", "inference_requested", "receipt_emitted"))
+        assert all(value not in raw for value in (GPU, MODEL, "1024", "65535", "a" * 64))
+        os.environ["A11OY_BLACKWELL_MODEL_ID"] = "other-private"
+        assert check.check(configuration=True)["result"] == "ROUTE_MODEL_MISMATCH"
+
+    with pytest.raises(SystemExit) as error:
+        check.main(["--configuration", "--probe"])
+    assert error.value.code == 2
+    with pytest.raises(ValueError):
+        check.check(configuration=True, probe=True)
+
+
+def test_configuration_change_during_route_prevents_success(monkeypatch):
+    from tools import check_blackwell_operator as check
+
+    def change(_model):
+        os.environ["A11OY_BLACKWELL_METER_FORWARD_PORT"] = "5678"
+        return "ROUTE_MATCH_ONLY"
+
+    monkeypatch.setattr(op, "_blackwell_route_check", change)
+    with patch.dict(os.environ, _local_settings(), clear=True):
+        report = check.check(configuration=True)
+    assert report["result"] == "CONFIGURATION_CHANGED"
+    assert report["route"] == report["route_result"] == "NOT_CHECKED"
+    assert report["configuration_errors"] == ["CONFIGURATION_CHANGED"]
