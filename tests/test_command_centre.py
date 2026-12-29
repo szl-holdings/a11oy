@@ -344,6 +344,7 @@ const health = {
 const getResults = new Map([
   ['/api/a11oy/v1/command-centre/manifest', { surfaces: [] }],
   ['/api/build-info', { git_sha: 'a'.repeat(40) }],
+  ['/api/a11oy/v1/series-a/status', { schema: 'szl.series-a-status/v1' }],
   ['/api/a11oy/v1/atelier/health', { ready: false, blockers: ['NOT_CONFIGURED'] }],
   ['/api/a11oy/v1/command-centre/inventory', {
     counts: { models: 1, kernels: 0, datasets_public: 0, spaces_public: 1 },

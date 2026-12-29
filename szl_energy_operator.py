@@ -1856,9 +1856,13 @@ class OperatorDaemon:
                 if remaining <= 0:
                     raise TimeoutError
                 after = node.sample(timeout=min(remaining, 4.0))
+                # A socket timeout does not bound the complete read and validation.
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
                 if after["exporter_last_seen_ts"] >= end:
                     break
-                if self._stop.wait(0.25):
+                if self._stop.wait(min(0.25, remaining)):
                     return []
             delta = _counter_window_joules(before, after, job_start_ts=start, job_end_ts=end)
             if delta is None:
