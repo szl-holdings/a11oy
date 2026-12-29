@@ -432,3 +432,37 @@ test('route configuration can expire independently of a healthy pool', async () 
   assert.equal(second.pool.node, 'Qualified');
   assert.equal(second.release_authorized, false);
 });
+
+test('late configuration and refresh cannot carry an older export into a new request', async () => {
+  const h = deadlineViewer();
+  const { m, p } = fixture();
+  // Resolve both sources before testing the snapshot. Hold the timeout callback
+  // back to check the independent deadline after the route body is parsed.
+  h.advance(4001);
+  h.routes[0].finish({ schema: 'szl.blackwell-route/v1', result: 'ROUTE_MATCH_ONLY', checked_at: stamp() });
+  h.pending[0].finish(m);
+  h.pending[1].finish(p);
+  await h.loaded;
+  await new Promise((resolve) => setImmediate(resolve));
+  h.get('save').onclick();
+  const saved = JSON.parse(await h.snapshots[0].text());
+  assert.equal(saved.route_configuration, null);
+  assert.equal(saved.pool.serving, 0);
+  assert.equal(saved.release_authorized, false);
+  const retry = h.get('reload').onclick();
+  assert.equal(h.get('save').disabled, true);
+  assert.equal(h.get('serving').textContent, '—');
+  h.get('save').onclick();
+  assert.equal(h.snapshots.length, 1);
+  h.routes[1].finish({ schema: 'szl.blackwell-route/v1', result: 'ROUTE_MATCH_ONLY', checked_at: stamp() });
+  h.pending[2].finish(m);
+  h.pending[3].finish(p);
+  await retry;
+  await new Promise((resolve) => setImmediate(resolve));
+  h.get('save').onclick();
+  const current = JSON.parse(await h.snapshots[1].text());
+  assert.equal(current.route_configuration.result, 'ROUTE_MATCH_ONLY');
+  assert.equal(current.pool.node, 'Qualified');
+  assert.equal(current.pool.serving, 0);
+  assert.equal(current.release_authorized, false);
+});
