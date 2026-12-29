@@ -44,6 +44,8 @@ RECOVERY_WINDOW = 60 * 60
 # Allow time after a full one-hour provider reset to verify the binding.
 RATE_LIMIT_GRACE = 5 * 60
 RATE_LIMIT_CODES = frozenset({"GITHUB_READ_RATE_LIMITED", "ARTIFACT_DOWNLOAD_RATE_LIMITED"})
+# 5xx waits also bind callers. Only actual rate limits can extend the startup window.
+PROVIDER_WAIT_CODES = RATE_LIMIT_CODES | {"GITHUB_READ_UPSTREAM_UNAVAILABLE", "ARTIFACT_DOWNLOAD_UPSTREAM_UNAVAILABLE"}
 MAX_RECOVERY_ATTEMPTS = 40
 RECOVERY_BACKOFF = 10
 MAX_RECOVERY_BACKOFF = 120
@@ -335,7 +337,7 @@ class ProcessIdentity:
                 return self._verify_once()
             except EvidenceBlocked as exc:
                 delay = exc.retry_after
-                if (str(exc) in RATE_LIMIT_CODES and type(delay) in (float, int)
+                if (str(exc) in PROVIDER_WAIT_CODES and type(delay) in (float, int)
                         and 0 < delay < float("inf")):
                     # Publish the hold before another caller can enter.
                     self._retry_at = time.monotonic() + delay

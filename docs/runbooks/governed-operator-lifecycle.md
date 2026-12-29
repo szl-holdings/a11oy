@@ -5,11 +5,19 @@
 Status: implementation contract. It attests nothing by itself.
 
 Canonical run [51983512504](https://github.com/szl-holdings/a11oy/actions/runs/51983512504)
-failed job `160728126861` with `OPERATOR_REQUIRED`. That refusal is correct: no
-independently admitted execution existed for the pinned nonce. This lifecycle is
-the separate operator path that can produce such an export. It does not change
-`.github/scripts/collect_execution_readiness.py`, does not retry `OPERATOR_REQUIRED`,
-and does not let CI admit its own execution.
+failed job `160728126861` with `OPERATOR_REQUIRED`. For the export GET,
+[the runtime](../../observer_runtime.py) checks operator identity and tenant
+before looking up the nonce. This refusal leaves the export's existence unknown.
+Check the approved operator binding first. Only `OBSERVATION_EXPORT_UNAVAILABLE`
+reports that the lookup found no retained export. Follow the
+[collector diagnostics](execution-attestation.md#diagnose-the-failed-check)
+before considering another execution. A failed read does not authorize a replay.
+
+The passive job retains its own evidence. After a collector failure the
+workflow must leave full readiness artifacts unpublished for that attempt.
+A previous attempt's current alias cannot prove success for a later attempt.
+The separate lifecycle below does not retry `OPERATOR_REQUIRED` or allow CI
+to admit its own execution.
 
 ## Stages
 

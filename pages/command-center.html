@@ -408,6 +408,8 @@ function bindZk(){
 const OBS_SOURCES = [
   {key:"build", path:"/api/build-info"},
   {key:"health", path:"/api/a11oy/healthz"},
+  {key:"inference", path:"/api/a11oy/v1/llm/sovereign/health"},
+  {key:"energy", path:"/api/a11oy/v1/energy/operator/status"},
   {key:"ledger", path:"/api/a11oy/v1/ledger"},
   {key:"signing", path:"/api/a11oy/v1/signing-status"},
   {key:"brain", path:"/api/a11oy/v1/brain/command"},
@@ -417,6 +419,8 @@ const OBS_TIMEOUT_MS = 8000;
 let OBSERVED = null;      // null = not loaded yet; otherwise {key: {ok, status, json, error}}
 let OBS_LOADING = null;
 let OBS_LOADED_AT = null;
+let OBS_EXPIRY = null;
+const OBS_MAX_AGE_MS = 60000;
 
 function obsText(v){
   if(v === null || v === undefined || v === "") return "NOT SUPPLIED";
@@ -454,6 +458,8 @@ function loadObserved(force){
   OBS_LOADING = Promise.all(OBS_SOURCES.map(s => obsFetch(s.path).then(res => [s.key, res]))).then(pairs => {
     OBSERVED = Object.fromEntries(pairs);
     OBS_LOADED_AT = new Date().toISOString();
+    clearTimeout(OBS_EXPIRY);
+    OBS_EXPIRY = setTimeout(paintObserved, OBS_MAX_AGE_MS + 1);
     OBS_LOADING = null;
     paintObserved();
     return OBSERVED;
@@ -498,6 +504,26 @@ function observedRows(){
     rows.push(["Operational readiness", "/api/a11oy/healthz", obsText(o.status),
       "Service " + obsText(res.json.status) + " · " + service + " · " + tiles, reasons]);
   } else rows.push(fail("Operational readiness", "/api/a11oy/healthz", res));
+  const flag = value => typeof value === "boolean" ? obsText(value) : "NOT SUPPLIED";
+  const count = value => Number.isSafeInteger(value) && value >= 0 ? String(value) : "NOT SUPPLIED";
+  res = get("inference");
+  if(res && res.ok){
+    const j = res.json;
+    const reported = typeof j.state === "string" ? obsText(j.state) : "NOT SUPPLIED";
+    rows.push(["Model inference", "/api/a11oy/v1/llm/sovereign/health", reported,
+      "Endpoint reachable " + flag(j.endpoint_reachable) + " · model ready " + flag(j.model_ready) +
+      " · operational " + flag(j.operational) + " · receipt confirmed " + flag(j.inference_receipted)]);
+  } else rows.push(fail("Model inference", "/api/a11oy/v1/llm/sovereign/health", res));
+  res = get("energy");
+  if(res && res.ok){
+    const j = res.json;
+    const lifecycle = ["STARTING","RUNNING","STOPPING","STOPPED"].includes(j.lifecycle_state)
+      ? j.lifecycle_state : "NOT SUPPLIED";
+    rows.push(["Energy operator", "/api/a11oy/v1/energy/operator/status", lifecycle,
+      "Running " + flag(j.running) + " · simulation " + flag(j.stub_mode) + " · completed jobs " +
+      count(j.jobs_done) + " · measured jobs in window " + count(j.window_measured_jobs) +
+      " · fresh window " + flag(j.window_fresh)]);
+  } else rows.push(fail("Energy operator", "/api/a11oy/v1/energy/operator/status", res));
   res = get("ledger");
   if(res && res.ok){
     const j = res.json;
@@ -536,11 +562,15 @@ function paintObserved(){
   const status = document.getElementById("observed-status");
   const body = document.getElementById("observed-body");
   const rows = observedRows();
-  // UNAVAILABLE can be the actual verdict of a successful JSON read.
+  const age = Date.now() - Date.parse(OBS_LOADED_AT);
+  const stale = !Number.isFinite(age) || age < 0 || age >= OBS_MAX_AGE_MS;
   const received = OBS_SOURCES.filter(s => OBSERVED[s.key]?.ok === true).length;
-  if(status) status.textContent = received + " of " + OBS_SOURCES.length + " sources returned a JSON object · " + OBS_LOADED_AT;
+  if(status) status.textContent = stale
+    ? "Stale observations from " + OBS_LOADED_AT + ". Refresh to read current values."
+    : received + " of " + rows.length + " sources returned a JSON object · read at " + OBS_LOADED_AT + " · a response alone establishes no readiness.";
   body.replaceChildren();
-  rows.forEach(r => {
+  rows.forEach(row => {
+    const r = stale ? [row[0], row[1], "STALE", "Refresh observations to check this source."] : row;
     const tr = document.createElement("tr");
     const th = obsCell("th", r[0]); th.setAttribute("scope", "row");
     th.append(obsCell("span", r[1], "obs-src"));
