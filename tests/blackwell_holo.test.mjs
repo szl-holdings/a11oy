@@ -420,7 +420,7 @@ for (const [protocol, origin] of [
 for (const origin of ['https://example.test', 'http://localhost:8080']) {
   test('hosted viewer checks all three sources and clears stale exports on ' + origin, async () => {
     const h = deadlineViewer(new URL(origin));
-    const { m, p } = fixture();
+    const { m, p } = joined();
     assert.equal(h.get('back').href, origin + '/energy-3d');
     const requests = [...h.routes, ...h.pending];
     assert.deepEqual(requests.map((r) => r.url), [
