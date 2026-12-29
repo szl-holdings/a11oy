@@ -631,7 +631,7 @@
       let state = [],
         selected = 0,
         observation = null,
-        expiry = 0,
+        poolNow,
         expiration,
         angle = -0.54,
         tilt = 0.64,
@@ -1096,9 +1096,28 @@
         requireValue(res.headers.get('content-type')?.split(';')[0] === 'application/json');
         return validateRoute(await res.json());
       }
-      let routeReading = null, routeTimer, routeRequest = 0;
-      function showRoute(value, pending = false) {
+      // Each request keeps its own clock until the reading is discarded.
+      // Count time spent fetching. A forward wall jump (including sleep)
+      // consumes the budget even if a later clock correction reverses it.
+      function evidenceClock() {
+        const elapsed = () => globalThis.performance?.now() ?? Date.now();
+        let previous = elapsed();
+        let estimate = Date.now();
+        return () => {
+          const current = elapsed();
+          const delta = current - previous;
+          previous = current;
+          estimate = Math.max(Date.now(), estimate + delta);
+          if (delta < 0 || !Number.isFinite(estimate)) estimate = Infinity;
+          return estimate;
+        };
+      }
+      let routeReading = null, routeTimer, routeNow, routeRequest = 0;
+      function showRoute(value, pending = false, now = null) {
         clearTimeout(routeTimer);
+        const left = value ? Date.parse(value.checked_at) + freshness - now() : 0;
+        if (!(left > 0)) value = null;
+        routeNow = value ? now : null;
         routeReading = value;
         const [label, msg] = value
           ? routeLabels.get(value.result)
@@ -1111,11 +1130,11 @@
         by('routeTime').textContent = value
           ? 'Configuration only · ' + value.checked_at.slice(0, 19).replace('T', ' ') + ' UTC'
           : 'Configuration only';
-        if (value) routeTimer = setTimeout(expireRoute, Math.max(0, Date.parse(value.checked_at) + freshness - Date.now()));
+        if (value) routeTimer = setTimeout(expireRoute, left);
       }
       function expireRoute() {
         if (!routeReading) return;
-        const left = Date.parse(routeReading.checked_at) + freshness - Date.now();
+        const left = Date.parse(routeReading.checked_at) + freshness - routeNow();
         if (left <= 0) showRoute(null);
         else {
           clearTimeout(routeTimer);
@@ -1124,12 +1143,10 @@
       }
       // Bound both network and body reads. A suspended tab can delay its timer,
       // and a body reader can ignore abort. Never publish a late result.
-      async function withinDeadline(budget, readValue) {
+      async function withinDeadline(budget, readValue, now) {
         const ctrl = new AbortController();
-        const elapsed = () => globalThis.performance?.now() ?? Date.now();
-        const wallEnd = Date.now() + budget;
-        const elapsedEnd = elapsed() + budget;
-        const late = () => Date.now() >= wallEnd || elapsed() >= elapsedEnd;
+        const end = now() + budget;
+        const late = () => now() >= end;
         let timer;
         try {
           const timeout = new Promise((_, reject) => {
@@ -1150,8 +1167,9 @@
         const id = ++routeRequest;
         showRoute(null, true);
         try {
-          const value = await withinDeadline(4000, readRoute);
-          if (id === routeRequest) showRoute(value);
+          const now = evidenceClock();
+          const value = await withinDeadline(4000, readRoute, now);
+          if (id === routeRequest) showRoute(value, false, now);
         } catch {
           if (id === routeRequest) showRoute(null);
         }
@@ -1162,8 +1180,14 @@
         const aligned = [data.manifest_at, data.pool_at].every((t) => Math.abs(Date.parse(t) - stamp) <= 30000);
         return { ...data, route_configuration: aligned ? routeReading : null, release_authorized: false };
       }
-      function update(data, message) {
+      function update(data, message, now = null) {
         clearTimeout(expiration);
+        const left = data ? Date.parse(data.expires_at) - now() : 0;
+        if (data && !(left > 0)) {
+          data = null;
+          message = 'This reading expired. Refresh to check again.';
+        }
+        poolNow = data ? now : null;
         observation = data;
         state =
           data?.checks ??
@@ -1189,20 +1213,18 @@
         by('poolState').textContent = label;
         by('poolState').classList.toggle('ok', node === 'Serving');
         by('poolMsg').textContent = detail;
-        if (data) {
-          expiry = Date.parse(data.expires_at);
-          expiration = setTimeout(expire, Math.max(0, expiry - Date.now()));
-        }
+        if (data) expiration = setTimeout(expire, left);
         by('save').disabled = !data;
         render();
       }
       function expire() {
         expireRoute();
         if (!observation) return;
-        if (Date.now() >= expiry) update(null, 'This reading expired. Refresh to check again.');
+        const left = Date.parse(observation.expires_at) - poolNow();
+        if (left <= 0) update(null, 'This reading expired. Refresh to check again.');
         else {
           clearTimeout(expiration);
-          expiration = setTimeout(expire, expiry - Date.now());
+          expiration = setTimeout(expire, left);
         }
       }
       async function read(id, signal) {
@@ -1228,10 +1250,11 @@
         void refreshRoute();
         update(null, 'Requesting the manifest and compute pool…');
         try {
+          const now = evidenceClock();
           const data = await withinDeadline(18000, async (signal) => {
             const [m, p] = await Promise.all(['manifest', 'pool'].map((id) => read(id, signal)));
             return inspect(m, p);
-          });
+          }, now);
           if (!data) {
             update(null, 'The 18-second check timed out. Refresh to try again.');
             return;
@@ -1239,6 +1262,7 @@
           update(
             data,
             'Space readings expire at ' + data.expires_at.slice(11, 19) + ' UTC. Refresh to check again.',
+            now,
           );
         } catch {
           update(
