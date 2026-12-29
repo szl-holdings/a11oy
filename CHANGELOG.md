@@ -9,6 +9,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - Kimi K3.1 Pro and Nemotron 3.5 Super voters (BLOCKED through a11oy)
+- Two catalogue voters, `kimi-k3.1-pro` and `nemotron-3.5-super`, call an operator's Ollama
+  server (`A11OY_OLLAMA_URL`) for `kimi-k3.1-pro:cloud` and `nemotron-3.5-super:cloud`.
+  `/api/a11oy/v4/agent/ask` still returns BLOCKED for every non-sovereign voter, so through
+  a11oy they are BLOCKED; calling `vote()` directly is an operator-side library path. The
+  hosted Space joins no tailnet, so a tailnet-only endpoint is UNAVAILABLE there. No live run
+  is recorded in the tree.
+- The reply is bounded while it streams (1,000,000 bytes, checked against `Content-Length`
+  first), must not be compressed, must finish within 120 s in total, and is not sent through
+  proxy variables. Redirects, other models' replies, duplicate JSON keys, non-final replies
+  (`done` not true), empty answers and answers cut off at the token budget are errors, not
+  votes. Error reasons clip upstream text.
+- `tests/test_ollama_voters.py` runs in the demo-critical job.
+
+### Fixed - restraint canary records why its one POST was refused
+- A wrong operator key, a missing operator key and an unavailable signer all ended
+  as `HTTP_RESPONSE_REJECTED`, because the status check ran before the refusal body
+  was read. The result now adds `post_refusal` with the HTTP status and one fixed
+  reason, or `UNCLASSIFIED`. The error code, `post_effect`, the single-POST rule and
+  every readiness predicate are unchanged.
+
+### Added - Khipu audit-trail export and an advisory second reader (ROADMAP, library only)
+- `szl_khipu_aat.py` exports a Khipu receipt chain as Agent Audit Trail
+  records (draft-sharif-agent-audit-trail-11, an individual Internet-Draft,
+  not an RFC), with `prev_hash` as SHA-256 over RFC 8785 canonical JSON, a
+  synthesized `session_start` genesis and a `session_end` close record. It
+  re-walks the Khipu chain first and returns BLOCKED with no records on any
+  break. Records are UNSIGNED at trust level L0 and `post_execution`; the
+  export lists what it does not claim, including EU AI Act Article 12
+  automatic recording. `verify_records` re-checks the chain offline.
+- `szl_second_reader.py` runs one model's answer past a second model. Input
+  and answer both clear the deterministic doctrine gate; the reader scores
+  checks fixed before the answer exists; only its numbers feed the locked
+  geometric-mean admit, capped at the 0.97 trust ceiling. The result is
+  advisory, never ALLOW, and every outcome mints a Khipu receipt. Default
+  voters are the Ollama-served Kimi K3.1 Pro and Nemotron 3.5 Super ids from
+  szl-holdings/a11oy#4964; until that merges, and whenever no Ollama
+  credential is set, the result is UNAVAILABLE. No route serves either module.
+
+### Fixed - Finance Space preserves upstream 429 and readiness cooldown
+- The public Finance projection treated an upstream HTTP 429 as
+  `CANONICAL_SOURCE_UNAVAILABLE` because `_finance_get` only admitted
+  200/403/404/422/503. Shared Hugging Face Space egress can receive A11oy's
+  sliding-window 429 even when an independent anonymous GET of
+  `/api/a11oy/v1/finance/contract` is 200.
+- Finance now returns 429 `CANONICAL_SOURCE_RATE_LIMITED` on data routes,
+  keeps `/readyz` at 503 with `upstream.http_status` 429, honors bounded
+  `Retry-After` / reset hints, and withholds further upstream reads during
+  the cooldown. Last-good contract evidence is diagnostic only and does not
+  make `/readyz` ready. `/healthz` remains process liveness.
+
 ### Fixed - restore the SPA front door in the runtime image
 - Drop `COPY index.html szl-holo-v2.css szl-holo-v2.js ./static/`. It overwrote
   `static/index.html` — the shell that `INDEX_HTML` and the `/*` history fallback

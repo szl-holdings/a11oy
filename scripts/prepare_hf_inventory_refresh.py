@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'szl-holdings/a11oy'
 OWNER = REPOSITORY.split('/')[0]
 ROLLING = 'szl/hf-inventory-refresh'
+MAX_OBSERVATION_AGE_SECONDS = 24 * 60 * 60
 CANONICAL = 'docs/huggingface-ecosystem-manifest.json'
 ALLOWED = {CANONICAL, 'docs/ecosystem-stage-matrix.json',
     'routers/data/model-pretraining-snapshot.json',
@@ -90,7 +91,7 @@ def validate_candidate(raw: bytes, *, now: datetime) -> dict[str, Any]:
         observed = datetime.fromisoformat(value['observedAt'].replace('Z','+00:00'))
         require(observed.tzinfo is not None and observed.utcoffset().total_seconds() == 0, 'UTC observation required')
         age = (now-observed).total_seconds()
-        require(0 <= age <= 86400, 'candidate is future-dated or older than 24 hours')
+        require(0 <= age <= MAX_OBSERVATION_AGE_SECONDS, 'candidate is future-dated or older than 24 hours')
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
         raise PreparationError('invalid observation time') from exc
     inventory,counts=value.get('inventory'),value.get('counts')
@@ -366,6 +367,21 @@ def validate_governed_revision_candidate(old: dict, observed: dict, report: dict
     report['governedRevisions']['state']='VALIDATED'
 
 
+def rolling_snapshot_matches(previous: dict, candidate: dict, collector: Any) -> bool:
+    """Keep a fresh review head when only the collection clock advanced."""
+    try:
+        old_time = collector.validate_observed_at(previous['observedAt'])
+        new_time = collector.validate_observed_at(candidate['observedAt'])
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise PreparationError('invalid inventory observation time') from exc
+    require(old_time <= new_time, 'candidate predates rolling inventory observation')
+    if (datetime.now(timezone.utc) - old_time).total_seconds() > MAX_OBSERVATION_AGE_SECONDS:
+        return False
+    # Match the collector's check mode. Keep both original snapshots intact.
+    comparable = {**previous, 'observedAt': candidate['observedAt']}
+    return collector.semantic_manifest(comparable) == collector.semantic_manifest(candidate)
+
+
 def prepare(source: str, run_id: int, artifact_id: int, archive_digest: str, report: dict) -> None:
     require(SHA.fullmatch(source) is not None and run_id>0 and artifact_id>0, 'invalid selected source/run')
     require(command(['git','rev-parse','HEAD']).decode().strip()==source, 'checkout mismatch')
@@ -422,7 +438,7 @@ def prepare(source: str, run_id: int, artifact_id: int, archive_digest: str, rep
         try: verify_bot_chain(source,head)
         except ForeignCommitError:
             report.update(state='ROLLING_BRANCH_HAS_FOREIGN_COMMITS'); raise
-        if collector.semantic_manifest(strict(blob_at(head,CANONICAL)))==collector.semantic_manifest(observed):
+        if rolling_snapshot_matches(strict(blob_at(head,CANONICAL)), observed, collector):
             report.update(state='NO_ROLLING_REFRESH_REQUIRED'); return
         hold_for_review(report)
     (ROOT/CANONICAL).write_bytes(candidate)

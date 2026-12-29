@@ -48,14 +48,14 @@
     "training_admission": "BLOCKED_PENDING_NAMESPACE_AND_SOURCE_RECONCILIATION",
     "tranche_rows": 148
   },
-  "manifest_receipt_sha256": "e23f6a3e12093f1a4322a9829efbf230e716bf758e36fa6236c203b451f750f8",
+  "manifest_receipt_sha256": "719a69291b537be4fdb997533dcadd2c984a6ca2fbab7798c2ef3870501ae26b",
   "schema_version": "szl.formula-training-admission-manifest.v1",
   "source_snapshot": {
     "brain": {
       "distinct_artifact_count": 4249,
       "formula_node_count": 23,
-      "graph_content_sha256": "65e1c5e99a79432f8d68f4b61c5acd7cd6ea14cb5528b5ade790b55576bea724",
-      "inventory_sha256": "0fe248109d7a8d32f8a3ecd09950f3f8a2c3a683c7399efbd9b73223ad7f7c2d",
+      "graph_content_sha256": "0cceaff0b417c10a1f12be998412a8c54939c2baa90cdd3d2f7bb521f31bc73c",
+      "inventory_sha256": "3b0df7b00a592b28c8c35be6cb23c3d02574becbcffc82804458510daf6152c8",
       "person_metadata_count": 5235,
       "quarantined_node_count": 9484,
       "raw_node_count": 9484,

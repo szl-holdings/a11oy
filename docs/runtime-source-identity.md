@@ -32,16 +32,19 @@ effective rules is a publication error, not an admissible partial identity.
 
 At process construction the verifier captures the selector bytes, source SHA,
 boot ID, copied workflow pin, and actual source-file hashes. The application
-lifespan starts one background verification worker. Ordinary publication
-races retain the five-minute window. Only explicit GitHub/artifact rate-limit
-refusals can extend recovery to a fixed 65 minutes from the original startup,
-with at most 16 rate-limited attempts. The worker honors valid Retry-After and
-rate-limit-reset timing; otherwise delays start at 60 seconds and double to
-300 seconds. A server delay beyond the remaining budget leaves the boot
-blocked without retrying early. Authentication, access, signature, selector,
-and source failures never inherit this extension; local drift stays poisoned.
-A successful identity still latches once, and GETs cannot start or extend
-recovery. The worker reads the exact run attempt, validates the artifact
+lifespan starts one background verification worker. The worker normally has one hour and at most 40 attempts. Backoff starts at
+10 seconds and doubles up to 120 seconds. The worker honors a longer provider
+wait. If a GitHub or artifact rate limit pushes the next attempt to or past
+the ordinary deadline, the worker may use the remaining time up to 65 minutes
+from the original startup. A reset at or beyond that limit leaves the boot
+blocked. Repeated refusals cannot move this limit or increase the attempt count.
+All callers on the same process identity share the wait for a rate limit or a
+temporary upstream failure. A 5xx response with a retry delay cannot extend
+the ordinary deadline. The held caller sees the original refusal code and the
+remaining delay without issuing another request.
+Snapshot reads cannot initiate verification. Authentication and binding
+mismatches remain terminal, and local file drift invalidates the identity.
+The worker reads the exact run attempt, validates the artifact
 metadata and bounded ZIP, and uses the installed GitHub CLI to verify the artifact attestation. Verification
 requires the canonical reusable workflow, exact pinned publisher SHA, source
 SHA, main ref, GitHub OIDC issuer, hosted runner, and certificate invocation

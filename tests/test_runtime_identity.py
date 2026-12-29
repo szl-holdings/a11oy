@@ -468,6 +468,104 @@ def test_invalid_or_unaffordable_retry_after_cannot_create_unbounded_work(world,
     assert world.subject.snapshot()["status"] == "BLOCKED"
 
 
+@pytest.mark.parametrize("code", ["GITHUB_READ_RATE_LIMITED", "ARTIFACT_DOWNLOAD_RATE_LIMITED"])
+def test_full_hour_reset_leaves_room_for_one_verified_binding(world, lifecycle, code):
+    world.fetch.side_effect = [identity.EvidenceBlocked(code, retry_after=3600), canonical(world.body)]
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert lifecycle.clock.waits == [3600]
+    assert world.subject._deadline == 3900
+    assert world.subject.admitted().runtime_boot_id == "boot-one"
+    world.verifier.assert_called_once()
+    assert world.subject.snapshot()["execution_authority"] is False
+
+
+@pytest.mark.parametrize("code", [
+    "GITHUB_READ_RATE_LIMITED", "ARTIFACT_DOWNLOAD_RATE_LIMITED",
+    "GITHUB_READ_UPSTREAM_UNAVAILABLE", "ARTIFACT_DOWNLOAD_UPSTREAM_UNAVAILABLE",
+])
+def test_competing_caller_during_provider_hold_cannot_fetch(world, lifecycle, code):
+    world.fetch.side_effect = [identity.EvidenceBlocked(code, retry_after=120),
+                               canonical(world.body)]
+    with pytest.raises(identity.EvidenceBlocked, match=code):
+        world.subject.verify_once()
+    lifecycle.clock.now = 29
+    for _ in range(3):
+        assert world.subject.snapshot()["status"] == "BLOCKED"
+        with pytest.raises(identity.EvidenceBlocked, match=code) as caught:
+            world.subject.verify_once()
+        assert caught.value.retry_after == 91
+    assert world.fetch.call_count == 1 and not world.verifier.called
+    lifecycle.clock.now = 120
+    assert world.subject.verify_once().runtime_boot_id == "boot-one"
+    assert world.fetch.call_count == 2
+
+
+def test_http_503_holds_other_callers_until_retry_after(world, lifecycle, monkeypatch):
+    import httpx
+    from szl_readiness_artifact import Transport
+
+    requests = []
+
+    def respond(request):
+        requests.append(request.method)
+        if len(requests) == 1:
+            return httpx.Response(503, headers={"Retry-After": "300"})
+        return httpx.Response(200, json=world.body)
+
+    def transport(token, stop):
+        return Transport(token, stop, clock=lifecycle.clock,
+                         client=httpx.Client(transport=httpx.MockTransport(respond)))
+
+    monkeypatch.setattr(identity, "Transport", transport)
+    world.fetch.side_effect = lambda transport, marker: canonical(transport.json("/fixture"))
+    world.subject.start()
+
+    def wait(delay):
+        assert delay == 300
+        lifecycle.clock.now = 299
+        with pytest.raises(identity.EvidenceBlocked, match="GITHUB_READ_UPSTREAM_UNAVAILABLE") as held:
+            world.subject.verify_once()
+        assert held.value.retry_after == 1
+        assert requests == ["GET"] and not world.verifier.called
+        lifecycle.clock.now = 300
+        return False
+
+    monkeypatch.setattr(world.subject._stop, "wait", wait)
+    lifecycle.workers[0]()
+    assert requests == ["GET", "GET"]
+    assert world.subject.admitted().runtime_boot_id == "boot-one"
+    assert world.subject._deadline == 3600
+    assert world.subject.snapshot()["execution_authority"] is False
+
+
+def test_reset_grace_is_fixed_and_cannot_roll_forward(world, lifecycle):
+    world.fetch.side_effect = [identity.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=3600),
+                               identity.EvidenceBlocked("ARTIFACT_DOWNLOAD_RATE_LIMITED", retry_after=300)]
+    world.subject.start()
+    lifecycle.workers[0]()
+    world.subject.start()
+    assert len(lifecycle.workers) == 1
+    assert lifecycle.clock.waits == [3600]
+    assert world.subject._deadline == 3900 and not world.verifier.called
+    assert world.subject.snapshot()["status"] == "BLOCKED"
+
+
+@pytest.mark.parametrize("code,delay", [
+    ("GITHUB_READ_UPSTREAM_UNAVAILABLE", 3600),
+    ("ARTIFACT_DOWNLOAD_UPSTREAM_UNAVAILABLE", 3600),
+    ("ARTIFACT_DOWNLOAD_RATE_LIMITED", 3900),
+    ("GITHUB_READ_ACCESS_DENIED", 3600),
+])
+def test_other_failures_and_out_of_budget_reset_cannot_unlock_grace(world, lifecycle, code, delay):
+    world.fetch.side_effect = identity.EvidenceBlocked(code, retry_after=delay)
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert world.subject._deadline == 3600 and not lifecycle.clock.waits
+    assert world.fetch.call_count == 1 and not world.verifier.called
+    assert world.subject.snapshot()["status"] == "BLOCKED"
+
+
 def test_finite_retry_after_is_not_shortened(world, lifecycle):
     failure = identity.EvidenceBlocked("GITHUB_READ_RATE_LIMITED")
     failure.retry_after = 600
@@ -478,7 +576,7 @@ def test_finite_retry_after_is_not_shortened(world, lifecycle):
     assert world.subject.admitted().runtime_boot_id == "boot-one"
 
 
-@pytest.mark.parametrize("retry_after,expected_attempts", [(600, 2), (4000, 1)])
+@pytest.mark.parametrize("retry_after,expected_attempts", [(600, 2), (3600, 2), (4000, 1)])
 def test_real_http_retry_delay_reaches_startup_worker(world, lifecycle, monkeypatch, retry_after, expected_attempts):
     import httpx
     from szl_readiness_artifact import Transport
@@ -504,7 +602,7 @@ def test_real_http_retry_delay_reaches_startup_worker(world, lifecycle, monkeypa
     assert all(request.method == "GET" for request in seen)
     assert all(value.client.is_closed for value in transports)
     if expected_attempts == 2:
-        assert lifecycle.clock.waits == [600]
+        assert lifecycle.clock.waits == [retry_after]
         assert world.subject.admitted().runtime_boot_id == "boot-one"
     else:
         assert not lifecycle.clock.waits

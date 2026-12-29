@@ -41,6 +41,11 @@ MAX_TOTAL = 256 * 1024 * 1024
 # One startup-owned horizon covers the publisher's bounded operation. It does
 # not restart when an error changes, a request arrives, or start() is repeated.
 RECOVERY_WINDOW = 60 * 60
+# Allow time after a full one-hour provider reset to verify the binding.
+RATE_LIMIT_GRACE = 5 * 60
+RATE_LIMIT_CODES = frozenset({"GITHUB_READ_RATE_LIMITED", "ARTIFACT_DOWNLOAD_RATE_LIMITED"})
+# 5xx waits also bind callers. Only actual rate limits can extend the startup window.
+PROVIDER_WAIT_CODES = RATE_LIMIT_CODES | {"GITHUB_READ_UPSTREAM_UNAVAILABLE", "ARTIFACT_DOWNLOAD_UPSTREAM_UNAVAILABLE"}
 MAX_RECOVERY_ATTEMPTS = 40
 RECOVERY_BACKOFF = 10
 MAX_RECOVERY_BACKOFF = 120
@@ -301,6 +306,9 @@ class ProcessIdentity:
         self._attempt_lock = threading.Lock()
         self._thread = None
         self._deadline = None
+        self._rate_deadline = None
+        self._retry_at = None
+        self._retry_code = None
         self._verified = None
         self._poisoned = False
         self._raw = None
@@ -319,7 +327,22 @@ class ProcessIdentity:
         # Only one attempt may use the captured credential or latch this boot,
         # including a concurrent internal call while the startup worker runs.
         with self._attempt_lock:
-            return self._verify_once()
+            verification_open(self._stop, self._deadline)
+            if self._retry_at is not None:
+                remaining = self._retry_at - time.monotonic()
+                if remaining > 0:
+                    raise EvidenceBlocked(self._retry_code, retry_after=remaining)
+                self._retry_at = self._retry_code = None
+            try:
+                return self._verify_once()
+            except EvidenceBlocked as exc:
+                delay = exc.retry_after
+                if (str(exc) in PROVIDER_WAIT_CODES and type(delay) in (float, int)
+                        and 0 < delay < float("inf")):
+                    # Publish the hold before another caller can enter.
+                    self._retry_at = time.monotonic() + delay
+                    self._retry_code = str(exc)
+                raise
 
     def _verify_once(self):
         require(self._raw is not None, self.error)
@@ -396,9 +419,15 @@ class ProcessIdentity:
                             or retry_after < 0):
                         return
                     delay = max(delay, retry_after)
+                # Reserve one fixed grace period from startup, never from now.
+                resume_at = time.monotonic() + delay
+                if (isinstance(exc, EvidenceBlocked) and self.error in RATE_LIMIT_CODES
+                        and retry_after is not None and retry_after > 0
+                        and self._deadline <= resume_at < self._rate_deadline):
+                    self._deadline = self._rate_deadline
                 # Never shorten a provider's requested wait to fit the horizon.
                 if (attempt + 1 == MAX_RECOVERY_ATTEMPTS
-                        or time.monotonic() + delay >= self._deadline):
+                        or resume_at >= self._deadline):
                     return
                 if self._stop.wait(delay):
                     return
@@ -412,6 +441,7 @@ class ProcessIdentity:
                 self.error = "RUNTIME_GITHUB_READ_CREDENTIAL_REQUIRED"
                 return
             self._deadline = time.monotonic() + RECOVERY_WINDOW
+            self._rate_deadline = self._deadline + RATE_LIMIT_GRACE
             self._thread = threading.Thread(target=self._recover,
                 name="runtime-source-identity", daemon=True)
             self._thread.start()

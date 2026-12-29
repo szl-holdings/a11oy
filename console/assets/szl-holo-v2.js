@@ -418,8 +418,8 @@
     applyTheme(theme);
     addAmbient();
     addProgress();
-    addSkipLink();
     buildRail(theme);
+    addSkipLink();
     enhancePanels();
     installMotion();
 

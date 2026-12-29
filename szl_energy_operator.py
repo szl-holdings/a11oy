@@ -426,6 +426,7 @@ class NodeCfg:
     embed_model: str       # embeddings model tag
     exporter_node: str     # label this node reports in the joule-meter engines list
     standby: bool = False   # configured but intentionally not started: unreachable => "standby", not DEGRADED
+    require_catalog: bool = False  # primary shared gateway, separate from native nodes
 
 
 _BLACKWELL_PROMPT = "Reply with the single word READY."
@@ -445,6 +446,77 @@ def _strict_fields(pairs):
 
 def _invalid_number(_value):
     raise ValueError("non-finite response")
+
+
+def _valid_blackwell_model(model: str) -> bool:
+    return isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", model) is not None
+
+
+def _valid_blackwell_port(port: str) -> bool:
+    return (isinstance(port, str) and re.fullmatch(r"[1-9][0-9]{3,4}", port) is not None
+            and 1024 <= int(port) <= 65535 and port != "11434")
+
+
+def _blackwell_config() -> dict[str, str]:
+    """Snapshot only the six local settings needed to construct a node."""
+    return {key: os.getenv(key, "") for key in (
+        "A11OY_ENERGY_BLACKWELL_ONLY", "A11OY_BLACKWELL_MODEL_ID",
+        "A11OY_BLACKWELL_MODEL_SHA256", "A11OY_BLACKWELL_GPU_UUID",
+        "A11OY_BLACKWELL_FORWARD_PORT", "A11OY_BLACKWELL_METER_FORWARD_PORT",
+    )}
+
+
+def _blackwell_config_errors(env: dict[str, str]) -> tuple[str, ...]:
+    """Return fixed local validation codes without reporting the supplied values."""
+    errors = []
+    if env.get("A11OY_ENERGY_BLACKWELL_ONLY") != "1":
+        errors.append("MODE_DISABLED")
+    if not _valid_blackwell_model(env.get("A11OY_BLACKWELL_MODEL_ID", "")):
+        errors.append("MODEL_ID_INVALID")
+    if not re.fullmatch(r"[0-9a-f]{64}", env.get("A11OY_BLACKWELL_MODEL_SHA256", "")):
+        errors.append("DIGEST_INVALID")
+    if not re.fullmatch(r"GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+                        env.get("A11OY_BLACKWELL_GPU_UUID", "")):
+        errors.append("GPU_UUID_INVALID")
+    model_port = env.get("A11OY_BLACKWELL_FORWARD_PORT", "")
+    meter_port = env.get("A11OY_BLACKWELL_METER_FORWARD_PORT", "")
+    model_valid = _valid_blackwell_port(model_port)
+    meter_valid = _valid_blackwell_port(meter_port)
+    if not model_valid:
+        errors.append("MODEL_PORT_INVALID")
+    if not meter_valid:
+        errors.append("METER_PORT_INVALID")
+    if model_valid and meter_valid and model_port == meter_port:
+        errors.append("PORTS_NOT_DISTINCT")
+    return tuple(errors)
+
+
+def _blackwell_route_check(model: str) -> str:
+    """Compare a configuration with the restricted catalog. No dispatch or inventory read."""
+    if not _valid_blackwell_model(model):
+        return "MODEL_ID_INVALID"
+    try:
+        from szl_governance_gateway import route
+
+        selection = route(_BLACKWELL_PROMPT, classification="RESTRICTED",
+                          min_tier="T1", task="energy-operator")
+        chosen = selection["chosen"]
+        if (selection["airgap_required"] is not True or selection["sensitivity"]["class"] != "RESTRICTED"
+                or not isinstance(chosen, dict) or chosen.get("zone") != "AIRGAP"
+                or not _valid_blackwell_model(chosen.get("id"))):
+            return "PRIVATE_ROUTE_UNAVAILABLE"
+        return "ROUTE_MATCH_ONLY" if chosen["id"] == model else "ROUTE_MODEL_MISMATCH"
+    except Exception:
+        return "PRIVATE_ROUTE_UNAVAILABLE"
+
+
+def _blackwell_route_snapshot() -> dict:
+    """Expose only the comparison result and time, never identifiers or provider data."""
+    model = os.getenv("A11OY_BLACKWELL_MODEL_ID", "")
+    code = _blackwell_route_check(model) if model else "MODEL_ID_MISSING"
+    if os.getenv("A11OY_BLACKWELL_MODEL_ID", "") != model:
+        code = "PRIVATE_ROUTE_UNAVAILABLE"
+    return {"schema": "szl.blackwell-route/v1", "checked_at": _now_iso(), "result": code}
 
 
 def _forward_json(port: int, path: str, *, body=None, timeout=4.0) -> dict:
@@ -488,21 +560,14 @@ class _Blackwell:
 
     @classmethod
     def configured(cls):
-        model = os.getenv("A11OY_BLACKWELL_MODEL_ID", "")
-        digest = os.getenv("A11OY_BLACKWELL_MODEL_SHA256", "")
-        uuid = os.getenv("A11OY_BLACKWELL_GPU_UUID", "")
-        ports = [os.getenv(f"A11OY_BLACKWELL_{suffix}FORWARD_PORT", "") for suffix in ("", "METER_")]
+        env = _blackwell_config()
         # Inventory confirms an advertised ID only. The host operator independently
         # verifies the configured artifact digest and the two SSH destinations.
-        if (os.getenv("A11OY_ENERGY_BLACKWELL_ONLY") != "1" or
-                not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", model) or
-                not re.fullmatch(r"[0-9a-f]{64}", digest) or
-                not re.fullmatch(r"GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", uuid) or
-                ports[0] == ports[1] or "11434" in ports or
-                any(not re.fullmatch(r"[1-9][0-9]{3,4}", p) or not 1024 <= int(p) <= 65535
-                    for p in ports)):
+        if _blackwell_config_errors(env):
             return None
-        return cls(int(ports[0]), int(ports[1]), model, uuid)
+        return cls(int(env["A11OY_BLACKWELL_FORWARD_PORT"]),
+                   int(env["A11OY_BLACKWELL_METER_FORWARD_PORT"]),
+                   env["A11OY_BLACKWELL_MODEL_ID"], env["A11OY_BLACKWELL_GPU_UUID"])
 
     def sample(self, timeout=4.0):
         meter = _forward_json(self.meter_port, "/", timeout=timeout)
@@ -515,11 +580,14 @@ class _Blackwell:
             raise ValueError("invalid GPU sample")
         return sample
 
-    def probe(self):
-        rows = _forward_json(self.model_port, "/v1/models").get("data")
-        if (not isinstance(rows, list) or len(rows) != 1 or
-                not isinstance(rows[0], dict) or rows[0].get("id") != self.model):
+    def check_inventory(self):
+        from szl_backend_hardening import blackwell_inventory_matches
+
+        if not blackwell_inventory_matches(_forward_json(self.model_port, "/v1/models"), self.model):
             raise ValueError("inventory mismatch")
+
+    def probe(self):
+        self.check_inventory()
         return self.sample()
 
     def approved(self) -> bool:
@@ -586,8 +654,10 @@ class _Blackwell:
         prompt_tokens = usage.get("prompt_tokens")
         if (not isinstance(msg, dict) or msg.get("role") != "assistant" or
                 not isinstance(msg.get("content"), str) or msg["content"].strip() != "READY" or
+                msg.get("tool_calls") not in (None, []) or msg.get("function_call") is not None or
+                msg.get("refusal") is not None or
                 type(tokens) is not int or not 1 <= tokens <= 64 or
-                type(prompt_tokens) is not int or prompt_tokens <= 0):
+                type(prompt_tokens) is not int or not 1 <= prompt_tokens <= 256):
             raise ValueError("invalid generation evidence")
         return tokens
 
@@ -600,7 +670,8 @@ def _default_nodes() -> list[NodeCfg]:
     A11OY_CHASKI_BASE_URL. Both default to honest placeholders that simply won't be
     reachable from the sandbox → DEGRADED (never faked)."""
     btw_base = (os.environ.get("A11OY_MODEL_BASE_URL") or "").strip().rstrip("/")
-    if not btw_base or "router.huggingface.co" in btw_base:
+    shared_gateway = bool(btw_base and "router.huggingface.co" not in btw_base)
+    if not shared_gateway:
         btw_base = os.environ.get("A11OY_BETTERWITHAGE_BASE_URL",
                                   "http://rtx-betterwithage:11434/v1").rstrip("/")
     # chaski base: A11OY_CHASKI_BASE_URL is canonical; A11OY_ENERGY_CHASKI_URL is an
@@ -654,6 +725,7 @@ def _default_nodes() -> list[NodeCfg]:
         NodeCfg(
             name="rtx-betterwithage",
             base_url=btw_base,
+            require_catalog=shared_gateway,
             gen_model=os.environ.get("A11OY_BTW_GEN_MODEL", "llama3.1:8b"),
             embed_model=os.environ.get("A11OY_BTW_EMBED_MODEL", "bge-large"),
             exporter_node=os.environ.get("A11OY_GPU_LABEL", "betterwithage"),
@@ -1020,9 +1092,25 @@ _PROBE_UA = os.environ.get(
     "Mozilla/5.0 (compatible; szl-energy-operator/1.0; +https://a-11-oy.com)")
 
 
+def _metered_inference_origin(url: str) -> bool:
+    """The public inference gateway is a billing surface, not an autonomous worker.
+
+    Its catalog is readable without authorization to generate. Do not send
+    operator credentials, initiate purchases or select a fallback on its behalf.
+    """
+    from urllib.parse import urlsplit
+    try:
+        host = urlsplit(url).hostname or ""
+        return host.encode("idna").decode("ascii").lower().rstrip(".") == "inference.a-11-oy.com"
+    except (ValueError, UnicodeError):
+        return False  # Leave validation of malformed URLs to the transport.
+
+
 def _with_model_access_headers(headers: dict, url: str) -> dict:
     """Keep the shared gateway and the optional energy anchor separate."""
     from szl_model_access import ModelAccessConfigurationError, model_access_headers_for_origin
+    if _metered_inference_origin(url):
+        raise ModelAccessConfigurationError("ENERGY_METERED_ENDPOINT")
     merged = dict(headers)
     gateway = model_access_headers_for_origin(url)
     anchor = _anchor_access_headers(url)
@@ -1042,25 +1130,19 @@ def _anchor_access_headers(url: str) -> dict:
     from urllib.parse import urlsplit
 
     from szl_model_access import (
-        ACCESS_ID_ENV, ACCESS_ORIGIN_ENV, ACCESS_SECRET_ENV,
-        ModelAccessConfigurationError, model_access_headers,
+        ANCHOR_ORIGIN_ENV, ModelAccessConfigurationError,
+        anchor_access_configured, anchor_base, validated_anchor_pair,
     )
-    config = {
-        ACCESS_ORIGIN_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_ORIGIN"),
-        ACCESS_ID_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_CLIENT_ID"),
-        ACCESS_SECRET_ENV: os.environ.get("A11OY_OMEN_CF_ACCESS_CLIENT_SECRET"),
-    }
-    if all(v is None for v in config.values()):
+    if not anchor_access_configured(env=os.environ):
         return {}
-    base = (os.environ.get("A11OY_OMEN_BASE_URL")
-            or os.environ.get("A11OY_ENERGY_OMEN_URL") or "").strip().rstrip("/")
+    base = anchor_base(env=os.environ)
     # Match _default_nodes' fallback for classification only. Never authorize
     # credentials from the fallback or from the declared origin alone.
     root = (base or _OMEN_HARDENED_ENDPOINT.strip().rstrip("/")).removesuffix("/v1")
     matches_route = url in (root + "/v1", root + "/v1/chat/completions", root + "/api/embeddings")
     if not base:
         try:
-            declared = urlsplit(config[ACCESS_ORIGIN_ENV] or "")
+            declared = urlsplit(os.environ.get(ANCHOR_ORIGIN_ENV) or "")
             target = urlsplit(url)
             same_origin = (declared.hostname and declared.hostname == target.hostname
                            and declared.scheme == target.scheme == "https"
@@ -1072,14 +1154,20 @@ def _anchor_access_headers(url: str) -> dict:
         return {}
     if not matches_route:
         return {}
-    pair = model_access_headers(root, env=config)
-    if urlsplit(root).path:
-        raise ModelAccessConfigurationError("ENERGY_ACCESS_BASE_INVALID")
-    for header, key in (("CF-Access-Client-Id", ACCESS_ID_ENV),
-                        ("CF-Access-Client-Secret", ACCESS_SECRET_ENV)):
-        if pair[header] == os.environ.get(key):
-            raise ModelAccessConfigurationError("ENERGY_ACCESS_PAIR_REUSED")
-    return pair
+    return validated_anchor_pair(env=os.environ)
+
+
+def _dispatch_http_status(exc: Exception) -> dict[str, int]:
+    """Expose only a bounded integer. Never include a response, URL or body."""
+    try:
+        import httpx
+    except ImportError:
+        return {}
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = getattr(exc.response, "status_code", None)
+        if type(code) is int and 300 <= code <= 599:
+            return {"http_status": code}
+    return {}
 
 
 def _dispatch_failure_reason(exc: Exception) -> str:
@@ -1192,7 +1280,29 @@ def _lung_probe_rows(nodes: Any) -> dict:
     return rows
 
 
-def _http_reachable(base_url: str, timeout: Optional[float] = None) -> bool:
+def _read_dispatch_catalog(response) -> frozenset[str]:
+    """Parse a bounded OpenAI model list for this sweep only."""
+    if response.status != 200 or response.headers.get_content_type() != "application/json":
+        raise ValueError("unexpected catalog response")
+    raw = response.read(65537)
+    if len(raw) > 65536 or response.length:
+        raise ValueError("oversize or incomplete catalog")
+    doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_strict_fields,
+                     parse_constant=_invalid_number)
+    if (not isinstance(doc, dict) or doc.get("object", "list") != "list"
+            or "error" in doc or not isinstance(doc.get("data"), list)):
+        raise ValueError("invalid model list")
+    ids = set()
+    for item in doc["data"]:
+        name = item.get("id") if isinstance(item, dict) else None
+        if not isinstance(name, str) or not name or name.strip() != name or name in ids:
+            raise ValueError("invalid or duplicate model id")
+        ids.add(name)
+    return frozenset(ids)
+
+
+def _http_reachable(base_url: str, timeout: Optional[float] = None, *,
+                    catalog: Optional[list[frozenset[str]]] = None) -> bool:
     """Read-only liveness on the configured inference base, using its GPU bearer.
 
     Only a successful response qualifies. Auth refusals and redirects fail closed;
@@ -1204,6 +1314,12 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None) -> bool:
     import urllib.error as _e
     import urllib.request as _u
     from szl_model_access import ModelAccessConfigurationError
+
+    if catalog is not None:
+        catalog.clear()
+    if _metered_inference_origin(base_url):
+        _record_probe(base_url, False, "metered_endpoint_excluded")
+        return False
 
     class _NoRedirect(_u.HTTPRedirectHandler):
         def redirect_request(self, request, fp, code, msg, headers, newurl):
@@ -1222,7 +1338,9 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None) -> bool:
         _record_probe(base_url, False, "access_configuration_error")
         return False
     reason = "probe_error"
-    for path in ("/models", ""):
+    # A base-page response can establish legacy liveness but cannot supply a
+    # model inventory. Never reuse a catalog from a prior sweep.
+    for path in (("/models",) if catalog is not None else ("/models", "")):
         try:
             # Only the configured base receives the existing inference credential;
             # no redirect may carry it to a different endpoint.
@@ -1230,6 +1348,13 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None) -> bool:
                              headers=headers)
             with _u.build_opener(_NoRedirect()).open(req, timeout=timeout) as r:  # noqa: S310
                 if 200 <= getattr(r, "status", r.getcode()) < 300:
+                    if catalog is not None:
+                        try:
+                            catalog.append(_read_dispatch_catalog(r))
+                        except (ValueError, OSError, http.client.HTTPException, RecursionError):
+                            # Preserve the transport observation separately from
+                            # the unavailable inventory. No model is eligible.
+                            catalog.clear()
                     _record_probe(base_url, True, "ok")
                     return True
                 reason = "http_error"
@@ -1461,6 +1586,7 @@ class OperatorDaemon:
         self._state = self._load_state()
         self._node_status: dict[str, str] = {n.name: "idle" for n in self.nodes}
         self._dispatch_failures: dict[tuple[str, str], dict] = {}
+        self._catalog_blocks: dict[str, list[dict]] = {}
         self._stub_mode = False
         self._last_records: list[dict] = []     # rolling tail for status/dashboards
         self._subscribers: list[Callable[[dict], None]] = []
@@ -1730,13 +1856,19 @@ class OperatorDaemon:
                 if remaining <= 0:
                     raise TimeoutError
                 after = node.sample(timeout=min(remaining, 4.0))
+                # A socket timeout does not bound the complete read and validation.
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
                 if after["exporter_last_seen_ts"] >= end:
                     break
-                if self._stop.wait(0.25):
+                if self._stop.wait(min(0.25, remaining)):
                     return []
             delta = _counter_window_joules(before, after, job_start_ts=start, job_end_ts=end)
             if delta is None:
                 raise ValueError("invalid window")
+            # Recheck after the final counter poll, before recording any success.
+            node.check_inventory()
         except (ValueError, OSError, http.client.HTTPException, ImportError,
                 OverflowError, RecursionError) as exc:
             _record_probe(node.base_url, False, _probe_failure_reason(exc))
@@ -1778,18 +1910,39 @@ class OperatorDaemon:
         for node in self.nodes:
             if self._stop.is_set():
                 break
-            reachable = _http_reachable(node.base_url)
+            catalog: list[frozenset[str]] = []
+            if node.require_catalog:
+                reachable = _http_reachable(node.base_url, catalog=catalog)
+            else:
+                reachable = _http_reachable(node.base_url)
             if not reachable:
                 # Honest distinction: a standby node (configured but intentionally not
                 # started) reads "standby"; a node expected up but failed is DEGRADED.
                 # Neither produces a job/joule — unreachable is never faked as computing.
                 with self._lock:
+                    self._catalog_blocks.pop(node.name, None)
                     self._node_status[node.name] = "standby" if node.standby else "DEGRADED"
                 continue
             any_reachable = True
+            blocked = []
+            if node.require_catalog:
+                blocked = [kind for kind, model in (("generate", node.gen_model),
+                                                    ("embed", node.embed_model))
+                           if not catalog or model not in catalog[0]]
             with self._lock:
-                self._node_status[node.name] = "computing"
+                if blocked:
+                    self._node_status[node.name] = "DEGRADED"
+                    self._catalog_blocks[node.name] = [
+                        {"node": _NODE_PUBLIC_NAMES.get(node.name, "other"), "kind": kind,
+                         "reason": "model_not_advertised" if catalog else "catalog_unavailable",
+                         "observed_at": _now_iso()} for kind in blocked
+                    ]
+                else:
+                    self._catalog_blocks.pop(node.name, None)
+                    self._node_status[node.name] = "computing"
             for kind in ("generate", "embed"):
+                if kind in blocked:
+                    continue
                 if self._stop.is_set():
                     break
                 rec = self._run_real_job(node, kind)
@@ -1797,7 +1950,7 @@ class OperatorDaemon:
                     produced.append(rec)
             # SOAK modulation: drain extra corpus backlog on this node (gentle, capped,
             # honest no-op when the backlog is empty). THROTTLE/BASELINE add no batch.
-            if soak_batch and not self._stop.is_set():
+            if soak_batch and "embed" not in blocked and not self._stop.is_set():
                 produced.extend(self._run_corpus_embed_batch(node, soak_batch))
         # No reachable node at all → faithful stub (clearly marked), if allowed.
         if not any_reachable and self.allow_stub and not self._stop.is_set():
@@ -1821,23 +1974,31 @@ class OperatorDaemon:
                     rag.warm_demo_queries()
                 except Exception:  # noqa: BLE001 — warming is best-effort, never fatal
                     pass
-        # Persist after every sweep so counts are durable regardless of entry point
-        # (the loop also persists; direct run_once() callers/tests get the same).
+        # Commit once per sweep, including calls made outside the worker.
         self._persist()
         return produced
 
     def _run(self) -> None:
-        """The non-stop loop body. Graceful: re-checks the stop flag each sweep."""
+        """Run sweeps with interruptible backoff during an outage."""
+        empty_sweeps = 0
         try:
             while not self._stop.is_set():
-                self.run_once()
-                self._persist()
+                produced = self.run_once()
+                # The private worker saves a completed job itself. Failed
+                # preflights return early, before the ordinary sweep's save.
+                if self._blackwell_only and not produced:
+                    self._persist()
+                empty_sweeps = 0 if produced else min(6, empty_sweeps + 1)
                 # Backpressure: gentle inter-sweep sleep, interruptible by stop().
                 # THROTTLE genuinely backs the loop off (longer sleep) so an expensive
                 # grid window is honored, not just labeled.
                 sleep_s = self.job_interval_s
                 if self._work_mode == WORK_MODE_THROTTLE:
                     sleep_s = self.job_interval_s * _throttle_sleep_mult()
+                # Never shorten the existing grid throttle or configured interval.
+                # No model response means no jobs. Retry in 1, 2, 4, 8, 16, 30 s.
+                if empty_sweeps:
+                    sleep_s = max(sleep_s, min(30.0, 2.0 ** (empty_sweeps - 1)))
                 self._stop.wait(sleep_s)
         finally:
             with self._lock:
@@ -2123,6 +2284,7 @@ class OperatorDaemon:
                 self._node_status[node.name] = "DEGRADED"
                 self._dispatch_failures[dispatch_key] = {
                     "reason": reason, "observed_at": _now_iso(),
+                    **_dispatch_http_status(exc),
                 }
             return None
         job_end_ts = time.time()
@@ -2264,6 +2426,9 @@ class OperatorDaemon:
                 "last_window_measured_at": self._last_window_measured_at,
                 "operator_hold": self._operator_hold,
                 "lung_probe": self._lung_probe_view(),
+                # Pre-dispatch skips do not create or clear a failed POST.
+                "catalog_blocks": [dict(row) for name in sorted(self._catalog_blocks)
+                                   for row in self._catalog_blocks[name]],
                 # Only failed attempts since the last successful response of
                 # the same kind. A probe or a different job cannot clear one.
                 "dispatch_failures": [
@@ -2618,13 +2783,17 @@ def register(app, ns: str = "a11oy") -> dict:
     async def _status():  # noqa: ANN202
         return JSONResponse(op.status())
 
+    def _route_check():
+        return JSONResponse(_blackwell_route_snapshot(), headers={"Cache-Control": "no-store"})
+
     prefixes = [f"/api/{ns}/v1/energy/operator", "/v1/energy/operator"]
     routes: list[str] = []
     for p in prefixes:
         app.add_api_route(f"{p}/start", _start, methods=["POST"], include_in_schema=True)
         app.add_api_route(f"{p}/stop", _stop, methods=["POST"], include_in_schema=True)
         app.add_api_route(f"{p}/status", _status, methods=["GET"], include_in_schema=True)
-        routes.extend([f"{p}/start", f"{p}/stop", f"{p}/status"])
+        app.add_api_route(f"{p}/blackwell-route", _route_check, methods=["GET"], include_in_schema=True)
+        routes.extend([f"{p}/start", f"{p}/stop", f"{p}/status", f"{p}/blackwell-route"])
 
     print(f"[{ns}] szl_energy_operator routes registered "
           f"(press-play operator, {len(routes)} routes)", flush=True)

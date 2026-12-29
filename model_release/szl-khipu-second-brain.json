@@ -125,7 +125,7 @@
     "current_inventory_evidence": {
       "source_admission_manifest": {
         "path": "research/formula-training-admission/admission-manifest.json",
-        "file_sha256": "4de17da6a5ade9451ee8daf392c9b749d95c917c5bd71815f894bf043dc1a284"
+        "file_sha256": "e754a1ea07885176b58c6f4f07875fe46897a015dc3355acffe71728315609a1"
       },
       "m1_brain_ingest_ledger": {
         "path": "model_release/m1/brain-ingest-ledger.jsonl",

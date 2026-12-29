@@ -191,6 +191,41 @@ def test_meter_credentials_are_secret_names_only_in_preflight():
     assert "SZL_METER_HMAC_TARGETS" in pf.collision_names()
 
 
+def test_optional_energy_access_binding():
+    origin = "A11OY_OMEN_CF_ACCESS_ORIGIN"
+    ident = "A11OY_OMEN_CF_ACCESS_CLIENT_ID"
+    secret = "A11OY_OMEN_CF_ACCESS_CLIENT_SECRET"
+    base = "A11OY_OMEN_BASE_URL"
+    legacy = {"A11OY_GPU_TOKEN": "fixture", "SZL_METER_HMAC_TARGETS": "fixture"}
+    settings = {base: "https://gpu.example/v1", origin: "https://gpu.example",
+                ident: "fixture-anchor-id", secret: "fixture-anchor-secret"}
+    shared = {"A11OY_MODEL_CF_ACCESS_ORIGIN": "https://gateway.example",
+              "A11OY_MODEL_CF_ACCESS_CLIENT_ID": "fixture-gateway-id",
+              "A11OY_MODEL_CF_ACCESS_CLIENT_SECRET": "fixture-gateway-secret"}
+    kinds = {s["name"]: s["kind"] for s in pf.registry()}
+    assert kinds[origin] == pf.VARIABLE and kinds[ident] == kinds[secret] == pf.SECRET
+
+    def check(env, label):
+        result = pf._subsystem_label({**legacy, **env}, "energy")
+        assert result["label"] == label, result
+        assert "fixture-" not in repr(result) and ".example" not in repr(result)
+        return result
+
+    check({}, pf.LIVE)
+    check({base: settings[base], **shared}, pf.LIVE)
+    check({**settings, **shared}, pf.LIVE)
+    check({**settings, base: "", "A11OY_ENERGY_OMEN_URL": settings[origin]}, pf.LIVE)
+    for key in settings:
+        partial = {k: v for k, v in settings.items() if k != key}
+        result = check(partial, pf.DEGRADED)
+        assert key in result["missing_secrets"] + result["missing_configuration"]
+        check({**settings, key: ""}, pf.DEGRADED)
+    for change in ({origin: "https://other.example"}, {base: "https://gpu.example/extra/v1"},
+                   {ident: "fixture-gateway-id"}, {secret: "fixture-gateway-secret"},
+                   {"A11OY_MODEL_CF_ACCESS_ORIGIN": "https://gpu.example:443"}):
+        assert check({**shared, **settings, **change}, pf.DEGRADED)["configuration_error"]
+
+
 def test_series_a_storage_requires_exact_attached_mount():
     env = {
         "A11OY_REQUIRE_PERSISTENT_STORAGE": "1",

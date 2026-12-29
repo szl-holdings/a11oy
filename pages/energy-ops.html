@@ -160,10 +160,11 @@
   .metric .lbl { margin-top:6px; }
 
   .nodes { display:flex; gap:10px; flex-wrap:wrap; }
-  .node { background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:10px 14px; min-width:170px; }
+  .node { max-width:100%; overflow-wrap:anywhere; background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:10px 14px; min-width:170px; }
   .node .nm { font-family:var(--mono); font-weight:700; }
   .node .st { font-size:12px; color:var(--dim); margin-top:4px; }
   .node.computing{ border-color:#1d4d39; box-shadow:0 0 0 1px #143a2a inset; }
+  .dispatch-note { color:var(--amber); font-size:12px; line-height:1.45; margin-top:5px; overflow-wrap:anywhere; }
   .node.degraded { border-color:#5a2222; }
 
   .grid-strip { display:flex; align-items:center; gap:18px; flex-wrap:wrap; }
@@ -204,7 +205,7 @@
   </div>
   <div class="topright">
     <div class="mesh-pill" id="mesh-pill">mesh <b id="mesh-up" class="up">…</b>/<span id="mesh-total">…</span> live</div>
-    <div class="conn" id="conn">link <b id="conn-state">…</b> · <span id="conn-ts">—</span></div>
+    <div class="conn" id="conn">telemetry link <b id="conn-state">…</b> · <span id="conn-ts">—</span></div>
     <span class="chip chip-sample" id="global-chip">SAMPLE</span>
   </div>
 </header>
@@ -284,10 +285,11 @@
   <section class="card span7">
     <h2>Operator</h2>
     <div class="playwrap">
-      <button class="playbtn" id="play" aria-pressed="false">PRESS PLAY</button>
+      <button class="playbtn" id="play" disabled aria-pressed="false">PRESS PLAY</button>
       <div class="playstate">
         <div><span class="rdot" id="run-dot"></span><span id="run-text">querying operator…</span></div>
         <div id="run-detail" style="margin-top:6px;color:var(--dim)">—</div>
+        <div id="probe-detail" role="status" class="dispatch-note"></div>
       </div>
     </div>
   </section>
@@ -342,7 +344,7 @@
   </section>
 
   <section class="card span5">
-    <h2>Nodes computing now</h2>
+    <h2>Operator nodes</h2>
     <div class="nodes" id="nodes"><div class="empty">querying operator status…</div></div>
   </section>
 
@@ -364,7 +366,7 @@
     <div class="feed">
       <table class="feed-t">
         <thead><tr><th>time</th><th>node</th><th>joules</th><th>would-charge</th><th>digest</th></tr></thead>
-        <tbody id="feed-body"><tr><td colspan="5" class="empty">no receipts yet — press play to mint the first JouleCharge</td></tr></tbody>
+        <tbody id="feed-body"><tr><td colspan="5" class="empty">Waiting for ledger records</td></tr></tbody>
       </table>
     </div>
   </section>
@@ -409,7 +411,11 @@ function shortTime(t) { if (!t) return "—"; try { return new Date(t).toLocaleT
 
 function poll(url, opts) {
   opts = opts || {};
+  var read = (opts.method || "GET") === "GET";
+  var bounded = read && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function";
   return fetch(url, { method: opts.method || "GET",
+                      cache: read ? "no-store" : undefined,
+                      signal: bounded ? AbortSignal.timeout(12000) : undefined,
                       headers: opts.body ? {"content-type":"application/json"} : undefined,
                       body: opts.body })
     .then(function (r) {
@@ -419,15 +425,28 @@ function poll(url, opts) {
     .catch(function () { return { __error: true, status: 0 }; });
 }
 
-/* connection banner (any live endpoint flips it green) */
-var anyLive = false;
+/* Link to the telemetry API only. Expire after two missed 8-second polls,
+   even if no pending request ever returns. */
+var linkExpiry = null;
 function markLive(ok) {
-  anyLive = anyLive || ok;
+  var state = document.getElementById("conn-state");
   var conn = document.getElementById("conn");
-  var st = document.getElementById("conn-state");
-  if (ok) { conn.classList.remove("degraded"); st.textContent = "LIVE"; }
-  else if (!anyLive) { conn.classList.add("degraded"); st.textContent = "NO-LIVE-DATA"; }
-  document.getElementById("conn-ts").textContent = new Date().toLocaleTimeString();
+  var ts = document.getElementById("conn-ts");
+  function expire() {
+    linkExpiry = null;
+    state.textContent = "NO-LIVE-DATA";
+    conn.classList.add("degraded");
+    ts.textContent = "—";
+  }
+  if (ok) {
+    state.textContent = "LIVE";
+    conn.classList.remove("degraded");
+    ts.textContent = new Date().toLocaleTimeString();
+    if (linkExpiry !== null) clearTimeout(linkExpiry);
+    linkExpiry = setTimeout(expire, 16000);
+  } else if (linkExpiry === null) {
+    expire();
+  }
 }
 </script>
 
@@ -709,26 +728,51 @@ function markLive(ok) {
   var playBtn = document.getElementById("play");
   var busy = false;
 
+  // The loop, a successful transport probe and an inference are distinct.
+  // Summarize only configured nodes and never treat exclusions as failures.
+  function probeSummary(status, names) {
+    var counts = { reached: 0, failed: 0, excluded: 0, unknown: 0 };
+    names.forEach(function (name) {
+      var row = status.lung_probe && status.lung_probe[name];
+      if (row && row.reason === "metered_endpoint_excluded") counts.excluded++;
+      else if (row && row.reachable === true && row.reason === "ok") counts.reached++;
+      else if (row && row.reachable === false) counts.failed++;
+      else counts.unknown++;
+    });
+    if (!names.length || counts.unknown === names.length) return "Probe results unavailable";
+    return "Last probes · " + counts.reached + " reached · " + counts.failed + " failed" +
+      (counts.excluded ? " · " + counts.excluded + " excluded" : "") +
+      (counts.unknown ? " · " + counts.unknown + " unknown" : "");
+  }
+
   function renderRun(status) {
     var dot = document.getElementById("run-dot");
     var txt = document.getElementById("run-text");
     var det = document.getElementById("run-detail");
-    if (isErr(status)) {
+    var probes = document.getElementById("probe-detail");
+    probes.textContent = "";
+    if (isErr(status) || status.ok === false ||
+        (typeof status.running !== "boolean" &&
+         ![status.state, status.status].some(function (value) { return value === "running" || value === "stopped"; }))) {
+      renderNodes(null);
       running = null; dot.className = "rdot off";
       txt.textContent = "operator DEGRADED — NO-LIVE-DATA";
       det.innerHTML = '<span class="chip chip-degraded">DEGRADED</span> operator status unreachable';
-      playBtn.textContent = "PRESS PLAY"; playBtn.classList.remove("stop");
+      playBtn.textContent = "STATUS UNAVAILABLE"; playBtn.classList.remove("stop");
+      playBtn.disabled = true;
       playBtn.setAttribute("aria-pressed", "false");
       return;
     }
-    running = (status.running === true) || (status.state === "running") || (status.status === "running");
+    playBtn.disabled = busy;
+    running = typeof status.running === "boolean" ? status.running :
+      (status.state === "running" || status.status === "running");
     dot.className = "rdot " + (running ? "on" : "off");
     if (running) {
-      txt.textContent = "RUNNING — computing non-stop";
+      txt.textContent = status.stub_mode === true ? "RUNNING · sample mode" : "Operator running";
       playBtn.textContent = "STOP"; playBtn.classList.add("stop");
       playBtn.setAttribute("aria-pressed", "true");
     } else {
-      txt.textContent = "STOPPED — idle";
+      txt.textContent = "Operator stopped";
       playBtn.textContent = "PRESS PLAY"; playBtn.classList.remove("stop");
       playBtn.setAttribute("aria-pressed", "false");
     }
@@ -736,35 +780,82 @@ function markLive(ok) {
       ? Object.keys(status.node_status)
       : (status.nodes_computing || []).concat(status.nodes_standby || [], status.nodes_degraded || []);
     var n = nodeNames.length;
+    probes.textContent = status.stub_mode === true ? "Sample mode · no live inference verified"
+      : probeSummary(status, nodeNames);
     var computing = (status.nodes_computing || []).length;
     var jobsField = status.jobs_running != null ? status.jobs_running
       : (status.active_jobs != null ? status.active_jobs : null);
-    det.textContent = "nodes: " + n + " · computing: " + computing +
+    det.textContent = n + " nodes · " + computing + " reporting activity" +
       (jobsField != null ? (" · active jobs: " + jobsField) : "");
     renderNodes(status);
   }
 
   playBtn.addEventListener("click", function () {
-    if (busy) return;
+    if (busy || running === null) return;
     var action = running ? "stop" : "start";
     busy = true; playBtn.disabled = true;
     poll(API + "/energy/operator/" + action, { method: "POST", body: "{}" })
       .then(function (d) {
-        busy = false; playBtn.disabled = false;
-        if (isErr(d)) {
+        busy = false;
+        // Discard any older poll still in flight when the action returned.
+        statusApplied = ++statusRequest;
+        if (isErr(d) || d.ok === false) {
+          playBtn.disabled = running === null;
           document.getElementById("run-detail").innerHTML =
             '<span class="chip chip-degraded">DEGRADED</span> ' + action + " failed (operator unreachable)";
           return;
         }
-        running = (action === "start");
+        running = null;
+        playBtn.disabled = true;
         refreshStatus();
       });
   });
 
+  var statusRequest = 0;
+  var statusApplied = 0;
   function refreshStatus() {
+    var request = ++statusRequest;
     return poll(API + "/energy/operator/status").then(function (d) {
-      markLive(!isErr(d)); renderRun(d);
+      if (request < statusApplied) return;
+      statusApplied = request;
+      if (!d || d.ok === false || typeof d !== "object" || Array.isArray(d) ||
+          ["nodes_computing", "nodes_standby", "nodes_degraded"].some(function (key) {
+            return d[key] != null && !Array.isArray(d[key]);
+          })) d = { __error: true };
+      renderRun(d);
+      markLive(running !== null);
+      renderTodayStatus(running === null ? null : d);
     });
+  }
+
+  // Use fixed messages only. A catalog skip never becomes a failed request.
+  function nodeNotes(status, name) {
+    var notes = [];
+    var probe = status.lung_probe && status.lung_probe[name];
+    switch (probe && probe.reason) {
+      case "metered_endpoint_excluded": notes.push("Metered endpoint excluded"); break;
+      case "dns_failure": notes.push("Name lookup failed"); break;
+      case "redirect_refused": notes.push("Redirect refused · check the access policy"); break;
+      case "auth_refused": notes.push("Authorization refused · check access and origin credentials"); break;
+      case "access_configuration_error": notes.push("Access configuration invalid · check preflight"); break;
+      case "timeout": notes.push("Probe timed out"); break;
+      case "connection_refused": notes.push("Connection refused"); break;
+      case "tls_error": notes.push("TLS connection failed"); break;
+      case "network_error": notes.push("Network request failed"); break;
+      case "http_error": notes.push("HTTP probe failed"); break;
+      case "not_probed": notes.push("No probe recorded"); break;
+      default: if (probe && probe.reachable === false) notes.push("Probe failed");
+    }
+    ["generate", "embed"].forEach(function (kind) {
+      var label = kind === "generate" ? "Generation" : "Embedding";
+      function matches(row) { return row && row.node === name && row.kind === kind; }
+      var block = Array.isArray(status.catalog_blocks) && status.catalog_blocks.find(matches);
+      if (block && block.reason === "model_not_advertised") notes.push(label + " skipped · model absent");
+      else if (block && block.reason === "catalog_unavailable") notes.push(label + " skipped · catalog unavailable");
+      if (Array.isArray(status.dispatch_failures) && status.dispatch_failures.some(matches))
+        notes.push(label + " · last request failed");
+    });
+    return notes;
   }
 
   function renderNodes(status) {
@@ -808,6 +899,12 @@ function markLive(ok) {
       if (bn.tokens != null) detail += " · " + fmt(num(bn.tokens), 0) + " tok";
       div.innerHTML = '<div class="nm">' + esc(name) + "</div>" +
         '<div class="st">' + chip + detail + "</div>";
+      nodeNotes(status, name).forEach(function (message) {
+        var note = document.createElement("div");
+        note.className = "dispatch-note";
+        note.textContent = message;
+        div.appendChild(note);
+      });
       box.appendChild(div);
     });
   }
@@ -905,10 +1002,6 @@ function markLive(ok) {
     }
   }
 
-  function refreshToday() {
-    return poll(API + "/energy/operator/status").then(renderTodayStatus);
-  }
-
   // ===== PROJECTION: 1-day MODELED headline ==============================
   function refreshProjection() {
     return poll(API + "/energy/projection?window=running").then(function (d) {
@@ -984,7 +1077,7 @@ function markLive(ok) {
   }
 
   // ---- poll loop ---------------------------------------------------------
-  function tickFast() { refreshStatus(); refreshToday(); refreshLedger(); }
+  function tickFast() { refreshStatus(); refreshLedger(); }
   function tickSlow() { refreshProjection(); refreshGrid(); }
   tickFast(); tickSlow();
   setInterval(tickFast, 3000);
