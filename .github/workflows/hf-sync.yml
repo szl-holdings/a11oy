@@ -1025,17 +1025,17 @@ jobs:
           --run-nonce "$EXPECTED_EXECUTION_RUN_NONCE"
           --out-dir "$EXECUTION_EVIDENCE_DIR"
 
+      # The passive job already retains its verdict. A multi-path upload can
+      # succeed with only one file, so require both before publishing either name.
       - name: Stage unchanged passive evidence beside the execution export
-        if: always()
+        if: success()
         env:
           VERDICT_PATH: ${{ runner.temp }}/passive-evidence/readiness-verdict.json
           EXECUTION_EVIDENCE_DIR: ${{ runner.temp }}/execution-evidence
-        run: |
-          mkdir -p -- "$EXECUTION_EVIDENCE_DIR"
-          cp -- "$VERDICT_PATH" "$EXECUTION_EVIDENCE_DIR/readiness-verdict.json"
+        run: bash .github/scripts/stage_execution_evidence.sh
 
       - name: Upload immutable full probe evidence
-        if: always()
+        if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: canonical-a11oy-readiness-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1046,7 +1046,7 @@ jobs:
           retention-days: 90
 
       - name: Maintain current readiness evidence alias for reruns
-        if: always()
+        if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: canonical-a11oy-readiness-${{ github.run_id }}-current
