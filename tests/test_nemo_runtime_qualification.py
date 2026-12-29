@@ -323,6 +323,104 @@ def test_http_read_and_execute_contract(monkeypatch, prefix):
         assert called == [("plan", 2, False), ("go", 1, True)]
 
 
+@pytest.mark.parametrize("prefix", ["/v1/nemo", "/api/a11oy/v1/nemo"])
+def test_actions_require_explicit_object_posts_even_with_spa(monkeypatch, prefix):
+    from starlette.responses import PlainTextResponse
+    from starlette.routing import Route
+    from starlette.testclient import TestClient
+
+    calls = []
+
+    def operation(name):
+        def run(*args, **kwargs):
+            calls.append(name)
+            return {"operation": name}
+        return run
+
+    async def spa(request):
+        return PlainTextResponse("fallback")
+
+    for name in ("govern_route", "nemo_code", "self_improve", "infer"):
+        monkeypatch.setattr(nemo, name, operation(name))
+    app = _app()
+    app.router.routes.append(Route("/{path:path}", spa, methods=["GET"]))
+    with TestClient(app) as client:
+        assert client.get(prefix + "/selfimprove/history").status_code == 200
+        for action in ("route", "code", "selfimprove", "infer"):
+            path = prefix + "/" + action
+            for method in ("GET", "HEAD"):
+                response = client.request(method, path + "?query=demo")
+                assert response.status_code == 405 and response.headers["allow"] == "POST"
+                assert response.headers["cache-control"] == "no-store"
+            for body in (b"", b"{", b"null", b"[]", b'{"q":"a","q":"b"}'):
+                assert client.post(path, content=body).status_code == 400
+        for name, data in [
+            ("route", {"top_k": 0}), ("route", {"query": ["topic"]}),
+            ("route", {"pi_bandwidth_hz": "NaN"}), ("route", {"pi_bandwidth_hz": False}),
+            ("code", {"lang": [1]}), ("code", {"intensity": "unknown"}),
+            ("code", {"intent": 1}), ("selfimprove", {"reflection": {}}),
+        ]:
+            assert client.post(prefix + "/" + name, json={"query": "demo", **data}).status_code == 400
+        assert calls == []
+        for action, body in [("route", {"q": "topic"}), ("code", {"goal": "review"}),
+                             ("selfimprove", {}), ("infer", {"q": "plan", "execute": False})]:
+            response = client.post(prefix + "/" + action, json=body)
+            assert response.status_code == 200
+            assert response.headers["cache-control"] == "no-store"
+        assert calls == ["govern_route", "nemo_code", "self_improve", "infer"]
+
+
+def test_code_plan_uses_repository_restraint_and_caller_signer(monkeypatch):
+    import szl_restraint
+
+    signed = []
+
+    def signer(payload):
+        signed.append(payload.get("kind") or payload.get("schema"))
+        return {"signed": False, "honesty": "unsigned test fixture"}
+
+    def no_network(*args, **kwargs):
+        pytest.fail("in-process restraint must not fall through to HTTP")
+
+    monkeypatch.setattr(nemo.urllib.request, "urlopen", no_network)
+    assert nemo._restraint_mod() is szl_restraint
+    decision = nemo._restraint_evaluate("simplify a function", lang="py", sign_fn=signer)
+    assert decision["integration"] == "in-process import (szl_restraint.evaluate)"
+    assert decision["status"] == "LIVE"
+    assert decision["signed_receipt"]["signed"] is False
+    assert signed == ["restraint.decision"]
+
+
+def test_concurrent_iterations_share_one_slot_across_aliases(monkeypatch):
+    import httpx
+
+    entered, release = threading.Event(), threading.Event()
+
+    def iteration(**kwargs):
+        entered.set()
+        assert release.wait(5)
+        return {"iteration": 1}
+
+    monkeypatch.setattr(nemo, "self_improve", iteration)
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app()),
+                                     base_url="http://testserver") as client:
+            first = asyncio.create_task(client.post("/v1/nemo/selfimprove", json={}))
+            try:
+                assert await asyncio.to_thread(entered.wait, 2)
+                second = await client.post("/api/a11oy/v1/nemo/selfimprove", json={})
+                assert second.status_code == 429
+                assert second.headers["retry-after"] == "5"
+                assert (await client.get("/v1/nemo/selfimprove/history")).status_code == 200
+            finally:
+                release.set()
+                assert (await first).status_code == 200
+            assert (await client.post("/v1/nemo/selfimprove", json={})).status_code == 200
+
+    asyncio.run(exercise())
+
+
 def test_busy_generation_does_not_block_diagnostics_or_queue_work(monkeypatch):
     import httpx
 

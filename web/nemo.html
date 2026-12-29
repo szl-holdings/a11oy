@@ -131,8 +131,7 @@ table.tau th{color:var(--dim);text-transform:uppercase;font-size:9.5px;letter-sp
     <b id="framing">Built on NVIDIA Nemotron 3 Nano 4B; the weights are NVIDIA's and are not SZL-fine-tuned.</b>
     The differentiator is an <b>auditable domain router</b>: a query is routed to
     <b>domain-expert heads</b> by a <b>Λ-governed router</b> (Conjecture 1, advisory floor &lt; 1.0) that reuses
-    the active-flux router crossover and the RouteLLM Thompson posteriors — and <b>every expert selection emits a
-    signed DSSE receipt</b>.
+    the active-flux router crossover and the RouteLLM Thompson posteriors — and each decision includes a <b>receipt and its signing status</b>.
   </div>
   <div class="honest">
     <span class="k">Honest by design.</span>
@@ -163,7 +162,7 @@ table.tau th{color:var(--dim);text-transform:uppercase;font-size:9.5px;letter-sp
 
   <!-- GOVERNED-MoE ROUTER -->
   <div class="panel">
-    <h2>Governed-MoE Domain-Expert Router <span class="meta">the differentiator · signed every selection</span></h2>
+    <h2>Governed-MoE Domain-Expert Router <span class="meta">receipt verification per selection</span></h2>
     <div class="desc">
       "Experts" are <b>domain heads</b> (counter-uas / maritime / governance / code / finance) — an <b>auditable MoE</b>,
       not learned FFN experts. Routing fuses the Λ governance score (Conjecture 1) with the active-flux serving
@@ -181,7 +180,7 @@ table.tau th{color:var(--dim);text-transform:uppercase;font-size:9.5px;letter-sp
     </div>
     <div id="experts" class="muted">Choose a query to see the routing decision.</div>
     <div style="margin-top:.6rem;">
-      <div class="meta mono" style="color:var(--dim);font-size:10px;">SIGNED DSSE RECEIPT (route decision)</div>
+      <div class="meta mono" style="color:var(--dim);font-size:10px;">ROUTE RECEIPT</div>
       <pre class="rcpt" id="r_receipt">—</pre>
       <div class="kv"><span class="k">verify</span><span class="v" id="r_verify">—</span></div>
     </div>
@@ -206,7 +205,7 @@ table.tau th{color:var(--dim);text-transform:uppercase;font-size:9.5px;letter-sp
     </div>
     <div class="kv" id="c_restraint" style="margin-top:.5rem;">Choose “Plan a code change” to see the restraint verdict.</div>
     <div style="margin-top:.6rem;">
-      <div class="meta mono" style="color:var(--dim);font-size:10px;">SIGNED RESTRAINT RECEIPT (nested in the Nemo code receipt)</div>
+      <div class="meta mono" style="color:var(--dim);font-size:10px;">CODE PLAN RECEIPT · INCLUDES RESTRAINT</div>
       <pre class="rcpt" id="c_receipt">—</pre>
       <div class="kv"><span class="k">verify</span><span class="v" id="c_verify">—</span></div>
     </div>
@@ -214,29 +213,26 @@ table.tau th{color:var(--dim);text-transform:uppercase;font-size:9.5px;letter-sp
 
   <!-- ============ 3D ROUTER DASHBOARD (F4 · additive · toggle enhancement; 2D pages above remain the fallback) ============ -->
   <div class="panel" id="router3d_panel">
-    <h2>3D Router Dashboard <span class="meta">GPU blocks · particle token-flows · signed MoE routing pulses · live J/token</span>
+    <h2>3D Router Dashboard <span class="meta">Serving tiers · verified routing decisions · estimated energy</span>
       <button class="btn ghost" id="r3d_toggle" style="float:right;font-size:11px;">Enable 3D</button>
     </h2>
     <div class="desc">
-      Holographic view of the sovereign-inference fleet: each serving <b>tier is a GPU block</b> (color = where/sovereign,
-      honest <code>gpu_reachable</code> probe), animated <b>particle token-flows</b> stream from the router to the selected
-      domain-expert heads, and a <b>signed routing pulse</b> lights the chosen edge when a route receipt is signed.
-      The <b>J/token</b> counter is <b>MEASURED only on a live GPU power probe</b>; with no meter wired it stays an honest
-      <b>ROADMAP</b> estimate (never presented as measured). Renders on the shared 0-CDN WebGL2 kit; <b>CPU/old-GPU falls
-      back to a 2D canvas</b>; the panels above are the full non-3D experience. Patterns: vLLM/SGLang, NVIDIA Dynamo,
+      Each block shows a serving tier. Choose <b>Route &amp; sign</b> above to see the selected experts.
+      A pulse marks a route verified against the current deployment key. Opening this view sends no route.
+      Energy is an estimate per output byte. The ledger supplies bytes and estimated joules.
+      The shared WebGL2 kit <b>falls back to a 2D canvas</b>; the panels above are the full non-3D experience. Patterns: vLLM/SGLang, NVIDIA Dynamo,
       LiteLLM, RouteLLM.
     </div>
     <div class="r3d-stats mono" style="display:flex;gap:1.2rem;flex-wrap:wrap;font-size:11px;color:var(--muted);margin:.5rem 0;">
-      <span>J/token <span id="r3d_jtok" style="color:var(--warn)">—</span> <span id="r3d_jtok_lbl"></span></span>
-      <span>tokens routed <span id="r3d_toks" style="color:var(--blue)">0</span></span>
-      <span>signed pulses <span id="r3d_pulses" style="color:var(--teal)">0</span></span>
+      <span>Estimated energy <span id="r3d_jtok" style="color:var(--warn)">—</span> <span id="r3d_jtok_lbl"></span></span>
+      <span>Verified routes <span id="r3d_pulses" style="color:var(--teal)">0</span></span>
       <span>Λ advisory <span id="r3d_lambda" style="color:var(--cream)">—</span></span>
       <span id="r3d_caps" style="color:var(--dim)"></span>
     </div>
     <div id="router3d_mount" style="width:100%;height:440px;border:1px solid var(--gold-line);border-radius:10px;background:#060606;display:none;position:relative;"></div>
     <div class="empty" id="r3d_off">3D is off (default). Click <b>Enable 3D</b> to render the holographic router on the live <code>/nemo/tiers</code> + <code>/nemo/route</code> + <code>/energy/budget</code> endpoints. The 2D dashboard above is always available as the fallback.</div>
     <div class="meta mono" style="color:var(--dim);font-size:10px;margin-top:.5rem;">
-      0 runtime CDN · WebGL2 baseline + honest 2D fallback · J/token MEASURED-or-ROADMAP (never fabricated) · sovereign:true only on live probe · Λ = Conjecture 1 (&lt;1.0) · trust &lt;100%.
+      0 runtime CDN · WebGL2 baseline + honest 2D fallback · Energy estimate per byte · sovereign:true only on live probe · Λ = Conjecture 1 (&lt;1.0) · trust &lt;100%.
     </div>
   </div>
 
@@ -255,8 +251,9 @@ table.tau th{color:var(--dim);text-transform:uppercase;font-size:9.5px;letter-sp
         (Reflexion), admits a Voyager skill, re-runs, and <b>signs the measured delta</b>. Score history lives inside receipts.</div>
       <div class="row"><button class="btn" id="si_go">Run one iteration &amp; sign delta</button></div>
       <div class="kv" id="si_kv">—</div>
-      <div class="meta mono" style="color:var(--dim);font-size:10px;margin-top:.4rem;">SIGNED DELTA RECEIPT</div>
+      <div class="meta mono" style="color:var(--dim);font-size:10px;margin-top:.4rem;">DELTA RECEIPT</div>
       <pre class="rcpt" id="si_receipt" style="max-height:150px;">— (run an iteration)</pre>
+      <div class="kv"><span class="k">verify</span><span id="si_verify">—</span></div>
     </div>
   </div>
 
@@ -292,47 +289,32 @@ table.tau th{color:var(--dim);text-transform:uppercase;font-size:9.5px;letter-sp
 
 <!-- Shared estate modules (0 CDN; same-origin). Honest labels + receipt verify. -->
 <script src="/static/shared/szl_label_engine.js"></script>
-<script src="/static/shared/szl_receipt_cosign.js"></script>
 
 <!-- F4 · 3D Router Dashboard logic (additive). Loads the shared 0-CDN holographic kit. -->
 <script src="/static/shared/szl_holo3d.js"></script>
-<script>
+<script id="nemo-visualization">
 "use strict";
+let displayRoute = () => {};
 (function(){
   var A3="/api/a11oy/v1";
   var mount=document.getElementById('router3d_mount');
   var offEl=document.getElementById('r3d_off');
   var toggle=document.getElementById('r3d_toggle');
   if(!mount||!toggle||!window.SZLHolo){ if(toggle){toggle.disabled=true;toggle.textContent='3D unavailable';} return; }
-  var scene=null, started=false, poll=null, animTimer=null;
-  var tokens=0, pulses=0;
+  var scene=null, started=false, poll=null;
+  var pulses=0;
   var GP=document.getElementById('r3d_jtok'), GPL=document.getElementById('r3d_jtok_lbl');
-  var TK=document.getElementById('r3d_toks'), PU=document.getElementById('r3d_pulses');
+  var PU=document.getElementById('r3d_pulses');
   var LM=document.getElementById('r3d_lambda'), CAP=document.getElementById('r3d_caps');
 
   function getJSON(u,opt){return fetch(u,opt).then(function(r){return r.ok?r.json():null;}).catch(function(){return null;});}
 
-  // Honest J/token: MEASURED only if the budget endpoint reports a real metered
-  // joules figure (joules_label !== 'sample' AND a non-empty joules_evidence).
-  // Otherwise ROADMAP — never present an estimate as measured.
-  function applyJtoken(b){
-    if(!b){ GP.textContent='—'; GPL.innerHTML=''; return; }
-    var lbl=String(b.joules_label||'').toLowerCase();
-    var ev=b.joules_evidence||{};
-    var measured=(lbl==='measured') && ev && Object.keys(ev).length>0;
-    var toks=Number(b.total_output_bytes||0); // bytes proxy until a token meter exists
-    var joules=Number(b.total_joules_est||0);
-    var jpt=(measured && toks>0)?(joules/toks):null;
-    if(measured && jpt!=null){
-      GP.textContent=jpt.toFixed(4)+' J/tok';
-      GPL.innerHTML='<span class="pill green" style="font-size:9px">MEASURED · live probe</span>';
-    }else{
-      // honest ROADMAP: show the SAMPLE estimate context but never claim measured
-      GP.textContent=(joules>0&&toks>0)?(joules/toks).toFixed(4)+' J/tok*':'— J/tok';
-      GPL.innerHTML='<span class="pill yellow" style="font-size:9px">ROADMAP · no meter ('+esc3(b.total_joules_est_label||'SAMPLE/ESTIMATE')+')</span>';
-    }
+  function applyBudget(b){
+    var bytes=b&&b.total_output_bytes, joules=b&&b.total_joules_est;
+    var valid=Number.isSafeInteger(bytes)&&bytes>0&&Number.isFinite(joules)&&joules>=0;
+    GP.textContent=valid?(joules/bytes).toPrecision(4)+' J/byte':'—';
+    GPL.textContent=valid?'estimate':'unavailable';
   }
-  function esc3(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]||c);});}
 
   // Build the 3D graph: router hub -> domain-expert heads; GPU blocks = tiers.
   // NOTE: the F1 kit addGraph() consumes edge.from / edge.to (NOT source/target);
@@ -374,43 +356,30 @@ table.tau th{color:var(--dim);text-transform:uppercase;font-size:9.5px;letter-sp
     }catch(e){}
   }
 
-  // Animate particle token-flows: emit signPulses along router->expert edges.
-  function tokenFlow(){
-    if(!scene||!lastExperts.length)return;
-    lastExperts.forEach(function(e){
-      var id='exp_'+(e.expert_id);
-      var eid=_edgeIdFor[id];
-      try{ scene.signPulse(eid!=null?eid:0); }catch(_){}
-      tokens+=Math.max(1,Math.round((e.selection_score||1)*4));
-    });
-    TK.textContent=tokens;
-  }
-
-  // A signed MoE routing pulse fires when a route receipt is signed.
-  function signedRoutePulse(d){
-    var r=(d&&d.receipt)||{};
-    var signed=(r.signatures&&r.signatures.length)||r.signed===true;
-    lastExperts=(d&&d.experts)||[];
-    var lam=null;
-    lastExperts.forEach(function(e){ if(e.lambda_advisory!=null){ lam=(lam==null)?e.lambda_advisory:Math.min(lam,e.lambda_advisory);} });
-    if(lam!=null){ window.__r3dLambda=Math.min(0.999,lam); LM.textContent=lam.toFixed(3)+(lam<0.90?' ⚠':''); }
+  // The verified route is supplied by the normal action. The visualizer
+  // never signs its own route or simulates token counts on a timer.
+  displayRoute=function(d){
+    if(!started)return;
+    lastExperts=d?d.experts:[];
+    var lam=d&&d.overall_lambda_advisory;
+    window.__r3dLambda=Number.isFinite(lam)?Math.min(0.999,lam):undefined;
+    LM.textContent=Number.isFinite(lam)?lam.toFixed(3):'—';
     rebuildLatest();
-    if(signed){ pulses++; PU.textContent=pulses; tokenFlow(); }
-  }
+    if(!d)return;
+    PU.textContent=++pulses;
+    lastExperts.forEach(function(e){
+      var eid=_edgeIdFor['exp_'+e.expert_id];
+      if(eid!=null)scene.signPulse(eid);
+    });
+  };
   var _lastTiers=[];
   function rebuildLatest(){ rebuild(_lastTiers); }
 
   function refresh(){
     getJSON(A3+'/nemo/tiers').then(function(t){ _lastTiers=(t&&t.tiers)||[]; rebuildLatest(); });
-    getJSON(A3+'/energy/budget').then(applyJtoken);
+    getJSON(A3+'/energy/budget').then(applyBudget);
   }
 
-  // Route on demand (reuses the page's query box if present); also auto-demo a route.
-  function routeOnce(){
-    var q=(document.getElementById('q')&&document.getElementById('q').value)||'prove a lemma and refactor the module';
-    getJSON(A3+'/nemo/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:q,top_k:2})})
-      .then(function(d){ if(d) signedRoutePulse(d); });
-  }
 
   function start(){
     if(started)return; started=true;
@@ -421,17 +390,14 @@ table.tau th{color:var(--dim);text-transform:uppercase;font-size:9.5px;letter-sp
     scene.addGraph(buildGraph([], []));
     scene.addTrustSphere({lambda:0.62});
     scene.start();
-    refresh(); routeOnce();
+    refresh();
     poll=setInterval(refresh,30000);
-    animTimer=setInterval(tokenFlow,2600);
-    // hook the existing "Route & sign" button so a real signed route fires a pulse here too
-    var go=document.getElementById('go');
-    if(go && !go.__r3d){ go.__r3d=true; go.addEventListener('click',function(){ setTimeout(routeOnce,400); }); }
   }
   function stop(){
     if(!started)return; started=false;
     mount.style.display='none'; offEl.style.display='block'; toggle.textContent='Enable 3D';
-    if(poll)clearInterval(poll); if(animTimer)clearInterval(animTimer);
+    if(poll)clearInterval(poll);
+    lastExperts=[]; window.__r3dLambda=undefined; LM.textContent='—';
     try{ if(scene)scene.stop(); if(scene)scene.dispose(); }catch(e){}
     scene=null;
   }
@@ -439,7 +405,7 @@ table.tau th{color:var(--dim);text-transform:uppercase;font-size:9.5px;letter-sp
 })();
 </script>
 
-<script>
+<script id="nemo-dashboard">
 const A="/api/a11oy/v1/nemo";
 const $=id=>document.getElementById(id);
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]||c);});}
@@ -475,31 +441,101 @@ function renderExperts(d){
   $('r_lambda').className='pill '+(d.overall_lambda_advisory>=0.9?'green':'yellow');
 }
 
-async function doRoute(q){
-  const d=await getJSON(A+"/route",{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:q,top_k:2})});
-  if(!d){$('experts').innerHTML='<div class="muted mono">route endpoint unreachable</div>';return;}
-  renderExperts(d);
-  const r=d.receipt||{};
-  $('r_receipt').textContent=JSON.stringify(r,null,1);
-  // verify the signature against /cosign.pub via the shared verifier
-  if(r.signatures&&r.signatures.length&&window.SZLReceipts&&window.SZLReceipts.verifyEnvelope){
-    $('r_verify').textContent='verifying…';
-    try{
-      const v=await window.SZLReceipts.verifyEnvelope(r,{});
-      const ok=v&&(v.valid||v.signature_valid);
-      $('r_verify').innerHTML=ok?pill('SIGNATURE VALID','green'):pill('signed (server-verify)','blue')+' '+esc((v&&v.detail)||r.honesty||'');
-    }catch(e){$('r_verify').innerHTML=pill('signed','blue')+' '+esc(r.honesty||'');}
-  }else{
-    $('r_verify').innerHTML=(r.signed===false)?pill('UNSIGNED','yellow')+' '+esc(r.honesty||''):pill('signed','blue')+' '+esc(r.honesty||'');
-  }
+// The runtime verifier checks the deployment key. A PARTIAL chain can
+// establish the signature alone, never the correctness of a model answer.
+async function receiptState(receipt, decision){
+  if(!receipt || receipt.signed===false) return 'UNSIGNED';
+  const {payloadType,payload,signatures}=receipt;
+  if(!signatures || (Array.isArray(signatures)&&!signatures.length)) return 'UNSIGNED';
+  if(payloadType!=='application/vnd.szl.receipt+json'||typeof payload!=='string'||!payload.trim()||
+     !Array.isArray(signatures)||signatures.length!==1) return 'UNVERIFIED';
+  const {keyid,sig}=signatures[0]||{};
+  if(typeof keyid!=='string'||!/^[a-f0-9]{64}$/.test(keyid)||typeof sig!=='string'||!sig.trim()) return 'UNVERIFIED';
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),10000);
+  try{
+    const result=await getJSON('/api/a11oy/v1/verify/receipt',{
+      method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',
+      signal:controller.signal,body:JSON.stringify({envelope:{payloadType,payload,signatures}})
+    });
+    if(result?.ok!==true||result.input!=='envelope'||result.payloadType!==payloadType||
+       !Array.isArray(result.checks)) return 'UNVERIFIED';
+    if(result.verdict==='FAIL'||result.checks.some(c=>c?.status==='MISMATCH')) return 'INVALID';
+    const checks=result.checks.filter(c=>c?.check==='signature');
+    const check=checks[0];
+    if(!['PASS','PARTIAL'].includes(result.verdict)||checks.length!==1||check.status!=='VERIFIED'||
+       check.keyid_expected!==keyid||!Array.isArray(check.signatures)||
+       !check.signatures.some(s=>s?.keyid===keyid&&s.verified===true&&s.verified_by==='runtime:/cosign.pub')){
+      return 'UNVERIFIED';
+    }
+    const bytes=Uint8Array.from(atob(payload),c=>c.charCodeAt(0));
+    const signed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+    if(signed._signing_identity?.keyid!==keyid||
+       signed._signing_identity.verify_key_url!=='/api/a11oy/cosign.pub') return 'UNVERIFIED';
+    const {_signing_identity,...statement}=signed;
+    if(!sameDecision(statement,decision)) return 'MISMATCH';
+    return 'SIGNATURE VERIFIED';
+  }catch(e){return 'UNVERIFIED';}
+  finally{clearTimeout(timer);}
 }
 
-async function doCode(q){
+function sameDecision(a,b){
+  if(a===b)return true;
+  if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+  const keys=Object.keys(a);
+  return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&sameDecision(a[k],b[k]));
+}
+
+function resetReceipt(prefix){
+  $(prefix+'_receipt').textContent='—';
+  $(prefix+'_verify').textContent='—';
+}
+async function showReceipt(prefix,result){
+  const {receipt,...decision}=result;
+  $(prefix+'_receipt').textContent=receipt?JSON.stringify(receipt,null,1):'—';
+  const target=$(prefix+'_verify');
+  target.textContent='Checking signature…';
+  const state=await receiptState(receipt,decision);
+  target.textContent=state;
+  return state==='SIGNATURE VERIFIED';
+}
+
+// A second click during a pending request must not sign or append history again.
+async function runAction(prefix,buttons,action){
+  if(buttons[0].disabled)return;
+  buttons.forEach(b=>{b.disabled=true;});
+  resetReceipt(prefix);
+  try{await action();}
+  finally{buttons.forEach(b=>{b.disabled=false;});}
+}
+
+function doRoute(q){
+  const buttons=[$('go'),...document.querySelectorAll('button.ghost[data-q]')];
+  return runAction('r',buttons,async()=>{
+    displayRoute(null);
+    $('experts').textContent='Routing…';
+    $('r_lambda').textContent='Λ —'; $('r_lambda').className='pill dim';
+    const d=await getJSON(A+"/route",{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:q,top_k:2})});
+    if(d?.schema!=='szl.nemo.governed_route/v1'||d.query!==q.trim()||
+       !Array.isArray(d.experts)||!d.experts.length||!d.experts.every(e=>typeof e?.expert_id==='string')){
+      $('experts').textContent='Routing decision unavailable';return;
+    }
+    renderExperts(d);
+    if(await showReceipt('r',d))displayRoute(d);
+  });
+}
+
+function doCode(q){
+  return runAction('c',[$('cgo')],()=>loadCode(q));
+}
+async function loadCode(q){
   $('c_restraint').innerHTML='<span class="muted mono">routing the intended diff through a11oy Restraint…</span>';
   $('c_rung').textContent='rung …'; $('c_rung').className='pill dim';
   $('c_status').textContent='…'; $('c_status').className='pill dim';
   const d=await getJSON(A+"/code",{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:q})});
-  if(!d){$('c_restraint').innerHTML='<div class="muted mono">code endpoint unreachable</div>';return;}
+  if(d?.schema!=='szl.nemo.code_plan/v1'||d.query!==q.trim()||!d.restraint){
+    $('c_restraint').textContent='Code plan unavailable';return;
+  }
   const rs=d.restraint||{};
   const status=String(rs.status||'PENDING');
   const live=(status==='LIVE');
@@ -513,33 +549,21 @@ async function doCode(q){
   }else{
     $('c_rung').textContent='rung — (PENDING)'; $('c_rung').className='pill yellow';
   }
-  const saved=(rs.lines_saved_estimate!=null)?(rs.lines_saved_estimate+' LOC ('+esc(rs.lines_saved_label||'MODELED')+')'):'— (not measured)';
+  const saved=(rs.lines_saved_estimate!=null)?(esc(rs.lines_saved_estimate)+' LOC ('+esc(rs.lines_saved_label||'MODELED')+')'):'— (not measured)';
   const lam=(rs.lambda_advisory!=null)?fmt(rs.lambda_advisory,3):'—';
   const applied = live
     ? `<span class="pill green">Restraint applied</span>`
     : `<span class="pill yellow">Restraint PENDING</span>`;
   $('c_restraint').innerHTML=
-    `<div>${applied} <span class="k">rung</span> <span class="v">${rs.stopped_at_rung!=null?(rs.stopped_at_rung+' · '+esc(rs.rung_name||rs.rung_key||'')):'—'}</span></div>`+
+    `<div>${applied} <span class="k">rung</span> <span class="v">${rs.stopped_at_rung!=null?(esc(rs.stopped_at_rung)+' · '+esc(rs.rung_name||rs.rung_key||'')):'—'}</span></div>`+
     `<div><span class="k">lines saved (est.)</span> <span class="v">${saved}</span></div>`+
     `<div><span class="k">Λ advisory</span> <span class="v">${lam}</span></div>`+
     (rs.restraint_comment?`<div><span class="k">restraint: ceiling</span> <code class="mono" style="font-size:10.5px;">${esc(rs.restraint_comment)}</code></div>`:
       (rs.ceiling?`<div><span class="k">ceiling</span> <span class="v">${esc(rs.ceiling)}</span></div>`:''))+
     `<div class="muted" style="font-size:10px;margin-top:.3rem;">integration: ${esc(rs.integration||'')}</div>`+
     (rs.honesty?`<div class="muted" style="font-size:10px;">${esc(rs.honesty)}</div>`:'')+
-    `<div class="muted" style="font-size:10px;">Ponytail (MIT) — adopted + governed · R1 owns a11oy_restraint.py</div>`;
-  // signed restraint receipt (nested in the Nemo code receipt)
-  const r=d.restraint_receipt||rs.restraint_receipt||{};
-  $('c_receipt').textContent=JSON.stringify(r,null,1);
-  if(r&&r.signatures&&r.signatures.length&&window.SZLReceipts&&window.SZLReceipts.verifyEnvelope){
-    $('c_verify').textContent='verifying…';
-    try{
-      const v=await window.SZLReceipts.verifyEnvelope(r,{});
-      const ok=v&&(v.valid||v.signature_valid);
-      $('c_verify').innerHTML=ok?pill('SIGNATURE VALID','green'):pill('signed (server-verify)','blue');
-    }catch(e){$('c_verify').innerHTML=pill('signed','blue');}
-  }else{
-    $('c_verify').innerHTML=(r&&r.signed===false)?pill('UNSIGNED/PENDING','yellow')+' '+esc(r.honesty||''):pill('—','dim');
-  }
+    `<div class="muted" style="font-size:10px;">Ponytail (MIT) — adopted + governed · R1 owns szl_restraint.py</div>`;
+  await showReceipt('c',d);
 }
 
 async function loadMTP(){
@@ -668,20 +692,27 @@ window.addEventListener('pageshow',event=>{
   if(event.persisted){showRuntime(null);loadDiag();}
 });
 
-async function doSelfImprove(){
+function doSelfImprove(){
+  return runAction('si',[$('si_go')],loadIteration);
+}
+async function loadIteration(){
   $('si_kv').innerHTML='<span class="muted mono">running real τ-bench baseline + improved…</span>';
   const d=await getJSON(A+"/selfimprove",{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
   if(!d){$('si_kv').textContent='unreachable';return;}
   if(d.error){$('si_kv').innerHTML=`<div>${labelPill('ROADMAP')} ${esc(d.error)} — ${esc(d.honesty||'')}</div>`;return;}
+  if(d.schema!=='szl.nemo.selfimprove_delta/v1'){
+    $('si_kv').textContent='Iteration unavailable';return;
+  }
   const up=d.delta_pct>0;
   $('si_kv').innerHTML=
     `<div><span class="k">iteration</span> <span class="v">#${d.iteration}</span> ${labelPill(d.label)}</div>`+
     `<div><span class="k">baseline → improved</span> <span class="v">${fmt(d.baseline_score_pct,2)}% → ${fmt(d.improved_score_pct,2)}%</span></div>`+
     `<div><span class="k">delta</span> ${pill((up?'+':'')+fmt(d.delta_pct,2)+'%', up?'green':'yellow')}</div>`+
-    `<div><span class="k">voyager skill</span> ${pill(d.voyager_skill_admitted?'ADMITTED':'not admitted', d.voyager_skill_admitted?'green':'yellow')}</div>`+
+    `<div><span class="k">reported skill status (outside signed delta)</span> ${pill(d.voyager_skill_admitted?'ADMITTED':'not admitted', d.voyager_skill_admitted?'green':'yellow')}</div>`+
     `<div class="muted" style="font-size:10.5px;line-height:1.6;margin-top:.3rem;"><b>reflection:</b> ${esc(d.reflection)}</div>`;
-  const r=d.receipt||{};
-  $('si_receipt').textContent=JSON.stringify(r,null,1);
+  // Admission metadata is added by self_improve after signing.
+  const {voyager_skill_admitted,voyager_skill_note,...delta}=d;
+  await showReceipt('si',delta);
 }
 
 document.querySelectorAll('button.ghost[data-q]').forEach(b=>b.addEventListener('click',()=>{$('q').value=b.getAttribute('data-q');doRoute(b.getAttribute('data-q'));}));

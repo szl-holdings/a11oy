@@ -223,13 +223,13 @@ def _tau():
 
 
 # ---------------------------------------------------------------------------
-# a11oy RESTRAINT integration (R1 owns a11oy_restraint.py — the governed,
+# a11oy RESTRAINT integration (R1 owns szl_restraint.py — the governed,
 # Ponytail-derived 6-rung code-frugality ladder: YAGNI → stdlib → native →
 # installed-deps → one-liner → minimal; lite/full/ultra; `restraint:` ceilings;
 # signed DSSE receipt per decision; Λ-scored). Ponytail is MIT
 # (github.com/DietrichGebert/ponytail) — adopted + governed, never bulk-copied.
 #
-# We integrate WITHOUT touching R1's module: (1) try to import a11oy_restraint
+# We integrate WITHOUT touching R1's module: (1) try to import szl_restraint
 # and call evaluate() in-process (preferred — one signer, no extra hop); (2) if
 # it is not importable yet, POST the intended diff to the live restraint
 # /evaluate endpoint over HTTP (the documented integration point); (3) if BOTH
@@ -240,12 +240,12 @@ _RESTRAINT_HTTP = os.environ.get(
     "A11OY_RESTRAINT_URL",
     "http://127.0.0.1:7860/api/a11oy/v1/restraint/evaluate")
 _PONYTAIL = {"repo": "https://github.com/DietrichGebert/ponytail",
-             "license": "MIT", "relation": "adopted + governed (R1: a11oy_restraint.py)"}
+             "license": "MIT", "relation": "adopted + governed (R1: szl_restraint.py)"}
 
 
 def _restraint_mod():
-    """R1's a11oy_restraint module if importable in-process (preferred path)."""
-    return _try_import("a11oy_restraint")
+    """R1's szl_restraint module if importable in-process (preferred path)."""
+    return _try_import("szl_restraint")
 
 
 def _restraint_evaluate(task: str, intensity: str = "full", lang: str | None = None,
@@ -260,7 +260,7 @@ def _restraint_evaluate(task: str, intensity: str = "full", lang: str | None = N
         try:
             dec = mod.evaluate(task, intensity=intensity, lang=lang, sign_fn=sign_fn)
             if isinstance(dec, dict):
-                dec.setdefault("integration", "in-process import (a11oy_restraint.evaluate)")
+                dec.setdefault("integration", "in-process import (szl_restraint.evaluate)")
                 dec.setdefault("status", "LIVE")
                 return dec
         except Exception as e:
@@ -296,7 +296,7 @@ def _restraint_evaluate(task: str, intensity: str = "full", lang: str | None = N
                            "honesty": "restraint /evaluate not reachable (R1 in flight); "
                                       "no rung/number/signature fabricated."},
         "provenance": _PONYTAIL,
-        "integration": "PENDING — a11oy_restraint not importable AND /evaluate 404/unreachable",
+        "integration": "PENDING — szl_restraint not importable AND /evaluate 404/unreachable",
         "honesty": ("a11oy Restraint (R1) is not yet wired in this image. The code "
                     "path is gated and labelled PENDING — when R1's module/endpoint "
                     "goes live the rung + signed receipt populate automatically."),
@@ -642,7 +642,7 @@ class _NoOllamaRedirect(urllib.request.HTTPRedirectHandler):
 def _unique_json(pairs):
     result = dict(pairs)
     if len(result) != len(pairs):
-        raise ValueError("Ambiguous Ollama response")
+        raise ValueError("Duplicate JSON field")
     return result
 
 
@@ -1161,27 +1161,58 @@ def model_card():
 # ---------------------------------------------------------------------------
 def register(app, ns: str = "a11oy", sign_fn=None, verify_fn=None,
              pub_pem_fn=None, brain=None, signer_label: str = "in-image key"):
+    from functools import wraps
     from starlette.concurrency import run_in_threadpool
     from starlette.routing import Route
     from starlette.responses import JSONResponse
 
-    async def _read_json(request):
-        try:
-            return await request.json()
-        except Exception:
-            return {}
+    def _post_object(handler):
+        # Register GET as well so a SPA catch-all cannot swallow the 405.
+        @wraps(handler)
+        async def wrapper(request):
+            if request.method != "POST":
+                response = JSONResponse({"error": "POST required"}, status_code=405,
+                                        headers={"Allow": "POST"})
+            else:
+                try:
+                    data = json.loads(await request.body(), object_pairs_hook=_unique_json)
+                except (ValueError, RecursionError):
+                    data = None
+                if not isinstance(data, dict):
+                    response = JSONResponse({"error": "object required"}, status_code=400)
+                else:
+                    response = await handler(data)
+            response.headers["Cache-Control"] = "no-store"
+            return response
 
-    async def _route_ep(request):
-        if request.method == "POST":
-            d = await _read_json(request)
-        else:
-            d = dict(request.query_params)
-        q = (d.get("query") or d.get("goal") or d.get("q") or "").strip()
+        return wrapper
+
+    def _query(d):
+        value = d.get("query") or d.get("goal") or d.get("q")
+        return value.strip() if isinstance(value, str) else ""
+
+    def _top_k(d):
+        value = str(d.get("top_k", 2)).strip()
+        if value in {str(n) for n in range(1, len(NEMO_EXPERTS) + 1)}:
+            return int(value)
+        return None
+
+    @_post_object
+    async def _route_ep(d):
+        q = _query(d)
         if not q:
             return JSONResponse({"error": "missing 'query'"}, status_code=400)
-        top_k = int(d.get("top_k", 2))
-        pi = float(d.get("pi_bandwidth_hz", 12.0))
-        return JSONResponse(govern_route(q, top_k=top_k, pi_bandwidth_hz=pi, sign_fn=sign_fn))
+        top_k = _top_k(d)
+        if top_k is None:
+            return JSONResponse({"error": "invalid top_k"}, status_code=400)
+        try:
+            pi = float(str(d.get("pi_bandwidth_hz", 12.0)))
+        except ValueError:
+            pi = None
+        if pi is None or not math.isfinite(pi) or pi <= 0:
+            return JSONResponse({"error": "invalid pi_bandwidth_hz"}, status_code=400)
+        return JSONResponse(await run_in_threadpool(
+            govern_route, q, top_k=top_k, pi_bandwidth_hz=pi, sign_fn=sign_fn))
 
     async def _experts_ep(request):
         return JSONResponse({
@@ -1202,49 +1233,57 @@ def register(app, ns: str = "a11oy", sign_fn=None, verify_fn=None,
                                 headers={"Retry-After": "5"})
         try:
             result = infer(q, top_k=top_k, sign_fn=sign_fn, execute=execute)
-            return JSONResponse(result, headers={"Cache-Control": "no-store"})
+            return JSONResponse(result)
         finally:
             if execute:
                 generation_slot.release()
 
-    async def _infer_ep(request):
-        # Explicit refusal also prevents fallthrough to a GET SPA catch-all.
-        if request.method != "POST":
-            return JSONResponse({"error": "POST required"}, status_code=405,
-                                headers={"Allow": "POST"})
-        d = await _read_json(request)
-        if not isinstance(d, dict):
-            return JSONResponse({"error": "object required"}, status_code=400)
-        q = d.get("query") or d.get("goal") or d.get("q")
-        if not isinstance(q, str) or not q.strip():
+    @_post_object
+    async def _infer_ep(d):
+        q = _query(d)
+        if not q:
             return JSONResponse({"error": "missing 'query'"}, status_code=400)
-        top_k = str(d.get("top_k", 2)).strip()
-        if top_k not in {str(n) for n in range(1, len(NEMO_EXPERTS) + 1)}:
+        top_k = _top_k(d)
+        if top_k is None:
             return JSONResponse({"error": "invalid top_k"}, status_code=400)
         flag = str(d.get("execute", True)).strip().lower()
         if flag not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
             return JSONResponse({"error": "invalid execute"}, status_code=400)
-        return await run_in_threadpool(_infer_response, q.strip(), int(top_k),
+        return await run_in_threadpool(_infer_response, q, top_k,
                                        flag in {"1", "true", "yes", "on"})
 
-    async def _code_ep(request):
-        if request.method == "POST":
-            d = await _read_json(request)
-        else:
-            d = dict(request.query_params)
-        q = (d.get("query") or d.get("goal") or d.get("q") or "").strip()
+    @_post_object
+    async def _code_ep(d):
+        q = _query(d)
         if not q:
             return JSONResponse({"error": "missing 'query'"}, status_code=400)
+        for key in ("intent", "diff", "intensity", "lang"):
+            if d.get(key) is not None and not isinstance(d[key], str):
+                return JSONResponse({"error": "invalid " + key}, status_code=400)
         intent = (d.get("intent") or d.get("diff") or "").strip() or None
         intensity = (d.get("intensity") or "full").strip()
-        lang = d.get("lang")
-        return JSONResponse(nemo_code(q, intent=intent, intensity=intensity,
-                                      lang=lang, sign_fn=sign_fn))
+        if intensity not in {"lite", "full", "ultra"}:
+            return JSONResponse({"error": "invalid intensity"}, status_code=400)
+        return JSONResponse(await run_in_threadpool(
+            nemo_code, q, intent=intent, intensity=intensity, lang=d.get("lang"), sign_fn=sign_fn))
 
-    async def _selfimprove_ep(request):
-        d = await _read_json(request) if request.method == "POST" else dict(request.query_params)
-        refl = (d.get("reflection") or "").strip() or None
-        return JSONResponse(self_improve(sign_fn=sign_fn, reflection=refl))
+    iteration_slot = threading.Lock()
+
+    def _iteration_response(reflection):
+        if not iteration_slot.acquire(blocking=False):
+            return JSONResponse({"error": "iteration busy"}, status_code=429,
+                                headers={"Retry-After": "5"})
+        try:
+            return JSONResponse(self_improve(sign_fn=sign_fn, reflection=reflection))
+        finally:
+            iteration_slot.release()
+
+    @_post_object
+    async def _selfimprove_ep(d):
+        reflection = d.get("reflection")
+        if reflection is not None and not isinstance(reflection, str):
+            return JSONResponse({"error": "invalid reflection"}, status_code=400)
+        return await run_in_threadpool(_iteration_response, (reflection or "").strip() or None)
 
     async def _selfimprove_hist_ep(request):
         return JSONResponse(selfimprove_history())
@@ -1259,7 +1298,7 @@ def register(app, ns: str = "a11oy", sign_fn=None, verify_fn=None,
         return JSONResponse(mtp_view())
 
     async def _tau_ep(request):
-        return JSONResponse(tau_score_view())
+        return JSONResponse(await run_in_threadpool(tau_score_view))
 
     async def _diag_ep(request):
         runtime = await run_in_threadpool(nemo_runtime_status)
