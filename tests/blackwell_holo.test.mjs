@@ -254,3 +254,63 @@ test('missing configuration, malformed payload and transport failure stay distin
     assert.equal(result.pool.node, 'Qualified');
   }
 });
+
+test('a separate serving worker does not promote Blackwell or authorize release', () => {
+  const { m, p, n } = fixture();
+  p.nodes.push({ ...n, node_id: 'worker-b', state: 'SERVING' });
+  for (const k of Object.keys(p.counts)) p.counts[k]++;
+  const r = inspect(m, p);
+  assert.equal(r.pool.node, 'Qualified');
+  assert.equal(r.pool.reason, 'qualified');
+  assert.equal(r.pool.qualified, 2);
+  assert.equal(r.pool.serving, 1);
+  assert.equal(r.release_authorized, false);
+  n.state = 'SERVING';
+  p.counts.serving = 2;
+  const r2 = inspect(m, p);
+  assert.equal(r2.pool.reason, 'serving');
+  assert.equal(r2.release_authorized, false);
+  p.counts.serving = 3;
+  assert.throws(() => inspect(m, p), /Unverified response/);
+});
+
+test('a failed probe ages out and unknown transport stays distinct', () => {
+  const { m, p, n } = fixture();
+  Object.assign(p.counts, { reachable: 0, discovered: 0, qualified: 0, ready: 0 });
+  Object.assign(n, { state: 'CONFIGURED', ready: false });
+  n.reachability.value = false;
+  assert.equal(inspect(m, p).pool.reason, 'offline');
+  assert.equal(inspect(m, p).pool.unknown, 0);
+  n.reachability.observed_at = stamp(121000);
+  assert.throws(() => inspect(m, p), /Unverified response/);
+  Object.assign(n.reachability, { value: null, evidence_class: 'UNKNOWN' });
+  const result = inspect(m, p);
+  assert.equal(result.pool.reason, 'unknown');
+  assert.equal(result.pool.unknown, 1);
+  assert.equal(result.pool.reachable, 0);
+  assert.equal(result.pool.qualified, 0);
+  n.state = 'DECLARED';
+  n.configuration.value = false;
+  p.counts.configured = 0;
+  assert.equal(inspect(m, p).pool.reason, 'unconfigured');
+  assert.equal(inspect(m, p).pool.unknown, 0);
+});
+
+test('discovery distinguishes a failed request from an expired receipt', () => {
+  const { m, p, n, r } = fixture();
+  Object.assign(p.counts, { qualified: 0, ready: 0 });
+  Object.assign(n, { state: 'DISCOVERED', ready: false });
+  assert.equal(inspect(m, p).pool.reason, 'unsuccessful');
+  Object.assign(r, { fresh: false, observed_at: stamp(400000) });
+  assert.equal(inspect(m, p).pool.reason, 'expired');
+  r.verified = false;
+  assert.throws(() => inspect(m, p), /Unverified response/);
+});
+
+test('a new snapshot cannot extend the receipt deadline', () => {
+  const { m, p, r } = fixture();
+  r.observed_at = new Date(Date.parse(p.generated_at) - 290000).toISOString();
+  assert.equal(Date.parse(inspect(m, p).expires_at), Date.parse(p.generated_at) + 10000);
+  r.observed_at = new Date(Date.parse(p.generated_at) - 300000).toISOString();
+  assert.throws(() => inspect(m, p), /Unverified response/);
+});

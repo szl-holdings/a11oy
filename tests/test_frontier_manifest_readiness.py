@@ -366,7 +366,7 @@ _RENTED_NODE = "massed-a6000-test"
 def _rented_pool(reachable=True, sovereign=False, reported_sovereign=0):
     return {
         "scope": "TRANSPORT_REACHABILITY",
-        "cached_at": "2026-10-28T00:00:00Z",
+        "cached_at": datetime.now(timezone.utc).isoformat(),
         "nodes": [{"name": _RENTED_NODE, "kind": "rented-gpu", "reachable": reachable,
                    "sovereign": sovereign, "rented": True, "provider": "Massed Compute",
                    "endpoint": "rented GPU Â· Massed Compute", "probe_kind": "TCP_CONNECT",
@@ -952,7 +952,7 @@ def test_sovereign_gpu_with_verified_inference_is_ready_without_ownership_proof(
 
     pool = {
         "scope": "TRANSPORT_REACHABILITY",
-        "cached_at": "2026-11-17T00:00:00Z",
+        "cached_at": datetime.now(timezone.utc).isoformat(),
         "nodes": [{"name": "sovereign-node", "kind": "gpu", "reachable": True,
                    "sovereign": True, "probe_kind": "TCP_CONNECT",
                    "endpoint": "configured sovereign GPU endpoint (registry config)",
@@ -1126,3 +1126,11 @@ def test_sovereign_readiness_requires_same_unambiguous_gpu_receipt(tmp_path, mon
     else:
         assert reasons == []
         assert tile["status"].startswith("OK")
+
+
+def test_old_transport_cannot_clear_manifest_inference_gate(tmp_path, monkeypatch):
+    pool = _rented_pool()
+    _write_pool_receipt(tmp_path, monkeypatch)
+    assert manifest._fabric_inference_evidence(pool)
+    pool["cached_at"] = (datetime.now(timezone.utc) - timedelta(minutes=3)).isoformat()
+    assert manifest._fabric_inference_evidence(pool) == []
