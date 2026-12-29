@@ -164,6 +164,13 @@
   .node .nm { font-family:var(--mono); font-weight:700; }
   .node .st { font-size:12px; color:var(--dim); margin-top:4px; }
   .node.computing{ border-color:#1d4d39; box-shadow:0 0 0 1px #143a2a inset; }
+  .route-check { margin-top:14px; padding-top:12px; border-top:1px solid var(--line);
+    font:13px/1.55 var(--sans); color:var(--dim); overflow-wrap:anywhere; }
+  .route-check > div:first-child { display:flex; align-items:center; gap:6px 10px; flex-wrap:wrap; margin-bottom:4px; }
+  .route-check strong { color:var(--ink); }
+  .route-check code, #route-time { font:12px var(--mono); }
+  .route-neutral { color:var(--blue); }
+  .route-warning, .route-check code { color:var(--amber); }
   .dispatch-note { color:var(--amber); font-size:12px; line-height:1.45; margin-top:5px; overflow-wrap:anywhere; }
   .node.degraded { border-color:#5a2222; }
 
@@ -291,6 +298,14 @@
         <div id="run-detail" style="margin-top:6px;color:var(--dim)">—</div>
         <div id="probe-detail" role="status" class="dispatch-note"></div>
       </div>
+    </div>
+    <div class="route-check">
+      <div><strong>Blackwell route</strong>
+        <span class="chip route-neutral" id="route-label" role="status">Checking…</span>
+        <span id="route-time"></span>
+      </div>
+      <div>This checks the private catalog. GPU execution requires a separate receipt.</div>
+      <div id="route-help" hidden>Check the operator configuration with <code>python -B -m tools.check_blackwell_operator --configuration</code></div>
     </div>
   </section>
 
@@ -503,7 +518,7 @@ function markLive(ok) {
   var emptyEl = document.getElementById("watts-empty");
   var u = null, lastOffline = null;
 
-  function chartWidth() { return Math.max(320, chartEl.clientWidth || 800); }
+  function chartWidth() { return chartEl.clientWidth || 240; }
 
   function buildChart(offline) {
     if (u) { u.destroy(); u = null; }
@@ -1076,9 +1091,67 @@ function markLive(ok) {
     return null;
   }
 
+  // Public route metadata is independent of operator control and meter evidence.
+  var routeLabels = {
+    MODEL_ID_MISSING: "Model ID missing",
+    MODEL_ID_INVALID: "Invalid model ID",
+    ROUTE_MATCH_ONLY: "Catalog match only",
+    ROUTE_MODEL_MISMATCH: "Model mismatch",
+    PRIVATE_ROUTE_UNAVAILABLE: "Private route unavailable",
+    stale: "Check expired",
+    unavailable: "Check unavailable"
+  };
+  var routeRequest = 0;
+  var routeApplied = 0;
+  var routeExpiry = null;
+
+  function routeISO(stamp) {
+    return stamp.slice(0, 19) + "." + (stamp.slice(20, -1) + "000").slice(0, 3) + "Z";
+  }
+
+  function projectRoute(data, nowMs) {
+    if (!data || typeof data !== "object" || Array.isArray(data) ||
+        Object.keys(data).length !== 3 || data.schema !== "szl.blackwell-route/v1" ||
+        typeof data.result !== "string" || !Object.hasOwn(routeLabels, data.result) ||
+        data.result === "stale" || data.result === "unavailable") return "unavailable";
+    // Python emits zero or six fractional digits. Round-trip to reject impossible calendar dates.
+    var stamp = data.checked_at;
+    if (typeof stamp !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3,6})?Z$/.test(stamp)) return "unavailable";
+    var iso = routeISO(stamp);
+    var at = Date.parse(iso);
+    if (!Number.isFinite(at) || new Date(at).toISOString() !== iso || at > nowMs) return "unavailable";
+    return nowMs - at > 120000 ? "stale" : data.result;
+  }
+
+  function showRoute(code, stamp) {
+    var label = document.getElementById("route-label");
+    if (label.textContent !== routeLabels[code]) label.textContent = routeLabels[code];
+    label.className = "chip " + (code === "ROUTE_MATCH_ONLY" ? "route-neutral" : "route-warning");
+    document.getElementById("route-time").textContent = stamp ? stamp.slice(11, 19) + " UTC" : "";
+    document.getElementById("route-help").hidden = !["MODEL_ID_MISSING", "MODEL_ID_INVALID", "ROUTE_MODEL_MISMATCH"].includes(code);
+  }
+
+  function refreshRoute() {
+    var request = ++routeRequest;
+    return poll(API + "/energy/operator/blackwell-route").then(function (data) {
+      if (request < routeApplied) return;
+      routeApplied = request;
+      if (routeExpiry !== null) clearTimeout(routeExpiry);
+      routeExpiry = null;
+      var now = Date.now();
+      var code = projectRoute(data, now);
+      if (code === "unavailable" || code === "stale") return showRoute(code);
+      showRoute(code, data.checked_at);
+      // Expire after missed reads even if a browser never settles the fetch.
+      routeExpiry = setTimeout(function () {
+        showRoute("stale");
+      }, Math.min(20000, 120001 - (now - Date.parse(routeISO(data.checked_at)))));
+    });
+  }
+
   // ---- poll loop ---------------------------------------------------------
   function tickFast() { refreshStatus(); refreshLedger(); }
-  function tickSlow() { refreshProjection(); refreshGrid(); }
+  function tickSlow() { refreshProjection(); refreshGrid(); refreshRoute(); }
   tickFast(); tickSlow();
   setInterval(tickFast, 3000);
   setInterval(tickSlow, 8000);
