@@ -19,6 +19,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PROPOSER_REASONING_LEAKED`, and the reader is not called. The answer is never
   trimmed or spliced. Ordinary angle brackets in an answer are unaffected.
 
+### Added - Ollama Cloud route for the Kimi and Nemotron voters (still BLOCKED through a11oy)
+- The two voters also accept `OLLAMA_API_KEY`, which posts to `https://ollama.com/api/chat`
+  with the plain model names, so `vote()` can reach a model from a host off the tailnet,
+  such as the hosted Space. `A11OY_OLLAMA_ALLOW_CLOUD=1` is still required before any
+  request on either route, and is now checked before the endpoint or key is read.
+  `A11OY_OLLAMA_URL` still wins when set; a blank or malformed one is an error rather than
+  a switch to the key, and the key is never sent to it. Every existing reply check applies
+  on both routes. `/api/a11oy/v4/agent/ask` still returns BLOCKED for every non-sovereign
+  voter: this changes only which hosts the library path can reach. No live call to
+  `ollama.com` is recorded in the tree.
+- Context windows are the values Ollama 0.40.11 `/api/show` reported on 2026-12-28 on the
+  operator laptop (1,048,576 and 262,144) instead of unknown.
+
 ### Added - Spend admission ledger (ROADMAP, library only)
 - `szl_spend_admission.py` is a durable, fail-closed spend ledger for paid
   model calls (ADR-0020): reserve the worst-case cost before a call, then
