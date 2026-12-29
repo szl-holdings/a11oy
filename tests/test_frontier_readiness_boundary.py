@@ -414,7 +414,8 @@ def test_repeated_rotation_is_bounded_and_discloses_no_binding(monkeypatch):
 @pytest.mark.parametrize("age,elapsed", [
     (-30, False), (-30.001, True), (119.999, False), (120, True), (None, True),
 ])
-def test_cached_compute_card_rechecks_transport_before_return(monkeypatch, age, elapsed):
+@pytest.mark.parametrize("verified", [False, True])
+def test_cached_compute_card_rechecks_transport_before_return(monkeypatch, age, elapsed, verified):
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
 
@@ -422,7 +423,7 @@ def test_cached_compute_card_rechecks_transport_before_return(monkeypatch, age, 
     clock = SimpleNamespace(now=lambda tz: now)
     monkeypatch.setattr(manifest, "datetime", SimpleNamespace(datetime=clock, timezone=timezone))
     stamp = (now - timedelta(seconds=age)).isoformat() if age is not None else None
-    card = {"category": "compute", "inference_verified": True,
-            "inference_evidence": [{"observed_at": now.isoformat()}],
+    card = {"category": "compute", "nodes_reachable": 1, "inference_verified": verified,
+            "inference_evidence": [{"observed_at": now.isoformat()}] if verified else [],
             "provenance": {"cached_at": stamp}}
     assert manifest._fabric_window_elapsed({"capabilities": [card]}) is elapsed

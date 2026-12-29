@@ -288,6 +288,7 @@ def test_non_sovereign_gpu_transport_does_not_establish_sovereign_readiness(monk
 
     monkeypatch.setattr(bh, "probe_fabric_pool", lambda: {
         "scope": "TRANSPORT_REACHABILITY",
+        "cached_at": datetime.now(timezone.utc).isoformat(),
         "nodes": [{"name": "chaski", "kind": "hf-gpu", "reachable": True,
                    "sovereign": False, "probe_kind": "TCP_CONNECT"}],
         "counts": {"nodes_total": 1, "nodes_reachable": 1,
@@ -311,6 +312,7 @@ def test_sovereign_socket_is_transport_evidence_only(monkeypatch):
 
     monkeypatch.setattr(bh, "probe_fabric_pool", lambda: {
         "scope": "TRANSPORT_REACHABILITY",
+        "cached_at": datetime.now(timezone.utc).isoformat(),
         "nodes": [{"name": "worker", "kind": "gpu", "reachable": True,
                    "sovereign": True, "probe_kind": "TCP_CONNECT",
                    "inference_verified": False, "ownership_verified": False}],
@@ -341,6 +343,7 @@ def test_fabric_summary_flags_cannot_substitute_for_node_or_inference_evidence(m
 
     monkeypatch.setattr(bh, "probe_fabric_pool", lambda: {
         "scope": "TRANSPORT_REACHABILITY",
+        "cached_at": datetime.now(timezone.utc).isoformat(),
         "nodes": [{"name": "service-host", "kind": "cpu-host", "reachable": True,
                    "sovereign": False, "probe_kind": "PROCESS_SELF"}],
         "counts": {"nodes_total": 1, "nodes_reachable": 1,
@@ -1134,3 +1137,27 @@ def test_old_transport_cannot_clear_manifest_inference_gate(tmp_path, monkeypatc
     assert manifest._fabric_inference_evidence(pool)
     pool["cached_at"] = (datetime.now(timezone.utc) - timedelta(minutes=3)).isoformat()
     assert manifest._fabric_inference_evidence(pool) == []
+
+
+@pytest.mark.parametrize("age", [121, -60, None, "invalid"])
+def test_unverified_transport_expires_without_a_receipt(monkeypatch, age):
+    import szl_backend_hardening as bh
+
+    pool = _rented_pool()
+    pool["cached_at"] = (
+        (datetime.now(timezone.utc) - timedelta(seconds=age)).isoformat()
+        if isinstance(age, int) else age
+    )
+    monkeypatch.setattr(bh, "probe_fabric_pool", lambda: pool)
+    monkeypatch.setattr(manifest, "_fabric_inference_evidence",
+                        lambda _: pytest.fail("stale transport must not qualify inference"))
+    tile = manifest._tile_compute_fabric()
+    assert tile["nodes_total"] == 1
+    for key in ("nodes_reachable", "gpu_reachable", "rented_gpu_reachable", "sovereign_gpu_reachable"):
+        assert tile[key] == 0
+    assert tile["label"] == manifest.UNAVAILABLE
+    assert "no current transport observation" in tile["status"]
+    assert not tile["counts_consistent"]
+    assert not tile["inference_verified"]
+    assert "fabric_transport_observation_not_current" in tile["operational_evidence"]["reasons"]
+    assert not manifest._fabric_window_elapsed({"capabilities": [tile]})
