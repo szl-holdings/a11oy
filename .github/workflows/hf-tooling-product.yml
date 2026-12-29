@@ -23,6 +23,7 @@ on:
       - 'scripts/build_model_pretraining_projection.py'
       - 'scripts/test_model_pretraining_browser.py'
       - 'scripts/verify_model_pretraining_live.py'
+      - 'scripts/model_pretraining_publication.py'
       - 'scripts/prepare_hf_inventory_refresh.py'
       - 'scripts/format_inventory_stop_annotation.py'
       - 'scripts/format_hf_check_result.py'
@@ -59,6 +60,7 @@ on:
       - 'scripts/build_model_pretraining_projection.py'
       - 'scripts/test_model_pretraining_browser.py'
       - 'scripts/verify_model_pretraining_live.py'
+      - 'scripts/model_pretraining_publication.py'
       - 'scripts/prepare_hf_inventory_refresh.py'
       - 'scripts/format_inventory_stop_annotation.py'
       - 'scripts/format_hf_check_result.py'
@@ -178,6 +180,7 @@ jobs:
     timeout-minutes: 7
     permissions:
       contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -209,7 +212,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
+      - name: Identify confirmed pre-deployment supersession on the originating attempt
+        id: publication
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SURFACE: ${{ matrix.surface }}
+        run: python -I -B scripts/model_pretraining_publication.py
       - name: Check served source, API contract, and frontend bytes without credentials
+        if: steps.publication.outputs.superseded != 'true'
         env:
           SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           SURFACE: ${{ matrix.surface }}
