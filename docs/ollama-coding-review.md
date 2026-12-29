@@ -8,7 +8,7 @@ in with `A11OY_OLLAMA_ALLOW_CLOUD=1`. Use a task already cleared for that
 provider. The classifier can miss confidential material.
 
 ```python
-from szl_second_reader import CODING_CHECKS, coding_review_sync, replay_decision
+from szl_second_reader import coding_review_sync, replay_coding_review
 
 review = coding_review_sync(
     "Write a Python median function and test even, odd and empty inputs.",
@@ -68,11 +68,21 @@ digest supplied by the record under test. The in-process DAG does not survive
 a restart. A digest comparison alone establishes neither authorship nor truth.
 
 ```python
-result = replay_decision(
+result = replay_coding_review(
     saved_record, payload_digest=retained_receipt["payload_digest"],
-    checks=CODING_CHECKS,
 )
 ```
+
+Use the coding-specific helper for a Kimi and Nemotron review. It checks the
+ordered model pair, coding rubric, policy threshold and expected weights.
+For non-default weights pass the original operator policy as `weights=`.
+Do not derive those weights from the record being checked. Generic
+`replay_decision` also accepts other models and scoring policies.
+
+Pass the original task as `task=` and a proposed draft as `proposal=` when
+available to check their exact text. Each check is optional. Without those
+inputs a successful replay cannot tell you which task or draft you hold.
+A denied verdict can replay without releasing any proposal.
 
 The record binds the ordered IDs, check-text digest, effective weights, model
 identifiers, post-cap scores, threshold, ceiling and decision. It omits task,

@@ -577,6 +577,39 @@ def second_read_sync(prompt: str, **kwargs: Any) -> dict:
     return asyncio.run(second_read(prompt, **kwargs))
 
 
+def _coding_prompt(task: str) -> str:
+    if not isinstance(task, str) or not task.strip():
+        raise ValueError("a coding task is required")
+    return ("Propose a concise implementation and regression tests. "
+            "Do not claim to have run them.\n\n" + task)
+
+
+def replay_coding_review(record: dict, *, payload_digest: str, weights=None,
+                         task: Optional[str] = None, proposal: Optional[str] = None) -> dict:
+    """Verify a coding verdict against independently supplied policy and optional text.
+
+    No voter, network, receipt write or execution. Without the original text this
+    checks the recorded decision only. A matching digest does not prove authorship.
+    """
+    result = replay_decision(record, payload_digest=payload_digest, checks=CODING_CHECKS)
+    pair = ((record.get("proposer"), record.get("proposer_model")),
+            (record.get("reader"), record.get("reader_model")))
+    if pair != CODING_PAIR:
+        raise ValueError("coding pair mismatch")
+    if (record["weights"] != _weights(weights, len(CODING_CHECKS))
+            or record["tau"] != szl_verify_nine.POLICY_TAU):
+        raise ValueError("coding policy mismatch")
+    for field in ("prompt_sha256", "answer_sha256"):
+        if type(record.get(field)) is not str or not re.fullmatch(r"[0-9a-f]{64}", record[field]):
+            raise ValueError("invalid coding text digest")
+    if task is not None and _sha256(_coding_prompt(task)) != record["prompt_sha256"]:
+        raise ValueError("coding task mismatch")
+    if proposal is not None and (not isinstance(proposal, str) or not proposal.strip()
+                                 or _sha256(proposal) != record["answer_sha256"]):
+        raise ValueError("coding proposal mismatch")
+    return result
+
+
 def coding_review_sync(task: str, *, declared: str, weights=None) -> dict:
     """Operator-only Kimi proposal and Nemotron critique, one attempt each.
 
@@ -585,11 +618,10 @@ def coding_review_sync(task: str, *, declared: str, weights=None) -> dict:
     """
     if not isinstance(declared, str) or declared.upper() not in SENSITIVITY:
         raise ValueError("declare the task sensitivity")
-    if not isinstance(task, str) or not task.strip():
-        raise ValueError("a coding task is required")
-    prompt = ("Propose a concise implementation and regression tests. "
-              "Do not claim to have run them.\n\n" + task)
-    out = second_read_sync(prompt, checks=CODING_CHECKS, weights=weights,
+    prompt = _coding_prompt(task)
+    # Freeze a one-shot iterable once and keep the caller's policy separate from the record.
+    expected_weights = tuple(_weights(weights, len(CODING_CHECKS)))
+    out = second_read_sync(prompt, checks=CODING_CHECKS, weights=expected_weights,
                            declared=declared, max_tokens=2048, concise=True,
                            require_coding_pair=True)
     result = {key: out[key] for key in (
@@ -598,17 +630,12 @@ def coding_review_sync(task: str, *, declared: str, weights=None) -> dict:
     result["proposal"] = None
     if out["stage"] == "admit":
         try:
-            replay = replay_decision(out["replay"], checks=CODING_CHECKS,
-                                     payload_digest=out["receipt"]["payload_digest"])
             record = out["replay"]
-            pair = ((record["proposer"], record["proposer_model"]),
-                    (record["reader"], record["reader_model"]))
-            if (pair != CODING_PAIR
+            replay = replay_coding_review(record, payload_digest=out["receipt"]["payload_digest"],
+                                          weights=expected_weights, task=task, proposal=out["answer"])
+            if (not isinstance(out["answer"], str)
                     or record.get("usage", {"proposer": None, "reader": None}) != out["usage"]
-                    or out["status"] != replay["status"] or replay["admit"] != out["admit"]
-                    or _sha256(prompt) != out["replay"]["prompt_sha256"]
-                    or not isinstance(out["answer"], str)
-                    or _sha256(out["answer"]) != out["replay"]["answer_sha256"]):
+                    or out["status"] != replay["status"] or replay["admit"] != out["admit"]):
                 raise ValueError("inconsistent coding review")
         except (KeyError, TypeError, ValueError):
             result.update(status=szl_verify_nine.BLOCKED, stage="replay",
