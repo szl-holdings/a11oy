@@ -724,6 +724,13 @@ def parse_pool_json(raw: bytes | str) -> Any:
     return json.loads(text, object_pairs_hook=_unique_fields, parse_constant=_reject_constant)
 
 
+def blackwell_inventory_matches(doc: Any, model: str) -> bool:
+    """Require a single exact ID and no alternate names on the private listener."""
+    rows = doc.get("data") if isinstance(doc, dict) and "error" not in doc else None
+    return (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
+            and rows[0].get("id") == model and rows[0].get("aliases", []) in ([], [model]))
+
+
 def _blackwell_probe(model: str, port: int, timeout: float) -> Dict[str, Any]:
     # A local SSH listener can accept TCP even when its upstream has gone away.
     # Operator-configured loopback port, no redirects, credentials or proxy traversal.
@@ -738,9 +745,7 @@ def _blackwell_probe(model: str, port: int, timeout: float) -> Dict[str, Any]:
             if len(raw) > 65536:
                 return unavailable
             doc = parse_pool_json(raw)
-        rows = doc.get("data") if isinstance(doc, dict) else None
-        if (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
-                and rows[0].get("id") == model):
+        if blackwell_inventory_matches(doc, model):
             return {"reachable": True, "detail": "configured model advertised over private forward"}
     except (OSError, http.client.HTTPException, ValueError, RecursionError):
         pass

@@ -10,14 +10,14 @@
        POST /api/a11oy/v1/code/verify      (re-verify chain + signature)
        POST /api/a11oy/v1/code/willay/check (declaration check only)
        GET  /api/a11oy/v1/code/capabilities /models /runloop/health
-     HONEST: plan = MODELED; each step's P1-P6 chain, Lambda-gate and DSSE receipt are LIVE.
+     The plan is MODELED. Execution and receipt status depend on individual step results.
      Lambda (trust) = Conjecture 1 (advisory, NEVER a gate / never 'green'). Built by Perplexity Computer Agent. -->
 <html lang="en">
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>a11oy /code — governed run-loop · SZL Holdings</title>
-<meta name="description" content="a11oy /code — a fully operational GOVERNED RUN-LOOP surface. A task becomes a plan; each step runs through the proven P1-P6 governed loop (retrieve, quarantine, tool-call, policy gate, Lambda kernel check, emit) behind the deny-by-default safety gate and a durable HumanApprovalGate, emitting a signed, hash-chained DSSE receipt you can re-verify in the browser. Plan is MODELED; execution + Lambda-gate + receipt are LIVE. Lambda = Conjecture 1 (advisory)."/>
+<meta name="description" content="A11oy Code turns a task into a modeled plan. Inspect engine availability, the approval policy and individual step receipts, or check a Willay declaration without executing it."/>
 <link rel="stylesheet" href="/assets/szl/szl-design-system.css"/>
 <link rel="stylesheet" href="/assets/szl/szl-console.css"/>
 <style>
@@ -125,19 +125,19 @@ hr{border:0;border-top:1px solid var(--gold-line);margin:14px 0;}
 
 <div class="wrap">
   <h1>Governed run-loop</h1>
-  <p class="sub">A task becomes a <b>plan</b>; each step runs through the proven
+  <p class="sub">A task becomes a <b>plan</b>. Each admitted step uses the
     <span class="mono">P1&ndash;P6</span> governed loop &mdash; retrieve &rarr; quarantine untrusted &rarr;
     tool-call &rarr; <b>deny-by-default policy gate</b> &rarr; <b>&Lambda; kernel check</b> (advisory) &rarr; emit &mdash;
-    behind a durable <b>HumanApprovalGate</b>, emitting a signed, hash-chained <b>DSSE receipt</b> you can
-    re-verify in the browser. This is the real engine (<span class="mono">a11oy_code_engine</span>), not a redirect.</p>
+    subject to the configured approval policy. Check each step's result and verify its receipt
+    before relying on a signature.</p>
 
   <div class="badges" id="statusBadges">
     <span class="badge" id="bEngine">engine: probing…</span>
-    <span class="badge" id="bSig">signature: probing…</span>
+    <span class="badge" id="bSig">signer: probing…</span>
     <span class="badge" id="bApproval">HumanApprovalGate: probing…</span>
     <span class="badge" id="bHarness">behavior profiles: probing…</span>
     <span class="badge modeled" title="The plan decomposition is a deterministic heuristic, not a proof.">plan: MODELED</span>
-    <span class="badge live" title="Each step's P1-P6 chain, gate and receipt are the engine's real output.">execution: LIVE-when-engine-up</span>
+    <span class="badge" title="Check individual step results and receipts.">execution: unverified by health</span>
     <span class="badge">&Lambda; = Conjecture&nbsp;1 (advisory, never a gate)</span>
     <span class="badge">Doctrine v11 LOCKED 749/14/163</span>
   </div>
@@ -286,9 +286,8 @@ show result
   <div id="err" class="panel" style="display:none;border-color:rgba(255,106,90,.4);"></div>
 
   <footer><div>
-    <b>Honest labels.</b> The plan is a MODELED heuristic. Each step's governed run (P1&ndash;P6 chain,
-    deny-by-default gate, &Lambda; kernel check, sandbox exec, DSSE receipt) is LIVE from the real engine.
-    Signatures are REAL ECDSA-P256 in-Space; an honest UNSIGNED marker locally &mdash; never a fabricated signature.
+    <b>Evidence.</b> Plans are MODELED. The badges show the last health check.
+    A successful signer self-test grants no execution authority and verifies no step receipt.
     &Lambda; (trust score) = Conjecture&nbsp;1 (advisory, never &ldquo;green&rdquo;/proven, never the gate).
     Locked proven = 8 {F1,F4,F7,F11,F12,F18,F19,F22}. Doctrine v11 LOCKED (749/14/163). Trust never 100%.
     <div class="rel">Related surfaces:
@@ -363,7 +362,6 @@ function paintJourney(res){
     + " receipt=" + receiptState
     + " historical_execution=" + (result.historical_execution_status || "absent"));
 }
-async function jget(path){ const r = await fetch(API+path); return await r.json(); }
 async function jgetAbs(path){ const r = await fetch(path); return await r.json(); }
 
 // ---- load governed behavior profiles into the run-loop selector (honest) ----
@@ -394,25 +392,37 @@ async function loadProfiles(){
   }
 }
 
-// ---- LIVE/MODELED status probe (honest) -----------------------------------
+// ---- Passive component health snapshot -----------------------------------
 async function probe(){
   try{
-    const h = await jget("/runloop/health");
-    setBadge("bEngine", h.engine_available ? "engine: LIVE" : "engine: DOWN (honest)",
+    const response = await fetch(API + "/runloop/health", {cache:"no-store", redirect:"error"});
+    if (response.status !== 200 || !/^application\/json(?:;|$)/i.test(response.headers.get("content-type") || "")) {
+      throw new Error("Health unavailable");
+    }
+    const h = await response.json();
+    const flags = ["engine_available", "approval_gate_available", "approval_gate_enabled",
+                   "harness_available", "signer_live"];
+    if (!h || !flags.every(key => typeof h[key] === "boolean") ||
+        h.signer_scope !== "PROCESS_LOCAL_SIGN_VERIFY" || h.sign_on_read !== false ||
+        h.execution_authorized !== false || !(h.harness_profile_count === null ||
+          (Number.isSafeInteger(h.harness_profile_count) && h.harness_profile_count >= 0))) {
+      throw new Error("Unknown health response");
+    }
+    setBadge("bEngine", h.engine_available ? "engine: loaded" : "engine: unavailable",
              h.engine_available ? "live" : "err");
-    setBadge("bSig", h.signer_live ? "signature: LIVE ECDSA-P256" : "signature: UNSIGNED (honest)",
+    setBadge("bSig", h.signer_live ? "signer: local self-test observed" : "signer: unverified",
              h.signer_live ? "live" : "warn");
-    const ap = h.approval_gate_available
-      ? (h.approval_gate_enabled ? "HumanApprovalGate: ON" : "HumanApprovalGate: available (OFF)")
-      : "HumanApprovalGate: MODELED-OFF";
-    setBadge("bApproval", ap, h.approval_gate_enabled ? "live" : "modeled");
-    const hn = h.harness_available
-      ? ("behavior profiles: "+(h.harness_profile_count!=null?h.harness_profile_count:"?")+" available")
-      : "behavior profiles: UNAVAILABLE (honest)";
-    setBadge("bHarness", hn, h.harness_available ? "live" : "warn");
+    const approval = h.approval_gate_available && h.approval_gate_enabled;
+    setBadge("bApproval", "HumanApprovalGate: " +
+      (!h.approval_gate_available ? "unavailable" : approval ? "ON" : "OFF"),
+      approval ? "live" : "warn");
+    const count = h.harness_profile_count;
+    setBadge("bHarness", "behavior profiles: " +
+      (!h.harness_available ? "unavailable" : count === null ? "unknown" : count + " available"),
+      h.harness_available && count > 0 ? "live" : "warn");
   }catch(e){
-    setBadge("bEngine","engine: unreachable (honest)","err");
-    setBadge("bSig","signature: unknown","warn");
+    setBadge("bEngine","engine: unknown","warn");
+    setBadge("bSig","signer: unknown","warn");
     setBadge("bApproval","HumanApprovalGate: unknown","warn");
     setBadge("bHarness","behavior profiles: unknown","warn");
   }

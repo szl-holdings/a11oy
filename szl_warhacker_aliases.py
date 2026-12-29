@@ -33,9 +33,12 @@ no fabrication. If szl_dsse is unavailable the endpoints return an honest 503.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
+import contextvars
 import hashlib
 import sys
+import threading
 from datetime import datetime, timezone
 from typing import Any
 
@@ -79,6 +82,62 @@ def _doctrine_payload(space: str, build_sha: str) -> dict[str, Any]:
     }
 
 
+async def _dispatch(slots: threading.BoundedSemaphore, operation, *args) -> JSONResponse:
+    """Keep receipt work off the event loop and bound outstanding submissions."""
+    if not slots.acquire(blocking=False):
+        return JSONResponse(
+            {"error": "receipt service busy"}, status_code=503, headers={"Retry-After": "1"}
+        )
+    try:
+        context = contextvars.copy_context()
+        work = asyncio.get_running_loop().run_in_executor(None, context.run, operation, *args)
+    except Exception:
+        slots.release()
+        return JSONResponse({"error": "receipt service unavailable"}, status_code=503)
+
+    # A disconnected client does not stop a worker thread. Release capacity
+    # only when the underlying operation finishes and consume any late error.
+    def finished(task):
+        slots.release()
+        if not task.cancelled():
+            task.exception()
+
+    work.add_done_callback(finished)
+    try:
+        return await asyncio.shield(work)
+    except Exception:
+        return JSONResponse({"error": "receipt service unavailable"}, status_code=503)
+
+
+def _sign_response(space, receipt) -> JSONResponse:
+    env = _dsse.sign_payload(receipt, getattr(_dsse, "KHIPU_PAYLOAD_TYPE", "application/vnd.szl.khipu+json"))
+    signatures = env.get("signatures") if isinstance(env, dict) else None
+    if (
+        not isinstance(signatures, list)
+        or not signatures
+        or env.get("signed") is not True
+        or not all(isinstance(s, dict) and isinstance(s.get("sig"), str) and s["sig"].strip() for s in signatures)
+    ):
+        return JSONResponse({"error": "signing unavailable"}, status_code=503)
+    return JSONResponse({
+        "space": space,
+        "envelope": env,
+        "dsse": env,
+        "verify_at": "/khipu/verify",
+        "pubkey_at": "/khipu/pubkey",
+    })
+
+
+def _verify_response(env, ext_pem) -> JSONResponse:
+    verdict = _verify_with_optional_key(env, ext_pem)
+    return JSONResponse({
+        "verified": bool(verdict.get("verified")),
+        "keyid_match": _keyid_match(env, verdict),
+        "pae_digest": verdict.get("pae_sha256"),
+        "detail": verdict,
+    })
+
+
 def register(app, space: str, build_sha: str = "unknown") -> dict[str, Any]:
     """Register top-level Warhacker alias routes. ADDITIVE. Returns a status dict.
 
@@ -86,6 +145,8 @@ def register(app, space: str, build_sha: str = "unknown") -> dict[str, Any]:
     routes win the FastAPI ordered route match.
     """
     registered: list[str] = []
+    sign_slots = threading.BoundedSemaphore(4)
+    verify_slots = threading.BoundedSemaphore(4)
 
     # ---- /healthz : Doctrine v11 health JSON (short alias) ------------------
     @app.get("/healthz")
@@ -144,7 +205,9 @@ def register(app, space: str, build_sha: str = "unknown") -> dict[str, Any]:
         try:
             body = await request.json()
         except Exception:
-            body = {}
+            return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "expected JSON object"}, status_code=400)
         payload = body.get("payload", body)
         receipt = {
             "space": space,
@@ -153,14 +216,7 @@ def register(app, space: str, build_sha: str = "unknown") -> dict[str, Any]:
             "payload": payload,
             "issued_at": datetime.now(timezone.utc).isoformat(),
         }
-        env = _dsse.sign_payload(receipt, getattr(_dsse, "KHIPU_PAYLOAD_TYPE", "application/vnd.szl.khipu+json"))
-        return JSONResponse({
-            "space": space,
-            "envelope": env,
-            "dsse": env,  # alias for clients expecting either key
-            "verify_at": "/khipu/verify",
-            "pubkey_at": "/khipu/pubkey",
-        })
+        return await _dispatch(sign_slots, _sign_response, space, receipt)
 
     registered.append("/khipu/sign")
 
@@ -173,18 +229,12 @@ def register(app, space: str, build_sha: str = "unknown") -> dict[str, Any]:
             body = await request.json()
         except Exception:
             return JSONResponse({"verified": False, "reason": "invalid JSON body"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"verified": False, "reason": "expected JSON object"}, status_code=400)
         env = body.get("envelope") or body.get("dsse") or body
         # Optional external pubkey (for cross-Space trust-chain demos)
         ext_pem = body.get("pubkey_pem") or body.get("pem")
-        verdict = _verify_with_optional_key(env, ext_pem)
-        # surface a clean keyid_match + verified for the smoke scripts
-        out = {
-            "verified": bool(verdict.get("verified")),
-            "keyid_match": _keyid_match(env, verdict),
-            "pae_digest": verdict.get("pae_sha256"),
-            "detail": verdict,
-        }
-        return JSONResponse(out)
+        return await _dispatch(verify_slots, _verify_response, env, ext_pem)
 
     registered.append("/khipu/verify")
 

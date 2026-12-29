@@ -20,7 +20,7 @@ The evidence deliberately separates three claims:
    objects are hashed back to both declared revisions, and every serialized
    root/subtree is hashed back to the tree identity named by its commit.
 3. **Current public-head equivalence.** At observed public head
-   `9dbf6240d26b025805c5619bd01e555d94ce4344`, all 12 inference-bearing Git
+   `ef4846e52ee8b9a9e4d2014a1339fb14781e54c8`, all 12 inference-bearing Git
    blobs equal the qualified revision. A complete walk of both hash-bound trees
    proves that the only repository blob delta is the frozen, non-inference
    change set of 30 paths: 28 added card, banner, manifest, estate-marker, and
@@ -44,6 +44,16 @@ serving, general quality, autonomous safety, independent owner identity, or
 promotion readiness. A later public-head revision is not automatically trusted;
 the runtime fails closed until a new frozen reconciliation is reviewed.
 
+## Runtime compatibility
+
+The frozen CPU receipt tests the public proposal format. Each of its three
+successful proposals uses `decision`, `claim` and endpoint labels. The A11oy
+runtime expects `szl.forge-receipt-draft.v1` with admitted evidence IDs and
+explicit uncertainty, abstention and tool fields. The regression test passes
+those three proposals to the runtime validator and confirms it rejects them.
+Keep the original proposals intact. A controller must establish evidence
+identity independently before it can accept a draft.
+
 ## Offline check
 
 ```powershell
@@ -58,7 +68,20 @@ self-digest, digest-domain vectors, raw artifact identity, signature evidence,
 revision commit objects, serialized trees, and inference-bearing Git blobs;
 every mutation must refuse.
 
-## Re-verification
+## Re-verification on December 28, 2026
+
+The public repository still contains 44 files. Compared with the previous
+reviewed revision `9dbf6240d26b025805c5619bd01e555d94ce4344`, only
+`README.md` and `publication.json` changed. The verifier reconstructed the
+commit and all seven trees and checked all 12 inference blobs against the
+original qualified revision. The new reconciliation SHA-256 is
+`a3024102810f6283087ed2adf497450ebead54267314b33c7e26dc5324d8de67`.
+
+The frozen CPU qualification receipt remains unchanged. A later revision
+requires another complete comparison. Runtime identity and promotion remain
+separate checks.
+
+## November 30 observation
 
 The November 30 public revision differs from the earlier observation at
 `a28d102ea8fd712723ec0fbd1a862ddf46ac181b` in one of 44 tracked paths.
