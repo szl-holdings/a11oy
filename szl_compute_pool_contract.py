@@ -23,7 +23,7 @@ from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 import anyio
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -75,8 +75,7 @@ class Evidence(BaseModel):
     evidence_class: EvidenceClass
     observed_at: Optional[str] = None
 
-    class Config:
-        extra = "forbid"
+    model_config = ConfigDict(extra="forbid")
 
 
 class ReceiptSummary(BaseModel):
@@ -90,8 +89,7 @@ class ReceiptSummary(BaseModel):
     receipt_sha256: Optional[str] = None
     reason: Optional[str] = None
 
-    class Config:
-        extra = "forbid"
+    model_config = ConfigDict(extra="forbid")
 
 
 class PoolNode(BaseModel):
@@ -106,8 +104,7 @@ class PoolNode(BaseModel):
     reachability: Evidence
     inference_receipt: ReceiptSummary
 
-    class Config:
-        extra = "forbid"
+    model_config = ConfigDict(extra="forbid")
 
 
 class PoolCounts(BaseModel):
@@ -129,8 +126,7 @@ class ComputePoolResponse(BaseModel):
     counts: PoolCounts
     nodes: List[PoolNode]
 
-    class Config:
-        extra = "forbid"
+    model_config = ConfigDict(extra="forbid")
 
 
 _HOSTED_AUTH_ENV: Dict[str, tuple[str, ...]] = {
@@ -587,7 +583,7 @@ def build_compute_pool_contract(pool: Optional[Dict[str, Any]] = None, now: Opti
         counts=PoolCounts(**counts),
         nodes=nodes,
     )
-    return json.loads(payload.json())
+    return payload.model_dump(mode="json")
 
 
 def register(app: Any, ns: str = "a11oy") -> List[str]:
