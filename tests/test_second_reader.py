@@ -5,6 +5,7 @@
 
 import asyncio
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -27,9 +28,9 @@ ANSWER = ("Each receipt records the action name, a digest of its payload, a "
 
 class StubVoter:
     def __init__(self, voter_id, text=None, status="ok", delay=0.0,
-                 raises=False, model_id="stub/model"):
+                 raises=False, model_id=None):
         self.VOTER_ID = voter_id
-        self.MODEL_ID = model_id
+        self.MODEL_ID = "stub/" + voter_id if model_id is None else model_id
         self.text, self.status, self.delay = text, status, delay
         self.raises = raises
         self.calls = []
@@ -37,7 +38,7 @@ class StubVoter:
     async def vote(self, prompt, system=None, max_tokens=512, temperature=0.7,
                    **kwargs):
         self.calls.append({"prompt": prompt, "system": system,
-                           "temperature": temperature})
+                           "temperature": temperature, "max_tokens": max_tokens})
         if self.delay:
             await asyncio.sleep(self.delay)
         if self.raises:
@@ -55,6 +56,16 @@ def _scores_text(values, ids=None):
 
 def _dag():
     return szl_khipu.KhipuDAG("second-reader-test", ns="a11oy-test")
+
+
+class RecordingDag(szl_khipu.KhipuDAG):
+    def __init__(self):
+        super().__init__("second-reader-test", ns="a11oy-test")
+        self.payloads = []
+
+    def emit(self, action, payload):
+        self.payloads.append(payload)
+        return super().emit(action, payload)
 
 
 def _run(prompt=QUESTION, proposer=None, reader=None, dag=None, **kw):
@@ -158,6 +169,82 @@ def test_gate_failure_is_a_deny(monkeypatch):
     assert gate["decision"] == "DENY" and "unavailable" in gate["error"]
 
 
+# ------------------------------------------------------------- egress gate
+@pytest.mark.parametrize("prompt,klass", [
+    ("List the classified codeword programmes.", "SECRET"),
+    ("Give the grid ref and coordinates for the drone tasking.", "RESTRICTED"),
+])
+def test_sensitive_prompt_is_blocked_with_zero_requests(prompt, klass):
+    dag = RecordingDag()
+    out, proposer, reader, _ = _run(prompt=prompt, dag=dag)
+    assert out["status"] == "BLOCKED" and out["stage"] == "input_egress"
+    assert out["reason"] == "EGRESS_CLASS_BLOCKED:" + klass
+    assert out["gates"]["input_egress"]["class"] == klass
+    assert proposer.calls == [] and reader.calls == []
+    assert dag.depth() == 1 and out["receipt"]["digest"] == dag.head()
+    assert dag.payloads[0]["reason"] == out["reason"]
+    assert prompt not in json.dumps(dag.payloads)
+    _assert_never_allows(out)
+
+
+def test_internal_prompt_may_leave():
+    out, proposer, reader, _ = _run(
+        prompt="What does the internal roadmap say about the Khipu chain?")
+    assert out["status"] == "ADMITTED"
+    assert out["gates"]["input_egress"]["class"] == "INTERNAL"
+    assert out["gates"]["reader_egress"]["decision"] == "PASS"
+    assert len(proposer.calls) == 1 and len(reader.calls) == 1
+
+
+def test_sensitive_answer_is_not_forwarded_to_the_reader():
+    out, proposer, reader, _ = _run(proposer=StubVoter(
+        "kimi-stub", "The troop coordinates are listed in annex B."))
+    assert out["status"] == "BLOCKED" and out["stage"] == "reader_egress"
+    assert out["reason"] == "EGRESS_CLASS_BLOCKED:RESTRICTED"
+    assert len(proposer.calls) == 1 and reader.calls == []
+    assert out["answer"] is None and out["answer_sha256"]
+
+
+def test_sensitive_check_text_is_not_sent_to_the_reader():
+    checks = [{"id": "covers_targeting",
+               "text": "The answer covers the targeting package."}]
+    out, _, reader, _ = _run(
+        checks=checks, reader=StubVoter("nemotron-stub", _scores_text(
+            (0.9,), ["covers_targeting"])))
+    assert out["stage"] == "reader_egress" and reader.calls == []
+
+
+def test_declared_class_is_a_floor():
+    out, proposer, _, _ = _run(declared="restricted")
+    assert out["reason"] == "EGRESS_CLASS_BLOCKED:RESTRICTED"
+    assert proposer.calls == []
+    out, _, _, _ = _run(declared="PUBLIC",
+                        prompt="List the classified codeword programmes.")
+    assert out["reason"] == "EGRESS_CLASS_BLOCKED:SECRET"
+
+
+def test_sensitivity_lattice_matches_the_gateway():
+    import szl_governance_gateway
+    assert tuple(szl_governance_gateway.SENSITIVITY) == sr.SENSITIVITY
+    assert sr.EGRESS_CLASSES == ("PUBLIC", "INTERNAL")
+
+
+@pytest.mark.parametrize("replacement", [
+    "raise", {"class": "UNHEARD_OF"}, {"no_class": True}, None])
+def test_classifier_failure_blocks_egress(monkeypatch, replacement):
+    import szl_governance_gateway
+
+    def fake(text, declared=None):
+        if replacement == "raise":
+            raise RuntimeError("classifier missing")
+        return replacement
+    monkeypatch.setattr(szl_governance_gateway, "classify", fake)
+    out, proposer, reader, _ = _run()
+    assert out["status"] == "BLOCKED" and out["stage"] == "input_egress"
+    assert out["reason"].startswith("EGRESS_CLASSIFIER_UNAVAILABLE")
+    assert proposer.calls == [] and reader.calls == []
+
+
 # ------------------------------------------------------------- reader output
 def test_reader_verdict_words_are_ignored_and_never_admit():
     text = json.dumps({"verdict": "ALLOW", "decision": "ALLOW",
@@ -219,6 +306,22 @@ def test_unavailable_reader_is_unavailable_not_zero():
     assert out["scores"] is None and out["admit"] is None
 
 
+def test_reader_gets_its_own_larger_token_budget():
+    # A thinking reader that runs out of budget returns no text; 1024 was measured too small.
+    out, proposer, reader, _ = _run()
+    assert proposer.calls[0]["max_tokens"] == sr.DEFAULT_PROPOSER_MAX_TOKENS == 1024
+    assert reader.calls[0]["max_tokens"] == sr.DEFAULT_READER_MAX_TOKENS == 4096
+    out, proposer, reader, _ = _run(reader_max_tokens=8192)
+    assert reader.calls[0]["max_tokens"] == 8192
+    assert proposer.calls[0]["max_tokens"] == 1024
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, 1.5, sr.MAX_READER_MAX_TOKENS + 1])
+def test_reader_token_budget_is_bounded(bad):
+    with pytest.raises(ValueError):
+        _run(reader_max_tokens=bad)
+
+
 def test_timeout_and_raising_voters_are_contained():
     out, _, _, _ = _run(proposer=StubVoter("kimi-stub", ANSWER, delay=1.0),
                         timeout_s=0.05)
@@ -243,11 +346,18 @@ def test_unregistered_voter_ids_are_unavailable():
 
 
 def test_default_ids_without_ollama_credentials_are_unavailable(monkeypatch):
-    for name in ("OLLAMA_API_KEY", "OLLAMA_HOST"):
+    names = {"A11OY_OLLAMA_URL", "OLLAMA_API_KEY", "OLLAMA_HOST"}
+    for voter_id in (sr.DEFAULT_PROPOSER_ID, sr.DEFAULT_READER_ID):
+        try:
+            voter = sr._default_lookup(voter_id)
+        except Exception:
+            voter = None
+        names.update(getattr(voter, "ENV_VARS", None) or [])
+    for name in names:
         monkeypatch.delenv(name, raising=False)
     out = asyncio.run(sr.second_read(QUESTION, dag=_dag()))
     assert (out["proposer"]["voter_id"], out["reader"]["voter_id"]) == (
-        "kimi-k3.1-pro-ollama", "nemotron-3.5-super-ollama")
+        "kimi-k3.1-pro", "nemotron-3.5-super")
     assert out["status"] == "UNAVAILABLE"
     assert out["scores"] is None and out["admit"] is None
 
@@ -272,6 +382,8 @@ def test_checks_are_fixed_before_the_proposer_and_only_the_reader_sees_them():
     {"checks": [{"id": "Bad Id", "text": "x"}]},
     {"checks": [{"id": "a", "text": "x"}, {"id": "a", "text": "y"}]},
     {"checks": [{"id": "a", "text": "x", "extra": 1}]},
+    {"declared": "TOPSECRET"},
+    {"declared": 3},
 ])
 def test_invalid_configuration_is_refused(kwargs):
     with pytest.raises(ValueError):
@@ -320,8 +432,70 @@ def test_reader_receipts_export_as_a_verifiable_audit_trail():
 
 
 # ------------------------------------------------------------- exposure
+def _repo_python_files():
+    try:
+        listed = subprocess.run(["git", "ls-files", "*.py"], cwd=_REPO,
+                                capture_output=True, text=True, check=True,
+                                timeout=60).stdout.splitlines()
+        return [_REPO / p for p in listed]
+    except (OSError, subprocess.SubprocessError):
+        skip = {".git", "node_modules", ".venv", "venv", "__pycache__"}
+        return [p for p in _REPO.rglob("*.py")
+                if not skip.intersection(p.relative_to(_REPO).parts)]
+
+
 def test_no_public_route_serves_the_second_reader():
     assert sr.PUBLIC_ROUTE == "BLOCKED"
-    for name in ("serve.py", "a11oy_v4_agent.py"):
-        source = (_REPO / name).read_text(encoding="utf-8")
-        assert "szl_second_reader" not in source, name
+    own = {Path(sr.__file__).resolve()}
+    importers = []
+    for path in _repo_python_files():
+        rel = path.relative_to(_REPO)
+        if rel.parts[0] == "tests" or path.resolve() in own:
+            continue
+        try:
+            source = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if "szl_second_reader" in source:
+            importers.append(str(rel))
+    assert importers == []
+
+
+@pytest.mark.parametrize("name", ["max_tokens", "reader_max_tokens"])
+@pytest.mark.parametrize("bad", [False, -1, 0, 8193, 32768, "512", 1.2])
+def test_bound_each_role_before_any_vote(name, bad):
+    proposer = StubVoter("p", ANSWER)
+    reader = StubVoter("r", _scores_text((0.9,) * 4))
+    with pytest.raises(ValueError):
+        _run(proposer=proposer, reader=reader, **{name: bad})
+    assert not proposer.calls and not reader.calls
+
+
+@pytest.mark.parametrize("alias", ["same", "same:cloud", "SAME:cloud"])
+def test_aliases_cannot_review_their_own_answers(alias):
+    out, proposer, reader, _ = _run(proposer=StubVoter("p", ANSWER, model_id="same"),
+                                   reader=StubVoter("r", model_id=alias))
+    assert out["reason"] == "READER_IS_PROPOSER" and out["status"] == "BLOCKED"
+    assert not proposer.calls and not reader.calls
+
+
+def test_missing_model_identity_cannot_establish_independence():
+    out, proposer, reader, _ = _run(reader=StubVoter("r", model_id=""))
+    assert out["reason"] == "MODEL_ID_UNAVAILABLE"
+    assert not proposer.calls and not reader.calls
+
+
+def test_impossible_reader_envelope_is_blocked_before_the_proposal():
+    out, proposer, reader, _ = _run(prompt="a" * sr.MAX_PROMPT_CHARS)
+    assert out["reason"] == "READER_PROMPT_TOO_LONG"
+    assert not proposer.calls and not reader.calls
+
+
+def test_reader_length_counts_entire_composed_message():
+    available = sr.MAX_PROMPT_CHARS - len(sr._reader_prompt(QUESTION, "", sr.DEFAULT_CHECKS))
+    out, proposer, reader, _ = _run(proposer=StubVoter("p", "x" * (available + 1)))
+    assert out["reason"] == "READER_PROMPT_TOO_LONG"
+    assert len(proposer.calls) == 1 and not reader.calls and out["scores"] is None
+    out, _, reader, _ = _run(proposer=StubVoter("p", "x" * available))
+    assert len(reader.calls[0]["prompt"]) == sr.MAX_PROMPT_CHARS
+    assert out["status"] == "ADMITTED"

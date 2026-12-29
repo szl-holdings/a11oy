@@ -16,6 +16,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recovery. Readers that validate exact field sets should accept the new object.
   Verification, fixed retry bounds, and execution authority remain unchanged.
 
+### Fixed - second reader sends only PUBLIC and INTERNAL text to a model
+- `szl_second_reader` gated text with the Colang flows and the codename scan
+  but never classified its sensitivity, so a SECRET or RESTRICTED prompt
+  reached both voters (2 requests each, with stub voters). The prompt, and
+  the exact text sent to the reader, must now be rated PUBLIC or INTERNAL by
+  `szl_governance_gateway.classify`, the allow-list the local Atelier route
+  applies. Anything else, or a classifier failure, is BLOCKED with no model
+  request and still mints a receipt. A caller's `declared` class can only
+  raise the rating. The classifier is a keyword list and can miss sensitive
+  text. The no-route test now scans every tracked Python file.
+
+### Fixed - second reader uses the registered Ollama voter IDs
+- `szl_second_reader` defaulted to `kimi-k3.1-pro-ollama` and
+  `nemotron-3.5-super-ollama`, the ids of szl-holdings/a11oy#4964, which was
+  closed without merging before #4965 merged. The defaults are now
+  `kimi-k3.1-pro` and `nemotron-3.5-super`, the ids szl-holdings/a11oy#4962
+  registered. The operator must configure A11OY_OLLAMA_URL and explicitly
+  allow cloud calls with A11OY_OLLAMA_ALLOW_CLOUD=1. A URL alone leaves both
+  voters unavailable. The public agent route remains blocked. The reader
+  rejects aliases of the proposer model, missing model identities and requests
+  outside the prompt or token limits. The credential-free test clears the
+  credentials declared by the registered voters.
+
 ### Added - Kimi K3.1 Pro and Nemotron 3.5 Super voters (BLOCKED through a11oy)
 - Two catalogue voters, `kimi-k3.1-pro` and `nemotron-3.5-super`, call an operator's Ollama
   server (`A11OY_OLLAMA_URL`) for `kimi-k3.1-pro:cloud` and `nemotron-3.5-super:cloud`.
@@ -51,9 +74,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checks fixed before the answer exists; only its numbers feed the locked
   geometric-mean admit, capped at the 0.97 trust ceiling. The result is
   advisory, never ALLOW, and every outcome mints a Khipu receipt. Default
-  voters are the Ollama-served Kimi K3.1 Pro and Nemotron 3.5 Super ids from
-  szl-holdings/a11oy#4964; until that merges, and whenever no Ollama
-  credential is set, the result is UNAVAILABLE. No route serves either module.
+  voters are Kimi K3.1 Pro and Nemotron 3.5 Super from #4962. Without an
+  operator endpoint and explicit cloud opt-in, the result is UNAVAILABLE.
+  No route serves either module.
 
 ### Fixed - Finance Space preserves upstream 429 and readiness cooldown
 - The public Finance projection treated an upstream HTTP 429 as
