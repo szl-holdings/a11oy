@@ -527,6 +527,23 @@ def test_blackwell_refuses_invalid_forward_port(home_pin, monkeypatch, port):
     assert home_pin.blackwell_pin() is None
 
 
+@pytest.mark.parametrize("port,meter,accepted", [
+    ("11434", "", False), ("19765", "19765", False), ("19765", "", True),
+    ("1024", "65535", True), ("65535", "1024", True), ("65536", "", False),
+    ("01024", "", False), ("19765\n", "", False), ("\uff11\uff10\uff12\uff14", "", False),
+])
+def test_private_forward_agreement(home_pin, monkeypatch, port, meter, accepted):
+    bh = home_pin
+    monkeypatch.setenv(bh.BLACKWELL_PORT_ENV, port)
+    monkeypatch.setenv("A11OY_BLACKWELL_METER_FORWARD_PORT", meter)
+    pin = bh.blackwell_pin()
+    assert (pin is not None) is accepted
+    if accepted:
+        assert pin[2] == int(port)
+    else:
+        assert bh.fabric_cache_key(pin) == "_"
+
+
 @pytest.mark.parametrize("change", [
     "ok", "invalid_json", "error", "empty", "wrong_model", "no_choices",
     "truncated", "wrong_role", "wrong_reply", "no_usage", "over_input",
