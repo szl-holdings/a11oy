@@ -66,7 +66,7 @@ DEFAULT_PROPOSER_MAX_TOKENS = 1024
 # whole budget thinking and returned no text (done_reason="length"), so every read was
 # UNAVAILABLE. At 4096 it returned scores in about 2-4 s.
 DEFAULT_READER_MAX_TOKENS = 4096
-MAX_READER_MAX_TOKENS = 32768
+MAX_READER_MAX_TOKENS = 8192  # VOTER_INPUT_SCHEMA applies to both roles.
 # Mirrors szl_governance_gateway.SENSITIVITY; a test keeps the two equal.
 SENSITIVITY = ("PUBLIC", "INTERNAL", "RESTRICTED", "SECRET")
 EGRESS_CLASSES = ("PUBLIC", "INTERNAL")
@@ -303,6 +303,8 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
             raise ValueError("weights must be positive, one per check")
     if tau < szl_verify_nine.POLICY_TAU:
         raise ValueError("tau may not be set below the policy threshold")
+    if type(max_tokens) is not int or not 1 <= max_tokens <= MAX_READER_MAX_TOKENS:
+        raise ValueError("max_tokens must be an integer in 1..%d" % MAX_READER_MAX_TOKENS)
     if (isinstance(reader_max_tokens, bool) or not isinstance(reader_max_tokens, int)
             or not 0 < reader_max_tokens <= MAX_READER_MAX_TOKENS):
         raise ValueError("reader_max_tokens must be an integer in 1..%d" % MAX_READER_MAX_TOKENS)
@@ -371,6 +373,20 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     if reader_problem:
         return finish(szl_verify_nine.UNAVAILABLE, "reader", reader_problem)
 
+    # Registry aliases may name one object or the same Ollama model twice.
+    def model_key(voter: Any) -> str:
+        value = getattr(voter, "MODEL_ID", None)
+        return value.strip().casefold().removesuffix(":cloud") if isinstance(value, str) else ""
+
+    first, second = model_key(proposer_obj), model_key(reader_obj)
+    if proposer_obj is reader_obj or (first and first == second):
+        return finish(szl_verify_nine.BLOCKED, "setup", "READER_IS_PROPOSER")
+    if not first or not second:
+        return finish(szl_verify_nine.BLOCKED, "setup", "MODEL_ID_UNAVAILABLE")
+    # Reserve enough room for at least one character. Never truncate evidence.
+    if len(_reader_prompt(prompt, "x", frozen)) > MAX_PROMPT_CHARS:
+        return finish(szl_verify_nine.BLOCKED, "setup", "READER_PROMPT_TOO_LONG")
+
     proposed = await _vote(proposer_obj, prompt,
                            "Answer plainly. Mark anything uncertain.",
                            max_tokens, timeout_s)
@@ -393,6 +409,8 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     if result["gates"]["reader_egress"]["decision"] != "PASS":
         return finish(szl_verify_nine.BLOCKED, "reader_egress",
                       _egress_reason(result["gates"]["reader_egress"]))
+    if len(reader_prompt) > MAX_PROMPT_CHARS:
+        return finish(szl_verify_nine.BLOCKED, "reader", "READER_PROMPT_TOO_LONG")
     result["answer"] = answer
 
     read = await _vote(reader_obj, reader_prompt,
