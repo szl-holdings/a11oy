@@ -110,6 +110,16 @@ class BaseVoter(abc.ABC):
         """True iff at least one required env var is present."""
         return any(os.environ.get(v) for v in self.ENV_VARS)
 
+    def unavailable_reason(self) -> str:
+        """Why is_available() is False. Name env vars only, never their values.
+
+        Override when is_available() checks more than ENV_VARS.
+        """
+        return (
+            f"token_not_present — none of {self.ENV_VARS} found in runtime env; "
+            "set the env var to activate this voter."
+        )
+
     def _active_env_var(self) -> Optional[str]:
         """Return the first present env var name (not the value)."""
         for v in self.ENV_VARS:
@@ -165,10 +175,7 @@ class BaseVoter(abc.ABC):
                 "voter_id": self.VOTER_ID,
                 "status": "unavailable",
                 "text": None,
-                "reason": (
-                    f"token_not_present — none of {self.ENV_VARS} found in runtime env; "
-                    "set the env var to activate this voter."
-                ),
+                "reason": self.unavailable_reason(),
                 "latency_ms": None,
                 "provenance": provenance,
             }

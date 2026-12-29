@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recovery. Readers that validate exact field sets should accept the new object.
   Verification, fixed retry bounds, and execution authority remain unchanged.
 
+### Fixed - Ollama voters name the missing cloud opt-in when unavailable
+- With `A11OY_OLLAMA_URL` set and `A11OY_OLLAMA_ALLOW_CLOUD` not exactly `"1"`,
+  `kimi-k3.1-pro` and `nemotron-3.5-super` were unavailable for the right
+  reason but reported `token_not_present — none of ['A11OY_OLLAMA_URL'] found`,
+  so `szl_second_reader` showed that text in `result["proposer"]["reason"]`.
+  They now report `cloud_opt_in_absent` and name `A11OY_OLLAMA_ALLOW_CLOUD`.
+  `BaseVoter` gains an overridable `unavailable_reason()` whose default is the
+  old text. Reasons name variables, never their values. The voters stay
+  unavailable and send no request; the public agent route remains BLOCKED.
+
 ### Fixed - second reader sends only PUBLIC and INTERNAL text to a model
 - `szl_second_reader` gated text with the Colang flows and the codename scan
   but never classified its sensitivity, so a SECRET or RESTRICTED prompt

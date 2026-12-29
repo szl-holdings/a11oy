@@ -129,6 +129,78 @@ def test_unavailable_without_endpoint(monkeypatch):
     assert seen == []
 
 
+# -- unavailable reasons name the missing condition, never a value ------------------
+
+_LOCAL_URL = "http://127.0.0.1:11434"
+
+
+@pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+@pytest.mark.parametrize("opt_in", [None, "0", "true", "opt-in-value-sentinel"])
+def test_endpoint_without_opt_in_names_the_opt_in(monkeypatch, cls, opt_in):
+    monkeypatch.setenv(OLLAMA_URL_ENV, _LOCAL_URL)
+    if opt_in is None:
+        monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
+    else:
+        monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", opt_in)
+    voter = cls()
+    result, seen = _vote(voter, lambda _: _reply(voter.MODEL_ID, "ready"))
+    assert seen == []
+    assert result["status"] == "unavailable" and result["text"] is None
+    assert result["reason"].startswith("cloud_opt_in_absent")
+    assert "A11OY_OLLAMA_ALLOW_CLOUD" in result["reason"]
+    assert "token_not_present" not in result["reason"]
+    assert "127.0.0.1" not in result["reason"]
+    assert "sentinel" not in result["reason"]
+
+
+@pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+@pytest.mark.parametrize("opt_in", [None, "1"])
+def test_missing_endpoint_still_names_the_url(monkeypatch, cls, opt_in):
+    monkeypatch.delenv(OLLAMA_URL_ENV, raising=False)
+    if opt_in is None:
+        monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
+    else:
+        monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", opt_in)
+    voter = cls()
+    result, seen = _vote(voter, lambda _: _reply(voter.MODEL_ID, "ready"))
+    assert seen == []
+    assert result["status"] == "unavailable"
+    assert result["reason"].startswith("token_not_present")
+    assert OLLAMA_URL_ENV in result["reason"]
+
+
+@pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
+def test_endpoint_and_opt_in_keep_the_happy_path(monkeypatch, cls):
+    monkeypatch.setenv(OLLAMA_URL_ENV, _LOCAL_URL)
+    monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "1")
+    voter = cls()
+    result, seen = _vote(voter, lambda _: _reply(voter.MODEL_ID, "ready"))
+    assert len(seen) == 1 and str(seen[0].url) == _LOCAL_URL + "/api/chat"
+    assert result["status"] == "ok" and result["text"] == "ready"
+    assert result["reason"] is None
+    assert result["provenance"]["env_var_used"] == OLLAMA_URL_ENV
+
+
+def test_second_reader_surfaces_the_missing_opt_in(monkeypatch):
+    import szl_khipu
+    import szl_second_reader as sr
+
+    monkeypatch.setenv(OLLAMA_URL_ENV, _LOCAL_URL)
+    monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
+    seen = []
+    proposer, reader = KimiK31ProVoter(), Nemotron35SuperVoter()
+    for voter in (proposer, reader):
+        voter._transport = httpx.MockTransport(lambda r: seen.append(r) or _reply("x", "x"))
+    out = asyncio.run(sr.second_read(
+        "Summarize what the Khipu receipt chain records for one action.",
+        proposer=proposer, reader=reader,
+        dag=szl_khipu.KhipuDAG("ollama-voter-test", ns="a11oy-test")))
+    assert seen == []
+    assert out["status"] == "UNAVAILABLE" and out["reason"] == "PROPOSER_UNAVAILABLE"
+    assert out["proposer"]["reason"].startswith("cloud_opt_in_absent")
+    assert "A11OY_OLLAMA_ALLOW_CLOUD" in out["proposer"]["reason"]
+
+
 @pytest.mark.parametrize("cls", [KimiK31ProVoter, Nemotron35SuperVoter])
 def test_bounded_answer_request_preserves_caps_and_rejects_exhaustion(endpoint, cls):
     voter = cls()

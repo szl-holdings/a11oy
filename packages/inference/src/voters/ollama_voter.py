@@ -43,6 +43,7 @@ import httpx
 from .base_voter import BaseVoter, token_usage
 
 OLLAMA_URL_ENV = "A11OY_OLLAMA_URL"
+ALLOW_CLOUD_ENV = "A11OY_OLLAMA_ALLOW_CLOUD"
 MAX_RESPONSE_BYTES = 1_000_000
 
 # /api/chat returns a single assistant message. A second result envelope
@@ -115,7 +116,17 @@ class OllamaChatVoter(BaseVoter):
     _transport: Optional[httpx.AsyncBaseTransport] = None
 
     def is_available(self) -> bool:
-        return super().is_available() and os.environ.get("A11OY_OLLAMA_ALLOW_CLOUD") == "1"
+        return super().is_available() and os.environ.get(ALLOW_CLOUD_ENV) == "1"
+
+    def unavailable_reason(self) -> str:
+        # The endpoint is present, so the generic "none of ENV_VARS found" text
+        # would send the operator after the wrong variable.
+        if super().is_available() and os.environ.get(ALLOW_CLOUD_ENV) != "1":
+            return (
+                f'cloud_opt_in_absent — {ALLOW_CLOUD_ENV} is not "1"; '
+                f"{OLLAMA_URL_ENV} alone grants no cloud budget, so no request was sent."
+            )
+        return super().unavailable_reason()
 
     def metadata(self) -> Dict[str, Any]:
         result = super().metadata()
@@ -152,7 +163,7 @@ class OllamaChatVoter(BaseVoter):
         **kwargs: Any,
     ) -> tuple[str, Optional[Dict[str, int]]]:
         url = ollama_chat_url(os.environ.get(OLLAMA_URL_ENV, ""))
-        if os.environ.get("A11OY_OLLAMA_ALLOW_CLOUD") != "1":
+        if os.environ.get(ALLOW_CLOUD_ENV) != "1":
             raise RuntimeError("Cloud model requests are disabled by operator policy")
         # Enforce VOTER_INPUT_SCHEMA at the direct caller boundary as well.
         if not isinstance(prompt, str) or not 1 <= len(prompt) <= 4096:
