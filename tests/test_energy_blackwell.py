@@ -114,7 +114,8 @@ def test_private_chat_measures_only_host_window(peers):
     assert not hasattr(peers, "request")
     job, = daemon.run_once()
     assert [(method, path) for method, path, _ in peers.calls] == [
-        ("GET", "/v1/models"), ("GET", "/v1/models"), ("POST", "/v1/chat/completions")]
+        ("GET", "/v1/models"), ("GET", "/v1/models"), ("POST", "/v1/chat/completions"),
+        ("GET", "/v1/models")]
     for _, _, headers in peers.calls:
         assert not any(key.lower().startswith(("authorization", "x-szl-", "cf-")) for key in headers)
     assert peers.request["model"] == MODEL and peers.request["stream"] is False
@@ -157,7 +158,7 @@ def test_bad_config_never_falls_back(peers, monkeypatch, tmp_path, key, value):
 
 @pytest.mark.parametrize("case", [
     "missing_auth", "bad_auth", "redirect", "wrong_model", "multiple", "duplicate", "oversize",
-    "stale", "wrong_gpu", "modeled", "non_live",
+    "stale", "wrong_gpu", "modeled", "non_live", "alternate_alias", "malformed_aliases",
 ])
 def test_no_dispatch_without_verified_preflight(peers, case):
     if case == "missing_auth":
@@ -172,6 +173,8 @@ def test_no_dispatch_without_verified_preflight(peers, case):
         peers.inventory = {"data": [{"id": "wrong"}]}
     elif case == "multiple":
         peers.inventory["data"] *= 2
+    elif case in {"alternate_alias", "malformed_aliases"}:
+        peers.inventory["data"][0]["aliases"] = [MODEL, "other"] if case == "alternate_alias" else MODEL
     elif case == "duplicate":
         peers.inventory = b'{"data":[],"data":[{"id":"qwen3-8b"}]}'
     elif case == "oversize":
@@ -186,11 +189,16 @@ def test_no_dispatch_without_verified_preflight(peers, case):
 
 @pytest.mark.parametrize("case", [
     "tool", "truncated", "bool_tokens", "missing_usage", "model", "epoch", "reset", "zero", "gpu",
+    "tool_calls", "function_call", "refusal", "excessive_input",
 ])
 def test_invalid_completion_or_window_cannot_create_receipts(peers, case):
     doc = peers.completion
     if case == "tool":
         doc["choices"][0]["message"]["role"] = "tool"
+    elif case in {"tool_calls", "function_call", "refusal"}:
+        doc["choices"][0]["message"][case] = "unexpected"
+    elif case == "excessive_input":
+        doc["usage"]["prompt_tokens"] = 257
     elif case == "truncated":
         doc["choices"][0]["finish_reason"] = "length"
     elif case == "bool_tokens":
@@ -205,6 +213,24 @@ def test_invalid_completion_or_window_cannot_create_receipts(peers, case):
     assert peers.daemon.run_once() == []
     assert hasattr(peers, "request") and not peers.chain
     assert peers.daemon.status()["jobs_done"] == 0 and not peers.daemon.status()["window_fresh"]
+
+
+@pytest.mark.parametrize("row", [
+    {"id": "other"}, {"id": MODEL, "aliases": ["other"]}, {"id": MODEL, "aliases": None},
+])
+def test_changed_inventory_after_completion_cannot_create_receipts(peers, monkeypatch, row):
+    original = op._Blackwell.generate
+
+    def rotate(node):
+        tokens = original(node)
+        peers.inventory = {"data": [row]}
+        return tokens
+
+    monkeypatch.setattr(op._Blackwell, "generate", rotate)
+    assert peers.daemon.run_once() == []
+    assert [method for method, _, _ in peers.calls] == ["GET", "POST", "GET"]
+    assert not peers.chain and peers.daemon.status()["jobs_done"] == 0
+    assert not peers.daemon.status()["window_fresh"]
 
 
 def test_default_remains_legacy_without_opt_in(peers, monkeypatch, tmp_path):
@@ -346,3 +372,217 @@ def test_no_private_dispatch_or_receipt_without_clearance(peers, monkeypatch, fa
     assert all(method == "GET" for method, _, _ in peers.calls)
     assert not hasattr(peers, "request") and len(peers.chain) == 0
     assert peers.daemon.status()["jobs_done"] == 0
+
+
+@pytest.mark.parametrize("mode,expected", [([], "ROUTE_MATCH_ONLY"), (["--probe"], "PROBE_ONLY")])
+def test_operator_check_is_passive_and_redacted(peers, capsys, mode, expected):
+    from tools import check_blackwell_operator as check
+    assert check.main(mode) == 0
+    raw = capsys.readouterr().out
+    result = json.loads(raw)
+    assert result["result"] == expected and result["route"] == "MATCH"
+    assert result["meter_and_inventory"] == ("OBSERVED" if mode else "NOT_CHECKED")
+    assert [(method, path) for method, path, _ in peers.calls] == ([("GET", "/v1/models")] if mode else [])
+    assert all(result[key] is False for key in (
+        "artifact_verified", "production_ready", "execution_authority", "billable",
+        "inference_requested", "receipt_emitted"))
+    assert all(value not in raw for value in (MODEL, GPU, "127.0.0.1", "never-send", "a" * 64))
+    assert not hasattr(peers, "request") and not peers.chain
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("alias", "ROUTE_MODEL_MISMATCH"), ("path", "MODEL_ID_INVALID"),
+    ("misconfigured", "CONFIGURATION_INVALID"), ("disabled", "GOVERNANCE_DENIED"),
+    ("meter_key", "METER_AUTH_CONFIGURATION_INVALID"), ("gpu", "INVENTORY_OR_METER_UNAVAILABLE"),
+    ("inventory", "INVENTORY_OR_METER_UNAVAILABLE"), ("route", "PRIVATE_ROUTE_UNAVAILABLE"),
+])
+def test_operator_check_refuses_unusable_inputs(peers, monkeypatch, capsys, case, expected):
+    import szl_governance_gateway as gateway
+    from tools import check_blackwell_operator as check
+    if case in ("alias", "path"):
+        monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", "unlisted-model" if case == "alias" else "a/b")
+    elif case == "misconfigured":
+        monkeypatch.delenv("A11OY_BLACKWELL_MODEL_SHA256")
+    elif case == "disabled":
+        monkeypatch.setenv(op.GOVERN_COMPUTE_ENV, "0")
+    elif case == "meter_key":
+        monkeypatch.delenv("SZL_METER_HMAC_TARGETS")
+    elif case == "gpu":
+        peers.before = {"gpu_uuid": "other"}
+    elif case == "inventory":
+        peers.inventory = {"data": [{"id": "unlisted-model"}]}
+    elif case == "route":
+        monkeypatch.setattr(gateway, "route", lambda *a, **k: {"chosen": None})
+    assert check.main(["--probe"]) == 2
+    raw = capsys.readouterr().out
+    result = json.loads(raw)
+    assert result["result"] == expected
+    assert result["execution_authority"] is False and result["production_ready"] is False
+    assert "unlisted-model" not in raw and "127.0.0.1" not in raw
+    assert len(peers.calls) == int(case in {"meter_key", "gpu", "inventory"})
+    assert all(method == "GET" for method, _, _ in peers.calls)
+    assert not hasattr(peers, "request") and not peers.chain
+
+
+@pytest.mark.parametrize("model,expected", [
+    (None, "MODEL_ID_MISSING"), ("private/name", "MODEL_ID_INVALID"),
+    ("unlisted-private", "ROUTE_MODEL_MISMATCH"), (MODEL, "ROUTE_MATCH_ONLY"),
+])
+def test_public_route_check_is_passive_and_redacted(monkeypatch, model, expected):
+    import asyncio
+    from datetime import datetime
+    import httpx
+    from fastapi import FastAPI
+
+    if model is None:
+        monkeypatch.delenv("A11OY_BLACKWELL_MODEL_ID", raising=False)
+    else:
+        monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", model)
+    monkeypatch.setattr(op, "get_operator", lambda: None)
+    monkeypatch.setattr(op, "_forward_json", lambda *a, **kw: pytest.fail("GPU network call"))
+    monkeypatch.setattr(op._Blackwell, "configured", lambda: pytest.fail("operator probe"))
+    app = FastAPI()
+    op.register(app)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as client:
+            for prefix in ("/api/a11oy/v1", "/v1"):
+                path = prefix + "/energy/operator/blackwell-route"
+                r = await client.get(path, params={"model": "ignored", "probe": "1"})
+                assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+                doc = r.json()
+                assert doc == {"schema": "szl.blackwell-route/v1", "result": expected,
+                               "checked_at": doc["checked_at"]}
+                assert datetime.fromisoformat(doc["checked_at"].replace("Z", "+00:00")).tzinfo
+                assert (await client.post(path)).status_code == 405
+                assert all(v not in r.text for v in (MODEL, "private", "ignored", "127.0.0.1"))
+
+    asyncio.run(run())
+
+
+def test_public_route_check_rejects_ambiguous_or_changing_selection(monkeypatch):
+    import szl_governance_gateway as gateway
+    from tools import check_blackwell_operator as check
+
+    monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", MODEL)
+    selection = {"airgap_required": True, "sensitivity": {"class": "RESTRICTED"},
+                 "chosen": {"zone": "AIRGAP"}}
+    monkeypatch.setattr(gateway, "route", lambda *a, **kw: selection)
+    for invalid in (None, "", ["x"], "not/a/model"):
+        selection["chosen"]["id"] = invalid
+        assert op._blackwell_route_snapshot()["result"] == "PRIVATE_ROUTE_UNAVAILABLE"
+        assert check.check()["result"] == "PRIVATE_ROUTE_UNAVAILABLE"
+
+    def change(*args, **kwargs):
+        monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", "changed")
+        selection["chosen"]["id"] = MODEL
+        return selection
+
+    monkeypatch.setattr(gateway, "route", change)
+    assert op._blackwell_route_snapshot()["result"] == "PRIVATE_ROUTE_UNAVAILABLE"
+
+    monkeypatch.setenv("A11OY_BLACKWELL_MODEL_ID", MODEL)
+    assert check.check()["result"] == "PRIVATE_ROUTE_UNAVAILABLE"
+
+
+def _local_settings():
+    return {
+        "A11OY_ENERGY_BLACKWELL_ONLY": "1",
+        "A11OY_BLACKWELL_MODEL_ID": MODEL,
+        "A11OY_BLACKWELL_MODEL_SHA256": "a" * 64,
+        "A11OY_BLACKWELL_GPU_UUID": GPU,
+        "A11OY_BLACKWELL_FORWARD_PORT": "1024",
+        "A11OY_BLACKWELL_METER_FORWARD_PORT": "65535",
+    }
+
+
+@pytest.mark.parametrize("model_port,meter_port,expected", [
+    ("1024", "65535", ()),
+    ("65535", "1024", ()),
+    ("1024", "1024", ("PORTS_NOT_DISTINCT",)),
+    ("11434", "11434", ("MODEL_PORT_INVALID", "METER_PORT_INVALID")),
+    ("01024", "65536", ("MODEL_PORT_INVALID", "METER_PORT_INVALID")),
+    ("1023", "1024", ("MODEL_PORT_INVALID",)),
+    ("1024", "\uff11\uff10\uff12\uff14", ("METER_PORT_INVALID",)),
+    pytest.param("9" * 5000, "1024", ("MODEL_PORT_INVALID",), id="oversized-port"),
+])
+def test_config_port_rules_match_node_construction(model_port, meter_port, expected):
+    env = _local_settings()
+    env.update(A11OY_BLACKWELL_FORWARD_PORT=model_port, A11OY_BLACKWELL_METER_FORWARD_PORT=meter_port)
+    assert op._blackwell_config_errors(env) == expected
+    with patch.dict(os.environ, env, clear=True):
+        assert (op._Blackwell.configured() is None) == bool(expected)
+
+
+@pytest.mark.parametrize("key,code", [
+    ("A11OY_ENERGY_BLACKWELL_ONLY", "MODE_DISABLED"),
+    ("A11OY_BLACKWELL_MODEL_ID", "MODEL_ID_INVALID"),
+    ("A11OY_BLACKWELL_MODEL_SHA256", "DIGEST_INVALID"),
+    ("A11OY_BLACKWELL_GPU_UUID", "GPU_UUID_INVALID"),
+    ("A11OY_BLACKWELL_FORWARD_PORT", "MODEL_PORT_INVALID"),
+    ("A11OY_BLACKWELL_METER_FORWARD_PORT", "METER_PORT_INVALID"),
+])
+def test_blackwell_config_missing_keys(key, code):
+    env = _local_settings()
+    del env[key]
+    assert op._blackwell_config_errors(env) == (code,)
+
+
+def test_configuration_cli_reports_all_errors_and_route_independently(monkeypatch, capsys):
+    from tools import check_blackwell_operator as check
+
+    monkeypatch.setattr(op, "_forward_json", lambda *a, **kw: pytest.fail("unexpected HTTP call"))
+    monkeypatch.setattr(op._Blackwell, "configured", lambda: pytest.fail("unexpected probe"))
+    with patch.dict(os.environ, {}, clear=True):
+        assert check.main(["--configuration"]) == 2
+        missing = json.loads(capsys.readouterr().out)
+        assert missing["configuration_errors"] == [
+            "MODE_DISABLED", "MODEL_ID_INVALID", "DIGEST_INVALID", "GPU_UUID_INVALID",
+            "MODEL_PORT_INVALID", "METER_PORT_INVALID",
+        ]
+        assert missing["route_result"] == "MODEL_ID_INVALID"
+
+    env = _local_settings()
+    env.update(A11OY_BLACKWELL_MODEL_ID="private-alias", A11OY_BLACKWELL_MODEL_SHA256="F" * 64,
+               A11OY_BLACKWELL_GPU_UUID="private-gpu", A11OY_BLACKWELL_FORWARD_PORT="65535")
+    with patch.dict(os.environ, env, clear=True):
+        assert check.main(["--configuration"]) == 2
+        raw = capsys.readouterr().out
+        report = json.loads(raw)
+        assert report["result"] == "CONFIGURATION_INVALID"
+        assert report["route_result"] == "ROUTE_MODEL_MISMATCH"
+        assert report["configuration_errors"] == ["DIGEST_INVALID", "GPU_UUID_INVALID", "PORTS_NOT_DISTINCT"]
+        assert all(value not in raw for value in ("private-alias", "private-gpu", "65535", "F" * 64))
+
+    with patch.dict(os.environ, _local_settings(), clear=True):
+        assert check.main(["--configuration"]) == 0
+        raw = capsys.readouterr().out
+        report = json.loads(raw)
+        assert report["result"] == "CONFIGURATION_ONLY" and report["configuration_errors"] == []
+        assert report["policy"] == report["meter_and_inventory"] == "NOT_CHECKED"
+        assert all(report[k] is False for k in ("production_ready", "execution_authority", "billable",
+                                                "artifact_verified", "inference_requested", "receipt_emitted"))
+        assert all(value not in raw for value in (GPU, MODEL, "1024", "65535", "a" * 64))
+        os.environ["A11OY_BLACKWELL_MODEL_ID"] = "other-private"
+        assert check.check(configuration=True)["result"] == "ROUTE_MODEL_MISMATCH"
+
+    with pytest.raises(SystemExit) as error:
+        check.main(["--configuration", "--probe"])
+    assert error.value.code == 2
+    with pytest.raises(ValueError):
+        check.check(configuration=True, probe=True)
+
+
+def test_configuration_change_during_route_prevents_success(monkeypatch):
+    from tools import check_blackwell_operator as check
+
+    def change(_model):
+        os.environ["A11OY_BLACKWELL_METER_FORWARD_PORT"] = "5678"
+        return "ROUTE_MATCH_ONLY"
+
+    monkeypatch.setattr(op, "_blackwell_route_check", change)
+    with patch.dict(os.environ, _local_settings(), clear=True):
+        report = check.check(configuration=True)
+    assert report["result"] == "CONFIGURATION_CHANGED"
+    assert report["route"] == report["route_result"] == "NOT_CHECKED"
+    assert report["configuration_errors"] == ["CONFIGURATION_CHANGED"]

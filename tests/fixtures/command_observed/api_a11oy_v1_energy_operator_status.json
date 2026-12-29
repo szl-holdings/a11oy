@@ -1,0 +1,8 @@
+{
+  "lifecycle_state": "STOPPED",
+  "running": false,
+  "stub_mode": false,
+  "jobs_done": 0,
+  "window_measured_jobs": 0,
+  "window_fresh": false
+}
