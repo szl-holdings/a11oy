@@ -1088,3 +1088,54 @@ def test_failed_or_moved_run_does_not_report_running(client):
     assert done2.status_code == 200, done2.text
     # The completed job was bound to rev-1; the source is now rev-2.
     assert states(done2.json())["RUNNING"] != "RUNNING"
+
+
+def test_read_observation_is_finite_and_not_cacheable(client, monkeypatch):
+    from routers import release_lifecycle as lifecycle
+    asset = "observation-" + uuid.uuid4().hex[:8]
+    assert create(client, asset).status_code == 201
+    fixed = datetime(2026, 12, 29, 1, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(lifecycle, "_now", lambda: fixed)
+    for suffix in ("", "/" + asset):
+        response = client.get("/api/a11oy/v1/release-lifecycle/assets" + suffix, headers=auth())
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store, private"
+        views = response.json().get("assets", [response.json().get("asset")])
+        view = next(v for v in views if v["asset_id"] == asset)
+        assert view["observation_valid_for_ms"] == 15000
+        assert datetime.fromisoformat(view["observed_at"].replace("Z", "+00:00")) == fixed
+
+
+@pytest.mark.parametrize("milliseconds,expected,state", [
+    (750, 750, "AUTHORIZED"),
+    (60000, 15000, "AUTHORIZED"),
+    (-1, 15000, "EXPIRED"),
+    (None, 15000, "NOT_AUTHORIZED"),
+])
+def test_observation_budget_tracks_authorization(client, db, monkeypatch, milliseconds, expected, state):
+    import psycopg
+    from routers import release_lifecycle as lifecycle
+    asset = "expiry-" + uuid.uuid4().hex[:8]
+    assert create(client, asset).status_code == 201
+    fixed = datetime(2026, 12, 29, 1, 0, tzinfo=timezone.utc)
+    expires = fixed + timedelta(milliseconds=milliseconds) if milliseconds is not None else None
+    # Deliberately malformed/edge-boundary rows are disposable projection fixtures.
+    # They are not signed execution evidence and cannot establish verification.
+    with psycopg.connect(db) as conn:
+        conn.execute(
+            "UPDATE p4_release.assets SET execution_authorized=true, "
+            "authorization_revision=source_revision, authorization_expires_at=%s "
+            "WHERE tenant_id=%s AND asset_id=%s", (expires, "tenant-a", asset)
+        )
+    calls = []
+    def now():
+        calls.append(True)
+        return fixed
+    monkeypatch.setattr(lifecycle, "_now", now)
+    response = client.get("/api/a11oy/v1/release-lifecycle/assets/" + asset, headers=auth())
+    assert response.status_code == 200
+    view = response.json()["asset"]
+    assert view["observation_valid_for_ms"] == expected
+    assert states(response.json())["EXECUTION_AUTHORIZED"] == state
+    assert states(response.json())["VERIFIED"] != "VERIFIED"
+    assert len(calls) == 1
