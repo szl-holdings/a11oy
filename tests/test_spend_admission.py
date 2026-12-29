@@ -292,22 +292,41 @@ def test_kill_file_refuses_new_reservations(db, tmp_path, clock, unsigned):
 
 
 @pytest.mark.parametrize("op", ["op-00000001", "op-00000002"], ids=["replay", "new"])
-def test_stop_during_writer_wait(db, tmp_path, clock, unsigned, monkeypatch, op):
+def test_stop_during_writer_wait(db, tmp_path, clock, unsigned, op):
+    from concurrent.futures import ThreadPoolExecutor
+
     kill = tmp_path / ".spend-KILL"
-    led = make_ledger(db, make_policy(str(kill)), clock)
+    policy = make_policy(str(kill))
+    led = make_ledger(db, policy, clock)
     assert reserve(led).admitted
     before = events(db)
     reserved = led.status()["reserved_usd"]
-    observe = led._observe_epoch
+    started = threading.Event()
 
-    def engage(connection, now_ms):
-        # Deterministically engage after BEGIN IMMEDIATE, before the decision.
-        assert connection.in_transaction
-        observe(connection, now_ms)
-        kill.touch()
+    def trace(sql):
+        if sql.strip().lower() == "begin immediate":
+            started.set()
 
-    monkeypatch.setattr(led, "_observe_epoch", engage)
-    result = reserve(led, op=op)
+    class TracedConnections(sa.FileConnections):
+        @contextlib.contextmanager
+        def open(self, write):
+            with super().open(write) as connection:
+                if write:
+                    connection.set_trace_callback(trace)
+                yield connection
+
+    waiting = sa.SpendLedger(TracedConnections(db, busy_timeout_s=10), policy, clock=clock)
+    with closing(sqlite3.connect(db)) as writer, ThreadPoolExecutor(max_workers=1) as pool:
+        writer.execute("BEGIN IMMEDIATE")
+        try:
+            pending = pool.submit(reserve, waiting, op=op)
+            assert started.wait(5), "reserve never attempted to acquire the writer lock"
+            assert not pending.done()
+            kill.touch()
+        finally:
+            writer.rollback()
+        result = pending.result(timeout=10)
+
     assert (result.status, result.reason) == ("REFUSED", "KILL_FILE_ENGAGED")
     assert not result.admitted and not result.replayed and result.receipt is None
     assert events(db) == before
