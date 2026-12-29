@@ -34,6 +34,18 @@ prompt. This default path performs no HTTP calls. A mismatch stops the check.
 Reconcile the approved release and the actual served model before continuing.
 Do not substitute an eligible alias for different weights.
 
+For a single offline check of all six activation settings, run
+`python -B -m tools.check_blackwell_operator --configuration`. The command
+reports all local errors in `configuration_errors` and the independent route
+comparison in `route_result`. For example, a valid alias can fail the route
+comparison while a missing digest and invalid ports also need correction.
+Exit 0 with `CONFIGURATION_ONLY` means the settings pass the worker's format
+checks and the alias matches the restricted route. If settings differ between
+the two reads, the check returns `CONFIGURATION_CHANGED` and exits 2.
+This mode makes no network requests. It cannot verify weights, the target GPU,
+forward destinations, meter credentials or execution policy. Run it separately
+from `--probe`.
+
 After independently verifying the artifact and both forwards, use
 `python -B -m tools.check_blackwell_operator --probe`. It requires the explicit
 configuration below, runs the full governance decision without emitting a
@@ -42,6 +54,32 @@ check blocked. Exit 0 applies only to the checks performed. No mode starts
 the daemon, requests inference, measures a job window or authorizes execution.
 The fixed JSON fields omit model and GPU identifiers, ports, keys and raw
 transport errors. The probe cannot certify a remote artifact or deployment.
+
+### Check enrollment prerequisites
+
+After verifying the release and private forwards, run
+`python -B -m tools.check_blackwell_operator --enrollment-probe` from
+the **operator's network namespace**. The runtime image includes the CLI in
+`/app/tools` for an authorized operator shell. No HTTP endpoint runs it.
+A successful probe on a workstation
+only describes that workstation. The command uses the existing trust map
+validator and requires at least one pinned public key scoped solely to
+`blackwell-primary`. A shared or legacy key alone cannot pass. It checks
+configuration, route and governance before any forward request.
+
+The probe reads model inventory on both sides of a pair of authenticated
+meter observations. It waits up to six seconds for a later sample with
+a higher cumulative counter on the same GPU and counter epoch. A reset,
+regression, conflicting same-time sample or observed setting change blocks
+the check. Exit 2 includes a reason in the JSON report. Check the private
+meter and its audience if the counter fails to advance. Avoid enabling
+inference to force a new reading.
+
+Exit 0 with `ENROLLMENT_PROBE_ONLY` describes these observations only.
+Other GPU work can advance the counter. This command cannot enroll a node,
+attest to loaded weights, prove signer possession, attribute energy to a
+job or approve a start. Keep the independent signer and executor steps in
+the [operator lifecycle](runbooks/governed-operator-lifecycle.md).
 
 ## Explicit activation
 
