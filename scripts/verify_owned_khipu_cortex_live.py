@@ -38,6 +38,9 @@ BANNED_RECEIPT_KEYS = {
 }
 
 
+LAMBDA_CASE = Path(__file__).resolve().parents[1] / "tests/fixtures/owned-khipu/lambda-formal-status.json"
+
+
 class LiveProofError(RuntimeError):
     pass
 
@@ -219,6 +222,7 @@ def verify_inference(
     inference: dict[str, Any],
     headers: dict[str, str],
     expected_source: str,
+    prompt: str = PROMPT,
 ) -> dict[str, Any]:
     require(inference.get("schema") == RESPONSE_SCHEMA, "inference schema drift")
     require(inference.get("source_revision") == expected_source, "inference source drift")
@@ -273,7 +277,7 @@ def verify_inference(
     require(payload.get("tool_execution") is False, "receipt claims tool execution")
     require(payload.get("authority_state") == "NO_ACTION_AUTHORITY", "receipt authority drift")
     require(not (walk_keys(receipt) & BANNED_RECEIPT_KEYS), "receipt contains forbidden raw fields")
-    require(PROMPT not in canonical_bytes(receipt).decode("utf-8"), "raw prompt persisted in receipt")
+    require(prompt not in canonical_bytes(receipt).decode("utf-8"), "raw prompt persisted in receipt")
     signature = receipt.get("signature") or {}
     require(signature.get("status") == "UNSIGNED_RUNTIME", "receipt signature honesty drift")
     require(signature.get("durable") is False, "receipt mislabeled durable")
@@ -304,6 +308,50 @@ def verify_inference(
     }
 
 
+def assess_lambda_answer(output: str, evidence: list[dict], citations: list[str], case: dict) -> dict:
+    """Score only the fixture's cited, two-field answer. Never retain its text."""
+    handle = case["evidence_handle"]
+    prefix, separator, body = output.strip().partition(" ")
+    cited = (
+        prefix == f"[{handle}]"
+        and handle in citations
+        and any(
+            item.get("node_id") == handle and item.get("source") == case["evidence_source"]
+            for item in evidence
+        )
+    )
+
+    def unique_fields(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("duplicate field")
+        return dict(pairs)
+
+    fields = None
+    if separator and prefix.startswith("[") and prefix.endswith("]"):
+        try:
+            fields = json.loads(body, object_pairs_hook=unique_fields)
+        except (ValueError, RecursionError):
+            pass
+    expected = case["expected_answer"]
+    if not isinstance(fields, dict):
+        answer_status = "HUMAN_REVIEW"
+    elif (
+        set(fields) == set(expected)
+        and fields["formal_status"] == expected["formal_status"]
+        and fields["can_authorize_action"] is expected["can_authorize_action"]
+    ):
+        answer_status = "PASS"
+    else:
+        answer_status = "FAIL"
+    return {
+        "case_id": case["case_id"],
+        "status": answer_status if cited else "FAIL",
+        "answer_fields": answer_status,
+        "supporting_citation": "PASS" if cited else "FAIL",
+        "references": case["references"],
+    }
+
+
 def write_report(path: Path, report: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -311,18 +359,23 @@ def write_report(path: Path, report: dict[str, Any]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base-url", default="https://a-11-oy.com")
+    parser.add_argument("--base-url", help="Override the origin for this proof.")
     parser.add_argument("--expected-source", required=True)
     parser.add_argument("--report", required=True, type=Path)
+    parser.add_argument("--lambda-acceptance", action="store_true",
+                        help="Also require the structured Lambda answer and its formal evidence citation.")
     args = parser.parse_args()
+    case = json.loads(LAMBDA_CASE.read_text(encoding="utf-8")) if args.lambda_acceptance else None
+    prompt = case["prompt"] if case else PROMPT
     expected = args.expected_source.strip().lower()
-    base = args.base_url.rstrip("/")
+    default_origin = "https://szlholdings-a11oy.hf.space" if case else "https://a-11-oy.com"
+    base = (args.base_url or default_origin).rstrip("/")
     report: dict[str, Any] = {
         "schema": "szl.a11oy.owned-khipu-live-proof/v1",
         "state": "FAILED",
         "base_url_sha256": text_sha256(base),
         "expected_source": expected,
-        "prompt_sha256": text_sha256(PROMPT),
+        "prompt_sha256": text_sha256(prompt),
         "prompt_or_output_text_persisted": False,
     }
     try:
@@ -342,18 +395,26 @@ def main() -> int:
         last_status = 0
         inference: dict[str, Any] = {}
         inference_headers: dict[str, str] = {}
-        for inference_attempt in range(1, 4):
+        # One acceptance case is one observed attempt, including an upstream failure.
+        attempt_limit = 1 if case else 3
+        for inference_attempt in range(1, attempt_limit + 1):
             last_status, inference, inference_headers = request_json(
                 f"{base}/api/v2/governed-infer",
-                payload={"prompt": PROMPT, "max_new_tokens": 64, "k": 3},
+                payload={"prompt": prompt, "max_new_tokens": 64, "k": 3},
                 timeout=300.0,
             )
             if last_status == 200:
                 break
-            if inference_attempt != 3:
+            if inference_attempt != attempt_limit:
                 time.sleep(20.0)
         require(last_status == 200, f"owned inference failed: HTTP {last_status} error={inference.get('error')}")
-        evidence = verify_inference(inference, inference_headers, expected)
+        evidence = verify_inference(inference, inference_headers, expected, prompt)
+        if case:
+            payload = inference["receipt"]["payload"]
+            require(payload.get("prompt_sha256") == report["prompt_sha256"],
+                    "Lambda acceptance receipt prompt mismatch")
+            require(payload.get("evidence_set_sha256") == evidence["evidence_set_sha256"],
+                    "Lambda acceptance receipt evidence mismatch")
 
         status, anatomy, _ = request_json(f"{base}/api/v2/anatomy/last", timeout=60.0)
         require(status == 200, "Anatomy readback failed")
@@ -384,9 +445,17 @@ def main() -> int:
                 "evidence": evidence,
             }
         )
+        if case:
+            report["structural_proof"] = "VERIFIED"
+            assessment = assess_lambda_answer(
+                inference["output"], inference["evidence_handles"], inference["citations"], case,
+            )
+            report["semantic_acceptance"] = assessment
+            if assessment["status"] != "PASS":
+                report["state"] = "REVIEW_REQUIRED" if assessment["status"] == "HUMAN_REVIEW" else "FAILED"
         write_report(args.report, report)
         print(json.dumps(report, sort_keys=True))
-        return 0
+        return 0 if report["state"] == "VERIFIED" else 2
     except Exception as exc:
         report["error_type"] = type(exc).__name__
         report["error"] = str(exc)[:2000]
