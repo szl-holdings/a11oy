@@ -52,6 +52,7 @@ const EP_RESIDUAL = "/api/a11oy/v1/pinn/residual";
 // stdlib PINN on a BVP with a closed-form solution -> auditable MODELED residual +
 // rel-L2 error, citing the physical_bounds_certificate). See szl_pinn_residual.py.
 const EP_RESIDUAL_EVAL = "/api/a11oy/v1/pinn/residual/evaluate";
+const EP_HEAT = "/api/a11oy/v1/pinn/heat-verification";
 
 // ---------------------------------------------------------------------------
 // Surface headline honesty label (single source of truth for the frontier index).
@@ -569,6 +570,79 @@ function _human(x) {
 // indicator, the measured-scalar chips, the bounds readout, residual status, and the
 // interactive controls (iso threshold / splats / arrows / residual displacement).
 // ---------------------------------------------------------------------------
+function _heatSummary(report) {
+  if (!report || report.schema !== "szl.heat.verification.v2" ||
+      report.scope !== "SYNTHETIC_CODE_VERIFICATION" ||
+      report.production_authority !== false || report.passed !== true ||
+      report.willay_status !== "STATIC_CHECKED_UNQUALIFIED" ||
+      report.quartet_status !== "PROPOSAL_ONLY" ||
+      report.controls_rejected !== 4 || report.controls_total !== 4 ||
+      !/^[a-f0-9]{64}$/.test(report.numerical_sha256 || "") ||
+      !Array.isArray(report.lanes) || report.lanes.length !== 2) {
+    throw new Error("Incomplete heat evidence");
+  }
+  const lines = [0.1, 0.3].map(target => {
+    const lane = report.lanes.find(item => item && item.cfl_target === target);
+    if (!lane || !Number.isFinite(lane.final_order) ||
+        lane.final_order < 1.8 || lane.final_order > 2.2 ||
+        !Number.isFinite(lane.peak_mass_drift) ||
+        lane.peak_mass_drift < 0 || lane.peak_mass_drift > 1e-12) {
+      throw new Error("Invalid heat metrics");
+    }
+    return `CFL ${target}: order ${lane.final_order.toFixed(4)}, mass drift ${_sci(lane.peak_mass_drift)}`;
+  });
+  return ["Numerical checks passed · 4/4 negative controls rejected", ...lines,
+    "Willay static check · Quartet proposal reference · No release approval"].join("\n");
+}
+
+function _heatPanel() {
+  const panel = document.createElement("section");
+  panel.id = "pinn-heat-verification";
+  panel.style.cssText = "border:1px solid #1d2a36;border-radius:8px;padding:10px;background:#0a1117cc";
+  const title = document.createElement("strong");
+  title.textContent = "Synthetic periodic heat verification";
+  const status = document.createElement("div");
+  status.setAttribute("role", "status");
+  status.style.cssText = "white-space:pre-line;overflow-wrap:anywhere;line-height:1.6";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Load verification results";
+  button.style.cssText = "display:block;margin-top:6px;border:1px solid #407f85;border-radius:6px;padding:7px 10px;font:inherit;color:#9dece4;background:#102529;cursor:pointer";
+  panel.append(title, status, button);
+  let pending = null;
+  async function load() {
+    if (pending) return;
+    const controller = new AbortController();
+    pending = controller;
+    button.disabled = true;
+    status.textContent = "Loading results…";
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(EP_HEAT, {cache: "no-store", mode: "same-origin",
+        redirect: "error", headers: {Accept: "application/json"}, signal: controller.signal});
+      if (!response.ok) throw new Error("Unavailable");
+      const summary = _heatSummary(await response.json());
+      if (pending === controller && !controller.signal.aborted) status.textContent = summary;
+    } catch {
+      if (pending === controller) status.textContent = "Could not verify the results. Try again.";
+    } finally {
+      clearTimeout(timer);
+      if (pending === controller) {
+        pending = null;
+        button.disabled = false;
+        button.textContent = "Refresh verification results";
+      }
+    }
+  }
+  button.addEventListener("click", load);
+  _handles.push({stop() {
+    button.removeEventListener("click", load);
+    if (pending) pending.abort();
+    pending = null;
+  }});
+  return panel;
+}
+
 function _buildHUD() {
   // Compact chrome (title bar + honesty pills + legend + description/citations) is
   // provided by the shared showcase; the cert/bounds/residual/control panels fold into
@@ -634,6 +708,7 @@ function _buildHUD() {
   residEval.style.cssText = "border:1px solid #1d2a36;border-radius:8px;padding:8px 10px;background:#0a1117cc;font-size:11px";
   residEval.innerHTML = "<div style='color:#9fb1bf'>in-request PINN residual: computing…</div>";
   wrap.appendChild(residEval);
+  wrap.appendChild(_heatPanel());
 
   // ---- controls ----
   const ctrls = document.createElement("div");
@@ -1056,7 +1131,7 @@ function unmount() {
 export default {
   id: ID,
   title: TITLE,
-  endpoints: [EP_CERT, EP_LIMITS, EP_RESIDUAL, EP_RESIDUAL_EVAL],
+  endpoints: [EP_CERT, EP_LIMITS, EP_RESIDUAL, EP_RESIDUAL_EVAL, EP_HEAT],
   mount,
   unmount,
   // exposed for tests / introspection (not part of the shell contract)

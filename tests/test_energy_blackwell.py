@@ -45,7 +45,7 @@ def peers(tmp_path):
             self.wfile.write(raw)
 
         def do_GET(self):
-            self.respond(state.inventory)
+            self.respond(state.properties if self.path == "/props" else state.inventory)
 
         def do_POST(self):
             state.request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -256,6 +256,26 @@ def test_changed_inventory_after_completion_cannot_create_receipts(peers, monkey
     monkeypatch.setattr(op._Blackwell, "generate", rotate)
     assert peers.daemon.run_once() == []
     assert [method for method, _, _ in peers.calls] == ["GET", "POST", "GET"]
+    assert not peers.chain and peers.daemon.status()["jobs_done"] == 0
+    assert not peers.daemon.status()["window_fresh"]
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_contradictory_inventory_blocks_dispatch_or_receipt(peers, monkeypatch, when):
+    conflict = {"data": [{"id": MODEL}], "models": [{"name": MODEL, "model": "other"}]}
+    if when == "before":
+        peers.inventory = conflict
+    else:
+        original = op._Blackwell.generate
+
+        def rotate(node):
+            tokens = original(node)
+            peers.inventory = conflict
+            return tokens
+
+        monkeypatch.setattr(op._Blackwell, "generate", rotate)
+    assert peers.daemon.run_once() == []
+    assert [m for m, _, _ in peers.calls] == (["GET"] if when == "before" else ["GET", "POST", "GET"])
     assert not peers.chain and peers.daemon.status()["jobs_done"] == 0
     assert not peers.daemon.status()["window_fresh"]
 
@@ -542,6 +562,21 @@ def test_inventory_refuses_ambiguous_input(monkeypatch, capsys, raw):
     doc = _captured(monkeypatch, capsys, raw, 2)
     assert doc["result"] == "INVENTORY_INVALID"
     assert doc["pin"] == doc["observed_route"] == "NOT_CHECKED"
+
+
+@pytest.mark.parametrize("extra", [
+    {"models": None}, {"models": []}, {"models": [None]}, {"models": [{}]},
+    {"models": [{"name": MODEL, "model": MODEL}, {"name": MODEL, "model": MODEL}]},
+    {"models": [{"name": MODEL, "model": "other"}]},
+    {"models": [{"name": "other", "model": MODEL}]},
+    {"models": [{"name": MODEL, "model": MODEL, "error": None}]},
+])
+def test_inventory_rejects_conflicting_companion_list(monkeypatch, capsys, extra):
+    monkeypatch.setattr(op, "_blackwell_route_check", lambda _: pytest.fail("invalid input routed"))
+    raw = json.dumps({"data": [{"id": MODEL}], **extra}).encode()
+    result = _captured(monkeypatch, capsys, raw, 2)
+    assert result["result"] == "INVENTORY_INVALID"
+    assert result["pin"] == result["observed_route"] == "NOT_CHECKED"
 
 
 @pytest.mark.parametrize("configured,observed,pin,route,expected", [
@@ -1354,3 +1389,139 @@ def test_worker_rechecks_governance_switch_after_policy(peers, monkeypatch, star
         assert peers.daemon.run_once() == []
         assert peers.daemon.status()["work_mode_reason"] == "governance_denied"
     assert not hasattr(peers, "request") and not peers.chain
+
+
+@pytest.mark.parametrize("change,ok", [
+    ({}, True), ({"aliases": [], "model_aliases": [MODEL]}, True),
+    ({"model_alias": [MODEL]}, False), ({"model_alias": None}, False),
+    ({"model_alias": "other"}, False), ({"aliases": [MODEL, "other"]}, False),
+    ({"model_aliases": None}, False), ({"aliases": MODEL}, False),
+    ({"model_path": "private.gguf"}, False), ({"model_path": None}, False),
+    ({"error": None}, False),
+])
+def test_listener_file_properties(change, ok):
+    from tools import check_blackwell_operator as check
+
+    path = "/private.gguf"
+    props = {"model_path": path, "model_alias": MODEL, **change}
+    assert check._props_match(props, MODEL, path) is ok
+
+
+@pytest.mark.parametrize("fault,expected,count", [
+    ("ok", "LISTENER_FILE_MATCH_ONLY", 4),
+    ("bad_pin", "DIGEST_INVALID", 0), ("route", "ROUTE_MODEL_MISMATCH", 0),
+    ("ollama", "MODEL_PORT_INVALID", 0), ("shared", "PORTS_NOT_DISTINCT", 0),
+    ("invalid_meter", "METER_PORT_INVALID", 0),
+    ("relative", "FILE_UNAVAILABLE", 0), ("shard", "FILE_UNAVAILABLE", 0),
+    ("missing", "FILE_UNAVAILABLE", 0), ("link", "FILE_UNAVAILABLE", 0),
+    ("inventory", "INVENTORY_MISMATCH", 1), ("alias", "PROPERTIES_MISMATCH", 2),
+    ("rotate", "CONFIGURATION_CHANGED", 1), ("exception", "LISTENER_UNAVAILABLE", 2),
+    ("header", "INVALID_GGUF_HEADER", 2), ("digest", "FILE_DIGEST_MISMATCH", 2),
+    ("other_id", "INVENTORY_MISMATCH", 3), ("switched", "PROPERTIES_MISMATCH", 4),
+    ("replaced", "FILE_CHANGED", 4), ("late_config", "CONFIGURATION_CHANGED", 4),
+    ("late_route", "ROUTE_CHANGED", 4),
+])
+def test_listener_file_checks_both_sides(tmp_path, monkeypatch, capsys, fault, expected, count):
+    import hashlib
+    from tools import check_blackwell_operator as check
+
+    path = tmp_path.resolve() / "private.gguf"
+    if fault == "shard":
+        path = path.with_name("private-00001-of-00002.gguf")
+    data = b"bad!" if fault == "header" else b"GGUFfixture"
+    if fault != "missing":
+        path.write_bytes(data)
+    if fault == "link":
+        link = path.with_name("link.gguf")
+        link.symlink_to(path)
+        path = link
+    supplied = path.name if fault == "relative" else str(path)
+    digest = hashlib.sha256(data).hexdigest()
+    env = _local_settings()
+    env.pop("A11OY_ENERGY_BLACKWELL_ONLY")
+    env.pop("A11OY_BLACKWELL_GPU_UUID")
+    env.pop("A11OY_BLACKWELL_METER_FORWARD_PORT")
+    env["A11OY_BLACKWELL_MODEL_SHA256"] = {"bad_pin": "x", "digest": "b" * 64}.get(fault, digest)
+    if fault == "route":
+        env["A11OY_BLACKWELL_MODEL_ID"] = "other-model"
+    if fault == "ollama":
+        env["A11OY_BLACKWELL_FORWARD_PORT"] = "11434"
+    if fault in {"shared", "invalid_meter"}:
+        env["A11OY_BLACKWELL_METER_FORWARD_PORT"] = "1024" if fault == "shared" else "bad"
+    calls = []
+
+    def get(port, endpoint):
+        assert port == 1024
+        calls.append(endpoint)
+        if (len(calls) == 1 and fault == "rotate") or (len(calls) == 4 and fault == "late_config"):
+            os.environ["A11OY_BLACKWELL_FORWARD_PORT"] = "3000"
+        if endpoint == "/v1/models":
+            if fault == "inventory" or (fault == "other_id" and len(calls) == 3):
+                return {"data": [{"id": MODEL, "aliases": ["other"]}]}
+            return {"data": [{"id": MODEL}]}
+        assert endpoint == "/props"
+        if fault == "exception":
+            raise ValueError(str(path))
+        if len(calls) == 4:
+            if fault == "late_route":
+                monkeypatch.setattr(op, "_blackwell_route_check", lambda _: "PRIVATE_ROUTE_UNAVAILABLE")
+            if fault == "replaced":
+                new = path.with_suffix(".new")
+                new.write_bytes(data)
+                new.replace(path)
+        return {"model_path": "other" if fault == "switched" and len(calls) == 4 else str(path),
+                "model_alias": "other" if fault == "alias" else MODEL}
+
+    monkeypatch.setattr(op, "_forward_json", get)
+    if count < 2 or fault in {"exception", "alias"}:
+        monkeypatch.setattr(check, "_hash_bytes", lambda *_: pytest.fail("unexpected read"))
+    with patch.dict(os.environ, env, clear=True):
+        assert check.main(["--listener-file", supplied]) == (0 if fault == "ok" else 2)
+    out = capsys.readouterr()
+    report = json.loads(out.out)
+    assert report["mode"] == "listener_file" and report["result"] == expected
+    assert calls == (["/v1/models", "/props"] * 2)[:count]
+    if expected in {"ROUTE_CHANGED", "CONFIGURATION_CHANGED"}:
+        assert report["route"] == "NOT_CHECKED"
+    assert report["policy"] == report["meter_and_inventory"] == "NOT_CHECKED"
+    assert all(report[key] is False for key in (
+        "artifact_verified", "production_ready", "execution_authority", "billable",
+        "inference_requested", "receipt_emitted"))
+    assert not out.err and all(s not in out.out for s in (digest, path.name, MODEL, "1024", "other-model"))
+
+
+@pytest.mark.parametrize("fault,passed", [
+    ("ok", True), ("duplicate", False), ("large", False), ("redirect", False),
+])
+def test_listener_file_real_loopback(peers, tmp_path, capsys, fault, passed):
+    import hashlib
+    from tools import check_blackwell_operator as check
+
+    path = tmp_path.resolve() / "local.gguf"
+    path.write_bytes(b"GGUFtest")
+    os.environ["A11OY_BLACKWELL_MODEL_SHA256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    peers.properties = {"model_alias": MODEL, "model_path": str(path)}
+    if fault == "duplicate":
+        peers.properties = b'{"model_path":"wrong",' + json.dumps(peers.properties).encode()[1:]
+    if fault == "large":
+        peers.properties["extra"] = "x" * 65536
+    if fault == "redirect":
+        peers.status = 302
+    assert check.main(["--listener-file", str(path)]) == (0 if passed else 2)
+    value = json.loads(capsys.readouterr().out)["result"]
+    assert value == ("LISTENER_FILE_MATCH_ONLY" if passed else "LISTENER_UNAVAILABLE")
+    count = 4 if passed else 1 if fault == "redirect" else 2
+    assert [(m, p) for m, p, _ in peers.calls] == ([("GET", "/v1/models"), ("GET", "/props")] * 2)[:count]
+    for _, _, headers in peers.calls:
+        assert "Authorization" not in headers and "X-SZL-Meter-Signature" not in headers
+        assert "never-send" not in str(headers)
+    assert not hasattr(peers, "request") and not peers.chain
+
+
+def test_listener_file_excludes_other_modes():
+    from tools import check_blackwell_operator as check
+
+    with pytest.raises(SystemExit):
+        check.main(["--listener-file", "x", "--probe"])
+    with pytest.raises(ValueError, match="choose one"):
+        check.check(listener_file="x", model_file="x")
