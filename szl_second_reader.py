@@ -693,6 +693,54 @@ def replay_coding_review(record: dict, *, payload_digest: str, weights=None,
     return result
 
 
+def check_coding_evidence(record: dict, *, payload_digest: str, task: str, proposal: str,
+                          suite_sha256: str, required_cases: list[str] | tuple[str, ...],
+                          report: dict,
+                          weights=None, reader_id: str = DEFAULT_READER_ID,
+                          max_proposal_chars: Optional[int] = None) -> dict:
+    """Reconcile an advisory score and independent tests of this exact proposal.
+
+    The operator supplies the retained receipt digest, original task, approved
+    suite digest and case IDs independently of the runner. Only pass reports
+    obtained directly from a trusted runner. This comparison cannot establish
+    who ran the tests. It executes no proposal and authorizes no release.
+    """
+    def result(reason):
+        return {"status": "HOLD" if reason else "HUMAN_REVIEW", "reason": reason,
+                "advisory": True, "release_authorized": False, "public_route": PUBLIC_ROUTE}
+
+    if (type(task) is not str or not task.strip() or type(proposal) is not str
+            or not proposal.strip() or type(suite_sha256) is not str
+            or not re.fullmatch(r"[0-9a-f]{64}", suite_sha256)
+            or type(required_cases) not in (list, tuple)
+            or not required_cases
+            or any(type(case) is not str or not _CHECK_ID.fullmatch(case)
+                   for case in required_cases)
+            or len(set(required_cases)) != len(required_cases)):
+        return result("INVALID_TEST_CONTRACT")
+    try:
+        replay = replay_coding_review(
+            record, payload_digest=payload_digest, task=task, proposal=proposal,
+            weights=weights, reader_id=reader_id, max_proposal_chars=max_proposal_chars,
+        )
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        return result("REPLAY_MISMATCH")
+    if replay["status"] != szl_verify_nine.ADMITTED:
+        return result("REVIEW_DENIED")
+    binding = {"prompt_sha256": record["prompt_sha256"],
+               "answer_sha256": record["answer_sha256"], "suite_sha256": suite_sha256}
+    if (type(report) is not dict or set(report) != set(binding) | {"cases"}
+            or any(type(report[key]) is not str or report[key] != value
+                   for key, value in binding.items())):
+        return result("TEST_BINDING_MISMATCH")
+    cases = report["cases"]
+    if type(cases) is not dict or set(cases) != set(required_cases):
+        return result("TEST_COVERAGE_MISMATCH")
+    if any(type(value) is not str or value != "PASS" for value in cases.values()):
+        return result("TESTS_NOT_PASSED")
+    return result(None)
+
+
 def coding_review_sync(task: str, *, declared: str, weights=None,
                        reader_id: str = DEFAULT_READER_ID,
                        max_proposal_chars: Optional[int] = None) -> dict:

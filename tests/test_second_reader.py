@@ -651,6 +651,62 @@ def test_coding_replay_binds_caller_weights_and_optional_text(monkeypatch, last,
     assert dag.depth() == len(p.calls) == len(r.calls) == 1
 
 
+def _evidence_case(monkeypatch, scores=(0.97, 0.8, 0.8, 0.75)):
+    ids = [c["id"] for c in sr.CODING_CHECKS]
+    proposer = StubVoter(sr.DEFAULT_PROPOSER_ID, ANSWER, model_id=sr.CODING_PAIR[0][1])
+    reader = StubVoter(sr.DEFAULT_READER_ID, _scores_text(scores, ids),
+                       model_id=sr.CODING_PAIR[1][1])
+    dag = RecordingDag()
+    monkeypatch.setattr(sr, "_default_lookup", {proposer.VOTER_ID: proposer,
+                                                reader.VOTER_ID: reader}.get)
+    monkeypatch.setattr(szl_khipu, "get_dag", lambda *args: dag)
+    review = sr.coding_review_sync(QUESTION, declared="PUBLIC", max_proposal_chars=1000)
+    record = review["replay"]
+    monkeypatch.setattr(sr, "_default_lookup", lambda _: pytest.fail("unexpected voter"))
+    monkeypatch.setattr(szl_khipu, "get_dag", lambda *args: pytest.fail("unexpected receipt"))
+    report = {"prompt_sha256": record["prompt_sha256"], "answer_sha256": record["answer_sha256"],
+              "suite_sha256": "a"*64, "cases": {"boundary": "PASS", "examples": "PASS"}}
+    return dict(record=record, payload_digest=dag.tail(1)[0]["payload_digest"],
+                task=QUESTION, proposal=ANSWER, max_proposal_chars=1000,
+                suite_sha256="a"*64, required_cases=("examples", "boundary"), report=report)
+
+
+def test_coding_evidence_preserves_advisory_boundary(monkeypatch):
+    data = _evidence_case(monkeypatch)
+    assert data["record"]["gm"] == 0.826
+    assert sr.check_coding_evidence(**data) == {
+        "status": "HUMAN_REVIEW", "reason": None, "advisory": True,
+        "release_authorized": False, "public_route": "BLOCKED"}
+    denied = _evidence_case(monkeypatch, (0.97, 0.97, 0.97, 0))
+    assert sr.check_coding_evidence(**denied)["reason"] == "REVIEW_DENIED"
+
+
+@pytest.mark.parametrize("outcome", ["FAIL", "SKIP", "ERROR", "pass", "", True, 1, None, [], {}])
+def test_admitted_review_never_overrides_tests(monkeypatch, outcome):
+    data = _evidence_case(monkeypatch)
+    data["report"]["cases"]["boundary"] = outcome
+    answer = sr.check_coding_evidence(**data)
+    assert answer["reason"] == "TESTS_NOT_PASSED" and answer["status"] == "HOLD"
+    assert answer["release_authorized"] is False
+
+
+def test_coding_evidence_requires_exact_coverage_and_policy(monkeypatch):
+    data = _evidence_case(monkeypatch)
+    for cases in (None, {}, {"examples": "PASS"}, dict(data["report"]["cases"], extra="PASS")):
+        changed = dict(data, report=dict(data["report"], cases=cases))
+        assert sr.check_coding_evidence(**changed)["reason"] == "TEST_COVERAGE_MISMATCH"
+    for required in ([], "examples", ["examples"]*2, [None], ["Bad ID"], [""]):
+        assert sr.check_coding_evidence(**dict(data, required_cases=required))["status"] == "HOLD"
+    for k, v in (("proposal", ANSWER+" "), ("task", QUESTION+"x"), ("weights", [1, 1, 1, 2]),
+                 ("reader_id", sr.ULTRA_READER_ID), ("max_proposal_chars", 999),
+                 ("record", {}), ("payload_digest", "b"*64), ("proposal", None),
+                 ("task", None), ("suite_sha256", "bad"), ("report", None)):
+        assert sr.check_coding_evidence(**dict(data, **{k: v}))["status"] == "HOLD"
+    for name in ("prompt_sha256", "answer_sha256", "suite_sha256", "extra"):
+        changed = dict(data, report=dict(data["report"], **{name: "b"*64}))
+        assert sr.check_coding_evidence(**changed)["reason"] == "TEST_BINDING_MISMATCH"
+
+
 def test_coding_pair_withholds_unreviewed_or_rejected_text(monkeypatch):
     ids = [c["id"] for c in sr.CODING_CHECKS]
     ok = _scores_text((0.95,) * 4, ids)
