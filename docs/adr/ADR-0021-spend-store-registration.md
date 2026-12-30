@@ -3,14 +3,14 @@
 
 # ADR-0021: register the spend store, isolated from the process-wide write fence
 
-- **Status:** Proposed 2026-12-29. The owner chose "keep the rest of a11oy saving" when the spend store breaks, which also approved the two-PR plan below. Both PRs are **ROADMAP** until they merge. Nothing calls the ledger in either PR, the cap stays $0 and no provider is priced, so spending stays BLOCKED.
+- **Status:** The owner approved the two-step registration plan. [PR A](https://github.com/szl-holdings/a11oy/pull/5049) added compatible deploy checks. PR B registers the isolated store. Production spend remains BLOCKED with a zero cap and no provider pricing.
 - **Implements:** ADR-0020 rollout step 1.
 - **Amends:** ADR-0001, Decision item "A store that still cannot be restored is BLOCKED" (the process-wide fence) and the list of store paths.
 - **Code:**
   - PR A: the six deploy checks listed under Context, their tests, and the deploy-helper pins in `tools/check_copy_sync_lockstep.py`.
   - PR B: `a11oy_state_store.py`, `szl_spend_admission.py`, their tests and docs.
 
-## Context
+## Context before registration
 
 ADR-0020's ledger opens its database only through `a11oy_state_store`. Until a store named `spend` is registered, `open_default()` answers `SPEND_STORE_NOT_REGISTERED`. Registering it touches four things that a new store has never had to handle before:
 

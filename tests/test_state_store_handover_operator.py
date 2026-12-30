@@ -208,16 +208,6 @@ def test_heartbeat_rechecked_after_durable_intent(world):
     assert report["reason"] == "HEARTBEAT_NOT_FRESH" and backend.submits == 0
 
 
-# ADR-0021: the commit after spend joins STORES. Part B registers it for real.
-SPEND = ss.StoreSpec("spend", "sqlite", "spend/spend_a11oy.sqlite3", None, None,
-                     "a11oy/spend/spend_a11oy.sqlite3")
-
-
-@pytest.fixture
-def spend_registered(monkeypatch):
-    monkeypatch.setattr(ss, "STORES", ss.STORES + (SPEND,))
-
-
 def repinned(world, change):
     backend = world[0]
     head = backend.head()
@@ -245,17 +235,17 @@ def released_request(world, **overrides):
     return request
 
 
-def test_never_written_spend_does_not_block_request(spend_registered, world):
+def test_never_written_spend_does_not_block_request(world):
     expected = repinned(world, lambda head: head["snapshots"].pop("spend"))
     request = released_request(world, expected=expected)
     assert "spend" not in request["snapshots"]
 
 
-def test_snapshotted_spend_is_covered(spend_registered, world):
+def test_snapshotted_spend_is_covered(world):
     assert "spend" in released_request(world)["snapshots"]
 
 
-def test_missing_core_store_blocks_with_spend_registered(spend_registered, world):
+def test_missing_core_store_blocks_with_spend_registered(world):
     expected = repinned(world, lambda head: head["snapshots"].pop("khipu_repl"))
     assert run(world, execute=True, expected=expected)["reason"] == "REQUIRED_SNAPSHOT_COVERAGE_MISSING"
     assert world[0].submits == 0

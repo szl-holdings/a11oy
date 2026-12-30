@@ -12,10 +12,10 @@ is unknown. A reservation that is never closed expires at its deadline and is
 charged in full. The cap counts committed spend plus everything still
 reserved, so racing callers cannot overrun it.
 
-Status: ROADMAP in production. Nothing imports this module, it serves no
-route, and a11oy_state_store does not list its store yet, so the /ask fan-out
-in a11oy_v4_agent stays BLOCKED. Prices and the cap are the operator's: the
-default cap is $0 and no provider is priced, so every reservation is refused.
+a11oy_state_store registers the isolated spend store (ADR-0021). The runtime
+does not open this ledger at boot or use it for provider calls. The /ask
+fan-out in a11oy_v4_agent stays BLOCKED. The default cap is $0 and no provider
+is priced by default, so every reservation is refused under that policy.
 """
 import base64
 import contextlib
@@ -193,7 +193,7 @@ class Policy:
 SCHEMA = "szl.spend_admission/v1"
 EVENT_SCHEMA = "szl.spend_admission.event/v1"
 EVENT_PAYLOAD_TYPE = "application/vnd.szl.spend-admission.event.v1+json"
-# Reserved for the a11oy_state_store registration (ADR-0020, rollout step 1).
+# Registered in a11oy_state_store, isolated from the process-wide fence (ADR-0021).
 STORE_LABEL = "spend"
 GENESIS = "0" * 64
 MAX_TOKENS = 10_000_000
@@ -390,9 +390,13 @@ class ManagedConnections:
         self._store = store
         self.label = label
 
-    def _require_registered(self) -> None:
-        if self.label not in self._store.stores:
-            raise LedgerUnavailable("SPEND_STORE_NOT_REGISTERED")
+    def _store_error(self) -> Optional[str]:
+        state = self._store.stores.get(self.label)
+        if state is None:
+            return "SPEND_STORE_NOT_REGISTERED"
+        if state.health == "BLOCKED":
+            return "STATE_STORE_BLOCKED_" + self.label.upper()
+        return None
 
     def _fence_code(self) -> Optional[str]:
         import a11oy_state_store as ss
@@ -408,25 +412,24 @@ class ManagedConnections:
         return epoch, str(store.claim_kind or "")
 
     def exists(self) -> bool:
-        self._require_registered()
+        code = self._store_error()
+        if code is not None:
+            raise LedgerUnavailable(code)
         return self._store.local_path(self.label).is_file()
 
     def write_blocked(self) -> Optional[str]:
-        if self.label not in self._store.stores:
-            return "SPEND_STORE_NOT_REGISTERED"
-        code = self._fence_code()
+        code = self._store_error() or self._fence_code()
         if code is None and not self._store.writable():
             code = self._store.fence_reason()
         return code
 
     @contextlib.contextmanager
     def open(self, write: bool) -> Iterator[sqlite3.Connection]:
-        self._require_registered()
         store = self._store
+        code = self.write_blocked() if write else self._store_error()
+        if code is not None:
+            raise LedgerUnavailable(code)
         if write:
-            code = self.write_blocked()
-            if code is not None:
-                raise LedgerUnavailable(code)
             # The local role cannot see a takeover this writer has not heard about,
             # so confirm the lease against the dataset; never while holding the permit.
             store.confirmed_writer()

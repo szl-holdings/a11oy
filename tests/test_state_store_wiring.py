@@ -52,6 +52,7 @@ def test_spec_paths_match_what_the_modules_derive(v2):
         "unay": "unay/unay_a11oy.sqlite",
         "khipu_lmdb": "unay/khipu_lmdb_a11oy",
         "khipu_repl": "unay/khipu_repl_a11oy",
+        "spend": "spend/spend_a11oy.sqlite3",
     }
     assert {spec.label: spec.local for spec in ss.STORES} == expected
     for label, relative in expected.items():
@@ -228,13 +229,15 @@ DEPLOY_CHECKS_WITH_OPTIONAL_STORE = (
 def test_deploy_checks_name_the_same_optional_store():
     """ADR-0021: each check that accepts spend as optional names the same label and kind."""
     root = Path(__file__).resolve().parents[1]
+    isolated = {spec.label: spec.kind for spec in ss.STORES if spec.isolated}
+    assert isolated == {"spend": "sqlite"}
     for relative in DEPLOY_CHECKS_WITH_OPTIONAL_STORE:
         tree = ast.parse((root / relative).read_text(encoding="utf-8"))
         values = [ast.literal_eval(node.value) for node in tree.body
                   if isinstance(node, ast.Assign)
                   and any(isinstance(t, ast.Name) and t.id == "OPTIONAL_STORE_KINDS"
                           for t in node.targets)]
-        assert values == [{"spend": "sqlite"}], relative
+        assert values == [isolated], relative
     admit = (root / ".github/scripts/admit_hf_fenced_runtime.py").read_text(encoding="utf-8")
     assert "relock.OPTIONAL_STORE_KINDS" in admit
     assert "OPTIONAL_STORE_KINDS =" not in admit

@@ -1231,16 +1231,6 @@ NEVER_WRITTEN_SPEND_ROW = {"health": "OK", "kind": "sqlite", "snapshot_failures"
                            "last_snapshot_age_s": None, "unsnapshotted_change_age_s": None}
 
 
-@pytest.fixture
-def spend_registered(monkeypatch):
-    """Model the commit after spend joins STORES; the configurator parses with this module object."""
-    ss = config.load_state_store()
-    monkeypatch.setattr(ss, "STORES", ss.STORES + (ss.StoreSpec(
-        "spend", "sqlite", "spend/spend_a11oy.sqlite3", None, None,
-        "a11oy/spend/spend_a11oy.sqlite3"),))
-    return ss
-
-
 def without_spend_in_head(fixture):
     fixture.head["snapshots"].pop("spend", None)
     fixture.head["claim"]["origins"].pop("spend", None)
@@ -1295,19 +1285,19 @@ def test_release_refuses_an_unknown_extra_store():
     assert refused_release(fixture) == "STATE_STORE_RELEASE_UNVERIFIED"
 
 
-def test_release_admits_the_old_image_once_spend_is_registered(spend_registered):
+def test_release_admits_the_old_image_once_spend_is_registered():
     fixture = without_spend_in_head(ReleasedFixture())
     del fixture.status["stores"]["spend"]
     assert fixture.guard().admit() == 105
 
 
-def test_release_admits_a_snapshotted_spend_once_registered(spend_registered):
+def test_release_admits_a_snapshotted_spend_once_registered():
     fixture = ReleasedFixture()
     assert "spend" in fixture.head["snapshots"] and "spend" in fixture.status["stores"]
     assert fixture.guard().admit() == 105
 
 
-def test_release_refuses_head_naming_spend_the_status_lacks(spend_registered):
+def test_release_refuses_head_naming_spend_the_status_lacks():
     fixture = ReleasedFixture()
     del fixture.status["stores"]["spend"]
     assert refused_release(fixture) == "STATE_STORE_RELEASE_UNVERIFIED"
