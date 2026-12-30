@@ -1200,14 +1200,64 @@ def test_panel_blind_same_proposal_and_policy(monkeypatch, left, right, expected
     assert check["status"] == expected and len(dag.payloads) == 2
 
 
+@pytest.mark.parametrize("issue,status,reason", [
+    ("missing", "UNAVAILABLE", "VOTER_NOT_REGISTERED"),
+    ("exception", "UNAVAILABLE", "VOTER_REGISTRY_UNAVAILABLE:RuntimeError"),
+    ("wrong_model", "BLOCKED", "CODING_PAIR_MISMATCH"),
+    ("wrong_id", "BLOCKED", "CODING_PAIR_MISMATCH"),
+    ("broken_super", "UNAVAILABLE", "VOTER_INTERFACE_INVALID"),
+    ("broken_ultra", "UNAVAILABLE", "VOTER_INTERFACE_INVALID"),
+    ("broken_proposer", "UNAVAILABLE", "VOTER_INTERFACE_INVALID"),
+    ("expired", "UNAVAILABLE", "CODING_PAIR_DEADLINE"),
+])
+def test_panel_preflight_before_any_vote(monkeypatch, issue, status, reason):
+    p, u, s = _panel_voters(monkeypatch)
+    lookup = sr._coding_lookup
+    now = [100.0]
+    monkeypatch.setattr(sr, "_monotonic", lambda: now[0])
+
+    def registry(name):
+        if name == sr.DEFAULT_READER_ID:
+            if issue == "missing":
+                return None
+            if issue == "exception":
+                raise RuntimeError("private diagnostic")
+            if issue == "expired":
+                now[0] += 120
+        return lookup(name)
+
+    monkeypatch.setattr(sr, "_coding_lookup", registry)
+    if issue == "wrong_model":
+        s.MODEL_ID = u.MODEL_ID
+    if issue == "wrong_id":
+        s.VOTER_ID = u.VOTER_ID
+    if issue.startswith("broken_"):
+        monkeypatch.setattr({"broken_super": s, "broken_ultra": u, "broken_proposer": p}[issue],
+                            "vote", None)
+    out = _panel()
+    assert not p.calls and not u.calls and not s.calls
+    assert (out["status"], out["reason"]) == (status, reason)
+    assert out["proposal"] is out["replay"] is None
+    assert out["receipt"]["payload_digest"] and out["public_route"] == "BLOCKED"
+    assert all(value is None for value in out["usage"].values())
+    assert "private diagnostic" not in json.dumps(out)
+    _panel_voters(monkeypatch)
+    assert _panel()["status"] == "ADMITTED"  # Early return released the slot.
+
+
 @pytest.mark.parametrize("issue", ["missing", "swapped", "timeout", "malformed", "leak",
                                    "refusal", "truncated", "gate", "ultra", "change", "digest"])
 def test_panel_never_falls_back(monkeypatch, issue):
     p, u, s = _panel_voters(monkeypatch)
-    if issue == "missing":
-        monkeypatch.setattr(sr, "_coding_lookup", {v.VOTER_ID: v for v in (p, u)}.get)
-    elif issue == "swapped":
-        s.MODEL_ID = u.MODEL_ID
+    if issue in {"missing", "swapped"}:
+        lookup = sr._coding_lookup
+
+        def changed_registry(name):
+            if u.calls and name == sr.DEFAULT_READER_ID:
+                return None if issue == "missing" else u
+            return lookup(name)
+
+        monkeypatch.setattr(sr, "_coding_lookup", changed_registry)
     elif issue == "timeout":
         s.status = "unavailable"
     elif issue == "malformed":
