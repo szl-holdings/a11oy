@@ -52,6 +52,8 @@ import json
 import math
 import re
 import sys
+import threading
+from time import monotonic as _monotonic
 from typing import Any, Callable, Iterable, Optional
 
 import szl_khipu
@@ -69,6 +71,8 @@ PUBLIC_ROUTE = "BLOCKED"
 MAX_PROMPT_CHARS = 4096
 MAX_ANSWER_CHARS = 16000
 DEFAULT_TIMEOUT_S = 120.0
+# Super and Ultra share the same Kimi proposer. Never queue behind an active pair.
+_CODING_SLOT = threading.BoundedSemaphore(1)
 DEFAULT_PROPOSER_MAX_TOKENS = 1024
 # Measured 2026-12-28 on forever-home Ollama: at 1024 tokens Nemotron 3.5 Super spent the
 # whole budget thinking and returned no text (done_reason="length"), so every read was
@@ -434,6 +438,11 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
                       require_coding_pair: bool = False,
                       max_proposal_chars: Optional[int] = None) -> dict:
     """Run one governed propose-then-read pass. Never raises on model failure."""
+    deadline = None
+    if require_coding_pair:
+        if type(timeout_s) not in (int, float) or not 0 < timeout_s <= DEFAULT_TIMEOUT_S:
+            raise ValueError("coding timeout_s must be positive and at most 120 seconds")
+        deadline = _monotonic() + timeout_s
     frozen = _freeze_checks(checks)
     check_ids = [c["id"] for c in frozen]
     effective_weights = _weights(weights, len(check_ids))
@@ -557,59 +566,75 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     if len(_reader_prompt(prompt, "x", frozen)) > MAX_PROMPT_CHARS:
         return finish(szl_verify_nine.BLOCKED, "setup", "READER_PROMPT_TOO_LONG")
 
-    proposed = await _vote(proposer_obj, prompt,
-                           "Answer plainly. Mark anything uncertain.",
-                           max_tokens, timeout_s, concise=concise)
-    result["proposer"] = _voter_summary(proposer_id, proposer_obj, proposed)
-    if proposed.get("status") != "ok":
-        return finish(szl_verify_nine.UNAVAILABLE, "proposer",
-                      "PROPOSER_" + str(proposed.get("status")).upper())
-    answer = proposed.get("text")
-    if not isinstance(answer, str) or (require_coding_pair and type(answer) is not str) or not answer.strip():
-        return finish(szl_verify_nine.UNAVAILABLE, "proposer", "PROPOSER_EMPTY")
-    result["answer_sha256"] = _sha256(answer)
-    if _REASONING_LEAK.search(answer):
-        return finish(szl_verify_nine.UNAVAILABLE, "proposer", "PROPOSER_REASONING_LEAKED")
-    if max_proposal_chars is not None and len(answer) > max_proposal_chars:
-        return finish(szl_verify_nine.BLOCKED, "proposer", "PROPOSAL_LIMIT_EXCEEDED")
-    if len(answer) > MAX_ANSWER_CHARS:
-        return finish(szl_verify_nine.BLOCKED, "proposer", "ANSWER_TOO_LONG")
-    result["gates"]["output"] = doctrine_gate(answer, "output")
-    if result["gates"]["output"]["decision"] != "PASS":
-        return finish(szl_verify_nine.DENY, "output_gate", "DOCTRINE_GATE_DENY")
-    reader_prompt = _reader_prompt(prompt, answer, frozen)
-    result["gates"]["reader_egress"] = egress_gate(reader_prompt, "reader_egress",
-                                                   declared)
-    if result["gates"]["reader_egress"]["decision"] != "PASS":
-        return finish(szl_verify_nine.BLOCKED, "reader_egress",
-                      _egress_reason(result["gates"]["reader_egress"]))
-    if ultra and result["gates"]["reader_egress"]["class"] != "PUBLIC":
-        return finish(szl_verify_nine.BLOCKED, "reader_egress", "PUBLIC_TASK_REQUIRED")
-    if require_coding_pair and not pair_matches():
-        return finish(szl_verify_nine.BLOCKED, "reader", "CODING_PAIR_MISMATCH")
-    if len(reader_prompt) > MAX_PROMPT_CHARS:
-        return finish(szl_verify_nine.BLOCKED, "reader", "READER_PROMPT_TOO_LONG")
-    result["answer"] = answer
+    if deadline is not None and not _CODING_SLOT.acquire(blocking=False):
+        return finish(szl_verify_nine.UNAVAILABLE, "setup", "CODING_PAIR_BUSY")
+    try:
+        remaining = timeout_s if deadline is None else deadline - _monotonic()
+        if deadline is not None and remaining <= 0:
+            return finish(szl_verify_nine.UNAVAILABLE, "proposer", "CODING_PAIR_DEADLINE")
+        proposed = await _vote(proposer_obj, prompt,
+                               "Answer plainly. Mark anything uncertain.",
+                               max_tokens, remaining, concise=concise)
+        result["proposer"] = _voter_summary(proposer_id, proposer_obj, proposed)
+        if deadline is not None and _monotonic() >= deadline:
+            return finish(szl_verify_nine.UNAVAILABLE, "proposer", "CODING_PAIR_DEADLINE")
+        if proposed.get("status") != "ok":
+            return finish(szl_verify_nine.UNAVAILABLE, "proposer",
+                          "PROPOSER_" + str(proposed.get("status")).upper())
+        answer = proposed.get("text")
+        if not isinstance(answer, str) or (require_coding_pair and type(answer) is not str) or not answer.strip():
+            return finish(szl_verify_nine.UNAVAILABLE, "proposer", "PROPOSER_EMPTY")
+        result["answer_sha256"] = _sha256(answer)
+        if _REASONING_LEAK.search(answer):
+            return finish(szl_verify_nine.UNAVAILABLE, "proposer", "PROPOSER_REASONING_LEAKED")
+        if max_proposal_chars is not None and len(answer) > max_proposal_chars:
+            return finish(szl_verify_nine.BLOCKED, "proposer", "PROPOSAL_LIMIT_EXCEEDED")
+        if len(answer) > MAX_ANSWER_CHARS:
+            return finish(szl_verify_nine.BLOCKED, "proposer", "ANSWER_TOO_LONG")
+        result["gates"]["output"] = doctrine_gate(answer, "output")
+        if result["gates"]["output"]["decision"] != "PASS":
+            return finish(szl_verify_nine.DENY, "output_gate", "DOCTRINE_GATE_DENY")
+        reader_prompt = _reader_prompt(prompt, answer, frozen)
+        result["gates"]["reader_egress"] = egress_gate(reader_prompt, "reader_egress",
+                                                       declared)
+        if result["gates"]["reader_egress"]["decision"] != "PASS":
+            return finish(szl_verify_nine.BLOCKED, "reader_egress",
+                          _egress_reason(result["gates"]["reader_egress"]))
+        if ultra and result["gates"]["reader_egress"]["class"] != "PUBLIC":
+            return finish(szl_verify_nine.BLOCKED, "reader_egress", "PUBLIC_TASK_REQUIRED")
+        if require_coding_pair and not pair_matches():
+            return finish(szl_verify_nine.BLOCKED, "reader", "CODING_PAIR_MISMATCH")
+        if len(reader_prompt) > MAX_PROMPT_CHARS:
+            return finish(szl_verify_nine.BLOCKED, "reader", "READER_PROMPT_TOO_LONG")
+        result["answer"] = answer
 
-    read = await _vote(reader_obj, reader_prompt,
-                       "Reply with JSON only.", reader_max_tokens, timeout_s,
-                       concise=concise)
-    result["reader"] = _voter_summary(reader_id, reader_obj, read)
-    if read.get("status") != "ok":
-        return finish(szl_verify_nine.UNAVAILABLE, "reader",
-                      "READER_" + str(read.get("status")).upper())
-    if require_coding_pair and not pair_matches():
-        return finish(szl_verify_nine.BLOCKED, "reader", "CODING_PAIR_MISMATCH")
-    parsed = parse_reader_scores(read.get("text"), check_ids)
-    result["reader"]["parse"] = {k: v for k, v in parsed.items()
-                                 if k not in ("ok", "scores")}
-    if not parsed["ok"]:
-        return finish(szl_verify_nine.UNAVAILABLE, "reader", parsed["reason"])
+        remaining = timeout_s if deadline is None else deadline - _monotonic()
+        if deadline is not None and remaining <= 0:
+            return finish(szl_verify_nine.UNAVAILABLE, "reader", "CODING_PAIR_DEADLINE")
+        read = await _vote(reader_obj, reader_prompt,
+                           "Reply with JSON only.", reader_max_tokens, remaining,
+                           concise=concise)
+        result["reader"] = _voter_summary(reader_id, reader_obj, read)
+        if deadline is not None and _monotonic() >= deadline:
+            return finish(szl_verify_nine.UNAVAILABLE, "reader", "CODING_PAIR_DEADLINE")
+        if read.get("status") != "ok":
+            return finish(szl_verify_nine.UNAVAILABLE, "reader",
+                          "READER_" + str(read.get("status")).upper())
+        if require_coding_pair and not pair_matches():
+            return finish(szl_verify_nine.BLOCKED, "reader", "CODING_PAIR_MISMATCH")
+        parsed = parse_reader_scores(read.get("text"), check_ids)
+        result["reader"]["parse"] = {k: v for k, v in parsed.items()
+                                     if k not in ("ok", "scores")}
+        if not parsed["ok"]:
+            return finish(szl_verify_nine.UNAVAILABLE, "reader", parsed["reason"])
 
-    result["scores"] = parsed["scores"]
-    verdict, reason = _decision(result["scores"], check_ids, effective_weights, tau)
-    result["admit"] = verdict
-    return finish(verdict["status"], "admit", reason)
+        result["scores"] = parsed["scores"]
+        verdict, reason = _decision(result["scores"], check_ids, effective_weights, tau)
+        result["admit"] = verdict
+        return finish(verdict["status"], "admit", reason)
+    finally:
+        if deadline is not None:
+            _CODING_SLOT.release()
 
 
 def second_read_sync(prompt: str, **kwargs: Any) -> dict:

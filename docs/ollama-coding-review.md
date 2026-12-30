@@ -28,7 +28,35 @@ A truncated response still fails the review. The composed review prompt
 must fit 4,096 characters. Oversized proposals, missing reviewers, conflicting
 JSON reports and explicit reader error or refusal fields yield no proposal. The helper does not run the code,
 retry, open a route or authorize publication. Public fan-out remains blocked.
-There is no shared spending or concurrency control in this helper.
+
+## Overlap and time limits
+
+One process admits one coding pair at a time across both reviewer choices.
+An overlapping request receives `UNAVAILABLE` with `CODING_PAIR_BUSY` before
+either provider call. The helper makes no automatic retry. One monotonic
+120-second deadline covers setup, Kimi and Nemotron. If Kimi and the gates
+take 90 seconds, the reviewer has at most 30 seconds left. The helper
+withholds a late draft or review with `CODING_PAIR_DEADLINE` and retains
+any complete usage pairs it already observed. Cancelling the task releases
+the local slot. A timeout cannot establish that a provider stopped work.
+
+The slot belongs to this Python process. Separate shells, replicas and
+generic second-reader calls can run independently. The deadline bounds
+provider waits and acceptance of replies. Synchronous checks and cleanup can
+still take time. Neither limit enforces a spending cap. Leave cloud access
+off for a zero-spend run and use the offline tests or replay below.
+
+```sh
+python -m pytest -q tests/test_second_reader.py -k 'pair or coding or ultra'
+```
+
+The tests inject synthetic voters and mock transports. They verify
+admission, replay and overlap without a live generation. They provide no
+model quality or production serving evidence.
+
+The design applies [Google SRE guidance on overload](https://sre.google/sre-book/handling-overload/)
+and [AWS guidance on timeouts and retries](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/).
+The two stages still use the existing weighted geometric mean and trust ceiling.
 
 The coding helper checks both registry identities and their exact cloud model
 IDs before dispatch. The replay must identify Kimi as proposer and Nemotron as
