@@ -14,6 +14,9 @@ GET /api/a11oy/v1/series-a/execution-observations/exports/<run_nonce>
 
 [The runtime](../../observer_runtime.py) checks the operator and tenant before
 looking up the nonce. Read the collector's fixed error code before taking action.
+The Actions step summary gives guidance for common export refusals. The CLI
+still returns exit code 2 if the summary is unavailable. A metadata timestamp
+comparison alone cannot establish that the approved credentials match.
 
 | Code | Meaning | Next step |
 |---|---|---|
@@ -28,7 +31,9 @@ looking up the nonce. Read the collector's fixed error code before taking action
 | `HF_METADATA_RATE_LIMITED` | The Hub metadata read returned HTTP 429. | Wait for the provider's quota window before a fresh verification. |
 | `READ_RATE_LIMITED` | A public runtime read returned HTTP 429. | Hold verification. If this happened after collection, the export has no completed runtime check. |
 | `EXPORT_RATE_LIMITED` | The authenticated export read returned HTTP 429. Export availability and operator identity remain unconfirmed. | Wait for capacity. Recheck the protected revision, boot, pins and retained admission before a later verification. |
-| `OPERATOR_REQUIRED` | The runtime did not recognize the caller as an operator. | Check the approved operator credential binding. This result tells you nothing about whether an export exists. |
+| `EXISTING_EXPORT_CREDENTIALS_REQUIRED` | Local access settings failed validation before the export request. | Check the approved operator and tenant settings in GitHub Actions. |
+| `OPERATOR_REQUIRED` | The runtime did not recognize the caller as an operator. | Compare the approved provisioning record with the GitHub and Space bindings. Tenant and export status remain unknown. |
+| `EXPORT_NOT_FOUND` | The endpoint returned HTTP 404. Export existence remains unknown. | Check the deployed route and original admission record before further verification. |
 | `TENANT_REQUIRED` | The tenant check failed. | Verify that the operator and the collector use the configured tenant. |
 | `OPERATOR_BINDING_CHANGED` | The current operator reference differs from the original one. | Stop and verify the original tenant and admission record. |
 | `EXPORT_ACCESS_DENIED` | The authenticated export request returned HTTP 401 or 403. | Check the authorized collector configuration without logging headers. |

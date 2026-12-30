@@ -297,6 +297,55 @@ class CollectorReasonCodes(unittest.TestCase):
                 self.c.fetch_json(client, self.c.HF_INFO, hf_token="fixture-read")
             self.assertEqual(len(requests), 1)
 
+    def test_failure_summary_is_static_and_preserves_the_cli_refusal(self):
+        summary = Path(self.tmp.name) / "summary.md"
+        env = {"GITHUB_ACTIONS": "true", "GITHUB_STEP_SUMMARY": str(summary),
+               "A11OY_EXECUTION_AUTHORITY_PINS_JSON": PINS,
+               "A11OY_CODE_ADMIN_KEY": "fixture-operator", "A11OY_CODE_TENANT": "fixture-tenant",
+               "HF_METADATA_TOKEN": "FIXTURE_HF_SECRET"}
+        fallback = "Review the collector error"
+        for reason, expected in (
+            ("EXISTING_EXPORT_CREDENTIALS_REQUIRED", "before the export request"),
+            ("OPERATOR_REQUIRED", "tenant and export remain unconfirmed"),
+            ("TENANT_REQUIRED", "before looking up the export"),
+            ("OPERATOR_BINDING_CHANGED", "operator reference changed"),
+            ("EXPORT_ACCESS_DENIED", "does not identify the failed access check"),
+            ("EXPORT_NOT_FOUND", "does not establish whether an export exists"),
+            ("OBSERVATION_EXPORT_UNAVAILABLE", "no retained export"),
+            ("EXPORT_RATE_LIMITED", "Wait for capacity"),
+            ("UNRECOGNIZED_FIXTURE_CODE", fallback),
+            ("FIXTURE_HF_SECRET", fallback),
+            ("raw exception\n## injected", fallback),
+        ):
+            with self.subTest(reason=reason), mock.patch.object(
+                    self.c, "collect", side_effect=self.c.CollectionBlocked(reason)) as collect:
+                summary.write_text("prior summary\n", encoding="utf-8")
+                result = self.run_main("b" * 40, "fixture-boot", "c" * 64, env)
+                collect.assert_called_once()
+                if reason in self.c._HANDOFF:
+                    self.assertEqual(result["error"], reason)
+                body = summary.read_text(encoding="utf-8")
+                self.assertTrue(body.startswith("prior summary\n"))
+                self.assertIn(expected, body)
+                self.assertIn("Do not replay the execution", body)
+                for private in (reason, "fixture-operator", "fixture-tenant", "FIXTURE_HF_SECRET",
+                                "fixture-boot", "c" * 64, "fixture-approval", "## injected"):
+                    self.assertNotIn(private, body)
+
+    def test_summary_is_optional_and_write_failure_preserves_exit_code(self):
+        target = Path(self.tmp.name) / "summary.md"
+        target.write_text("unchanged", encoding="utf-8")
+        env = {"GITHUB_STEP_SUMMARY": str(target)}
+        result = self.run_main("", "", "", env)
+        self.assertEqual(result["error"], "EXECUTION_CONTEXT_REQUIRED")
+        self.assertEqual(target.read_text(encoding="utf-8"), "unchanged")
+        env["GITHUB_ACTIONS"] = "true"
+        with mock.patch.object(Path, "open", side_effect=OSError("fixture write failure")) as write:
+            result = self.run_main("", "", "", env)
+        write.assert_called_once()
+        self.assertEqual(result["error"], "EXECUTION_CONTEXT_REQUIRED")
+        self.assertEqual(target.read_text(encoding="utf-8"), "unchanged")
+
     def test_metadata_reader_is_passed_and_redacted_by_cli(self):
         secret = "FIXTURE_HF_SECRET"
         with mock.patch.object(self.c, "collect", side_effect=self.c.CollectionBlocked(secret)) as collect:
