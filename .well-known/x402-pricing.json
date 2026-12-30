@@ -2,12 +2,12 @@
   "schema": "szl.x402-pricing/v2",
   "protocol": "x402",
   "x402_version": 2,
-  "as_of": "2026-12-28T02:53:15Z",
+  "as_of": "2026-12-30T02:36:49Z",
   "source": {
     "catalog": "https://github.com/szl-holdings/szl-gov/blob/main/pricing/catalog.yaml",
-    "catalog_sha256": "3f9e99ff96f29a9fdb043e14ae1126f9b6124d49241bbd2adca159624ade4184",
+    "catalog_sha256": "984c05034f0f00aeebfb7e48910fbf298391c216dc470d7ea2ed6ed106ace7fd",
     "generator": "szl-gov tools/pricing_catalog.py",
-    "rules_checked_against": "the 28 December 2026 redacted export with the single observed provider expression update applied"
+    "rules_checked_against": "the 30 December 2026 redacted Cloudflare API export"
   },
   "authority": "The HTTP 402 PAYMENT-REQUIRED response from the gateway is authoritative. This file lists what the exported gateway rules charged at as_of; a rule edited in the Cloudflare dashboard after as_of is not reflected until the catalog is updated and regenerated.",
   "payment": {
@@ -162,7 +162,7 @@
     }
   ],
   "rule_counts": {
-    "as_of": "2026-12-28T02:53:15Z",
+    "as_of": "2026-12-30T02:36:49Z",
     "zones": [
       {
         "zone": "a-11-oy.com",
