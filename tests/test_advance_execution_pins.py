@@ -47,6 +47,7 @@ HF_SHA = "a" * 40
 def sample(stage="RUNNING", space_sha=HF_SHA, runtime_sha=None,
            build_revision=SHA, boot_id=BOOT):
     return {
+        "process_bound": True,
         "space_sha": space_sha,
         "runtime_sha": runtime_sha or space_sha,
         "runtime_stage": stage,
@@ -185,6 +186,59 @@ class AdvanceExecutionPinsTests(unittest.TestCase):
         self.assertIn("PIN_BOOT_ID_MISSING", stdout)
         self.assertEqual(self.github.calls, [])
 
+    def test_boot_and_revisions_reject_trailing_newlines_before_access(self):
+        for record in (sample(boot_id=BOOT + "\n"), sample(space_sha=HF_SHA + "\n")):
+            with self.subTest(field=record):
+                rc, _ = self.run_main(measured=record)
+                self.assertEqual(rc, 3)
+                self.assertEqual(self.github.calls, [])
+                self.assertFalse(Path(self.output).exists())
+
+    def test_status_binds_process_boot_and_build_source_before_writes(self):
+        series = {"schema": "szl.series-a-status/v1", "source_revision": SHA,
+                  "runtime_boot_id": BOOT, "runtime_source_identity": {"runtime_boot_id": BOOT}}
+        for change in ({}, {"source_revision": OTHER_SHA}, {"runtime_source_identity": None},
+                       {"runtime_source_identity": {"runtime_boot_id": "different"}},
+                       {"schema": "different"}):
+            replies = [{"sha": HF_SHA, "runtime": {"sha": HF_SHA, "stage": "RUNNING"}},
+                       {"build": {"revision": SHA}}, {**series, **change}]
+            with self.subTest(change=change), mock.patch.object(advance, "fetch_json", side_effect=replies):
+                record = advance.measure("space", "origin", 1)
+                if not change:
+                    self.assertEqual(record, sample())
+                    continue
+                rc, stdout = self.run_main(measured=record)
+                self.assertEqual(rc, 3)
+                self.assertIn("PIN_PROCESS_IDENTITY_MISMATCH", stdout)
+                self.assertEqual(self.github.calls, [])
+
+    def test_restart_during_prior_reads_prevents_both_writes(self):
+        measure = mock.Mock(side_effect=[sample(), sample(), sample(boot_id="restarted")])
+        rc, stdout = self.run_main(measure=measure)
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_RUNTIME_CHANGED", stdout)
+        self.assertEqual([method for method, _ in self.github.calls], ["GET", "GET"])
+        self.assertFalse(Path(self.output).exists())
+
+    def test_runtime_loss_after_readback_compensates_both_writes(self):
+        prior = dict(self.github.variables)
+        for last, code in ((sample(boot_id="restarted"), "PIN_RUNTIME_CHANGED"),
+                           (sample(stage="BUILDING"), "PIN_RUNTIME_CHANGED"),
+                           (sample(space_sha=OTHER_SHA), "PIN_RUNTIME_CHANGED"),
+                           (TimeoutError("provider-text"), "PIN_RUNTIME_RECHECK_FAILED"),
+                           (IncompleteRead(b"provider-text"), "PIN_RUNTIME_RECHECK_FAILED")):
+            measure = mock.Mock(side_effect=[sample(), sample(), sample(), last])
+            with self.subTest(code=code):
+                rc, stdout = self.run_main(measure=measure)
+                self.assertEqual(rc, 3)
+                self.assertIn(code, stdout)
+                receipt = self.receipt_json()
+                self.assertNotIn("provider-text", stdout + json.dumps(receipt))
+                self.assertEqual(receipt["rollback"],
+                                 [{"name": name, "restored": True} for name in prior])
+                self.assertEqual(self.github.variables, prior)
+                self.assertFalse(Path(self.output).exists())
+
     def test_denied_read_is_distinct_from_a_failed_write(self):
         self.github = mock.Mock(return_value=(403, {"message": "private-detail"}))
         rc, stdout = self.run_main(measured=sample())
@@ -262,7 +316,7 @@ class MetadataReadTests(unittest.TestCase):
 
             def opened(request, timeout):
                 seen.append(request)
-                response = io.BytesIO(b"{}")
+                response = io.BytesIO(b'{"runtime": {}}')
                 response.geturl = lambda: request.full_url
                 return response
 
