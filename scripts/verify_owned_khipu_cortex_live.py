@@ -38,6 +38,7 @@ BANNED_RECEIPT_KEYS = {
 }
 
 
+LAMBDA_RESPONSE_FIELDS = {"formal_status": "string", "can_authorize_action": "boolean"}
 LAMBDA_CASE = Path(__file__).resolve().parents[1] / "tests/fixtures/owned-khipu/lambda-formal-status.json"
 
 
@@ -218,6 +219,21 @@ def verify_contract(contract: dict[str, Any], expected_source: str) -> None:
     require(nemo.get("not_nemotron") is True, "Nemo identity drift")
 
 
+def verify_lambda_response_contract(contract: dict[str, Any], token_budget: int) -> None:
+    supported = contract.get("response_fields")
+    require(isinstance(supported, dict) and supported.get("schema") == "szl.a11oy.cited-scalar-fields/v1",
+            "Lambda response field schema unavailable")
+    types = supported.get("types")
+    require(isinstance(types, list) and all(kind in types for kind in LAMBDA_RESPONSE_FIELDS.values()),
+            "Lambda response field types unavailable")
+    field_limit = supported.get("max_fields")
+    token_minimum = supported.get("min_new_tokens")
+    require(type(field_limit) is int and len(LAMBDA_RESPONSE_FIELDS) <= field_limit,
+            "Lambda response field limit insufficient")
+    require(type(token_minimum) is int and 0 < token_minimum <= token_budget,
+            "Lambda response field token budget insufficient")
+
+
 def verify_inference(
     inference: dict[str, Any],
     headers: dict[str, str],
@@ -393,6 +409,12 @@ def main() -> int:
         require(status == 200, "well-known contract endpoint failed")
         require(well_known == contract, "well-known contract parity drift")
 
+        inference_request = {"prompt": prompt, "max_new_tokens": 64, "k": 3}
+        if case:
+            verify_lambda_response_contract(contract, inference_request["max_new_tokens"])
+            inference_request["response_fields"] = LAMBDA_RESPONSE_FIELDS
+            report["response_fields_sha256"] = canonical_sha256(LAMBDA_RESPONSE_FIELDS)
+
         last_status = 0
         inference: dict[str, Any] = {}
         inference_headers: dict[str, str] = {}
@@ -401,7 +423,7 @@ def main() -> int:
         for inference_attempt in range(1, attempt_limit + 1):
             last_status, inference, inference_headers = request_json(
                 f"{base}/api/v2/governed-infer",
-                payload={"prompt": prompt, "max_new_tokens": 64, "k": 3},
+                payload=inference_request,
                 timeout=300.0,
             )
             if last_status == 200:
@@ -416,6 +438,8 @@ def main() -> int:
                     "Lambda acceptance receipt prompt mismatch")
             require(payload.get("evidence_set_sha256") == evidence["evidence_set_sha256"],
                     "Lambda acceptance receipt evidence mismatch")
+            require(payload.get("response_fields_sha256") == report["response_fields_sha256"],
+                    "Lambda acceptance receipt response fields mismatch")
 
         status, anatomy, _ = request_json(f"{base}/api/v2/anatomy/last", timeout=60.0)
         require(status == 200, "Anatomy readback failed")
