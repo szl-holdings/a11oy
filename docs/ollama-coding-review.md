@@ -10,7 +10,7 @@ to call `https://ollama.com` directly, and explicitly opts in with
 provider. The classifier can miss confidential material.
 
 ```python
-from szl_second_reader import CODING_CHECKS, coding_review_sync, replay_decision
+from szl_second_reader import coding_review_sync, replay_coding_review
 
 review = coding_review_sync(
     "Write a Python median function and test even, odd and empty inputs.",
@@ -107,11 +107,17 @@ digest supplied by the record under test. The in-process DAG does not survive
 a restart. A digest comparison alone establishes neither authorship nor truth.
 
 ```python
-result = replay_decision(
+result = replay_coding_review(
     saved_record, payload_digest=retained_receipt["payload_digest"],
-    checks=CODING_CHECKS,
 )
 ```
+
+For a custom policy, supply the original weights and reader ID independently.
+The default review uses Nemotron Super. An Ultra review requires
+`reader_id=ULTRA_READER_ID`. For a bounded prompt, pass the original
+`task` and `max_proposal_chars` to check the exact prompt. Pass `proposal`
+to check the answer and its size. Omitted text is never verified by replay.
+The generic `replay_decision` also accepts other model pairs.
 
 The record binds the ordered IDs, check-text digest, effective weights, model
 identifiers, post-cap scores, threshold, ceiling and decision. It omits task,

@@ -19,7 +19,7 @@ Fail-closed typed failure codes:
   PIN_BRACKET_UNSTABLE            bracketed reads disagreed within the budget
   PIN_ATTESTED_REVISION_MISMATCH  live runtime does not prove the deployed SHA
   PIN_BOOT_ID_MISSING             the live status carries no runtime boot id
-  PIN_VARIABLE_WRITE_FAILED       a repository variable read or write failed
+  PIN_VARIABLE_WRITE_FAILED       a repository variable write or rollback failed
   PIN_VERIFY_MISMATCH             a re-read after the write did not reproduce it
 """
 
@@ -31,18 +31,28 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from http.client import HTTPException
 
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 BOOT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 PIN_VARIABLES = ("A11OY_EXECUTION_HF_REVISION", "A11OY_EXECUTION_BOOT_ID")
+MAX_RESPONSE_BYTES = 1024 * 1024
 
 
 class PinRefreshFailure(Exception):
-    def __init__(self, code, rollback=None, *, operation=None):
+    def __init__(self, code, rollback=None, diagnostic=None, indeterminate=None):
         super().__init__(code)
         self.code = code
         self.rollback = rollback
-        self.operation = operation
+        # Safe, structured receipt diagnostic: only the GitHub operation
+        # (GET/PATCH/POST), the observed integer HTTP status when one was
+        # received, and a fixed category. Never tokens, bodies, headers,
+        # URLs, or arbitrary error strings.
+        self.diagnostic = diagnostic
+        # Set when a write's outcome is interrupted: its result is unknown,
+        # never claimed applied, atomic, or undone.
+        self.indeterminate = indeterminate
+        self.operation = None
 
 
 HF_METADATA_URL = "https://huggingface.co/api/spaces/SZLHOLDINGS/a11oy"
@@ -132,6 +142,7 @@ def bracketed_measure(space, origin, timeout, delay, budget, measure_fn=None):
         bounded_sleep()
     raise PinRefreshFailure(last_code)
 
+
 def validate(measured, expected_sha):
     """Prove the attested source SHA and a consistent derived Space revision.
 
@@ -158,7 +169,23 @@ def validate(measured, expected_sha):
     }
 
 
-def api_request(token, repository, method, path, body=None):
+def _request_failure(method, status, category):
+    """Keep receipt diagnostics limited to fixed, non-secret fields."""
+    operation = method if method in {"GET", "PATCH", "POST"} else None
+    if not isinstance(status, int) or isinstance(status, bool) or not 100 <= status <= 599:
+        status = None
+    return PinRefreshFailure(
+        "PIN_VARIABLE_WRITE_FAILED",
+        diagnostic={"operation": operation, "status": status, "category": category},
+    )
+
+
+def api_request(token, repository, method, path, body=None, timeout=30.0):
+    """Bound a GitHub request and retain only safe failure diagnostics.
+
+    The socket timeout and response-size cap bound individual I/O calls.
+    They are not a total wall-clock deadline. No automatic retry is made.
+    """
     url = "https://api.github.com/repos/" + repository + path
     data = json.dumps(body).encode("utf-8") if body is not None else None
     request = urllib.request.Request(url, data=data, method=method, headers={
@@ -167,47 +194,82 @@ def api_request(token, repository, method, path, body=None):
         "User-Agent": "szl-estate-pin-refresh",
         "X-GitHub-Api-Version": "2022-11-28",
     })
+    status = None
     try:
-        with urllib.request.urlopen(request) as response:
-            raw = response.read().decode("utf-8")
-            return response.status, json.loads(raw) if raw else {}
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            status = response.status
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise _request_failure(method, status, "invalid_response")
+            text = raw.decode("utf-8")
+            parsed = json.loads(text) if text else {}
+            if not isinstance(parsed, dict):
+                raise _request_failure(method, status, "invalid_response")
+            return status, parsed
     except urllib.error.HTTPError as error:
-        return error.code, {}
+        status = error.code
+        # The status already proves an HTTP error. Do not drain an unused
+        # error body; even a bounded drain can block on a slow response.
+        try:
+            error.close()
+        except Exception:
+            pass
+        return status, {}
+    except (urllib.error.URLError, TimeoutError, OSError, HTTPException) as error:
+        timed_out = (isinstance(error, TimeoutError)
+                     or isinstance(getattr(error, "reason", None), TimeoutError))
+        category = "timeout" if timed_out else "transport"
+        raise _request_failure(method, status, category) from None
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        raise _request_failure(method, status, "invalid_response") from None
 
 
-def variable_failure(phase, name, status):
-    """Record only fixed labels and a numeric status, never the response or value."""
-    return PinRefreshFailure("PIN_VARIABLE_WRITE_FAILED", operation={
-        "phase": phase,
-        "variable": name if name in PIN_VARIABLES else "unknown",
-        "http_status": status if type(status) is int and 100 <= status <= 599 else None,
-    })
+def _write_uncertain(error):
+    """A rejected 4xx write is known not accepted; other failures may apply."""
+    status = (error.diagnostic or {}).get("status")
+    return not (isinstance(status, int) and not isinstance(status, bool)
+                and 400 <= status < 500)
 
 
-def read_variable(token, repository, name, *, verify=False):
-    status, body = api_request(token, repository, "GET", "/actions/variables/" + name)
-    if status == 200:
-        return body.get("value", "")
-    if status == 404:
-        return None
-    raise variable_failure("verify" if verify else "read_prior", name, status)
+def _variable_request(token, repository, name, phase, timeout, value=None):
+    """Keep the workflow's phase and the transport diagnosis on the same failure."""
+    method = {"read_prior": "GET", "verify": "GET", "update": "PATCH", "create": "POST"}[phase]
+    path = "/actions/variables" + ("" if method == "POST" else "/" + name)
+    body = None if method == "GET" else {"name": name, "value": value}
+    try:
+        status, response = api_request(token, repository, method, path, body, timeout=timeout)
+        if status == 404 and method in ("GET", "PATCH"):
+            return None
+        if status != {"GET": 200, "PATCH": 204, "POST": 201}[method]:
+            raise _request_failure(method, status, "http_error")
+        if method == "GET":
+            if (not isinstance(response, dict) or response.get("name") != name
+                    or not isinstance(response.get("value"), str)):
+                raise _request_failure(method, status, "invalid_response")
+            return response["value"]
+        return "updated" if method == "PATCH" else "created"
+    except PinRefreshFailure as error:
+        error.operation = {
+            "phase": phase,
+            "variable": name if name in PIN_VARIABLES else "unknown",
+            "http_status": (error.diagnostic or {}).get("status"),
+        }
+        raise
 
 
-def write_variable(token, repository, name, value):
-    status, _ = api_request(token, repository, "PATCH",
-                            "/actions/variables/" + name, {"name": name, "value": value})
-    if status == 204:
-        return "updated"
-    if status == 404:
-        status, _ = api_request(token, repository, "POST", "/actions/variables",
-                                {"name": name, "value": value})
-        if status == 201:
-            return "created"
-        raise variable_failure("create", name, status)
-    raise variable_failure("update", name, status)
+def read_variable(token, repository, name, timeout=30.0, *, verify=False):
+    phase = "verify" if verify else "read_prior"
+    return _variable_request(token, repository, name, phase, timeout)
 
 
-def rollback_pins(token, repository, written, prior):
+def write_variable(token, repository, name, value, timeout=30.0):
+    action = _variable_request(token, repository, name, "update", timeout, value)
+    if action is None:
+        return _variable_request(token, repository, name, "create", timeout, value)
+    return action
+
+
+def rollback_pins(token, repository, written, prior, timeout):
     """Best-effort restore; every attempt is recorded, never silent."""
     rollback = []
     for name in written:
@@ -216,32 +278,52 @@ def rollback_pins(token, repository, written, prior):
             rollback.append({"name": name, "restored": False, "reason": "no prior value"})
             continue
         try:
-            write_variable(token, repository, name, old)
+            write_variable(token, repository, name, old, timeout)
             rollback.append({"name": name, "restored": True})
-        except PinRefreshFailure as failure:
-            rollback.append({"name": name, "restored": False, "reason": "rollback write failed",
-                             "operation": failure.operation})
+        except PinRefreshFailure as error:
+            result = {"name": name, "restored": False, "reason": "rollback write failed",
+                      "operation": error.operation}
+            if error.diagnostic is not None:
+                result["diagnostic"] = error.diagnostic
+            if _write_uncertain(error):
+                result["indeterminate"] = True
+            rollback.append(result)
     return rollback
 
 
-def advance_pins(token, repository, pins):
-    """All-or-nothing over exactly the two measurable pins."""
+def advance_pins(token, repository, pins, timeout):
+    """Update two pins with best-effort compensation for confirmed writes.
+
+    Separate REST requests are not atomic. An interrupted write is never
+    claimed applied or undone, and compensation can itself fail.
+    """
     prior = {}
     for name in pins:
-        prior[name] = read_variable(token, repository, name)
+        prior[name] = read_variable(token, repository, name, timeout)
     writes, written = [], []
+    in_flight = None
     try:
         for name, value in pins.items():
+            in_flight = (name, value)
+            action = write_variable(token, repository, name, value, timeout)
             writes.append({"name": name,
-                           "action": write_variable(token, repository, name, value),
+                           "action": action,
                            "value": value})
             written.append(name)
+            in_flight = None
         for name, value in pins.items():
-            if read_variable(token, repository, name, verify=True) != value:
+            if read_variable(token, repository, name, timeout, verify=True) != value:
                 raise PinRefreshFailure("PIN_VERIFY_MISMATCH")
     except PinRefreshFailure as error:
-        rollback = rollback_pins(token, repository, written, prior)
-        raise PinRefreshFailure(error.code, rollback=rollback, operation=error.operation) from error
+        rollback = rollback_pins(token, repository, written, prior, timeout)
+        indeterminate = None
+        if in_flight is not None and _write_uncertain(error):
+            name, _ = in_flight
+            operation = (error.diagnostic or {}).get("operation")
+            indeterminate = {"name": name, "operation": operation}
+        error.rollback = rollback
+        error.indeterminate = indeterminate
+        raise
     return writes, prior
 
 
@@ -282,7 +364,7 @@ def main(argv=None):
                                      args.bracket_delay, args.budget_seconds)
         receipt["measured"] = measured
         pins = validate(measured, args.expected_sha)
-        writes, prior = advance_pins(token, args.repository, pins)
+        writes, prior = advance_pins(token, args.repository, pins, args.request_timeout)
         receipt["writes"] = writes
         receipt["prior_values_present"] = {name: prior[name] is not None for name in prior}
         receipt["outcome"] = "PIN_REFRESH_GREEN"
@@ -297,11 +379,14 @@ def main(argv=None):
         receipt["outcome"] = error.code
         if error.rollback is not None:
             receipt["rollback"] = error.rollback
+        if error.diagnostic is not None:
+            receipt["diagnostic"] = error.diagnostic
+        if error.indeterminate is not None:
+            receipt["indeterminate_write"] = error.indeterminate
         if error.operation is not None:
             receipt["failed_operation"] = error.operation
         write_receipt(args.receipt, receipt)
         if error.operation is not None or error.rollback is not None:
-            # Emit the same bounded diagnosis even when the artifact is inaccessible.
             print(json.dumps({"failed_operation": error.operation,
                               "rollback": error.rollback}, sort_keys=True))
         print(error.code)

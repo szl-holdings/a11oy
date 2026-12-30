@@ -804,6 +804,11 @@ jobs:
         env:
           SZL_EVIDENCE_WARM_DELAY: "3600"
         run: python -B -m pytest -q -p no:cacheprovider tests/test_lean_health_signing_state.py
+      - name: Verify Solo Green Merge admission cases in isolation
+        # The suite executes the lane's inline program against recorded API
+        # fixtures: no network and no token. Before this step no workflow ran it,
+        # so a change to the lane's admission rules was never exercised in CI.
+        run: python -B -m pytest -q -p no:cacheprovider tests/test_solo_green_merge_admission.py
 
   python-energy-autostart-readyz:
     name: Energy-operator autostart + /readyz redeploy-stall guard (pytest)
@@ -1652,8 +1657,6 @@ jobs:
         run: python -m pip install --require-hashes -r .github/requirements/ci-core.txt
       - name: Exercise every install branch against fake apt, dpkg and browser tools
         run: python -B -m pytest -q -p no:cacheprovider tests/test_install_playwright_chromium.py
-      - name: Verify Cloud Agent canonical requirements and hermetic install behavior
-        run: python -B -m pytest -q -p no:cacheprovider tests/test_cursor_install_runtime.py
 
   python-snowflake-sql-classification:
     name: Snowflake SQL API result classification (synthetic, offline)

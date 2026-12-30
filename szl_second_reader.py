@@ -617,6 +617,57 @@ def second_read_sync(prompt: str, **kwargs: Any) -> dict:
     return asyncio.run(second_read(prompt, **kwargs))
 
 
+def _coding_pair(reader_id: str):
+    if type(reader_id) is not str or reader_id not in (DEFAULT_READER_ID, ULTRA_READER_ID):
+        raise ValueError("unsupported coding reader")
+    return ULTRA_PAIR if reader_id == ULTRA_READER_ID else CODING_PAIR
+
+
+def _coding_prompt(task: str, max_proposal_chars: Optional[int]) -> str:
+    if not isinstance(task, str) or not task.strip():
+        raise ValueError("a coding task is required")
+    _check_proposal_limit(max_proposal_chars)
+    limit = ""
+    if max_proposal_chars is not None:
+        limit = f"Limit the whole answer to {max_proposal_chars} Unicode code points. "
+    return ("Propose a concise implementation and regression tests. "
+            + limit + "Do not claim to have run them.\n\n" + task)
+
+
+def replay_coding_review(record: dict, *, payload_digest: str, weights=None,
+                         reader_id: str = DEFAULT_READER_ID,
+                         max_proposal_chars: Optional[int] = None,
+                         task: Optional[str] = None, proposal: Optional[str] = None) -> dict:
+    """Check an advisory result against independently supplied coding policy.
+
+    A digest alone cannot prove authorship. The proposal limit is part of the
+    prompt, so require its original task when checking a bounded request.
+    No voter call, network access or receipt write.
+    """
+    pair = _coding_pair(reader_id)
+    _check_proposal_limit(max_proposal_chars)
+    if max_proposal_chars is not None and task is None:
+        raise ValueError("bounded coding replay requires the original task")
+    result = replay_decision(record, payload_digest=payload_digest, checks=CODING_CHECKS)
+    roles = ((record.get("proposer"), record.get("proposer_model")),
+             (record.get("reader"), record.get("reader_model")))
+    if roles != pair:
+        raise ValueError("coding pair mismatch")
+    if (record["weights"] != _weights(weights, len(CODING_CHECKS))
+            or record["tau"] != szl_verify_nine.POLICY_TAU):
+        raise ValueError("coding policy mismatch")
+    for field in ("prompt_sha256", "answer_sha256"):
+        if type(record.get(field)) is not str or not re.fullmatch(r"[0-9a-f]{64}", record[field]):
+            raise ValueError("invalid coding text digest")
+    if task is not None and _sha256(_coding_prompt(task, max_proposal_chars)) != record["prompt_sha256"]:
+        raise ValueError("coding task mismatch")
+    if proposal is not None and (type(proposal) is not str or not proposal.strip()
+                                 or (max_proposal_chars is not None and len(proposal) > max_proposal_chars)
+                                 or _sha256(proposal) != record["answer_sha256"]):
+        raise ValueError("coding proposal mismatch")
+    return result
+
+
 def coding_review_sync(task: str, *, declared: str, weights=None,
                        reader_id: str = DEFAULT_READER_ID,
                        max_proposal_chars: Optional[int] = None) -> dict:
@@ -627,18 +678,11 @@ def coding_review_sync(task: str, *, declared: str, weights=None,
     """
     if not isinstance(declared, str) or declared.upper() not in SENSITIVITY:
         raise ValueError("declare the task sensitivity")
-    if not isinstance(task, str) or not task.strip():
-        raise ValueError("a coding task is required")
-    if type(reader_id) is not str or reader_id not in (DEFAULT_READER_ID, ULTRA_READER_ID):
-        raise ValueError("unsupported coding reader")
-    pair_requested = ULTRA_PAIR if reader_id == ULTRA_READER_ID else CODING_PAIR
-    _check_proposal_limit(max_proposal_chars)
-    limit = ""
-    if max_proposal_chars is not None:
-        limit = f"Limit the whole answer to {max_proposal_chars} Unicode code points. "
-    prompt = ("Propose a concise implementation and regression tests. "
-              + limit + "Do not claim to have run them.\n\n" + task)
-    out = second_read_sync(prompt, checks=CODING_CHECKS, weights=weights,
+    _coding_pair(reader_id)
+    prompt = _coding_prompt(task, max_proposal_chars)
+    # Consume an iterator only once and keep a copy independent of the verdict.
+    expected_weights = tuple(_weights(weights, len(CODING_CHECKS)))
+    out = second_read_sync(prompt, checks=CODING_CHECKS, weights=expected_weights,
                            declared=declared, max_tokens=2048, concise=True,
                            reader=reader_id, require_coding_pair=True,
                            max_proposal_chars=max_proposal_chars)
@@ -648,18 +692,15 @@ def coding_review_sync(task: str, *, declared: str, weights=None,
     result["proposal"] = None
     if out["stage"] == "admit":
         try:
-            replay = replay_decision(out["replay"], checks=CODING_CHECKS,
-                                     payload_digest=out["receipt"]["payload_digest"])
             record = out["replay"]
-            pair = ((record["proposer"], record["proposer_model"]),
-                    (record["reader"], record["reader_model"]))
-            if (pair != pair_requested
+            replay = replay_coding_review(
+                record, payload_digest=out["receipt"]["payload_digest"],
+                weights=expected_weights, reader_id=reader_id,
+                max_proposal_chars=max_proposal_chars, task=task, proposal=out["answer"],
+            )
+            if (type(out["answer"]) is not str
                     or record.get("usage", {"proposer": None, "reader": None}) != out["usage"]
-                    or out["status"] != replay["status"] or replay["admit"] != out["admit"]
-                    or _sha256(prompt) != out["replay"]["prompt_sha256"]
-                    or type(out["answer"]) is not str
-                    or (max_proposal_chars is not None and len(out["answer"]) > max_proposal_chars)
-                    or _sha256(out["answer"]) != out["replay"]["answer_sha256"]):
+                    or out["status"] != replay["status"] or replay["admit"] != out["admit"]):
                 raise ValueError("inconsistent coding review")
         except (KeyError, TypeError, ValueError):
             result.update(status=szl_verify_nine.BLOCKED, stage="replay",

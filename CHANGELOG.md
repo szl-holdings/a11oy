@@ -140,12 +140,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   votes. Error reasons clip upstream text.
 - `tests/test_ollama_voters.py` runs in the demo-critical job.
 
+### Fixed - one unreachable GPU node no longer hides every Frontier capability
+- A reachability sweep with one dead node takes about 7 s, and the manifest waited
+  for it, so `/healthz` (2.5 s budget) returned `HEALTH_PROBE_DEADLINE` with no
+  capability evidence at all. The compute tile now waits at most 1.5 s, then says
+  UNAVAILABLE with `reachability sweep in progress`; the other tiles keep their
+  evidence. One sweep per inventory runs in the background, and the first read
+  after it finishes recomposes the page. No old or partial node data is served,
+  and every readiness predicate is unchanged.
+
 ### Fixed - restraint canary records why its one POST was refused
 - A wrong operator key, a missing operator key and an unavailable signer all ended
   as `HTTP_RESPONSE_REJECTED`, because the status check ran before the refusal body
   was read. The result now adds `post_refusal` with the HTTP status and one fixed
   reason, or `UNCLASSIFIED`. The error code, `post_effect`, the single-POST rule and
   every readiness predicate are unchanged.
+
+### Fixed - Solo Green Merge lane reads the check inventory again when it moves mid-read
+- GitHub can report a different `total_count` between two pages of the exact-head
+  check-run listing while checks are still being created. The lane ended that run
+  with a hold, and the pull request stayed unmerged until something triggered the
+  lane again. It now discards the partial read, waits one poll interval and reads
+  the inventory again inside the same bounded loop. Admission is unchanged: a
+  complete, consistent inventory in which every check is completed and green, zero
+  unresolved threads and a `--match-head-commit` merge. A failed peer check still
+  holds, and an inventory that never settles ends as a timeout.
+- `tests/test_solo_green_merge_admission.py` gains three cases for this and now
+  runs in the demo-critical job of `tests.yml`; no workflow ran it before.
 
 ### Added - Khipu audit-trail export and an advisory second reader (ROADMAP, library only)
 - `szl_khipu_aat.py` exports a Khipu receipt chain as Agent Audit Trail

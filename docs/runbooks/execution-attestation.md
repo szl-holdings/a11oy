@@ -21,6 +21,9 @@ looking up the nonce. Read the collector's fixed error code before taking action
 | `SERIES_A_SINGLETON_FAILED` | The snapshot reports a canonical Space identity failure. | Reconcile the expected Space with the observed inventory before continuing. |
 | `SERIES_A_ESTATE_UNAVAILABLE` | The estate observation is incomplete, stale, ambiguous or has multiple failures. | Inspect the matching public manifest. The code does not identify a single provider. |
 | `SERIES_A_PERSISTENCE_UNAVAILABLE` | The Series-A contract failed before the estate check. | Verify source, terminal state, mount, receipt sequence and chain head before attributing the failure to disk. |
+| `HF_METADATA_RATE_LIMITED` | The Hub metadata read returned HTTP 429. | Wait for the provider's quota window before a fresh verification. |
+| `READ_RATE_LIMITED` | A public runtime read returned HTTP 429. | Hold verification. If this happened after collection, the export has no completed runtime check. |
+| `EXPORT_RATE_LIMITED` | The authenticated export read returned HTTP 429. Export availability and operator identity remain unconfirmed. | Wait for capacity. Recheck the protected revision, boot, pins and retained admission before a later verification. |
 | `OPERATOR_REQUIRED` | The runtime did not recognize the caller as an operator. | Check the approved operator credential binding. This result tells you nothing about whether an export exists. |
 | `TENANT_REQUIRED` | The tenant check failed. | Verify that the operator and the collector use the configured tenant. |
 | `OPERATOR_BINDING_CHANGED` | The current operator reference differs from the original one. | Stop and verify the original tenant and admission record. |
