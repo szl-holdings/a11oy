@@ -21,6 +21,7 @@ _MAX_INPUT_BYTES = 8192
 _MAX_RESPONSE_BYTES = 65536
 _MODEL = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
 _SESSION = re.compile(r"^[A-Za-z0-9_-]{1,256}$")
+_REQUEST_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
 
 class Outcome(str, Enum):
@@ -53,16 +54,19 @@ def _invalid_constant(_value):
     raise ValueError("invalid number")
 
 
-def create_session(*, capability, owner, input_text, model, spend_limit_cents,
+def create_session(*, capability, owner, request_id, input_text, model, spend_limit_cents,
                    timeout_seconds, api_key):
     """Perform one create attempt after trusted admission; no retries or raw output.
 
     ACCEPTED only means a strictly shaped create response was observed. The
     session ID is deliberately discarded: owner-bound persistence, reconciliation
-    and retrieval are prerequisites for any usable product integration.
+    and retrieval are prerequisites for any usable product integration. The caller
+    must supply a fresh, non-sensitive, canonical UUIDv4; format validation does
+    not establish randomness or uniqueness.
     """
     unavailable = CreateResult(Outcome.UNAVAILABLE, "admission_or_input")
     if (not isinstance(owner, str) or not owner or len(owner) > 256
+            or not isinstance(request_id, str) or _REQUEST_ID.fullmatch(request_id) is None
             or not isinstance(input_text, str) or not input_text.strip()
             or not isinstance(model, str) or _MODEL.fullmatch(model) is None
             or type(spend_limit_cents) is not int
@@ -79,6 +83,7 @@ def create_session(*, capability, owner, input_text, model, spend_limit_cents,
             "agent": {"model": model, "tools": [],
                       "multi_agent": {"enabled": False}},
             "environment": {"type": "none"},
+            "metadata": {"request_id": request_id},
             "input": input_text,
             "spend_control": {"limit": spend_limit_cents},
             "stream": False,

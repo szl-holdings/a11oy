@@ -57,7 +57,9 @@ class Connection:
 
 
 def arguments():
-    return dict(capability=object(), owner="owner-a", input_text="Summarize this.",
+    return dict(capability=object(), owner="owner-a",
+                request_id="a5c41746-c391-4243-8dd5-421c05b38df2",
+                input_text="Summarize this.",
                 model="approved-model", spend_limit_cents=25,
                 timeout_seconds=3, api_key="SECRET_TEST_KEY")
 
@@ -105,6 +107,7 @@ class ManagedTransportTests(unittest.TestCase):
         self.assertEqual(payload, {"agent": {"model": "approved-model", "tools": [],
                                              "multi_agent": {"enabled": False}},
                                    "environment": {"type": "none"},
+                                   "metadata": {"request_id": "a5c41746-c391-4243-8dd5-421c05b38df2"},
                                    "input": "Summarize this.",
                                    "spend_control": {"limit": 25}, "stream": False})
         self.assertEqual(verifier.call_args.kwargs["owner"], "owner-a")
@@ -117,6 +120,11 @@ class ManagedTransportTests(unittest.TestCase):
         verifier = self.allow()
         bad_values = {"input_text": ["", "x" * 8193, "\ud800", None],
                       "owner": ["", None, "x" * 257],
+                      "request_id": ["", None, 123, "request-123",
+                                     "a5c41746-c391-1243-8dd5-421c05b38df2",
+                                     "a5c41746-c391-4243-0dd5-421c05b38df2",
+                                     "A5C41746-C391-4243-8DD5-421C05B38DF2",
+                                     "a5c41746-c391-4243-8dd5-421c05b38df2\\n"],
                       "model": ["", "https://attacker", "x" * 129],
                       "spend_limit_cents": [0, -1, 10001, True, 1.0],
                       "timeout_seconds": [0, -1, 31, float("nan"), True, 10 ** 1000],
@@ -130,6 +138,20 @@ class ManagedTransportTests(unittest.TestCase):
                                      transport.Outcome.UNAVAILABLE)
         verifier.assert_not_called()
         self.https.assert_not_called()
+
+    def test_request_id_changes_admission_binding(self):
+        verifier = self.allow()
+        first = arguments()
+        second = arguments()
+        second["request_id"] = "7564a547-cd10-4afa-ae38-9c499f139ae7"
+        self.assertEqual(transport.create_session(**first).outcome, transport.Outcome.ACCEPTED)
+        self.assertEqual(transport.create_session(**second).outcome, transport.Outcome.ACCEPTED)
+        digests = [call.kwargs["request_digest"] for call in verifier.call_args_list]
+        self.assertEqual(len(digests), 2)
+        self.assertNotEqual(digests[0], digests[1])
+        sent_ids = [json.loads(req[2]["body"])["metadata"]["request_id"]
+                    for req in self.connection.requests]
+        self.assertEqual(sent_ids, [first["request_id"], second["request_id"]])
 
     def test_timeout_is_uncertain_one_send_no_secret_output(self):
         self.allow()

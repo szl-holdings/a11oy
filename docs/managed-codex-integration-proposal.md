@@ -15,7 +15,10 @@ future integration. Tests substitute a verifier and an HTTPS connection only.
 No route imports the adapter, and it is not added to the runtime image. It
 returns no provider session ID; recovery and ownership binding remain unbuilt.
 Socket timeout bounds individual blocking operations, not the remote turn or a
-hard overall deadline. Provider spend control is best effort.
+hard overall deadline. Provider spend control is best effort. The caller supplies
+a fresh, non-sensitive canonical UUIDv4 request ID; the adapter sends it as
+`metadata.request_id` and binds it into the admission digest. Format validation
+does not establish uniqueness, randomness or owner authorization.
 
 ## Goal and boundary
 
@@ -90,8 +93,11 @@ transport timeout is not a remote execution deadline.
    Save the provider session ID as soon as it is known using the same durable
    ownership binding. A lost response may still have created a billable session:
    mark UNKNOWN, retain the reservation, and reconcile by a documented,
-   provider-supported request correlation mechanism before any retry. If
-   uniqueness cannot be proven, require operator reconciliation.
+   metadata correlation before any retry. The provider documents listing sessions
+   with a metadata filter, but newly created sessions can take time to appear;
+   an absent match does not prove creation failed. Inspect all matches and saved
+   work. The current adapter implements no listing, persistence or reconciliation.
+   If uniqueness cannot be proven, require operator reconciliation.
 6. On terminal completion, failure, budget event, timeout or disconnect,
    record the observed provider state and an independently verifiable signed
    outcome receipt. A local deadline triggers a documented cancellation request
