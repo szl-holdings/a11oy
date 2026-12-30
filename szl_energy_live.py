@@ -98,6 +98,18 @@ def _counter_provenance(row):
             and isinstance(row.get("counter_epoch"), str) and bool(row.get("counter_epoch")))
 
 
+def _complete_watts(rows, complete):
+    """Sum only a complete set of fresh GPU observations. Zero is valid."""
+    if not complete or not rows:
+        return None
+    total = 0.0
+    for row in rows:
+        if row["watts"] is None:
+            return None
+        total += row["watts"]
+    return _coerce_float(total)
+
+
 def parse_meter_metrics(text: str, *, now=None) -> dict:
     """Parse a meter response into per-GPU watts + cumulative joules.
 
@@ -112,47 +124,53 @@ def parse_meter_metrics(text: str, *, now=None) -> dict:
         try:
             doc = _json.loads(stripped)
             rows = []
-            all_measured = True
-            seen_uuids = set()
+            power_complete = doc.get("peers_complete", True) is True
+            all_measured = power_complete
+            seen_uuids, seen_engines = set(), set()
             engines = doc.get("engines")
-            if not isinstance(engines, list) or not engines:
-                all_measured = False
+            if not isinstance(engines, list):
                 engines = []
             for eng in engines:
                 if not isinstance(eng, dict):
-                    all_measured = False
+                    all_measured = power_complete = False
                     continue
-                ename = eng.get("engine", "")
+                ename = str(eng.get("engine") or "").strip()
+                if ename and ename.lower() in seen_engines:
+                    all_measured = power_complete = False
+                seen_engines.add(ename.lower())
                 gpus = eng.get("gpus")
                 if not isinstance(gpus, list) or not gpus:
-                    all_measured = False
+                    all_measured = power_complete = False
                     continue
                 for g in gpus:
                     if not isinstance(g, dict):
-                        all_measured = False
+                        all_measured = power_complete = False
                         continue
                     fresh_live = (g.get("live") is True
                                   and _fresh_sample(g.get("sample_ts"), now))
-                    if not fresh_live:
-                        all_measured = False
-                    watts = _coerce_float(g.get("power_w")) if fresh_live else None
+                    power = g.get("power_w")
+                    watts = (_coerce_float(power)
+                             if fresh_live and isinstance(power, (int, float)) else None)
                     joules = (_coerce_float(g.get("joules"))
                               if fresh_live and _counter_provenance(g) else None)
-                    if watts is None or joules is None or g.get("gpu_uuid") in seen_uuids:
+                    uuid = g.get("gpu_uuid")
+                    if isinstance(uuid, str) and uuid:
+                        if uuid in seen_uuids:
+                            all_measured = power_complete = False
+                        seen_uuids.add(uuid)
+                    if watts is None or joules is None:
                         all_measured = False
                         joules = None
-                    if joules is not None:
-                        seen_uuids.add(g["gpu_uuid"])
                     rows.append({
                         "gpu": str(g.get("index", "")),
                         "name": g.get("name") or ename,
+                        "live": fresh_live,
                         "watts": watts,
                         "joules": joules,
                         "sample_ts": _coerce_float(g.get("sample_ts")),
                         "gpu_uuid": g.get("gpu_uuid") if isinstance(g.get("gpu_uuid"), str) else None,
                     })
-            wv = [g["watts"] for g in rows if g["watts"] is not None]
-            tw = _coerce_float(sum(wv)) if wv else None
+            tw = _complete_watts(rows, power_complete)
             jv = [g["joules"] for g in rows if g["joules"] is not None]
             # Never trust raw exporter aggregates, including empty-engine totals.
             tj = _coerce_float(sum(jv)) if rows and all_measured and len(jv) == len(rows) else None
@@ -170,7 +188,8 @@ def parse_meter_metrics(text: str, *, now=None) -> dict:
             pass  # fall through to Prometheus parse; never fabricate
     # --- (b) Prometheus exposition text ---
     gpus: dict = {}
-    prom_complete = True
+    prom_complete = power_complete = True
+    power_uuids = set()
     for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
@@ -181,30 +200,32 @@ def parse_meter_metrics(text: str, *, now=None) -> dict:
             # Ignoring such a recognized GPU line would silently turn a partial
             # fleet into a MEASURED aggregate of only the remaining GPUs.
             if line.startswith(("szl_gpu_power_watts", "szl_gpu_energy_joules")):
-                prom_complete = False
+                prom_complete = power_complete = False
             continue
         metric = m.group("metric")
         if metric not in ("szl_gpu_power_watts", "szl_gpu_energy_joules"):
             continue
         val = _coerce_float(m.group("val"))
-        if val is None:
-            prom_complete = False
-            continue
         labels = _parse_labels(m.group("labels") or "")
-        if labels.get("live") != "true" or not _fresh_sample(labels.get("sample_ts"), now):
-            prom_complete = False
+        if (val is None or labels.get("live") != "true"
+                or not _fresh_sample(labels.get("sample_ts"), now)):
+            prom_complete = power_complete = False
             continue
         key = (labels.get("gpu", ""), labels.get("name", ""))
         slot = gpus.setdefault(key, {"gpu": labels.get("gpu"), "name": labels.get("name"),
-                                     "watts": None, "joules": None,
+                                     "watts": None, "joules": None, "live": True,
                                      "sample_ts": _coerce_float(labels.get("sample_ts")),
                                      "_power_provenance": None, "_energy_provenance": None,
                                      "_duplicate": False})
         provenance = (labels.get("sample_ts"), labels.get("gpu_uuid"),
                       labels.get("counter_epoch"), labels.get("joules_method"))
         if metric == "szl_gpu_power_watts":
-            if slot["_power_provenance"] is not None:
+            uuid = labels.get("gpu_uuid")
+            if slot["_power_provenance"] is not None or (uuid and uuid in power_uuids):
                 slot["_duplicate"] = True
+                power_complete = False
+            if uuid:
+                power_uuids.add(uuid)
             slot["watts"] = val
             slot["_power_provenance"] = provenance
         else:
@@ -226,8 +247,7 @@ def parse_meter_metrics(text: str, *, now=None) -> dict:
                 prom_complete = False
             seen_prom_uuids.add(uuid)
         rows.append({k: v for k, v in slot.items() if not k.startswith("_")})
-    w_vals = [g["watts"] for g in rows if g["watts"] is not None]
-    total_watts = _coerce_float(sum(w_vals)) if w_vals else None
+    total_watts = _complete_watts(rows, power_complete)
     j_vals = [g["joules"] for g in rows if isinstance(g["joules"], (int, float))]
     total_joules = (_coerce_float(sum(j_vals)) if prom_complete and rows and len(j_vals) == len(rows)
                     and all(g["watts"] is not None for g in rows) else None)
@@ -403,7 +423,7 @@ def build_live() -> dict:
         gpus = snap.get("gpus") or []
         nodes = [{
             "name": (g.get("name") or f"gpu{g.get('gpu')}"),
-            "live": True,
+            "live": g.get("live") is True,
             "watts": _coerce_float(g.get("watts")),
             "joules": _coerce_float(g.get("joules")),
             "watts_label": (LABEL_MEASURED if _coerce_float(g.get("watts")) is not None
@@ -412,9 +432,12 @@ def build_live() -> dict:
                              else LABEL_UNAVAILABLE),
             "source": "NVML",
         } for g in gpus]
-        note = ("joules MEASURED from the live NVML exporter (Prometheus /metrics)"
-                if total_joules is not None else
-                "meter reachable but valid joule readings UNAVAILABLE; joules NOT fabricated")
+        if not gpus:
+            note = "meter reachable but no usable GPU rows were returned"
+        elif total_joules is not None:
+            note = "joules MEASURED from the live NVML exporter"
+        else:
+            note = "meter reachable but valid joule readings UNAVAILABLE; joules NOT fabricated"
     else:
         label = LABEL_UNAVAILABLE
         joules_label = LABEL_UNAVAILABLE
@@ -442,6 +465,11 @@ def build_live() -> dict:
         "joules_label": joules_label,
         "meter_url": METER_URL,
         "meter_status": snap.get("status"),
+        "measurement_status": ("METER_OFFLINE" if not reachable else
+                               "NO_GPU_ROWS" if not nodes else
+                               "POWER_UNAVAILABLE" if total_watts is None else
+                               "COUNTER_UNAVAILABLE" if total_joules is None else
+                               "COMPLETE"),
         "meter_request_client_id": snap.get("meter_request_client_id") if reachable else None,
         "exporter": "NVML" if reachable else None,
         "mesh": posture,
