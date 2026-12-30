@@ -97,7 +97,7 @@ class ManagedTransportTests(unittest.TestCase):
         self.https.assert_called_once_with("api.openai.com", timeout=3)
         self.assertEqual(len(self.connection.requests), 1)
         method, path, data = self.connection.requests[0]
-        self.assertEqual((method, path), ("POST", "/v1/agents/sessions")
+        self.assertEqual((method, path), ("POST", "/v1/agents/sessions"))
         self.assertEqual(data["headers"]["OpenAI-Beta"], "agents=v1")
         self.assertEqual(data["headers"]["Authorization"], "Bearer SECRET_TEST_KEY")
         payload = json.loads(data["body"])
