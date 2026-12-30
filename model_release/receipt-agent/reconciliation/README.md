@@ -20,12 +20,18 @@ The evidence deliberately separates three claims:
    objects are hashed back to both declared revisions, and every serialized
    root/subtree is hashed back to the tree identity named by its commit.
 3. **Current public-head equivalence.** At observed public head
-   `271875c2751425ed91a1169cf92dadcd079ef9c1`, all 12 inference-bearing Git
+   `24508316f5884307a8061302fc03f1c6445ea6ea`, all 12 inference-bearing Git
    blobs equal the qualified revision. A complete walk of both hash-bound trees
    proves that the only repository blob delta is the frozen, non-inference
-   change set of 30 paths: 28 added card, banner, manifest, estate-marker, and
-   receipt assets plus 2 modified metadata files (`.gitattributes`,
-   `README.md`). No inference-bearing path appears in the delta.
+   change set of 31 paths. The 29 added files include cards, banners,
+   manifests, a source binding, estate markers and receipt assets.
+   Only `.gitattributes` and `README.md` changed among existing files.
+
+The [30 December 2026 observation](https://huggingface.co/SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent/commit/24508316f5884307a8061302fc03f1c6445ea6ea)
+adds one file relative to `271875c2751425ed91a1169cf92dadcd079ef9c1`.
+The new publication record under `bindings/` identifies a source revision.
+It is unsigned and carries no runtime qualification. All 44 previous Git
+blobs are unchanged. The original CPU qualification remains pinned.
 
 This is a new frozen observation of the same qualified revision. The
 first (2026-07-28) pinned public head

@@ -23,8 +23,8 @@
   ],
   "git_object_evidence": {
     "public_head": {
-      "commit_object_base64": "dHJlZSAzZjc0YTEwYjIxZDJiYWU3NmEzZDk3ZTdhOTFjOTNiYTc2ODQ2NmJjCnBhcmVudCBlZjQ4NDZlNTJlZThiOWE5ZTRkMjAxNGExMzM5ZmIxNDc4MWU1NGM4CmF1dGhvciBTdGVwaGVuIFBhdWwgTHV0YXIgSlIgPGJldHRlcndpdGhhZ2VAdXNlcnMubm9yZXBseS5odWdnaW5nZmFjZS5jbz4gMTc5ODQ5MzAxOCArMDAwMApjb21taXR0ZXIgc3lzdGVtIDxzeXN0ZW1AaHVnZ2luZ2ZhY2UuY28+IDE3OTg0OTMwMTggKzAwMDAKZ3Bnc2lnIC0tLS0tQkVHSU4gUEdQIFNJR05BVFVSRS0tLS0tCiAKIHdzRnpCQUVCQ0FBbkJRSnJNdE5hQ1JCcVVvNDQ0SE0wWnhZaEJNaW9GNFlQaTZaR3Z3WVNrV3BTampqZ2N6Um4KIEFBREZteEFBbW5YUWM1bVhCVHpHZk5aNUxMS2xDQVQyWk5SbzhCaDZwSXNINEljdDdXMWhmU2tCczZ4NzdQNHMKIERkR3lJZ0FKM05hR3k0QXBUQ3A4MFhTUXpmaHNPWndDZ2d4R1BTNmNnSnpCakl5QklDeFhjYmhkS0UyUEhHR0YKIFh5Nm5OSDcvNWJXWjVqNEptSXgxc2tUVVR4QXltekdyS3k3d2V6bUZ5RWU4dDl0UnA1QVJFTWV4RWNQckpiUHkKIEtKcWVtYW9RTm9Pb0t3WU9BSDVFUXBTejFUUzQyQmRTQWpINGZTREl2K3lybW5vdDhSdXoyb1RsaVRHWHVHSjEKIGNXeXFDWGFRVS9oOHEwa2VHUHB0WWZXTlBKN3MxZnZxb1NvNzUzK05NTk1qREZWZUpTR1JSWUlyTFBBeFNUNkQKIFBhV1JVdkJVVjd5ZnNnaCtYSDZkb09wdFMwc21KR1lHQlZNbjU1dGpzVENLUW45cHZKdDBlN3p5bkFtTHZKUEEKIHA4Sy80dzNCclNQbkhvN08zNHI4dmN4M2M0MlAvSnBmaXo0MkN6aXZUV0MyZGl5VFVxVE9haURQWld0VDhMN1kKIFpMQ3ZuSkNlYXlBSjRBZk5zWjJHZS9JWkh1clZlVE8vekNEMWhZK0tmM1RoOVZHb0FmVnNFYlRDMUtrMk9BMWwKIG1EdnROR1VTWjYvUUxjenRUODArM2ltMUQ4OURuMCtjL0Jnc0JPZG9ESk1OTGlkNU1CWkROczdTK29WWXRHaHgKIExjNGRFdU9OVEdTcFhPaUhlTHFrZUpCdXNQVDFlVHpzdDQyM01sZ0k0VTBvd29LL1JFTEo2T3J3K1F5cjBUZGoKIHVCbVprUE1CYzZPM2ZacGZScGdTWWFoOXNoTmVSV1NOM3FJeU9PYmd6R2RMYTVDa3loTT0KID1tRGN5CiAtLS0tLUVORCBQR1AgU0lHTkFUVVJFLS0tLS0KCmNhcmQ6IHJlcGxhY2UgdGhlIGJhbm5lZCB3b3JkICdDdXR0aW5nLWVkZ2UnIHdpdGggcGxhaW4gd29yZGluZwoKYTExb3kgc2NyaXB0cy9jaGVja19iYW5uZWRfdG9rZW5zLnB5IGZsYWdzIHRoaXMgd29yZC4gT25lIGxpbmUgY2hhbmdlZDsgbm90aGluZyBlbHNlIGluIHRoZSBjYXJkIGlzIHRvdWNoZWQu",
-      "revision": "271875c2751425ed91a1169cf92dadcd079ef9c1",
+      "commit_object_base64": "dHJlZSA5NjVlMWQyMzNmMzFjNDAxNTc5NGJkMjdkOWE4MGQwZjBmZDcwMjFjCnBhcmVudCAyNzE4NzVjMjc1MTQyNWVkOTFhMTE2OWNmOTJkYWRjZDA3OWVmOWMxCmF1dGhvciBTdGVwaGVuIFBhdWwgTHV0YXIgSlIgPGJldHRlcndpdGhhZ2VAdXNlcnMubm9yZXBseS5odWdnaW5nZmFjZS5jbz4gMTc5ODU5OTUwNiArMDAwMApjb21taXR0ZXIgc3lzdGVtIDxzeXN0ZW1AaHVnZ2luZ2ZhY2UuY28+IDE3OTg1OTk1MDYgKzAwMDAKZ3Bnc2lnIC0tLS0tQkVHSU4gUEdQIFNJR05BVFVSRS0tLS0tCiAKIHdzRnpCQUVCQ0FBbkJRSnJOSE5TQ1JCcVVvNDQ0SE0wWnhZaEJNaW9GNFlQaTZaR3Z3WVNrV3BTampqZ2N6Um4KIEFBQUllUS8rUFVqeVFKS3UzdDloeVBOM3Y3bUV4RHZ5cTJTZUtMQlhqMUMrVmxpN2dJaVdMK0dqektzcUthR3YKIGFWTEw1UkVGbVlEWXludmdEMHZqdFlJQ1BrTGN0cnJiTVh1c2d4dUJPc3h6dm1WUk95d25PVnlFWGNrMlplYVYKIEtuTE56eWNveTBPY3lDYTYvN3ZPQXpaR202eVFxL3JaTXkxSnJMSnpYbU5GdG5Yc2xuZHU3Tm9xcFNJNTZ6VDUKIEQ5ZmV5cHh1K2xyOVhOdm1SMzJES05CT3lYdFpDdGNvNjU5OHB5RmhYbnRrR2x3bDZ4NFEwSmxWeGQzV3Z6ajUKIHl3a1huSkljUDl5ZE8ra3FwbjQxUEFQMWRibHk1UHA0RGV3ay9rYzVlUFIwS3M2Nlc0MyszcVVPZEM2NG5JWm4KIFVJaDcyUWI1MlZkSVVVcFN0L2NTS1JSR3NrbW5ST3BOcU5Ka21uSG5acmlNQlpSYjZJSmpXdDI1VzU5a0pFWlEKIHorZjBXaDI5S0pWQ1IxSHliU2RValk5NEhOdkRkY1lDSVdHK2w4bnhpY2ZnUFZRcE53R1pibU9HS0JSQXNidUQKIEtlOWhLNzRrRFhXUHIzc0kzek1POU9UY3VyWTlHZndJYi9sdE1wOWhuSERPSjBYMVZKdWozQVZQUXA3bTkxTGsKIEdsUktIQjlldi9mVkw1SWdzWDZwREVvTE52VGR1dGRwYWV3QzJFZzV6bWFSNFFNeGVNQzJtSE9Ma2p4SUZEeFUKIE8rVTBYUXdUZnd4bWtYbWtZTzZ0bXNhZUVZL0QwNWJvTk9LNmtPdFdnSFJOWVlSdFB3U2EyWVA1TmY1bW55ZjAKICt4VFIrTTAxWlZsN1ZteVFrNEREM0RkYUhQV3Y4TXZtZGR2NzZJbFZ5MEV3VzBZSFBCST0KID1lQktoCiAtLS0tLUVORCBQR1AgU0lHTkFUVVJFLS0tLS0KCkJpbmQgY2Fub25pY2FsIHNvdXJjZSBkNmVhNTViZDk5NWEgcmVsZWFzZSA2Zjg2ZDE5NTE2MmM=",
+      "revision": "24508316f5884307a8061302fc03f1c6445ea6ea",
       "trees": [
         {
           "entries": [
@@ -68,6 +68,12 @@
               "mode": "040000",
               "name": "assets",
               "object_sha1": "bbaea32f72571e0c3295dfc040607b9f65f82009",
+              "type": "tree"
+            },
+            {
+              "mode": "040000",
+              "name": "bindings",
+              "object_sha1": "1413272de7bbca0d3e5ff5315fd717cc1fb2668e",
               "type": "tree"
             },
             {
@@ -156,7 +162,7 @@
             }
           ],
           "path": "",
-          "tree_sha1": "3f74a10b21d2bae76a3d97e7a91c93ba768466bc"
+          "tree_sha1": "965e1d233f31c4015794bd27d9a80d0f0fd7021c"
         },
         {
           "entries": [
@@ -313,6 +319,30 @@
           ],
           "path": "assets/szl-card-v1",
           "tree_sha1": "2df002e882b589a2e13752363239ec0d95de83ef"
+        },
+        {
+          "entries": [
+            {
+              "mode": "040000",
+              "name": "6f86d195162c551f372ff0c8f36b73f294024768254ae0a56d92f6fc6848ecad",
+              "object_sha1": "fdea5147c560785ac6fdd6c818339b022aab1b28",
+              "type": "tree"
+            }
+          ],
+          "path": "bindings",
+          "tree_sha1": "1413272de7bbca0d3e5ff5315fd717cc1fb2668e"
+        },
+        {
+          "entries": [
+            {
+              "mode": "100644",
+              "name": "publication.json",
+              "object_sha1": "46dd3b099193edb3ca1f3d58eed39a6dbebeec10",
+              "type": "blob"
+            }
+          ],
+          "path": "bindings/6f86d195162c551f372ff0c8f36b73f294024768254ae0a56d92f6fc6848ecad",
+          "tree_sha1": "fdea5147c560785ac6fdd6c818339b022aab1b28"
         },
         {
           "entries": [
@@ -573,7 +603,7 @@
     "NOT_INDEPENDENT_OWNER_IDENTITY_ASSURANCE",
     "NOT_GENERAL_CAPABILITY_EVIDENCE"
   ],
-  "observed_at": "2026-12-29T01:26:50.096711Z",
+  "observed_at": "2026-12-30T03:16:20.234512Z",
   "public_head_delta": [
     {
       "change": "MODIFIED",
@@ -683,6 +713,11 @@
     {
       "change": "ADDED",
       "inference_bearing": false,
+      "path": "bindings/6f86d195162c551f372ff0c8f36b73f294024768254ae0a56d92f6fc6848ecad/publication.json"
+    },
+    {
+      "change": "ADDED",
+      "inference_bearing": false,
       "path": "bom/model-bom.cdx.json"
     },
     {
@@ -726,7 +761,7 @@
       "path": "publication.json"
     }
   ],
-  "public_head_revision": "271875c2751425ed91a1169cf92dadcd079ef9c1",
+  "public_head_revision": "24508316f5884307a8061302fc03f1c6445ea6ea",
   "qualification_receipt": {
     "artifact_binding": {
       "adapter_file": {
