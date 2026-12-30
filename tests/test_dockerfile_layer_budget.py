@@ -132,10 +132,17 @@ HOLO_V2_COPY_ADDITIONS = {"index.html", "szl-holo-v2.css", "szl-holo-v2.js",
 # The entropy abstention trigger is batched into the existing
 # runtime-identity COPY beside szl_semantic_entropy.py; historical
 # source counts and digests stay frozen by excluding this addition.
+BLACKWELL_OPERATOR_COPY_ADDITIONS = {"tools/check_blackwell_operator.py"}
+CODING_TRANSPORT_COPY_ADDITIONS = {"tools/coding_score_transport.py"}
+CODING_REVIEW_COPY_ADDITIONS = {"szl_second_reader.py", "szl_verify_nine.py"}
 ENTROPY_ABSTENTION_COPY_ADDITIONS = {"szl_entropy_abstention_trigger.py"}
 
 # Keep all three pre-Willay source sets frozen and admit only this package and adapter.
 WILLAY_CODE_COPY_ADDITIONS = {"a11oy_willay_static_adapter.py", "a11oy_willay_checker/"}
+
+# The fixed synthetic heat verifier ships once alongside its PINN registrar.
+# Previous allowlist counts, digests and runtime layer ceiling remain unchanged.
+HEAT_VERIFICATION_COPY_ADDITIONS = {"szl_pinn_heat_verification.py"}
 
 COPY_SOURCE_ALLOWLIST_COUNT = 592
 COPY_SOURCE_ALLOWLIST_SHA256 = (
@@ -314,7 +321,11 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= copy_sources
     assert API_CONTRACT_COPY_ADDITIONS <= copy_sources
     assert WILLAY_CODE_COPY_ADDITIONS <= copy_sources
+    assert HEAT_VERIFICATION_COPY_ADDITIONS <= copy_sources
     assert HOLO_V2_COPY_ADDITIONS <= copy_sources
+    assert CODING_REVIEW_COPY_ADDITIONS <= copy_sources
+    assert BLACKWELL_OPERATOR_COPY_ADDITIONS <= copy_sources
+    assert CODING_TRANSPORT_COPY_ADDITIONS <= copy_sources
     copy_sources -= (
         MODEL_SUPPORT_COPY_ADDITIONS
         | X402_ORIGIN_COPY_ADDITIONS
@@ -351,7 +362,11 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
         | RELEASE_ADMISSION_COPY_ADDITIONS
         | API_CONTRACT_COPY_ADDITIONS
         | WILLAY_CODE_COPY_ADDITIONS
+        | HEAT_VERIFICATION_COPY_ADDITIONS
         | HOLO_V2_COPY_ADDITIONS
+        | CODING_REVIEW_COPY_ADDITIONS
+        | BLACKWELL_OPERATOR_COPY_ADDITIONS
+        | CODING_TRANSPORT_COPY_ADDITIONS
     )
     encoded_allowlist = ("\n".join(sorted(copy_sources)) + "\n").encode("utf-8")
     assert len(copy_sources) == COPY_SOURCE_ALLOWLIST_COUNT
@@ -398,7 +413,11 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= sources
     assert API_CONTRACT_COPY_ADDITIONS <= sources
     assert HOLO_V2_COPY_ADDITIONS <= sources
+    assert CODING_REVIEW_COPY_ADDITIONS <= sources
+    assert BLACKWELL_OPERATOR_COPY_ADDITIONS <= sources
+    assert CODING_TRANSPORT_COPY_ADDITIONS <= sources
     assert WILLAY_CODE_COPY_ADDITIONS <= sources
+    assert HEAT_VERIFICATION_COPY_ADDITIONS <= sources
     assert ENTROPY_ABSTENTION_COPY_ADDITIONS <= sources
     previous = (
         sources - CIVILIAN_COPY_ADDITIONS - MODEL_SUPPORT_COPY_ADDITIONS
@@ -436,7 +455,11 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
         - RELEASE_ADMISSION_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
         - HOLO_V2_COPY_ADDITIONS
+        - CODING_REVIEW_COPY_ADDITIONS
+        - BLACKWELL_OPERATOR_COPY_ADDITIONS
+        - CODING_TRANSPORT_COPY_ADDITIONS
         - WILLAY_CODE_COPY_ADDITIONS
+        - HEAT_VERIFICATION_COPY_ADDITIONS
         - ENTROPY_ABSTENTION_COPY_ADDITIONS
     )
     encoded = ("\n".join(sorted(previous)) + "\n").encode("utf-8")
@@ -482,7 +505,11 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
     assert RELEASE_MANIFEST_COPY_ADDITIONS <= sources
     assert API_CONTRACT_COPY_ADDITIONS <= sources
     assert HOLO_V2_COPY_ADDITIONS <= sources
+    assert CODING_REVIEW_COPY_ADDITIONS <= sources
+    assert BLACKWELL_OPERATOR_COPY_ADDITIONS <= sources
+    assert CODING_TRANSPORT_COPY_ADDITIONS <= sources
     assert WILLAY_CODE_COPY_ADDITIONS <= sources
+    assert HEAT_VERIFICATION_COPY_ADDITIONS <= sources
     assert ENTROPY_ABSTENTION_COPY_ADDITIONS <= sources
     previous = (
         sources - HF_DOCS_COPY_ADDITIONS - MODEL_SUPPORT_COPY_ADDITIONS
@@ -517,7 +544,11 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
         - RELEASE_ADMISSION_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
         - HOLO_V2_COPY_ADDITIONS
+        - CODING_REVIEW_COPY_ADDITIONS
+        - BLACKWELL_OPERATOR_COPY_ADDITIONS
+        - CODING_TRANSPORT_COPY_ADDITIONS
         - WILLAY_CODE_COPY_ADDITIONS
+        - HEAT_VERIFICATION_COPY_ADDITIONS
         - ENTROPY_ABSTENTION_COPY_ADDITIONS
     )
     encoded = ("\n".join(sorted(previous)) + "\n").encode("utf-8")
@@ -616,3 +647,46 @@ def test_holo_v2_is_additive_without_replacing_console() -> None:
     assert "index.html" not in _copy_sources(console[0][1])
     for source in HOLO_V2_COPY_ADDITIONS:
         assert sum(source in _copy_sources(row) for _, row in rows) == 1
+
+
+def test_blackwell_operator_probe_ships_once_with_existing_cli_package() -> None:
+    source = "tools/check_blackwell_operator.py"
+    rows = [row for _, row in _logical_instructions()
+            if row.upper().startswith("COPY ") and source in _copy_sources(row)]
+    assert len(rows) == 1
+    files = _copy_sources(rows[0])
+    assert files.count(source) == 1
+    assert "tools/__init__.py" in files
+    assert (ROOT / source).is_file()
+    assert shlex.split(rows[0])[-1] == "./tools/"
+
+
+def test_heat_verification_is_batched_once_with_pinn_registrar() -> None:
+    rows = [line for _, line in _logical_instructions()
+            if line.upper().startswith("COPY ")
+            and HEAT_VERIFICATION_COPY_ADDITIONS & set(_copy_sources(line))]
+    assert len(rows) == 1
+    assert "szl_pinn_bounds.py" in _copy_sources(rows[0])
+    assert shlex.split(rows[0])[-1] == "./"
+
+
+def test_operator_review_modules_ship_once_in_existing_cortex_layer() -> None:
+    rows = [row for _, row in _logical_instructions()
+            if row.upper().startswith("COPY ") and CODING_REVIEW_COPY_ADDITIONS.intersection(_copy_sources(row))]
+    assert len(rows) == 1
+    sources = _copy_sources(rows[0])
+    assert "a11oy_governed_cortex.py" in sources
+    assert shlex.split(rows[0])[-1] == "./"
+    for source in CODING_REVIEW_COPY_ADDITIONS:
+        assert sources.count(source) == 1
+        assert (ROOT / source).is_file()
+
+
+def test_coding_score_transport_ships_once_with_existing_operator_tools() -> None:
+    source = "tools/coding_score_transport.py"
+    copies = [line for _, line in _logical_instructions()
+              if line.upper().startswith("COPY ") and source in _copy_sources(line)]
+    assert len(copies) == 1 and _copy_sources(copies[0]).count(source) == 1
+    assert "tools/__init__.py" in _copy_sources(copies[0])
+    assert shlex.split(copies[0])[-1] == "./tools/"
+    assert (ROOT / source).is_file()

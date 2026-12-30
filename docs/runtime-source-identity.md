@@ -34,9 +34,12 @@ At process construction the verifier captures the selector bytes, source SHA,
 boot ID, copied workflow pin, and actual source-file hashes. The application
 lifespan starts one background verification worker. The worker normally has one hour and at most 40 attempts. Backoff starts at
 10 seconds and doubles up to 120 seconds. The worker honors a longer provider
-wait. If a GitHub or artifact rate limit pushes the next attempt to or past
-the ordinary deadline, the worker may use the remaining time up to 65 minutes
-from the original startup. A reset at or beyond that limit leaves the boot
+wait. When GitHub or the artifact service supplies a positive rate-limit
+delay, the worker checks the time left at the next attempt. If 75 seconds
+or less remain, including a retry at or beyond the ordinary deadline, the
+worker may use the existing grace period. The 75 seconds cover the 30-second
+fetch budget and the 45-second verifier budget. The absolute deadline stays
+65 minutes from startup. A reset at or beyond that limit leaves the boot
 blocked. Repeated refusals cannot move this limit or increase the attempt count.
 All callers on the same process identity share the wait for a rate limit or a
 temporary upstream failure. A 5xx response with a retry delay cannot extend
@@ -44,6 +47,21 @@ the ordinary deadline. The held caller sees the original refusal code and the
 remaining delay without issuing another request.
 Snapshot reads cannot initiate verification. Authentication and binding
 mismatches remain terminal, and local file drift invalidates the identity.
+
+The public `recovery` diagnostic distinguishes a scheduled retry from a worker
+that has stopped. `state` is `NOT_STARTED`, `QUEUED`, `VERIFYING`, `WAITING`,
+`EXHAUSTED`, `TERMINAL`, `STOPPED`, or `VERIFIED`. `attempts_started` counts
+startup-worker attempts only. During an admitted wait,
+`next_attempt_in_seconds` is the positive remaining monotonic delay rounded up
+to a whole second; otherwise it is null. A wait that no longer fits the fixed
+horizon, or exhaustion of the attempt cap, reports `EXHAUSTED` while retaining
+the original error code. Missing captured startup inputs and terminal failures
+report `TERMINAL`. A later local-drift failure cannot retain `VERIFIED`.
+These fields expose no credential, raw provider response, or absolute deadline.
+They neither schedule work nor change identity admission, retry limits, or
+execution authority. A reported wait is not a promise that verification will
+succeed when it ends.
+
 The worker reads the exact run attempt, validates the artifact
 metadata and bounded ZIP, and uses the installed GitHub CLI to verify the artifact attestation. Verification
 requires the canonical reusable workflow, exact pinned publisher SHA, source

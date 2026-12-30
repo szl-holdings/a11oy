@@ -86,8 +86,34 @@ DOCTRINE: Dict[str, Any] = {
 # their own transport timeouts and only one worker per probe can be outstanding
 # for an application on this event loop.
 HEALTH_PROBE_BUDGET_S = 2.5
+# A cold frontier sweep outlasts the budget. That observation is still reported
+# as missing. Beside it, for diagnosis only, go the tiles that were blocked when
+# the manifest was last composed: never a ready tile, never a readiness verdict,
+# and aged from composition time because a cached read is not newer evidence.
+HEALTH_LAST_KNOWN_MAX_AGE_S = 90.0
+_HEALTH_LAST_KNOWN_ATTR = "szl_health_frontier_last_known"
 _HEALTH_FLIGHTS: dict[tuple, asyncio.Task] = {}
 _HEALTH_FLIGHTS_LOCK = threading.Lock()
+
+
+def _blocked_at_composition(value):
+    """Blocked tile names and composition time of a NOT_READY frontier read, else None."""
+    if not isinstance(value, dict) or value.get("status") != "degraded":
+        return None
+    readiness = value.get("operational_readiness")
+    if not isinstance(readiness, dict) or readiness.get("ready") is not False:
+        return None
+    rows = readiness.get("blocked_tiles")
+    if not isinstance(rows, list) or not rows:
+        return None
+    names = [row.get("name") if isinstance(row, dict) else None for row in rows]
+    if not all(isinstance(name, str) and name for name in names):
+        return None
+    try:
+        composed = datetime.fromisoformat(str(value.get("composed_at")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (names, composed) if composed.tzinfo is not None else None
 
 
 async def health_probe_snapshot(app, dependency, frontier, sovereign, brain, *, storage=None):
@@ -95,15 +121,36 @@ async def health_probe_snapshot(app, dependency, frontier, sovereign, brain, *, 
     loop = asyncio.get_running_loop()
 
     async def observe(name, read):
+        value = remembered = None
         try:
             if name == "node":
-                value = await asyncio.wait_for(read(), timeout=HEALTH_PROBE_BUDGET_S)
+                raw = await asyncio.wait_for(read(), timeout=HEALTH_PROBE_BUDGET_S)
             else:
-                value = await asyncio.to_thread(read)
-            return value if isinstance(value, dict) else None
+                raw = await asyncio.to_thread(read)
+            value = raw if isinstance(raw, dict) else None
+            if name == "frontier":
+                remembered = _blocked_at_composition(value)
         except Exception:
             # Never propagate internal transport details to a public health endpoint.
+            remembered = None
+        finally:
+            if name == "frontier":
+                # A failed, cancelled, ready or unusable read clears what was remembered.
+                setattr(app.state, _HEALTH_LAST_KNOWN_ATTR, remembered)
+        return value
+
+    def last_known_frontier():
+        entry = getattr(app.state, _HEALTH_LAST_KNOWN_ATTR, None)
+        if entry is None:
             return None
+        names, composed = entry
+        age = (datetime.now(timezone.utc) - composed).total_seconds()
+        if not 0 <= age <= HEALTH_LAST_KNOWN_MAX_AGE_S:
+            return None
+        return {"scope": "DIAGNOSTIC_ONLY", "readiness_asserted": False,
+                "blocked_tiles": list(names), "composed_at": composed.isoformat(),
+                "age_seconds": round(age, 1),
+                "max_age_seconds": HEALTH_LAST_KNOWN_MAX_AGE_S}
 
     def flight(name, read):
         key = (loop, id(app), name)
@@ -146,6 +193,10 @@ async def health_probe_snapshot(app, dependency, frontier, sovereign, brain, *, 
         observation(tasks[3], {"knowledge_nodes": None, "energy_label": "UNAVAILABLE",
                                "surfaces_lit": None, "pulse_ok": False}),
     )
+    if tasks[1] not in done:
+        last_known = last_known_frontier()
+        if last_known is not None:
+            snapshot = (snapshot[0], {**snapshot[1], "last_known": last_known}, *snapshot[2:])
     if storage is not None:
         snapshot += (observation(tasks[4], {"status": "unavailable", "bounded": None}),)
     return snapshot
@@ -693,6 +744,12 @@ BLACKWELL_DIGEST_ENV = "A11OY_BLACKWELL_MODEL_SHA256"
 BLACKWELL_PORT_ENV = "A11OY_BLACKWELL_FORWARD_PORT"
 
 
+def valid_blackwell_forward(port: str) -> bool:
+    """Private forwards use canonical unprivileged ports, excluding the Ollama listener."""
+    return (isinstance(port, str) and _re.fullmatch(r"[1-9][0-9]{3,4}", port) is not None
+            and 1024 <= int(port) <= 65535 and port != "11434")
+
+
 def blackwell_pin() -> Optional[Tuple[str, str, int]]:
     """Require explicit model pins before using the dedicated local SSH forward."""
     model = os.environ.get(BLACKWELL_MODEL_ENV, "")
@@ -702,7 +759,7 @@ def blackwell_pin() -> Optional[Tuple[str, str, int]]:
     if not _re.fullmatch(r"[0-9a-f]{64}", digest):
         return None
     port = os.environ.get(BLACKWELL_PORT_ENV, "")
-    if not _re.fullmatch(r"[1-9][0-9]{3,4}", port) or not 1024 <= int(port) <= 65535:
+    if not valid_blackwell_forward(port) or port == os.environ.get("A11OY_BLACKWELL_METER_FORWARD_PORT"):
         return None
     return model, digest, int(port)
 
@@ -725,10 +782,37 @@ def parse_pool_json(raw: bytes | str) -> Any:
 
 
 def blackwell_inventory_matches(doc: Any, model: str) -> bool:
-    """Require a single exact ID and no alternate names on the private listener."""
-    rows = doc.get("data") if isinstance(doc, dict) and "error" not in doc else None
-    return (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
-            and rows[0].get("id") == model and rows[0].get("aliases", []) in ([], [model]))
+    """Require all advertised identities to agree before using a private listener."""
+    if not isinstance(model, str) or not model.strip() or not isinstance(doc, dict) or "error" in doc:
+        return False
+    rows = doc.get("data")
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        return False
+    row = rows[0]
+    if row.get("id") != model:
+        return False
+    # llama.cpp can return an Ollama-compatible list alongside the OpenAI list.
+    # It is optional, but the two views must describe exactly the same model.
+    if "models" in doc:
+        models = doc["models"]
+        if not isinstance(models, list) or len(models) != 1 or not isinstance(models[0], dict):
+            return False
+        if models[0].get("name") != model or models[0].get("model") != model:
+            return False
+        rows = [row, models[0]]
+    for item in rows:
+        if "error" in item or any(item.get(k, model) != model for k in ("id", "name", "model")):
+            return False
+        if item.get("aliases", []) not in ([], [model]):
+            return False
+        if "meta" in item and not isinstance(item["meta"], dict):
+            return False
+        if "status" in item:
+            status = item["status"]
+            if (not isinstance(status, dict) or status.get("value") != "loaded" or "error" in status
+                    or status.get("failed", False) is not False or status.get("evicted", False) is not False):
+                return False
+    return True
 
 
 def _blackwell_probe(model: str, port: int, timeout: float) -> Dict[str, Any]:

@@ -2,12 +2,12 @@
   "schema": "szl.x402-pricing/v2",
   "protocol": "x402",
   "x402_version": 2,
-  "as_of": "2026-11-14T18:15:00Z",
+  "as_of": "2026-12-30T02:36:49Z",
   "source": {
     "catalog": "https://github.com/szl-holdings/szl-gov/blob/main/pricing/catalog.yaml",
-    "catalog_sha256": "e0f6fb4017042a7ed91b14afc795fb95316e1167611c6b441b9be235eae61cec",
+    "catalog_sha256": "984c05034f0f00aeebfb7e48910fbf298391c216dc470d7ea2ed6ed106ace7fd",
     "generator": "szl-gov tools/pricing_catalog.py",
-    "rules_checked_against": "verified live: pay_to read from the gateway HTTP 402 challenge (x402 v2 accepts[0]) at https://inference.a-11-oy.com/v1/completions on 2026-11-14; dashboard rules export not re-pulled"
+    "rules_checked_against": "the 30 December 2026 redacted Cloudflare API export"
   },
   "authority": "The HTTP 402 PAYMENT-REQUIRED response from the gateway is authoritative. This file lists what the exported gateway rules charged at as_of; a rule edited in the Cloudflare dashboard after as_of is not reflected until the catalog is updated and regenerated.",
   "payment": {
@@ -23,87 +23,23 @@
   },
   "paid_surfaces": [
     {
-      "id": "chat",
-      "surface": "OpenAI-compatible chat",
-      "zone": "a-11-oy.com",
-      "host": "*",
-      "host_note": "the rule has no host condition: every proxied hostname in the zone",
-      "path_prefixes": [
-        "/v1/chat/"
-      ],
-      "methods": [
-        "GET"
-      ],
-      "methods_basis": "The rules export records no HTTP method selection. Cloudflare documents that a rule charges GET requests by default (Monetization Gateway docs, Monetization rules, updated 2026-09-30), so GET is listed; whether POST requests are charged is unverified.",
-      "audience": "everyone",
-      "scheme": "exact",
-      "amount_atomic": "20000",
-      "price_usd": "0.02",
-      "rule_id": "41cee0f88822411baf864bb54e8b4727",
-      "rule_description": "Doctrine chat - Nemotron Estate flagship (everyone, x402)"
-    },
-    {
       "id": "inference-completions-responses",
-      "surface": "completions and responses on the inference host",
+      "surface": "chat completions",
       "zone": "a-11-oy.com",
       "host": "inference.a-11-oy.com",
       "host_note": "the rule matches this hostname only",
-      "path_prefixes": [
-        "/v1/completions",
-        "/v1/responses"
-      ],
+      "path_exact": "/v1/chat/completions",
+      "query_empty": true,
       "methods": [
-        "GET"
+        "POST"
       ],
-      "methods_basis": "The rules export records no HTTP method selection. Cloudflare documents that a rule charges GET requests by default (Monetization Gateway docs, Monetization rules, updated 2026-09-30), so GET is listed; whether POST requests are charged is unverified.",
+      "methods_basis": "The provider rule selects only POST on the exact chat path with an empty query.",
       "audience": "everyone",
       "scheme": "exact",
       "amount_atomic": "20000",
       "price_usd": "0.02",
       "rule_id": "6babfd10032746f7863cda066d95125d",
       "rule_description": "Completions/Responses - Nemotron Estate flagship (everyone, x402) [2026-11-06 leak fix]"
-    },
-    {
-      "id": "a11oy-mesh-frontier",
-      "surface": "a11oy mesh and frontier APIs",
-      "zone": "a-11-oy.com",
-      "host": "*",
-      "host_note": "the rule has no host condition: every proxied hostname in the zone",
-      "path_prefixes": [
-        "/api/a11oy/v1/mesh/",
-        "/api/a11oy/v1/frontier/"
-      ],
-      "methods": [
-        "GET"
-      ],
-      "methods_basis": "The rules export records no HTTP method selection. Cloudflare documents that a rule charges GET requests by default (Monetization Gateway docs, Monetization rules, updated 2026-09-30), so GET is listed; whether POST requests are charged is unverified.",
-      "audience": "verified_bots",
-      "scheme": "exact",
-      "amount_atomic": "50000",
-      "price_usd": "0.05",
-      "rule_id": "94dc6d8169a84173bf0005bea66e50eb",
-      "rule_description": "Premium API mesh/frontier (bots)"
-    },
-    {
-      "id": "a11oy-attest-ledger",
-      "surface": "a11oy attest and ledger APIs",
-      "zone": "a-11-oy.com",
-      "host": "*",
-      "host_note": "the rule has no host condition: every proxied hostname in the zone",
-      "path_prefixes": [
-        "/api/a11oy/v1/attest/",
-        "/api/a11oy/v1/ledger"
-      ],
-      "methods": [
-        "GET"
-      ],
-      "methods_basis": "The rules export records no HTTP method selection. Cloudflare documents that a rule charges GET requests by default (Monetization Gateway docs, Monetization rules, updated 2026-09-30), so GET is listed; whether POST requests are charged is unverified.",
-      "audience": "verified_bots",
-      "scheme": "exact",
-      "amount_atomic": "25000",
-      "price_usd": "0.025",
-      "rule_id": "b8026fdb4f0d42c6ba734ddd77e75644",
-      "rule_description": "Premium attest/ledger APIs (bots)"
     }
   ],
   "not_offered_yet": [
@@ -177,7 +113,7 @@
         "/api/v1/evidence-snapshot"
       ],
       "status": "not offered yet",
-      "note": "No gateway rule exists for this path."
+      "note": "The evidence snapshot rule is disabled."
     }
   ],
   "free_surfaces": [
@@ -226,12 +162,12 @@
     }
   ],
   "rule_counts": {
-    "as_of": "2026-11-14T18:15:00Z",
+    "as_of": "2026-12-30T02:36:49Z",
     "zones": [
       {
         "zone": "a-11-oy.com",
-        "rules_defined": 15,
-        "rules_enabled": 4
+        "rules_defined": 16,
+        "rules_enabled": 1
       },
       {
         "zone": "a11oy.net",
@@ -244,13 +180,13 @@
         "rules_enabled": 0
       }
     ],
-    "rules_defined": 17,
-    "rules_enabled": 4
+    "rules_defined": 18,
+    "rules_enabled": 1
   },
   "limits": [
-    "Methods: the rules export records no HTTP method selection, and Cloudflare's documented default charges GET only, so whether POST requests to these paths are charged is unverified.",
-    "Origins: paying clears the gateway only; whether each origin then serves a paid caller without its own credential has not been verified.",
+    "Only POST to the exact chat path with an empty query matches the provider rule. Do not pay Worker challenges on other paths.",
+    "No paid request was submitted. Origin access and successful inference after payment remain unverified.",
     "Eligibility: Cloudflare's Monetization Gateway requires buyers and sellers to be based in the United States.",
-    "Revenue: this catalog records prices, not settlements; it says nothing about whether any payment has settled."
+    "A payment request does not establish settlement or revenue."
   ]
 }

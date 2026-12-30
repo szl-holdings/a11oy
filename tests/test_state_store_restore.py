@@ -156,6 +156,7 @@ def test_store_without_any_verified_snapshot_is_blocked_not_recreated(world):
     assert world["backend"].head()["snapshots"]["gdw"] == head["snapshots"]["gdw"], \
         "a blocked store's last good HEAD entry is never replaced"
     b.close()
+    assert b.role == ss.ROLE_FENCED, "GDW still requires a complete final snapshot"
 
     _corrupt(world["objects"], world["backend"].head()["snapshots"]["khipu"]["path"])
     for entry in world["backend"].head()["history"].get("khipu", []):

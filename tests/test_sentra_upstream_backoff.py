@@ -323,6 +323,31 @@ def test_explicit_invalid_contract_revokes_last_good_immediately(invalid):
     assert ns["probe"]()["status"] == "UNAVAILABLE"
 
 
+@pytest.mark.parametrize("invalid", [
+    Response(202), Response(206),
+    Response(200, headers={"content-type": "text/html; charset=json"}),
+    Response(200, headers={"content-type": "application/notjson"}),
+    Response(200, headers={"content-type": "application/json-seq"}),
+])
+def test_manifest_shaped_body_requires_complete_json_response(invalid):
+    # Even an exact copy of the manifest is insufficient if its transfer
+    # is partial, asynchronous, or declared to be a different media type.
+    responses = iter([invalid, Response(headers={"content-type": "Application/JSON; charset=utf-8"}), invalid])
+    ns, clock, _ = runtime(lambda *_args, **_kwargs: next(responses))
+    for prior_success in (False, True):
+        if prior_success:
+            clock.advance(30)
+            assert ns["probe"]()["status"] == "REACHABLE"
+            clock.advance(30)
+        rejected = ns["probe"]()
+        assert rejected["status"] == "UNAVAILABLE"
+        assert rejected["http_status"] == invalid.status_code
+        assert rejected["data"] is None
+        assert "observation" not in rejected
+        assert rejected["receipt_verified"] is False
+        assert ns["probe"]()["status"] == "UNAVAILABLE"
+
+
 @pytest.mark.parametrize("status", [301, 302, 307, 308, 400, 401, 403, 404])
 def test_permanent_upstream_rejection_revokes_last_good_immediately(status):
     responses = iter([Response(), Response(status, {"error": "unavailable contract"})])

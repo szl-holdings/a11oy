@@ -94,11 +94,25 @@ def classify_runtime(
     return decision
 
 
+def _window_stage(report: dict[str, object], decision: dict[str, str]) -> str:
+    """Only a settled serving read can supersede startup for fenced admission."""
+    observed = str(report["observed_stage"])
+    if (
+        observed in STARTING_STAGES
+        and report.get("final_stage") == SERVING_STAGE
+        and decision.get("converge") == "true"
+        and decision.get("restart_required") == "false"
+    ):
+        return SERVING_STAGE
+    # In particular, a later PAUSED must never open a maintenance window.
+    return observed
+
+
 def write_github_output(path: Path, decision: dict[str, str], stage: str) -> None:
     with path.open("a", encoding="utf-8") as stream:
         for key in ("restart_required", "converge"):
             stream.write(f"{key}={decision[key]}\n")
-        # The first observed stage; the deploy-window gate admits PAUSED.
+        # Only a PAUSED first observation admits the paused-window path.
         stream.write(f"stage={stage}\n")
 
 
@@ -128,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.github_output is not None:
             write_github_output(
-                args.github_output, decision, str(report["observed_stage"])
+                args.github_output, decision, _window_stage(report, decision)
             )
     except Exception as exc:
         report["error"] = type(exc).__name__

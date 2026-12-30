@@ -12,6 +12,7 @@ import pytest
 
 import szl_runtime_identity as identity
 FETCH_BINDING = identity.fetch_binding
+VERIFY_ATTESTATION = identity.verify_attestation
 
 
 def canonical(value):
@@ -43,6 +44,124 @@ def world(tmp_path, monkeypatch):
     subject = identity.ProcessIdentity("boot-one", root=tmp_path, marker_root=tmp_path, environ=env)
     return SimpleNamespace(root=tmp_path, marker=marker, body=body, env=env, subject=subject,
                            verifier=verifier, fetch=fetch, transport=transport)
+
+
+def test_recovery_snapshot_starts_without_io_and_queues_one_worker(world, lifecycle, monkeypatch):
+    expected = {"state": "NOT_STARTED", "attempts_started": 0,
+                "next_attempt_in_seconds": None}
+    assert world.subject.snapshot()["recovery"] == expected
+    world.subject.start()
+    world.subject.start()
+    assert len(lifecycle.workers) == 1
+    expected["state"] = "QUEUED"
+    forbidden = Mock(side_effect=AssertionError("snapshot started work"))
+    for name in ("regular", "measure_catalog", "Transport"):
+        monkeypatch.setattr(identity, name, forbidden)
+    assert world.subject.snapshot()["recovery"] == expected
+    assert world.subject.snapshot()["status"] == "BLOCKED"
+    forbidden.assert_not_called()
+    world.fetch.assert_not_called()
+
+
+@pytest.mark.parametrize("failure,state", [
+    (identity.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=4000), "EXHAUSTED"),
+    (identity.EvidenceBlocked("GITHUB_READ_ACCESS_DENIED"), "TERMINAL"),
+])
+def test_recovery_snapshot_explains_why_no_retry_was_scheduled(world, lifecycle, failure, state):
+    world.fetch.side_effect = failure
+    world.subject.start()
+    lifecycle.workers[0]()
+    result = world.subject.snapshot()
+    assert result["recovery"] == {"state": state, "attempts_started": 1,
+                                  "next_attempt_in_seconds": None}
+    assert result["status"] == "BLOCKED" and result["error"] == str(failure)
+    assert result["execution_authority"] is False
+    assert world.fetch.call_count == 1 and not lifecycle.clock.waits
+
+
+def test_recovery_snapshot_counts_down_without_retry_or_rearming(world, lifecycle, monkeypatch):
+    world.fetch.side_effect = [
+        identity.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=600),
+        canonical(world.body),
+    ]
+
+    def wait(delay):
+        assert delay == 600
+        assert world.subject.snapshot()["recovery"] == {
+            "state": "WAITING", "attempts_started": 1, "next_attempt_in_seconds": 600}
+        lifecycle.clock.now += 1.1
+        world.subject.start()
+        for _ in range(3):
+            result = world.subject.snapshot()
+            assert result["recovery"]["next_attempt_in_seconds"] == 599
+            assert result["status"] == "BLOCKED" and result["execution_authority"] is False
+        assert world.fetch.call_count == 1 and len(lifecycle.workers) == 1
+        lifecycle.clock.now = 600
+        return False
+
+    monkeypatch.setattr(world.subject._stop, "wait", wait)
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert world.subject.snapshot()["recovery"] == {
+        "state": "VERIFIED", "attempts_started": 2, "next_attempt_in_seconds": None}
+    assert world.fetch.call_count == 2
+    assert world.subject.snapshot()["execution_authority"] is False
+
+
+def test_recovery_snapshot_distinguishes_attempt_cap_from_active_wait(world, lifecycle, monkeypatch):
+    monkeypatch.setattr(identity, "MAX_RECOVERY_ATTEMPTS", 2)
+    world.fetch.side_effect = identity.EvidenceBlocked("GITHUB_READ_TIMEOUT")
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert world.subject.snapshot()["recovery"] == {
+        "state": "EXHAUSTED", "attempts_started": 2, "next_attempt_in_seconds": None}
+    assert lifecycle.clock.waits == [10]
+    assert world.subject.error == "GITHUB_READ_TIMEOUT"
+
+
+@pytest.mark.parametrize("invalid", ["marker", "credential", "stopped"])
+def test_recovery_snapshot_captured_startup_faults_are_not_pending(world, monkeypatch, invalid):
+    if invalid == "marker":
+        (world.root / identity.MARKER).write_bytes(b"not JSON")
+    elif invalid == "credential":
+        world.env.pop("SZL_READINESS_GH_TOKEN")
+    subject = identity.ProcessIdentity("boot", root=world.root, marker_root=world.root,
+                                       environ=world.env)
+    if invalid == "stopped":
+        subject.stop()
+    thread = Mock(side_effect=AssertionError("invalid startup spawned worker"))
+    monkeypatch.setattr(identity.threading, "Thread", thread)
+    subject.start()
+    assert subject.snapshot()["recovery"] == {
+        "state": "STOPPED" if invalid == "stopped" else "TERMINAL",
+        "attempts_started": 0, "next_attempt_in_seconds": None}
+    thread.assert_not_called()
+
+
+def test_recovery_snapshot_does_not_report_queued_after_thread_start_failure(world, monkeypatch):
+    thread = Mock()
+    thread.start.side_effect = RuntimeError("thread start failed")
+    monkeypatch.setattr(identity.threading, "Thread", lambda **kwargs: thread)
+    with pytest.raises(RuntimeError, match="thread start failed"):
+        world.subject.start()
+    assert world.subject.snapshot()["recovery"] == {
+        "state": "TERMINAL", "attempts_started": 0, "next_attempt_in_seconds": None}
+    world.subject.start()
+    thread.start.assert_called_once()
+    world.fetch.assert_not_called()
+
+
+def test_recovery_snapshot_cannot_call_a_drifted_identity_verified(world):
+    world.subject.verify_once()
+    assert world.subject.snapshot()["recovery"]["state"] == "VERIFIED"
+    (world.root / "serve.py").write_bytes(b"# changed source\n")
+    with pytest.raises(identity.EvidenceBlocked):
+        world.subject.admitted()
+    result = world.subject.snapshot()
+    assert result["status"] == "BLOCKED" and result["recovery"]["state"] == "TERMINAL"
+    assert result["recovery"]["next_attempt_in_seconds"] is None
+    world.fetch.assert_called_once()
+    world.verifier.assert_called_once()
 
 
 def test_authenticated_binding_latches_and_environment_cannot_replace_it(world):
@@ -539,6 +658,58 @@ def test_http_503_holds_other_callers_until_retry_after(world, lifecycle, monkey
     assert world.subject.snapshot()["execution_authority"] is False
 
 
+@pytest.mark.parametrize("code", ["GITHUB_READ_RATE_LIMITED", "ARTIFACT_DOWNLOAD_RATE_LIMITED"])
+def test_reset_just_before_cutoff_can_finish_verification(world, lifecycle, code):
+    world.fetch.side_effect = [identity.EvidenceBlocked(code, retry_after=3599), canonical(world.body)]
+
+    def verify(*args, **kwargs):
+        assert kwargs["deadline"] == 3900
+        lifecycle.clock.now += 2
+
+    world.verifier.side_effect = verify
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert lifecycle.clock.waits == [3599]
+    assert lifecycle.clock.now == 3601
+    assert world.fetch.call_count == 2
+    world.verifier.assert_called_once()
+    assert world.subject.admitted().runtime_boot_id == "boot-one"
+    assert world.subject.snapshot()["execution_authority"] is False
+
+
+@pytest.mark.parametrize("code,remaining,extended", [
+    ("GITHUB_READ_RATE_LIMITED", 75, True),
+    ("GITHUB_READ_RATE_LIMITED", 76, False),
+    ("GITHUB_READ_UPSTREAM_UNAVAILABLE", 1, False),
+    ("ARTIFACT_DOWNLOAD_UPSTREAM_UNAVAILABLE", 1, False),
+])
+def test_only_a_rate_reset_short_on_verification_time_uses_grace(
+        world, lifecycle, code, remaining, extended):
+    delay = identity.RECOVERY_WINDOW - remaining
+    world.fetch.side_effect = [identity.EvidenceBlocked(code, retry_after=delay), canonical(world.body)]
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert lifecycle.clock.waits == [delay]
+    assert world.subject._deadline == (3900 if extended else 3600)
+    assert world.subject.admitted().runtime_boot_id == "boot-one"
+
+
+def test_rate_reset_cannot_admit_a_late_verification(world, lifecycle):
+    world.fetch.side_effect = [identity.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=3599),
+                               canonical(world.body)]
+
+    def verify(*args, **kwargs):
+        lifecycle.clock.now = 3900
+
+    world.verifier.side_effect = verify
+    world.subject.start()
+    lifecycle.workers[0]()
+    assert lifecycle.clock.waits == [3599]
+    world.verifier.assert_called_once()
+    assert world.subject._deadline == 3900
+    assert world.subject.snapshot()["status"] == "BLOCKED"
+
+
 def test_reset_grace_is_fixed_and_cannot_roll_forward(world, lifecycle):
     world.fetch.side_effect = [identity.EvidenceBlocked("GITHUB_READ_RATE_LIMITED", retry_after=3600),
                                identity.EvidenceBlocked("ARTIFACT_DOWNLOAD_RATE_LIMITED", retry_after=300)]
@@ -763,3 +934,265 @@ def test_completion_rejects_marker_pin_before_artifact_read(world):
     with pytest.raises(identity.EvidenceBlocked, match="PUBLISHER_PIN_MISMATCH"):
         FETCH_BINDING(transport, world.marker)
     transport.json.assert_called_once_with("/actions/runs/123/attempts/2")
+
+
+# These names are the pinned canonical/reusable workflow contract, independent
+# of the implementation's additional source-only admission tuple.
+COMPLETED_SOURCE_JOBS = (
+    "Admit the queued source before provider mutation",
+    "Classify the canonical runtime and converge configuration before deploy",
+    "Deploy, source-bind, and attest exact surface / "
+    "Admit only canonical A11oy or read-only source witness",
+    "Deploy, source-bind, and attest exact surface / "
+    "Deploy derived COPY set, bind source, and attest live state",
+    "Deploy, source-bind, and attest exact surface / Attest the exact published source binding",
+    "Deploy, source-bind, and attest exact surface / "
+    "Verify exact runtime commit and source after attestation",
+    "Verify or converge deployed runtime configuration",
+)
+COMPLETED_PIN_JOB = "Refresh execution pins from the attested deployed runtime"
+
+
+@pytest.fixture
+def completed_pin_failure(world, monkeypatch):
+    import io
+    import zipfile
+    from szl_readiness_artifact import COMPLETION_PUBLISHER
+
+    world.marker["publisher_sha"] = COMPLETION_PUBLISHER
+    name = ".github/scripts/hf-sync.yml"
+    raw = ("uses: " + identity.SIGNER + "@" + COMPLETION_PUBLISHER + "\n").encode()
+    (world.root / name).write_bytes(raw)
+    world.marker["catalog"][name].update(sha256=hashlib.sha256(raw).hexdigest(), size=len(raw))
+    (world.root / identity.MARKER).write_bytes(canonical(world.marker))
+    subject = identity.ProcessIdentity("boot-one", root=world.root, marker_root=world.root,
+                                       environ=world.env)
+    world.subject = subject
+    run = dict(id=123, run_attempt=2, head_sha="a" * 40, head_branch="main",
+               path=identity.WORKFLOW, event="workflow_run", workflow_id=288177871,
+               status="completed", conclusion="failure", repository={"id": identity.REPOSITORY_ID},
+               head_repository={"id": identity.REPOSITORY_ID},
+               referenced_workflows=[{"path": identity.SIGNER + "@" + COMPLETION_PUBLISHER,
+                                      "sha": COMPLETION_PUBLISHER}])
+    common = dict(run_id=123, run_attempt=2, head_sha=run["head_sha"], head_branch="main",
+                  status="completed", conclusion="success",
+                  started_at="2026-12-29T03:53:00Z", completed_at="2026-12-29T03:58:05Z")
+    jobs = [dict(common, id=20 + i, name=name) for i, name in enumerate(COMPLETED_SOURCE_JOBS)]
+    jobs += [dict(common, id=41, name=COMPLETED_PIN_JOB, conclusion="failure",
+                  started_at="2026-12-29T03:59:00Z", completed_at="2026-12-29T03:59:05Z"),
+             dict(common, id=42, name="Probe and ingest exact post-deploy readiness verdict",
+                  conclusion="skipped", started_at=None, completed_at=None)]
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as writer:
+        writer.writestr("hf-runtime-binding.json", canonical(world.body))
+    archive = buffer.getvalue()
+    meta = dict(id=7, expired=False, name="hf-runtime-identity-123-2",
+                digest="sha256:" + hashlib.sha256(archive).hexdigest(), size_in_bytes=len(archive),
+                workflow_run=dict(id=123, head_sha="a" * 40, head_branch="main",
+                                  repository_id=identity.REPOSITORY_ID,
+                                  head_repository_id=identity.REPOSITORY_ID))
+    case = SimpleNamespace(world=world, subject=subject, run=run, jobs=jobs, meta=meta,
+                           artifacts=[meta], total_count=None, archive=archive)
+
+    def read(path):
+        if path == "/actions/runs/123/attempts/2":
+            return case.run
+        if path == "/actions/runs/123/attempts/2/jobs?per_page=100":
+            return {"jobs": case.jobs,
+                    "total_count": len(case.jobs) if case.total_count is None else case.total_count}
+        if path == "/actions/runs/123/artifacts?per_page=100":
+            return {"artifacts": case.artifacts, "total_count": len(case.artifacts)}
+        if path == "/actions/artifacts/7":
+            return case.meta
+        raise AssertionError("unexpected fixture path")
+
+    world.transport.json.side_effect = read
+    world.transport.archive.side_effect = lambda artifact_id: case.archive
+    monkeypatch.setattr(identity, "fetch_binding", FETCH_BINDING)
+    return case
+
+
+def test_completed_pin_failure_preserves_verified_source_without_execution_authority(completed_pin_failure,
+                                                                                    monkeypatch):
+    from szl_readiness_artifact import publisher_event
+    case = completed_pin_failure
+    invoked = []
+
+    def verifier_process(command, **kwargs):
+        invoked.append(command)
+        assert Path(command[3]).read_bytes() == canonical(case.world.body)
+        assert command[command.index("--source-digest") + 1] == case.run["head_sha"]
+        assert command[command.index("--signer-digest") + 1] == case.world.marker["publisher_sha"]
+        kwargs["stdout"].write(canonical_verification())
+        return SimpleNamespace(poll=lambda: 0)
+
+    def canonical_verification():
+        return json.dumps([{"verificationResult": {"signature": {"certificate": {
+            "runInvocationURI": "https://github.com/szl-holdings/a11oy/actions/runs/123/attempts/2"
+        }}}}]).encode()
+
+    monkeypatch.setattr(identity, "verify_attestation", VERIFY_ATTESTATION)
+    monkeypatch.setattr(identity.subprocess, "Popen", verifier_process)
+    assert publisher_event(case.run) is False  # Generic readiness still refuses this run.
+    admitted = case.subject.verify_once()
+    assert admitted.source_revision == "a" * 40 and admitted.hf_revision == "b" * 40
+    assert len(invoked) == 1
+    assert case.subject.admitted() is admitted
+    snapshot = case.subject.snapshot()
+    assert snapshot["status"] == "REPORTED" and snapshot["local_bytes_evidence"] == "MEASURED"
+    assert snapshot["execution_authority"] is False and snapshot["recovery"]["state"] == "VERIFIED"
+    case.world.transport.archive.assert_called_once_with(7)
+
+
+@pytest.mark.parametrize("name", COMPLETED_SOURCE_JOBS)
+@pytest.mark.parametrize("mutation", ["missing", "duplicate", "skipped", "failed", "running"])
+def test_failed_completion_requires_every_successful_publication_job(completed_pin_failure, name, mutation):
+    case = completed_pin_failure
+    job = next(job for job in case.jobs if job["name"] == name)
+    if mutation == "missing":
+        case.jobs.remove(job)
+    elif mutation == "duplicate":
+        case.jobs.append(dict(job, id=99))
+    elif mutation == "skipped":
+        job["conclusion"] = "skipped"
+    elif mutation == "failed":
+        job["conclusion"] = "failure"
+    else:
+        job.update(status="in_progress", conclusion=None)
+    with pytest.raises(identity.EvidenceBlocked):
+        FETCH_BINDING(case.world.transport, case.world.marker)
+    case.world.transport.archive.assert_not_called()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("id", True), ("run_id", 124), ("run_attempt", 1),
+    ("head_sha", "e" * 40), ("head_branch", "feature"),
+    ("completed_at", "2026-12-29T04:00:00Z"), ("started_at", None),
+])
+def test_failed_completion_publication_jobs_are_bound_to_the_attempt_and_precede_pins(completed_pin_failure,
+                                                                                   field, value):
+    case = completed_pin_failure
+    case.jobs[-4][field] = value  # The exact post-attestation runtime readback job.
+    with pytest.raises(identity.EvidenceBlocked):
+        FETCH_BINDING(case.world.transport, case.world.marker)
+    case.world.transport.archive.assert_not_called()
+
+
+@pytest.mark.parametrize("mutation", ["incomplete", "duplicate_id", "second_failure", "different_failure",
+                                     "missing_failure", "duplicate_pin", "cancelled_job", "pin_before_readback"])
+def test_failed_completion_rejects_incomplete_or_other_failure_evidence(completed_pin_failure, mutation):
+    case = completed_pin_failure
+    pin = next(job for job in case.jobs if job["name"] == COMPLETED_PIN_JOB)
+    if mutation == "incomplete":
+        case.total_count = len(case.jobs) + 1
+    elif mutation == "duplicate_id":
+        case.jobs[-1]["id"] = case.jobs[0]["id"]
+    elif mutation == "second_failure":
+        case.jobs[-1]["conclusion"] = "failure"
+    elif mutation == "different_failure":
+        pin["name"] = "Unrelated failed job"
+    elif mutation == "missing_failure":
+        pin["conclusion"] = "success"
+    elif mutation == "duplicate_pin":
+        case.jobs.append(dict(pin, id=99, conclusion="success"))
+    elif mutation == "cancelled_job":
+        case.jobs[-1]["conclusion"] = "cancelled"
+    else:
+        pin["started_at"] = "2026-12-29T03:54:00Z"
+    with pytest.raises(identity.EvidenceBlocked):
+        FETCH_BINDING(case.world.transport, case.world.marker)
+    case.world.transport.archive.assert_not_called()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("started_at", "invalid timestamp"), ("started_at", "2026-12-29T03:59:00"),
+    ("completed_at", None), ("completed_at", "2026-12-29T03:58:59Z"),
+])
+def test_failed_completion_requires_valid_ordered_pin_times(completed_pin_failure, field, value):
+    case = completed_pin_failure
+    pin = next(job for job in case.jobs if job["name"] == COMPLETED_PIN_JOB)
+    pin[field] = value
+    with pytest.raises(identity.EvidenceBlocked):
+        FETCH_BINDING(case.world.transport, case.world.marker)
+    case.world.transport.archive.assert_not_called()
+
+
+def test_later_pin_failure_evidence_does_not_rearm_a_terminal_startup(completed_pin_failure, lifecycle):
+    case = completed_pin_failure
+    case.run["head_branch"] = "feature"
+    case.subject.start()
+    lifecycle.workers[0]()
+    assert case.subject.snapshot()["recovery"]["state"] == "TERMINAL"
+    requests = case.world.transport.json.call_count
+    case.run["head_branch"] = "main"
+    case.subject.start()
+    assert len(lifecycle.workers) == 1 and case.world.transport.json.call_count == requests
+    assert case.subject.snapshot()["status"] == "BLOCKED"
+    assert case.subject.snapshot()["execution_authority"] is False
+    case.world.transport.archive.assert_not_called()
+    case.world.verifier.assert_not_called()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("workflow_id", 1), ("run_attempt", 1), ("head_sha", "e" * 40),
+    ("head_branch", "feature"), ("path", ".github/workflows/other.yml"),
+    ("event", "pull_request"), ("status", "in_progress"), ("conclusion", "cancelled"),
+    ("conclusion", "timed_out"), ("repository", {"id": 1}), ("head_repository", {"id": 1}),
+    ("referenced_workflows", []),
+])
+def test_completed_failure_does_not_widen_run_or_publisher_identity(completed_pin_failure, field, value):
+    case = completed_pin_failure
+    case.run[field] = value
+    with pytest.raises(identity.EvidenceBlocked, match="PUBLISHER_RUN_MISMATCH"):
+        FETCH_BINDING(case.world.transport, case.world.marker)
+    case.world.transport.archive.assert_not_called()
+
+
+@pytest.mark.parametrize("mutation", ["duplicate_reference", "wrong_reference_sha", "wrong_reference_path",
+                                     "wrong_marker_pin"])
+def test_failed_completion_preserves_the_immutable_publisher_pin(completed_pin_failure, mutation):
+    case = completed_pin_failure
+    refs = case.run["referenced_workflows"]
+    if mutation == "duplicate_reference":
+        refs.append(dict(refs[0]))
+    elif mutation == "wrong_reference_sha":
+        refs[0]["sha"] = "e" * 40
+    elif mutation == "wrong_reference_path":
+        refs[0]["path"] = identity.SIGNER + "@main"
+    else:
+        case.world.marker["publisher_sha"] = "e" * 40
+    with pytest.raises(identity.EvidenceBlocked, match="RUNTIME_PUBLISHER_(RUN|PIN)_MISMATCH"):
+        FETCH_BINDING(case.world.transport, case.world.marker)
+    case.world.transport.archive.assert_not_called()
+
+
+@pytest.mark.parametrize("mutation", ["expired", "missing", "duplicate", "digest", "attestation", "local_bytes"])
+def test_completed_pin_failure_still_needs_the_binding_attestation_and_local_bytes(completed_pin_failure,
+                                                                                 mutation):
+    case = completed_pin_failure
+    if mutation == "expired":
+        case.meta["expired"] = True
+    elif mutation == "missing":
+        case.artifacts.clear()
+    elif mutation == "duplicate":
+        case.artifacts.append(dict(case.meta, id=8))
+    elif mutation == "digest":
+        case.meta["digest"] = "sha256:" + "0" * 64
+    elif mutation == "attestation":
+        case.world.verifier.side_effect = identity.EvidenceBlocked("RUNTIME_ATTESTATION_REJECTED")
+    else:
+        (case.world.root / "serve.py").write_bytes(b"changed source")
+    with pytest.raises(identity.EvidenceBlocked):
+        case.subject.verify_once()
+    assert case.subject.snapshot()["status"] == "BLOCKED"
+    assert case.subject.snapshot()["execution_authority"] is False
+
+
+@pytest.mark.parametrize("state,conclusion", [("in_progress", None), ("completed", "success")])
+def test_normal_completion_path_does_not_require_later_pin_failure(completed_pin_failure, state, conclusion):
+    case = completed_pin_failure
+    case.run.update(status=state, conclusion=conclusion)
+    # The normal source-only startup path has always required both admissions;
+    # it may run before the publication/readback jobs have completed.
+    case.jobs = [case.jobs[0], case.jobs[2]]
+    assert FETCH_BINDING(case.world.transport, case.world.marker) == canonical(case.world.body)
