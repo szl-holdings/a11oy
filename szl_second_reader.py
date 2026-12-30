@@ -32,9 +32,10 @@ unparseable reader output are UNAVAILABLE or BLOCKED, never a score of zero
 presented as a measurement.
 
 The operator library registers Kimi K3.1 Pro and Nemotron 3.5 Super.
+Only the explicit coding helper can select Nemotron 3 Ultra as an alternative.
 The Ollama voters require A11OY_OLLAMA_URL or OLLAMA_API_KEY, and explicit
 cloud opt-in.
-coding_review_sync uses this pair with fixed checks and returns a proposal
+coding_review_sync uses fixed checks and returns a proposal
 only after the advisory scoring record replays. No generated code is run.
 
 Prior art, cited rather than claimed: L. Zheng et al., "Judging LLM-as-a-Judge
@@ -61,6 +62,8 @@ DEFAULT_PROPOSER_ID = "kimi-k3.1-pro"
 DEFAULT_READER_ID = "nemotron-3.5-super"
 CODING_PAIR = ((DEFAULT_PROPOSER_ID, "kimi-k3.1-pro:cloud"),
                (DEFAULT_READER_ID, "nemotron-3.5-super:cloud"))
+ULTRA_READER_ID = "nemotron-3-ultra"
+ULTRA_PAIR = (CODING_PAIR[0], (ULTRA_READER_ID, "nemotron-3-ultra:cloud"))
 RECEIPT_ORGAN = "second-reader"
 PUBLIC_ROUTE = "BLOCKED"
 MAX_PROMPT_CHARS = 4096
@@ -281,6 +284,14 @@ def _default_lookup(voter_id: str) -> Any:
     return get_voter(voter_id)
 
 
+def _coding_lookup(voter_id: str) -> Any:
+    # Deliberately outside the shared registry and public fan-out.
+    if voter_id == ULTRA_READER_ID:
+        from packages.inference.src.voters.ollama_voter import Nemotron3UltraVoter
+        return Nemotron3UltraVoter()
+    return _default_lookup(voter_id)
+
+
 def _resolve(voter: Any, lookup: Callable[[str], Any]) -> tuple:
     if isinstance(voter, str):
         try:
@@ -402,6 +413,11 @@ def parse_reader_scores(text: Any, check_ids: Iterable[str]) -> dict:
             "ignored_keys": ignored}
 
 
+def _check_proposal_limit(value: Optional[int]) -> None:
+    if value is not None and (type(value) is not int or not 1 <= value <= MAX_PROMPT_CHARS):
+        raise ValueError("max_proposal_chars must be an integer in 1..4096")
+
+
 async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
                       reader: Any = DEFAULT_READER_ID,
                       checks: Optional[Iterable[dict]] = None,
@@ -415,13 +431,15 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
                       max_tokens: int = DEFAULT_PROPOSER_MAX_TOKENS,
                       reader_max_tokens: int = DEFAULT_READER_MAX_TOKENS,
                       concise: bool = False,
-                      require_coding_pair: bool = False) -> dict:
+                      require_coding_pair: bool = False,
+                      max_proposal_chars: Optional[int] = None) -> dict:
     """Run one governed propose-then-read pass. Never raises on model failure."""
     frozen = _freeze_checks(checks)
     check_ids = [c["id"] for c in frozen]
     effective_weights = _weights(weights, len(check_ids))
     weight_list = None if weights is None else effective_weights
     tau = _threshold(tau)
+    _check_proposal_limit(max_proposal_chars)
     if type(concise) is not bool:
         raise ValueError("concise must be a boolean")
     if type(max_tokens) is not int or not 1 <= max_tokens <= MAX_READER_MAX_TOKENS:
@@ -433,7 +451,8 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         if not isinstance(declared, str) or declared.upper() not in SENSITIVITY:
             raise ValueError("declared must be one of %s" % ", ".join(SENSITIVITY))
         declared = declared.upper()
-    lookup = lookup or _default_lookup
+    ultra = require_coding_pair and type(reader) is str and reader == ULTRA_READER_ID
+    lookup = lookup or (_coding_lookup if ultra else _default_lookup)
     dag = dag if dag is not None else szl_khipu.get_dag(RECEIPT_ORGAN, ns)
     checks_sha256 = _sha256(json.dumps(frozen, sort_keys=True,
                                        separators=(",", ":")))
@@ -501,6 +520,9 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         return finish(szl_verify_nine.BLOCKED, "input_egress",
                       _egress_reason(result["gates"]["input_egress"]))
 
+    if ultra and (declared != "PUBLIC" or result["gates"]["input_egress"]["class"] != "PUBLIC"):
+        return finish(szl_verify_nine.BLOCKED, "input_egress", "PUBLIC_TASK_REQUIRED")
+
     proposer_obj, proposer_id, problem = _resolve(proposer, lookup)
     reader_obj, reader_id, reader_problem = _resolve(reader, lookup)
     if proposer_id == reader_id:
@@ -512,12 +534,14 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     if reader_problem:
         return finish(szl_verify_nine.UNAVAILABLE, "reader", reader_problem)
 
-    if require_coding_pair:
-        # Resolve both before dispatch. A registry key alone cannot identify the model.
+    def pair_matches() -> bool:
+        expected = ULTRA_PAIR if ultra else CODING_PAIR
         actual = tuple((getattr(obj, "VOTER_ID", None), getattr(obj, "MODEL_ID", None))
                        for obj in (proposer_obj, reader_obj))
-        if actual != CODING_PAIR or (proposer_id, reader_id) != (DEFAULT_PROPOSER_ID, DEFAULT_READER_ID):
-            return finish(szl_verify_nine.BLOCKED, "setup", "CODING_PAIR_MISMATCH")
+        return actual == expected and (proposer_id, reader_id) == (expected[0][0], expected[1][0])
+
+    if require_coding_pair and not pair_matches():
+        return finish(szl_verify_nine.BLOCKED, "setup", "CODING_PAIR_MISMATCH")
 
     # Registry aliases may name one object or the same Ollama model twice.
     def model_key(voter: Any) -> str:
@@ -541,11 +565,13 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         return finish(szl_verify_nine.UNAVAILABLE, "proposer",
                       "PROPOSER_" + str(proposed.get("status")).upper())
     answer = proposed.get("text")
-    if not isinstance(answer, str) or not answer.strip():
+    if not isinstance(answer, str) or (require_coding_pair and type(answer) is not str) or not answer.strip():
         return finish(szl_verify_nine.UNAVAILABLE, "proposer", "PROPOSER_EMPTY")
     result["answer_sha256"] = _sha256(answer)
     if _REASONING_LEAK.search(answer):
         return finish(szl_verify_nine.UNAVAILABLE, "proposer", "PROPOSER_REASONING_LEAKED")
+    if max_proposal_chars is not None and len(answer) > max_proposal_chars:
+        return finish(szl_verify_nine.BLOCKED, "proposer", "PROPOSAL_LIMIT_EXCEEDED")
     if len(answer) > MAX_ANSWER_CHARS:
         return finish(szl_verify_nine.BLOCKED, "proposer", "ANSWER_TOO_LONG")
     result["gates"]["output"] = doctrine_gate(answer, "output")
@@ -557,6 +583,10 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     if result["gates"]["reader_egress"]["decision"] != "PASS":
         return finish(szl_verify_nine.BLOCKED, "reader_egress",
                       _egress_reason(result["gates"]["reader_egress"]))
+    if ultra and result["gates"]["reader_egress"]["class"] != "PUBLIC":
+        return finish(szl_verify_nine.BLOCKED, "reader_egress", "PUBLIC_TASK_REQUIRED")
+    if require_coding_pair and not pair_matches():
+        return finish(szl_verify_nine.BLOCKED, "reader", "CODING_PAIR_MISMATCH")
     if len(reader_prompt) > MAX_PROMPT_CHARS:
         return finish(szl_verify_nine.BLOCKED, "reader", "READER_PROMPT_TOO_LONG")
     result["answer"] = answer
@@ -568,6 +598,8 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     if read.get("status") != "ok":
         return finish(szl_verify_nine.UNAVAILABLE, "reader",
                       "READER_" + str(read.get("status")).upper())
+    if require_coding_pair and not pair_matches():
+        return finish(szl_verify_nine.BLOCKED, "reader", "CODING_PAIR_MISMATCH")
     parsed = parse_reader_scores(read.get("text"), check_ids)
     result["reader"]["parse"] = {k: v for k, v in parsed.items()
                                  if k not in ("ok", "scores")}
@@ -585,7 +617,9 @@ def second_read_sync(prompt: str, **kwargs: Any) -> dict:
     return asyncio.run(second_read(prompt, **kwargs))
 
 
-def coding_review_sync(task: str, *, declared: str, weights=None) -> dict:
+def coding_review_sync(task: str, *, declared: str, weights=None,
+                       reader_id: str = DEFAULT_READER_ID,
+                       max_proposal_chars: Optional[int] = None) -> dict:
     """Operator-only Kimi proposal and Nemotron critique, one attempt each.
 
     Use only with tasks cleared for the configured provider. A scored proposal
@@ -595,11 +629,19 @@ def coding_review_sync(task: str, *, declared: str, weights=None) -> dict:
         raise ValueError("declare the task sensitivity")
     if not isinstance(task, str) or not task.strip():
         raise ValueError("a coding task is required")
+    if type(reader_id) is not str or reader_id not in (DEFAULT_READER_ID, ULTRA_READER_ID):
+        raise ValueError("unsupported coding reader")
+    pair_requested = ULTRA_PAIR if reader_id == ULTRA_READER_ID else CODING_PAIR
+    _check_proposal_limit(max_proposal_chars)
+    limit = ""
+    if max_proposal_chars is not None:
+        limit = f"Limit the whole answer to {max_proposal_chars} Unicode code points. "
     prompt = ("Propose a concise implementation and regression tests. "
-              "Do not claim to have run them.\n\n" + task)
+              + limit + "Do not claim to have run them.\n\n" + task)
     out = second_read_sync(prompt, checks=CODING_CHECKS, weights=weights,
                            declared=declared, max_tokens=2048, concise=True,
-                           require_coding_pair=True)
+                           reader=reader_id, require_coding_pair=True,
+                           max_proposal_chars=max_proposal_chars)
     result = {key: out[key] for key in (
         "advisory", "public_route", "status", "reason", "stage", "receipt", "replay")}
     result["usage"] = out["usage"]
@@ -611,11 +653,12 @@ def coding_review_sync(task: str, *, declared: str, weights=None) -> dict:
             record = out["replay"]
             pair = ((record["proposer"], record["proposer_model"]),
                     (record["reader"], record["reader_model"]))
-            if (pair != CODING_PAIR
+            if (pair != pair_requested
                     or record.get("usage", {"proposer": None, "reader": None}) != out["usage"]
                     or out["status"] != replay["status"] or replay["admit"] != out["admit"]
                     or _sha256(prompt) != out["replay"]["prompt_sha256"]
-                    or not isinstance(out["answer"], str)
+                    or type(out["answer"]) is not str
+                    or (max_proposal_chars is not None and len(out["answer"]) > max_proposal_chars)
                     or _sha256(out["answer"]) != out["replay"]["answer_sha256"]):
                 raise ValueError("inconsistent coding review")
         except (KeyError, TypeError, ValueError):

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 from tests.test_hf_configuration_handover import (
-    Clock, SOURCE, baseline as stable_baseline, sample,
+    Clock, SOURCE, baseline as stable_baseline, sample, with_spend,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -175,3 +175,38 @@ def test_operator_control_plane_must_have_v2_variable(monkeypatch):
 
     monkeypatch.setattr(guard.relock, "HfApi", lambda: FakeApi("v2"))
     assert guard.verify_v2_control_plane_setting() is None
+
+
+def test_never_written_spend_admits_eight_stores():
+    baseline, storage, now = good()
+    storage["stores"]["spend"] = with_spend(sample(Clock()))["storage"]["stores"]["spend"]
+    result = guard.assess(baseline, storage, expected_live_sha=SOURCE, now=now)
+    assert result["status"] == "ADMITTED"
+    assert result["store_count"] == 8
+
+
+def test_fresh_spend_refused_when_the_baseline_saw_an_earlier_snapshot():
+    clock = Clock()
+    witness = with_spend(sample(clock, epoch=10, boot=1))
+    witness["head"]["snapshots"]["spend"] = {"epoch": 9}
+    observed = guard.handover.validate_sample(witness, now=clock.wall(), capture=True)
+    assert observed["spend_restorable"] is True
+    baseline = guard.handover.audit("BASELINE_OBSERVED", observation=observed)
+    storage = copy.deepcopy(witness["storage"])
+    with pytest.raises(guard.AdmissionHold, match="STORES_NOT_CLEANLY_RESTORED"):
+        guard.assess(baseline, storage, expected_live_sha=SOURCE, now=clock.wall())
+
+
+def test_missing_spend_refused_when_the_baseline_requires_restore():
+    baseline, storage, now = good()
+    baseline["observation"]["spend_restorable"] = True
+    assert "spend" not in storage["stores"]
+    with pytest.raises(guard.AdmissionHold, match="STORES_NOT_CLEANLY_RESTORED"):
+        guard.assess(baseline, storage, expected_live_sha=SOURCE, now=now)
+
+
+def test_fresh_core_store_is_still_refused():
+    baseline, storage, now = good()
+    storage["stores"]["gdw"]["origin"] = "FRESH"
+    with pytest.raises(guard.AdmissionHold, match="STORES_NOT_CLEANLY_RESTORED"):
+        guard.assess(baseline, storage, expected_live_sha=SOURCE, now=now)

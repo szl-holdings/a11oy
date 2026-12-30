@@ -782,10 +782,37 @@ def parse_pool_json(raw: bytes | str) -> Any:
 
 
 def blackwell_inventory_matches(doc: Any, model: str) -> bool:
-    """Require a single exact ID and no alternate names on the private listener."""
-    rows = doc.get("data") if isinstance(doc, dict) and "error" not in doc else None
-    return (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
-            and rows[0].get("id") == model and rows[0].get("aliases", []) in ([], [model]))
+    """Require all advertised identities to agree before using a private listener."""
+    if not isinstance(model, str) or not model.strip() or not isinstance(doc, dict) or "error" in doc:
+        return False
+    rows = doc.get("data")
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        return False
+    row = rows[0]
+    if row.get("id") != model:
+        return False
+    # llama.cpp can return an Ollama-compatible list alongside the OpenAI list.
+    # It is optional, but the two views must describe exactly the same model.
+    if "models" in doc:
+        models = doc["models"]
+        if not isinstance(models, list) or len(models) != 1 or not isinstance(models[0], dict):
+            return False
+        if models[0].get("name") != model or models[0].get("model") != model:
+            return False
+        rows = [row, models[0]]
+    for item in rows:
+        if "error" in item or any(item.get(k, model) != model for k in ("id", "name", "model")):
+            return False
+        if item.get("aliases", []) not in ([], [model]):
+            return False
+        if "meta" in item and not isinstance(item["meta"], dict):
+            return False
+        if "status" in item:
+            status = item["status"]
+            if (not isinstance(status, dict) or status.get("value") != "loaded" or "error" in status
+                    or status.get("failed", False) is not False or status.get("evicted", False) is not False):
+                return False
+    return True
 
 
 def _blackwell_probe(model: str, port: int, timeout: float) -> Dict[str, Any]:
