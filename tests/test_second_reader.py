@@ -643,6 +643,8 @@ def test_coding_replay_binds_caller_weights_and_optional_text(monkeypatch, last,
                                      task=QUESTION, proposal=out["proposal"])
     assert result["status"] == status and result["advisory"] is True
     assert sr.replay_coding_review(record, payload_digest=digest, weights=weights) == result
+    assert sr.replay_packed_review(out["score_token"], payload_digest=digest, weights=weights,
+                                   task=QUESTION, proposal=out["proposal"]) == result
     for options in ({}, {"weights": list(reversed(weights))},
                     {"weights": weights, "task": QUESTION + " changed"},
                     {"weights": weights, "proposal": ANSWER + " changed"}):
@@ -980,6 +982,15 @@ def test_coding_review_imports_from_runtime_copy_set(tmp_path):
         assert name in sources
         shutil.copyfile(_REPO / name, tmp_path / name)
     assert "COPY packages/inference/ ./packages/inference/" in runtime.splitlines()
+    tool_sources = set()
+    for line in runtime.splitlines():
+        fields = line.split()
+        if fields[:1] == ["COPY"] and fields[-1] == "./tools/":
+            tool_sources.update(fields[1:-1])
+    (tmp_path / "tools").mkdir()
+    for name in ("tools/__init__.py", "tools/coding_score_transport.py"):
+        assert name in tool_sources
+        shutil.copyfile(_REPO / name, tmp_path / name)
     shutil.copytree(_REPO / "packages/inference/src/voters",
                     tmp_path / "packages/inference/src/voters",
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -987,11 +998,30 @@ def test_coding_review_imports_from_runtime_copy_set(tmp_path):
 import sys
 sys.path.insert(0, sys.argv[1])
 import szl_second_reader as sr
+from tools.coding_score_transport import pack_score, unpack_score
+assert callable(sr.replay_packed_review)
 assert sr.PUBLIC_ROUTE == 'BLOCKED'
 assert sr._coding_lookup(sr.ULTRA_READER_ID).MODEL_ID == 'nemotron-3-ultra:cloud'
 assert sr._default_lookup(sr.DEFAULT_PROPOSER_ID).MODEL_ID == 'kimi-k3.1-pro:cloud'
 assert sr._default_lookup(sr.ULTRA_READER_ID) is None
 """, str(tmp_path)], cwd=tmp_path, check=True, timeout=30)
+
+
+def test_coding_transport_failure_withholds_draft(monkeypatch):
+    from tools import coding_score_transport
+
+    p, r = _pair_fixture(monkeypatch)
+    dag = RecordingDag()
+    monkeypatch.setattr(szl_khipu, "get_dag", lambda *args: dag)
+
+    def reject(*args, **kwargs):
+        raise ValueError("cannot transport record")
+
+    monkeypatch.setattr(coding_score_transport, "pack_score", reject)
+    out = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert out["status"] == "BLOCKED" and out["stage"] == "replay"
+    assert out["score_token"] is None and out["proposal"] is None
+    assert dag.depth() == len(p.calls) == len(r.calls) == 1
 
 
 def _pair_fixture(monkeypatch):
