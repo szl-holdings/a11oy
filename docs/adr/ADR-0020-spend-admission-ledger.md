@@ -91,6 +91,14 @@ Refusals change no state and write nothing of their own. The one exception is th
 
 Until then, `open_default()` returns `UNAVAILABLE: SPEND_STORE_NOT_REGISTERED` whenever the state store is enabled. The managed path is tested against a real `StateStore` built with an extra spec. Because HEAD validation reads the module's store list, those tests also add the label to `a11oy_state_store.STORES` for their own duration. That simulates the registration; it does not test it.
 
+## Reserving for a provider call
+
+Use `SpendLedger.reserve_for_call` immediately before one call. Supply a stable operation ID, a digest of the request, the provider, conservative token bounds and a positive integer `call_timeout_ms`. The caller must enforce that timeout and leave room to record the outcome. A successful decision belongs to that single invocation. Never cache it or use it twice.
+
+The lower-level `reserve` method returns the original accounting record on an identical retry. Its `ADMITTED` status can describe an existing hold. The call method refuses this replay without touching the first caller's funds. After a fresh reservation commits, it rechecks the kill file and the remaining window. If either check fails before dispatch, it attempts a refund and propagates any failure. An expired hold remains fully charged.
+
+Keep the independent caller, authorization and data policy checks. The new method makes no network request to a model and does not enable a route. Once a provider might have received a request, an uncertain outcome requires abandonment or expiry.
+
 ## Honest limits
 
 - **Not live.** The ledger admits nothing in production until the wiring step below. Spending stays BLOCKED.
