@@ -68,7 +68,13 @@ from ayllu import __version__ as _AYLLU_VERSION
 from ayllu import backend as _backend
 from ayllu.lounge import Lounge
 from ayllu.loop import run_turn
-from ayllu.model_binding import family_binding, persona_binding, second_brain_binding
+from ayllu.model_binding import (
+    family_binding,
+    persona_binding,
+    profile_state as _profile_state,
+    roster_evidence as _roster_evidence,
+    second_brain_binding,
+)
 from ayllu.personas import ROSTER, get_persona
 
 __version__ = _AYLLU_VERSION
@@ -768,30 +774,6 @@ def _mint_council_chain(contract: Dict[str, Any], ns: str = "a11oy",
         }
 
 
-def _profile_state(row: Any) -> str:
-    """Classify one profile. Tag presence never promotes an artifact."""
-    if not isinstance(row, dict):
-        return "UNKNOWN"
-    expected = row.get("expected_model")
-    if not isinstance(expected, str) or not expected.strip():
-        return "UNKNOWN"
-    state = row.get("catalog_state")
-    if state in ("MODEL_CATALOG_UNAUTHORIZED", "MODEL_CATALOG_MALFORMED",
-                 "MODEL_CATALOG_UNAVAILABLE"):
-        return state
-    if state != "MODEL_CATALOG_OBSERVED":
-        return "UNKNOWN"
-    if expected != expected.strip():
-        return "CONFIG_MISMATCH"
-    if (row.get("available") is True and row.get("served_model") == expected
-            and row.get("state") == "EXACT_TAG_OBSERVED_ARTIFACT_UNBOUND"):
-        return "TAG_ONLY"
-    if (row.get("available") is False and row.get("served_model") is None
-            and row.get("state") == "MODEL_TAG_MISSING"):
-        return "MISSING"
-    return "INCONSISTENT"
-
-
 def _profile_checks(family: dict, evidence: dict) -> dict:
     """Project the same snapshot onto all declared profiles, even on denied requests."""
     runtime = family.get("runtime_profile_status")
@@ -812,54 +794,6 @@ def _profile_checks(family: dict, evidence: dict) -> dict:
             "release_state": binding["profile_state"],
         }
     return checks
-
-
-def _roster_evidence(backend: dict[str, Any]) -> dict[str, Any]:
-    """Summarize this request's snapshot. A tag cannot identify a served turn."""
-    mode = backend.get("mode")
-    router = {"live": "CONFIGURED", "stub": "STUB", "unavailable": "UNAVAILABLE"}
-    result: dict[str, Any] = {
-        "router": router.get(mode, "UNKNOWN") if isinstance(mode, str) else "UNKNOWN",
-        "catalog": "UNKNOWN",
-        "turn": "NOT_OBSERVED",
-    }
-    runtime = backend.get("forge_profiles")
-    if not isinstance(runtime, dict):
-        return result
-
-    state = runtime.get("catalog_state")
-    denial = runtime.get("catalog_denial_http_status")
-    denied = type(denial) is int and denial in (401, 403)
-    if state == "MODEL_CATALOG_UNAUTHORIZED" or denied:
-        result["catalog"] = "DENIED"
-        if denied:
-            result["denial_http_status"] = denial
-        return result
-    if state == "MODEL_CATALOG_UNAVAILABLE":
-        result["catalog"] = "UNAVAILABLE"
-        return result
-    if state == "MODEL_CATALOG_MALFORMED":
-        result["catalog"] = "MALFORMED"
-        return result
-    if state != "MODEL_CATALOG_OBSERVED" or denial is not None:
-        return result
-
-    count = runtime.get("served_model_count")
-    profiles = runtime.get("profiles")
-    if type(count) is not int or count < 0 or not isinstance(profiles, dict) or not profiles:
-        return result
-    matches = []
-    for profile in profiles.values():
-        observation = _profile_state(profile)
-        if observation == "TAG_ONLY":
-            matches.append(profile["expected_model"])
-        elif observation != "MISSING":
-            return result
-    if len(set(matches)) > count:
-        return result
-    result.update(catalog="OBSERVED" if count else "EMPTY",
-                  matched_profiles=len(matches), reported_profiles=len(profiles))
-    return result
 
 
 # --- The /ayllu page: a working chat + council UI. 0-CDN (pure inline markup, no

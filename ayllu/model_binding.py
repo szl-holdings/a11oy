@@ -390,6 +390,78 @@ def family_binding(
     }
 
 
+def profile_state(row: Any) -> str:
+    """Classify one profile. Tag presence never promotes an artifact."""
+    if not isinstance(row, dict):
+        return "UNKNOWN"
+    expected = row.get("expected_model")
+    if not isinstance(expected, str) or not expected.strip():
+        return "UNKNOWN"
+    state = row.get("catalog_state")
+    if state in ("MODEL_CATALOG_UNAUTHORIZED", "MODEL_CATALOG_MALFORMED",
+                 "MODEL_CATALOG_UNAVAILABLE"):
+        return state
+    if state != "MODEL_CATALOG_OBSERVED":
+        return "UNKNOWN"
+    if expected != expected.strip():
+        return "CONFIG_MISMATCH"
+    if (row.get("available") is True and row.get("served_model") == expected
+            and row.get("state") == "EXACT_TAG_OBSERVED_ARTIFACT_UNBOUND"):
+        return "TAG_ONLY"
+    if (row.get("available") is False and row.get("served_model") is None
+            and row.get("state") == "MODEL_TAG_MISSING"):
+        return "MISSING"
+    return "INCONSISTENT"
+
+
+def roster_evidence(backend: dict[str, Any]) -> dict[str, Any]:
+    """Summarize this request's snapshot. A tag cannot identify a served turn."""
+    mode = backend.get("mode")
+    router = {"live": "CONFIGURED", "stub": "STUB", "unavailable": "UNAVAILABLE"}
+    result: dict[str, Any] = {
+        "router": router.get(mode, "UNKNOWN") if isinstance(mode, str) else "UNKNOWN",
+        "catalog": "UNKNOWN",
+        "turn": "NOT_OBSERVED",
+    }
+    runtime = backend.get("forge_profiles")
+    if not isinstance(runtime, dict):
+        return result
+
+    state = runtime.get("catalog_state")
+    denial = runtime.get("catalog_denial_http_status")
+    denied = type(denial) is int and denial in (401, 403)
+    if state == "MODEL_CATALOG_UNAUTHORIZED" or denied:
+        result["catalog"] = "DENIED"
+        if denied:
+            result["denial_http_status"] = denial
+        return result
+    if state == "MODEL_CATALOG_UNAVAILABLE":
+        result["catalog"] = "UNAVAILABLE"
+        return result
+    if state == "MODEL_CATALOG_MALFORMED":
+        result["catalog"] = "MALFORMED"
+        return result
+    if state != "MODEL_CATALOG_OBSERVED" or denial is not None:
+        return result
+
+    count = runtime.get("served_model_count")
+    profiles = runtime.get("profiles")
+    if type(count) is not int or count < 0 or not isinstance(profiles, dict) or not profiles:
+        return result
+    matches = []
+    for profile in profiles.values():
+        observation = profile_state(profile)
+        if observation == "TAG_ONLY":
+            matches.append(profile["expected_model"])
+        elif observation != "MISSING":
+            return result
+    if len(set(matches)) > count:
+        return result
+    result.update(catalog="OBSERVED" if count else "EMPTY",
+                  matched_profiles=len(matches), reported_profiles=len(profiles))
+    return result
+
+
 def second_brain_binding(
     *,
     namespace: str = "a11oy",
@@ -408,9 +480,18 @@ def second_brain_binding(
     rag = copy.deepcopy(dict(rag_status or {}))
     inventory = current_brain_inventory()
     runtime_indexed_handle_count = rag.get("brain_handle_count") or 0
-    forge_status = backend.get("forge_profiles") or {}
-    profile_runtime = (forge_status.get("profiles") or {}).get("BrainNavigator-v1") or {}
-    exact_tag_observed = profile_runtime.get("available") is True
+    forge_status = backend.get("forge_profiles")
+    if not isinstance(forge_status, dict):
+        forge_status = {}
+    profiles = forge_status.get("profiles")
+    profile_runtime = profiles.get("BrainNavigator-v1") if isinstance(profiles, dict) else None
+    if not isinstance(profile_runtime, dict):
+        profile_runtime = {}
+    # Validate the same snapshot as the roster, without a second provider call.
+    exact_tag_observed = (
+        roster_evidence(backend)["catalog"] == "OBSERVED"
+        and profile_state(profile_runtime) == "TAG_ONLY"
+    )
     unavailable_states = {
         "MODEL_TAG_MISSING": "UNAVAILABLE_MODEL_TAG_MISSING",
         "MODEL_CATALOG_UNAUTHORIZED": "UNAVAILABLE_MODEL_CATALOG_UNAUTHORIZED",
@@ -424,7 +505,7 @@ def second_brain_binding(
         else observed_state if isinstance(observed_state, str)
         and observed_state in unavailable_states else "MODEL_CATALOG_UNAVAILABLE"
     )
-    index_ready = bool(rag.get("built"))
+    index_ready = rag.get("built") is True
     ready = exact_tag_observed and index_ready
     if ready:
         state = "READY_FOR_GROUNDED_NAVIGATION_ARTIFACT_UNBOUND"
@@ -599,7 +680,9 @@ __all__ = [
     "SECOND_BRAIN_SCHEMA",
     "family_binding",
     "persona_binding",
+    "profile_state",
     "prompt_contract",
+    "roster_evidence",
     "second_brain_binding",
     "current_brain_inventory",
 ]

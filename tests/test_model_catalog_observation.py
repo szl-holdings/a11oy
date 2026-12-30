@@ -300,6 +300,53 @@ def test_second_brain_preserves_catalog_reason_and_independent_index_gate(
     assert "untrusted provider text" not in json.dumps(result)
 
 
+@pytest.mark.parametrize("scope, override", [
+    ("profile", {"served_model": "different:latest"}),
+    ("profile", {"served_model": None}),
+    ("profile", {"expected_model": "", "served_model": ""}),
+    ("profile", {"expected_model": " tag ", "served_model": " tag "}),
+    ("profile", {"catalog_state": "MODEL_CATALOG_UNAVAILABLE"}),
+    ("profile", {"state": "MODEL_TAG_MISSING"}),
+    ("profile", {"state": None}),
+    ("catalog", {"catalog_state": "MODEL_CATALOG_UNAUTHORIZED"}),
+    ("catalog", {"catalog_denial_http_status": 403}),
+    ("catalog", {"served_model_count": 0}),
+    ("catalog", {"served_model_count": True}),
+    ("catalog", {"profiles": ["invalid"]}),
+    ("catalog", {"profiles": {"BrainNavigator-v1": ["invalid"]}}),
+    ("backend", {"forge_profiles": ["invalid"]}),
+])
+def test_second_brain_rejects_contradictory_catalog(provider, scope, override):
+    catalog = orchestrator.forge_profile_runtime_status()
+    backend = {"forge_profiles": catalog}
+    row = catalog["profiles"]["BrainNavigator-v1"]
+    assert row["available"] is True
+    {"backend": backend, "catalog": catalog, "profile": row}[scope].update(override)
+    result = second_brain_binding(backend_status=backend, rag_status={"built": True})
+    assert result["profile"]["exact_tag_observed"] is False
+    assert result["ready_for_grounded_navigation"] is False
+    assert result["memory"]["built"] is True
+    assert result["profile"]["artifact_binding"] == "UNBOUND"
+    assert len(provider["calls"]) == 1
+
+
+@pytest.mark.parametrize("built", [True, False, 1, 0, None, "true", "false", [1], {"built": True}])
+def test_second_brain_independent_index_requires_boolean(provider, built):
+    catalog = orchestrator.forge_profile_runtime_status()
+    result = second_brain_binding(
+        backend_status={"forge_profiles": catalog}, rag_status={"built": built},
+    )
+    assert result["profile"]["exact_tag_observed"] is True
+    assert result["memory"]["built"] is (built is True)
+    assert result["ready_for_grounded_navigation"] is (built is True)
+    assert result["state"] == (
+        "READY_FOR_GROUNDED_NAVIGATION_ARTIFACT_UNBOUND" if built is True
+        else "UNAVAILABLE_INDEX_NOT_BUILT"
+    )
+    assert result["promotion_state"] == "BLOCKED_ARTIFACT_AND_EVAL_GATES"
+    assert len(provider["calls"]) == 1
+
+
 @pytest.mark.parametrize("available", ["false", "true", 1, {}, ["true"]])
 def test_second_brain_requires_literal_true_availability(available):
     result = second_brain_binding(
