@@ -898,3 +898,32 @@ def test_ultra_transport_and_replay(monkeypatch, returned):
     assert result["usage"]["reader"]["output_tokens"] == 12
     assert sr.replay_decision(result["replay"], checks=sr.CODING_CHECKS,
                               payload_digest=result["receipt"]["payload_digest"])["status"] == "ADMITTED"
+
+
+def test_coding_review_imports_from_runtime_copy_set(tmp_path):
+    """Use only the operator's runtime dependencies, outside the source checkout."""
+    import shutil
+
+    runtime = (_REPO / "Dockerfile").read_text(encoding="utf-8").rsplit("\nFROM ", 1)[-1]
+    sources = set()
+    for line in runtime.splitlines():
+        fields = line.split()
+        if fields[:1] == ["COPY"] and fields[-1] == "./":
+            sources.update(fields[1:-1])
+    for name in ("szl_second_reader.py", "szl_verify_nine.py", "szl_khipu.py",
+                 "szl_governance_gateway.py", "szl_codename_gate.py", "szl_colang_policy.py"):
+        assert name in sources
+        shutil.copyfile(_REPO / name, tmp_path / name)
+    assert "COPY packages/inference/ ./packages/inference/" in runtime.splitlines()
+    shutil.copytree(_REPO / "packages/inference/src/voters",
+                    tmp_path / "packages/inference/src/voters",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    subprocess.run([sys.executable, "-IB", "-c", """
+import sys
+sys.path.insert(0, sys.argv[1])
+import szl_second_reader as sr
+assert sr.PUBLIC_ROUTE == 'BLOCKED'
+assert sr._coding_lookup(sr.ULTRA_READER_ID).MODEL_ID == 'nemotron-3-ultra:cloud'
+assert sr._default_lookup(sr.DEFAULT_PROPOSER_ID).MODEL_ID == 'kimi-k3.1-pro:cloud'
+assert sr._default_lookup(sr.ULTRA_READER_ID) is None
+""", str(tmp_path)], cwd=tmp_path, check=True, timeout=30)

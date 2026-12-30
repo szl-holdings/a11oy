@@ -35,6 +35,11 @@ IDs before dispatch. The replay must identify Kimi as proposer and Nemotron as
 reader. A swapped pair cannot release a draft. The generic second-reader API
 continues to accept other pairs.
 
+The runtime image includes the helper and its scoring module for an operator
+shell in `/app`. Importing these files makes no request. The operator must
+provide a reachable endpoint or separately configured provider access. A
+deployment does not automatically inherit a workstation's Ollama connection.
+
 ## Explicit Ultra review
 
 For public tasks approved for both cloud models, select the Ultra reader by

@@ -655,6 +655,8 @@ COPY static/3d/surfaces/gateddelta.js static/3d/surfaces/blocksparse.js static/3
 # KHIPU LIVE CPU LAB (2026-08-28): same-origin /api/a11oy/v1/khipu/{status,chat}
 # proxy + first-class GGUF voter package. Dummy Bearer not-a-secret. Λ=Conjecture 1.
 COPY packages/inference/ ./packages/inference/
+# Offline operator imports only. Public voter selection stays unchanged.
+COPY szl_second_reader.py szl_verify_nine.py ./
 
 # QUANT SIGNALS WALL (2026-07-16): /api/quant/signals + /signals — the quant
 # … (full rationale: docs/DOCKERFILE_NOTES.md §95)
