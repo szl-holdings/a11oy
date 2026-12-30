@@ -197,6 +197,14 @@ def test_fresh_spend_refused_when_the_baseline_saw_an_earlier_snapshot():
         guard.assess(baseline, storage, expected_live_sha=SOURCE, now=clock.wall())
 
 
+def test_missing_spend_refused_when_the_baseline_requires_restore():
+    baseline, storage, now = good()
+    baseline["observation"]["spend_restorable"] = True
+    assert "spend" not in storage["stores"]
+    with pytest.raises(guard.AdmissionHold, match="STORES_NOT_CLEANLY_RESTORED"):
+        guard.assess(baseline, storage, expected_live_sha=SOURCE, now=now)
+
+
 def test_fresh_core_store_is_still_refused():
     baseline, storage, now = good()
     storage["stores"]["gdw"]["origin"] = "FRESH"

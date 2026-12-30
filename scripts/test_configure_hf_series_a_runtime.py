@@ -1227,7 +1227,8 @@ def test_immutable_head_read_errors_are_sanitized():
 # ADR-0021: the configurator's view of a spend store nothing has written yet.
 NEVER_WRITTEN_SPEND_ROW = {"health": "OK", "kind": "sqlite", "snapshot_failures": 0,
                            "blocked_code": None, "last_error_code": None,
-                           "sha16": None, "integrity": None}
+                           "origin": "FRESH", "sha16": None, "integrity": None,
+                           "last_snapshot_age_s": None, "unsnapshotted_change_age_s": None}
 
 
 @pytest.fixture
@@ -1269,10 +1270,22 @@ def test_release_refuses_a_spend_row_claiming_a_snapshot_head_lacks():
     {"sha16": "e" * 16}, {"integrity": "integrity_check"}, {"health": "BLOCKED"},
     {"kind": "lmdb"}, {"snapshot_failures": 1}, {"snapshot_failures": False},
     {"blocked_code": "NO_VERIFIED_SNAPSHOT"}, {"last_error_code": "OperationalError"},
+    {"origin": "RESTORED"}, {"last_snapshot_age_s": 0}, {"unsnapshotted_change_age_s": 7},
 ])
 def test_release_refuses_a_spend_row_that_is_not_never_written(change):
     fixture = without_spend_in_head(ReleasedFixture())
     fixture.status["stores"]["spend"] = {**NEVER_WRITTEN_SPEND_ROW, **change}
+    assert refused_release(fixture) == "STATE_STORE_RELEASE_UNVERIFIED"
+
+
+@pytest.mark.parametrize("field", [
+    "origin", "sha16", "integrity", "last_snapshot_age_s", "unsnapshotted_change_age_s",
+])
+def test_release_refuses_incomplete_never_written_spend(field):
+    fixture = without_spend_in_head(ReleasedFixture())
+    row = dict(NEVER_WRITTEN_SPEND_ROW)
+    del row[field]
+    fixture.status["stores"]["spend"] = row
     assert refused_release(fixture) == "STATE_STORE_RELEASE_UNVERIFIED"
 
 

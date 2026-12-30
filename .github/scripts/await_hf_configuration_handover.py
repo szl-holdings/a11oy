@@ -202,8 +202,9 @@ def spend_restorable(head):
     require(type(snapshots) is dict and type(history) is dict
             and type(history.get("spend", [])) is list, "HEAD_SNAPSHOTS_INVALID")
     entries = ([snapshots["spend"]] if "spend" in snapshots else []) + history.get("spend", [])
-    require(all(type(entry) is dict and type(entry.get("epoch")) is int and entry["epoch"] >= 1
-                for entry in entries), "HEAD_SNAPSHOTS_INVALID")
+    require(all(type(entry) is dict and type(entry.get("epoch")) is int
+                and 1 <= entry["epoch"] <= head["epoch"] for entry in entries),
+            "HEAD_SNAPSHOTS_INVALID")
     return any(entry["epoch"] < head["epoch"] for entry in entries)
 
 
@@ -245,6 +246,9 @@ def validate_sample(sample, *, now, capture=False):
                     for v in stores.values()), "STORE_COVERAGE_NOT_HEALTHY")
     identity = runtime_identity(sample, now=now, hf_revision=provider["runtime_sha"])
     restorable = spend_restorable(head)
+    # A rollback may omit an unwritten store, never one with current or historical evidence.
+    if "spend" in head["snapshots"] or head["history"].get("spend"):
+        require("spend" in stores, "STORE_COVERAGE_NOT_HEALTHY")
     if not capture:
         require(claim["kind"] == "CLEAN", "CONFIG_RESTART_NOT_CLEAN")
         origins = claim.get("origins")

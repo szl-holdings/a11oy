@@ -1240,6 +1240,29 @@ class SpendStoreHandoverTests(unittest.TestCase):
         value["storage"]["stores"]["gdw"]["origin"] = "FRESH"
         self.refused(value, "RESTORE_NOT_OBSERVED")
 
+    def test_spend_entry_requires_a_reported_store_even_at_capture(self):
+        for section in ("snapshots", "history"):
+            for capture in (False, True):
+                with self.subTest(section=section, capture=capture):
+                    value = sample(self.clock)
+                    entry = {"epoch": 10}
+                    value["head"][section]["spend"] = [entry] if section == "history" else entry
+                    with self.assertRaisesRegex(M.Hold, "^STORE_COVERAGE_NOT_HEALTHY$"):
+                        M.validate_sample(value, now=self.clock.wall(), capture=capture)
+
+    def test_spend_snapshot_and_history_cannot_be_from_a_future_epoch(self):
+        for section in ("snapshots", "history"):
+            with self.subTest(section=section):
+                value = with_spend(sample(self.clock, epoch=11))
+                entry = {"epoch": 12}
+                value["head"][section]["spend"] = [entry] if section == "history" else entry
+                self.refused(value, "HEAD_SNAPSHOTS_INVALID")
+
+    def test_empty_history_preserves_the_seven_store_rollback(self):
+        value = sample(self.clock)
+        value["head"]["history"]["spend"] = []
+        self.assertIs(self.observe(value)["spend_restorable"], False)
+
     def test_head_without_history_is_refused(self):
         value = sample(self.clock)
         del value["head"]["history"]

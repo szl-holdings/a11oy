@@ -685,7 +685,10 @@ class ReleasedStateGuard:
                                 and row.get("integrity") == entry["integrity"])
                     else:
                         # Only the optional store reaches here, and only if nothing has written it.
-                        require(row.get("sha16") is None and row.get("integrity") is None)
+                        require(row.get("origin") == "FRESH"
+                                and all(key in row and row[key] is None for key in (
+                                    "sha16", "integrity", "last_snapshot_age_s",
+                                    "unsnapshotted_change_age_s")))
                 pinned = (observed.revision, hashlib.sha256(observed.body).hexdigest(),
                           head["epoch"], head["writer_id"], head["boot_id"])
                 # Do not mistake reading an old immutable release for ownership

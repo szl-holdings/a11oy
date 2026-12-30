@@ -78,6 +78,9 @@ def assess(baseline: dict, status: dict, *, expected_live_sha: str,
             and lease["sequence"] >= observed["sequence"]
             and lease["heartbeat_age_s"] <= handover.FRESH_SECONDS,
             "WRITER_COHERENCE_UNAVAILABLE")
+    # A later status read must still report any store that required restoration at capture.
+    if observed["spend_restorable"]:
+        require("spend" in status["stores"], "STORES_NOT_CLEANLY_RESTORED")
     # ADR-0021: the optional store may be FRESH only when the baseline's HEAD had nothing to restore.
     fresh_allowed = set(relock.OPTIONAL_STORE_KINDS) if observed["spend_restorable"] is False else set()
     require(all(store.get("origin") == "RESTORED"

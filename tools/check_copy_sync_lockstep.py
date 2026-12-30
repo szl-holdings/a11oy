@@ -887,10 +887,10 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # Read-only wait for the deployed revision after a convergence write.
     ".github/scripts/await_hf_runtime_serving.py": "2fb80ffe94124f359e55166f51e2c24105033348adc624421619a4311d42b98e",
     # Read-only observation after each configuration batch, including deferred writes.
-    ".github/scripts/await_hf_configuration_handover.py": "b243bd1f215387e13cf75ea06da3f2209d45272ab845d9cb8df4631cd00b534e",
+    ".github/scripts/await_hf_configuration_handover.py": "9bffa2fa0e813c36ccfbe456538a9b2919e106627106b57a796f4c73b559de4b",
     # Zero-write post-cutover release admission, bound to private HEAD and canonical store health.
-    ".github/scripts/admit_hf_fenced_runtime.py": "87d9e7bbd5420b41640f9f7146cc61e3b49fec293ce474400e24ab1cf758467a",
-    "scripts/configure_hf_series_a_runtime.py": "436eac57000efd46fc0089bc0c7a9aac812d1886a0f998f21579321c426cd7cf",
+    ".github/scripts/admit_hf_fenced_runtime.py": "7830a217e26aa398e9df098817c8a0a420ce3c73d8452eecc68c4efaa624226d",
+    "scripts/configure_hf_series_a_runtime.py": "2a9b18a68acf1648ae883e7c4576ad2bdd2a5c4735c48b39fc5bc1df03da0ef2",
     "scripts/configure_hf_gdw_runtime.py": "b0eedfdda3cbb9d2e2b728aa84abc116f0e6f8923c7132a337407245d902a5ad",
     # Installed-authority verifier imported by both configure helpers, with
     # its pinned verification key and static fallback source.
