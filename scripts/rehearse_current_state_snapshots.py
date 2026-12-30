@@ -38,6 +38,8 @@ _READS = frozenset({
     "get_paths_info",
     "hf_hub_download",
 })
+# ADR-0021: the one store HEAD may name without it being required.
+OPTIONAL_STORE_KINDS = {"spend": "sqlite"}
 _ADMISSION = {
     "restore_admitted": False,
     "deployment_admitted": False,
@@ -73,6 +75,7 @@ def _blocked(reason: str, **fields: Any) -> dict[str, Any]:
         "tip_sequence_after": None,
         "latest_snapshots_unchanged": None,
         "snapshot_map_sha256": None,
+        "store_count": None,
         "stores": {},
     }
     report.update(fields)
@@ -156,25 +159,36 @@ def _verify_file(spec: ss.StoreSpec, entry: Mapping[str, Any], blob: bytes, work
     }
 
 
+def _named_specs(head: Mapping[str, Any]) -> Optional[list[ss.StoreSpec]]:
+    """The registered specs HEAD names, or None when HEAD lacks a required store (ADR-0021)."""
+    named = set(head["snapshots"])
+    core = {spec.label for spec in ss.STORES} - set(OPTIONAL_STORE_KINDS)
+    if not core <= named <= core | set(OPTIONAL_STORE_KINDS):
+        return None
+    return [spec for spec in ss.STORES if spec.label in named]
+
+
 def rehearse_pinned_head(*, head_body: bytes, tip_body: bytes, objects: Mapping[str, bytes],
                           scratch: Path, head_revision: Optional[str] = None) -> dict[str, Any]:
-    """Verify the seven pinned snapshot objects without installing or repairing them."""
+    """Verify every pinned snapshot object HEAD names without installing or repairing them."""
     root = _assert_scratch(scratch)
     try:
         head = ss.parse_head(head_body)
     except StorageBlocked as error:
         return _blocked(error.code)
-    labels = [spec.label for spec in ss.STORES]
-    if set(head["snapshots"]) != set(labels):
+    specs = _named_specs(head)
+    if specs is None:
         return _blocked("SNAPSHOT_SET_INCOMPLETE", head_revision=head_revision,
-                        head_sequence=head["sequence"], epoch=head["epoch"])
-    expected = {head["snapshots"][label]["path"] for label in labels}
+                        head_sequence=head["sequence"], epoch=head["epoch"],
+                        store_count=len(head["snapshots"]))
+    expected = {head["snapshots"][spec.label]["path"] for spec in specs}
     if set(objects) != expected:
         return _blocked("SNAPSHOT_SET_MISMATCH", head_revision=head_revision,
-                        head_sequence=head["sequence"], epoch=head["epoch"])
+                        head_sequence=head["sequence"], epoch=head["epoch"],
+                        store_count=len(specs))
     stores: dict[str, Any] = {}
     try:
-        for spec in ss.STORES:
+        for spec in specs:
             entry = head["snapshots"][spec.label]
             _entry_binding(spec, entry)
             work = root / spec.label
@@ -186,7 +200,7 @@ def rehearse_pinned_head(*, head_body: bytes, tip_body: bytes, objects: Mapping[
         tip = ss.parse_head(tip_body)
     except StorageBlocked as error:
         return _blocked(error.code, head_revision=head_revision, head_sequence=head["sequence"],
-                        epoch=head["epoch"], stores=stores)
+                        epoch=head["epoch"], store_count=len(specs), stores=stores)
     pinned_map = _snapshot_map(head)
     # A heartbeat may move HEAD while the verified object references stay fixed.
     unchanged = tip["bucket"] == head["bucket"] and tip["snapshots"] == head["snapshots"]
@@ -203,6 +217,7 @@ def rehearse_pinned_head(*, head_body: bytes, tip_body: bytes, objects: Mapping[
         "tip_sequence_after": tip["sequence"],
         "latest_snapshots_unchanged": unchanged,
         "snapshot_map_sha256": _map_sha256(pinned_map),
+        "store_count": len(specs),
         "stores": stores,
     }
 
@@ -229,7 +244,7 @@ def public_view(report: Mapping[str, Any]) -> dict[str, Any]:
         "head_sequence": report.get("head_sequence"),
         "tip_sequence_after": report.get("tip_sequence_after"),
         "latest_snapshots_unchanged": report.get("latest_snapshots_unchanged"),
-        "store_count": len(ss.STORES),
+        "store_count": report.get("store_count"),
         "stores_ok": ok_count,
         "stores": stores,
     }
@@ -237,7 +252,7 @@ def public_view(report: Mapping[str, Any]) -> dict[str, Any]:
 
 def _head_document(snapshots: Mapping[str, Mapping[str, Any]], *, sequence: int,
                    previous: Optional[str], renewed_at: str) -> bytes:
-    labels = [spec.label for spec in ss.STORES]
+    labels = sorted(snapshots)
     body = {
         "schema": ss.HEAD_SCHEMA,
         "operation_id": "ab" * 16,
@@ -356,13 +371,19 @@ def rehearse_from_provider(provider: Any, scratch: Path) -> dict[str, Any]:
     head = ss.parse_head(pinned)
     if head["bucket"] != ss.DEFAULT_BUCKET:
         return _blocked("SNAPSHOT_BUCKET_MISMATCH", head_revision=observed.revision,
-                        head_sequence=head["sequence"], epoch=head["epoch"])
+                        head_sequence=head["sequence"], epoch=head["epoch"],
+                        store_count=len(head["snapshots"]))
+    specs = _named_specs(head)
+    if specs is None:
+        return _blocked("SNAPSHOT_SET_INCOMPLETE", head_revision=observed.revision,
+                        head_sequence=head["sequence"], epoch=head["epoch"],
+                        store_count=len(head["snapshots"]))
     objects: dict[str, bytes] = {}
     download = root / "download"
     download.mkdir()
     bucket = ss.HFBucketObjectStore(provider, ss.DEFAULT_BUCKET, download)
     try:
-        for spec in ss.STORES:
+        for spec in specs:
             entry = head["snapshots"][spec.label]
             target = download / spec.label
             bucket.get_file(entry["path"], target)

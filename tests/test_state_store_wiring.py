@@ -214,3 +214,27 @@ def test_runtime_health_names_the_state_store_and_retired_v1(monkeypatch):
     health = gdw_runtime.runtime_health()
     assert health["durable_v1"] == "RETIRED"
     assert health["state_store"]["mode"] == ss.MODE_DISABLED
+
+
+DEPLOY_CHECKS_WITH_OPTIONAL_STORE = (
+    ".github/scripts/verify_canonical_a11oy.py",
+    ".github/scripts/await_hf_configuration_handover.py",
+    "scripts/configure_hf_series_a_runtime.py",
+    "scripts/request_state_store_handover.py",
+    "scripts/rehearse_current_state_snapshots.py",
+)
+
+
+def test_deploy_checks_name_the_same_optional_store():
+    """ADR-0021: each check that accepts spend as optional names the same label and kind."""
+    root = Path(__file__).resolve().parents[1]
+    for relative in DEPLOY_CHECKS_WITH_OPTIONAL_STORE:
+        tree = ast.parse((root / relative).read_text(encoding="utf-8"))
+        values = [ast.literal_eval(node.value) for node in tree.body
+                  if isinstance(node, ast.Assign)
+                  and any(isinstance(t, ast.Name) and t.id == "OPTIONAL_STORE_KINDS"
+                          for t in node.targets)]
+        assert values == [{"spend": "sqlite"}], relative
+    admit = (root / ".github/scripts/admit_hf_fenced_runtime.py").read_text(encoding="utf-8")
+    assert "relock.OPTIONAL_STORE_KINDS" in admit
+    assert "OPTIONAL_STORE_KINDS =" not in admit

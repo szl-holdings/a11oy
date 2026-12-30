@@ -887,10 +887,10 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # Read-only wait for the deployed revision after a convergence write.
     ".github/scripts/await_hf_runtime_serving.py": "2fb80ffe94124f359e55166f51e2c24105033348adc624421619a4311d42b98e",
     # Read-only observation after each configuration batch, including deferred writes.
-    ".github/scripts/await_hf_configuration_handover.py": "af8cf05eb65d92c658780489712a642c9fea84742777063480180780ff39a530",
+    ".github/scripts/await_hf_configuration_handover.py": "9bffa2fa0e813c36ccfbe456538a9b2919e106627106b57a796f4c73b559de4b",
     # Zero-write post-cutover release admission, bound to private HEAD and canonical store health.
-    ".github/scripts/admit_hf_fenced_runtime.py": "7936e60da45121f94c2c43f8d30aebcd238b6c31eaf9f571f7110aac0cd538e5",
-    "scripts/configure_hf_series_a_runtime.py": "dc4d54b31beb794e62e66ec614bd46257353d0ecdf2645e7295655cb2d96f60c",
+    ".github/scripts/admit_hf_fenced_runtime.py": "7830a217e26aa398e9df098817c8a0a420ce3c73d8452eecc68c4efaa624226d",
+    "scripts/configure_hf_series_a_runtime.py": "2a9b18a68acf1648ae883e7c4576ad2bdd2a5c4735c48b39fc5bc1df03da0ef2",
     "scripts/configure_hf_gdw_runtime.py": "b0eedfdda3cbb9d2e2b728aa84abc116f0e6f8923c7132a337407245d902a5ad",
     # Installed-authority verifier imported by both configure helpers, with
     # its pinned verification key and static fallback source.
@@ -909,7 +909,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     "tools/readiness-harness/canonical_unavailable.mjs": "ca50ca28195281bccdc3cfae09831eabdacff2028946ebaf0c403776cb905e24",
     "tools/readiness-harness/tabs.json": "612c58b45c69811305c96b1b23fa010a842a1a1b960fc83bcaf82bc589484c0a",
     # Read-only terminal verifier used by the exact relock job.
-    ".github/scripts/verify_canonical_a11oy.py": "f0ee97c255cd671e915dec6766e63113f72dccba4d3d70fc2ece6888eff927aa",
+    ".github/scripts/verify_canonical_a11oy.py": "61f6d991d9b400d2470401e95c3fe71a30e7f2b9900f2736e301776c1f431c9f",
     # LAP119 execution-pin-refresh lane: fresh-read pin helpers.
     # 2026-12-10 pin-contract fix: the Space publish is derived (never the
     # GitHub SHA), so pin advance proves the source via build_revision and
