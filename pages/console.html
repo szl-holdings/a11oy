@@ -1332,6 +1332,33 @@ function sourceRuntimeSeries(read,build,nowMs){
     return {state:'UNAVAILABLE',note:'Persistence or critical-failure evidence unavailable'};
   return {state:'OBSERVED',note:'Current source-bound status; no release claim'};
 }
+function sourceRuntimeIdentity(read,build,series){
+  const unavailable={state:'UNAVAILABLE',note:'Current boot and build could not be matched'};
+  if(series.state!=='OBSERVED') return unavailable;
+  const p=read.payload,id=p.runtime_source_identity;
+  if(!sourceRuntimeRecord(id) || typeof p.runtime_boot_id!=='string' ||
+      !/^boot_[a-f0-9]{32}$/.test(p.runtime_boot_id) || id.runtime_boot_id!==p.runtime_boot_id)
+    return unavailable;
+  if(id.status==='BLOCKED'){
+    const limited=['GITHUB_READ_RATE_LIMITED','ARTIFACT_DOWNLOAD_RATE_LIMITED'].includes(id.error);
+    const r=id.recovery;
+    let note=limited?'Provider rate limit':'Source identity check blocked';
+    if(sourceRuntimeRecord(r)){
+      const seconds=r.next_attempt_in_seconds;
+      if(r.state==='WAITING' && Number.isInteger(seconds) && seconds>0 && seconds<=3900)
+        note+=' · retry estimate at read '+Math.ceil(seconds/60)+' min';
+      else if(r.state==='EXHAUSTED') note+=' · retry window exhausted';
+    }
+    return {state:'BLOCKED',note};
+  }
+  const digest=value=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value) && !/^0{64}$/.test(value);
+  if(id.status!=='REPORTED' || id.error!==null || id.source_revision!==build.revision ||
+      id.method!=='GITHUB_ATTESTED_SOURCE_COPY_SET' || id.local_bytes_evidence!=='MEASURED' ||
+      id.scope!=='FINAL_APP_SOURCE_COPY_FILES' || id.execution_authority!==false ||
+      !sourceRuntimeValidSha(id.hf_revision) || !digest(id.marker_sha256) || !digest(id.binding_sha256))
+    return unavailable;
+  return {state:'REPORTED',note:'Source files reported for this boot and build'};
+}
 function sourceRuntimeSteward(read){
   const p=read.payload;
   if(!read.ok || !sourceRuntimeRecord(p) || p.schema_version!=='szl.a11oy.steward.surface/v1' ||
@@ -1351,11 +1378,12 @@ async function sourceRuntimeCollect(fetcher,nowMs){
   ]);
   const build=sourceRuntimeBuild(buildRead);
   const completedAtMs=typeof nowMs==='function'?nowMs():(typeof nowMs==='number'?nowMs:Date.now());
-  return {build,series:sourceRuntimeSeries(seriesRead,build,completedAtMs),steward:sourceRuntimeSteward(stewardRead)};
+  const series=sourceRuntimeSeries(seriesRead,build,completedAtMs);
+  return {build,series,identity:sourceRuntimeIdentity(seriesRead,build,series),steward:sourceRuntimeSteward(stewardRead)};
 }
 async function sourceRuntimeEvidenceRefresh(){
   const sequence=++sourceRuntimeRefreshSequence;
-  for(const key of ['build','series','steward']){
+  for(const key of ['build','series','identity','steward']){
     const badge=el('source-runtime-'+key+'-state'),detail=el('source-runtime-'+key+'-detail');
     if(badge){badge.textContent='CHECKING';badge.className='badge';}
     if(detail) detail.textContent='Reading public contract…';
@@ -1364,7 +1392,7 @@ async function sourceRuntimeEvidenceRefresh(){
   if(link){link.hidden=true;link.removeAttribute('href');}
   const evidence=await sourceRuntimeCollect(fetch,Date.now);
   if(sequence!==sourceRuntimeRefreshSequence) return;
-  for(const key of ['build','series','steward']){
+  for(const key of ['build','series','identity','steward']){
     const row=evidence[key],badge=el('source-runtime-'+key+'-state'),detail=el('source-runtime-'+key+'-detail');
     if(badge){badge.textContent=row.state;badge.className='badge '+(row.state==='UNAVAILABLE'||row.state==='BLOCKED'||row.state==='INVALID'?'b-err':'');}
     if(detail) detail.textContent=row.note;
@@ -7002,6 +7030,7 @@ window.warboard_init=warboard_init; window.warboard_all=warboard_all;
           +'<div class="card-h"><span class="card-t">Source &amp; runtime evidence</span><span class="card-ep">public GET · read only</span></div>'
           +'<div class="row"><span>Build identity</span><span class="badge" id="source-runtime-build-state">NOT_EVALUATED</span><span class="spacer mono dim" id="source-runtime-build-detail">Waiting for browser read</span></div>'
           +'<div class="row"><span>Series A control plane</span><span class="badge" id="source-runtime-series-state">NOT_EVALUATED</span><span class="spacer mono dim" id="source-runtime-series-detail">Waiting for browser read</span></div>'
+          +'<div class="row"><span>Runtime source identity</span><span class="badge" id="source-runtime-identity-state">NOT_EVALUATED</span><span class="spacer mono dim" id="source-runtime-identity-detail">Waiting for browser read</span></div>'
           +'<div class="row"><span>Public steward projection</span><span class="badge" id="source-runtime-steward-state">NOT_EVALUATED</span><span class="spacer mono dim" id="source-runtime-steward-detail">Waiting for browser read</span></div>'
           +'<div class="btns"><a class="btn" href="https://github.com/szl-holdings/a11oy" target="_blank" rel="noopener noreferrer">Source repository · link only</a>'
           +'<a class="btn" id="source-runtime-commit" target="_blank" rel="noopener noreferrer" hidden></a>'

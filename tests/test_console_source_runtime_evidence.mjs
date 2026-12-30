@@ -168,7 +168,7 @@ test('checks validity at completion, after the API reads return', async () => {
 test('network failure keeps every row unavailable', async () => {
   const fetch = async () => { throw new Error('credential=must-not-leak'); };
   const result = await reader(fetch).collect(fetch, now);
-  for (const key of ['build', 'series', 'steward']) {
+  for (const key of ['build', 'series', 'identity', 'steward']) {
     assert.equal(result[key].state, 'UNAVAILABLE');
   }
   assert.doesNotMatch(JSON.stringify(result), /credential=must-not-leak/);
@@ -193,6 +193,7 @@ test('the rendered commit link appears only for a validated environment-bound re
   const ids = [
     'source-runtime-build-state', 'source-runtime-build-detail',
     'source-runtime-series-state', 'source-runtime-series-detail',
+    'source-runtime-identity-state', 'source-runtime-identity-detail',
     'source-runtime-steward-state', 'source-runtime-steward-detail',
     'source-runtime-commit', 'source-runtime-observed',
   ];
@@ -220,6 +221,7 @@ test('a delayed earlier refresh cannot overwrite the newer browser read', async 
   const ids = [
     'source-runtime-build-state', 'source-runtime-build-detail',
     'source-runtime-series-state', 'source-runtime-series-detail',
+    'source-runtime-identity-state', 'source-runtime-identity-detail',
     'source-runtime-steward-state', 'source-runtime-steward-detail',
     'source-runtime-commit', 'source-runtime-observed',
   ];
@@ -227,8 +229,11 @@ test('a delayed earlier refresh cannot overwrite the newer browser read', async 
     textContent: '', className: '', hidden: false, href: '',
     removeAttribute(name) { if (name === 'href') this.href = ''; },
   }]));
-  const first = fixtures();
-  const second = fixtures();
+  const first = identityFixture();
+  const second = identityFixture();
+  second[paths.series].runtime_source_identity = {
+    runtime_boot_id: second[paths.series].runtime_boot_id, status: 'BLOCKED',
+  };
   second[paths.build].build.revision = 'c'.repeat(40);
   second[paths.series].source_revision = 'c'.repeat(40);
   const delayed = [];
@@ -242,10 +247,90 @@ test('a delayed earlier refresh cannot overwrite the newer browser read', async 
   const firstRead = page.refresh();
   const secondRead = page.refresh();
   await secondRead;
+  assert.equal(elements.get('source-runtime-identity-state').textContent, 'BLOCKED');
   assert.equal(elements.get('source-runtime-commit').href,
     `https://github.com/szl-holdings/a11oy/commit/${'c'.repeat(40)}`);
   delayed.forEach(release => release());
   await firstRead;
+  assert.equal(elements.get('source-runtime-identity-state').textContent, 'BLOCKED');
   assert.equal(elements.get('source-runtime-commit').href,
     `https://github.com/szl-holdings/a11oy/commit/${'c'.repeat(40)}`);
+});
+
+function identityFixture() {
+  const data = fixtures();
+  const series = data[paths.series];
+  series.runtime_boot_id = 'boot_' + '1'.repeat(32);
+  series.runtime_source_identity = {
+    runtime_boot_id: series.runtime_boot_id, status: 'REPORTED', error: null,
+    method: 'GITHUB_ATTESTED_SOURCE_COPY_SET', local_bytes_evidence: 'MEASURED',
+    scope: 'FINAL_APP_SOURCE_COPY_FILES', execution_authority: false,
+    source_revision: sha, hf_revision: '2'.repeat(40),
+    marker_sha256: '3'.repeat(64), binding_sha256: '4'.repeat(64),
+  };
+  return data;
+}
+
+async function readIdentity(data, at = now) {
+  const { fetch, calls } = fromFixtures(data);
+  const result = await reader(fetch).collect(fetch, at);
+  assert.equal(calls.length, 3);
+  return result.identity;
+}
+
+test('runtime identity is separate from observed Series A status and scoped to one boot', async () => {
+  assert.equal((await readIdentity(fixtures())).state, 'UNAVAILABLE');
+  assert.equal((await readIdentity(identityFixture())).state, 'REPORTED');
+  for (const change of [
+    { runtime_boot_id: 'boot_' + '2'.repeat(32) }, { source_revision: 'c'.repeat(40) },
+    { hf_revision: '0'.repeat(40) }, { marker_sha256: '0'.repeat(64) }, { binding_sha256: ['3'.repeat(64)] },
+    { local_bytes_evidence: 'UNAVAILABLE' }, { scope: 'OTHER' }, { execution_authority: true },
+    { method: 'OTHER' }, { status: 'VERIFIED' }, { error: 'PROVIDER_ERROR' },
+  ]) {
+    const data = identityFixture();
+    Object.assign(data[paths.series].runtime_source_identity, change);
+    assert.equal((await readIdentity(data)).state, 'UNAVAILABLE');
+  }
+  assert.equal((await readIdentity(identityFixture(), Date.parse(later))).state, 'UNAVAILABLE');
+  const stale = identityFixture();
+  stale[paths.build].build.revision = 'c'.repeat(40);
+  assert.equal((await readIdentity(stale)).state, 'UNAVAILABLE');
+});
+
+test('a rate-limited boot stays blocked in the rendered console without raw diagnostics', async () => {
+  const data = identityFixture();
+  const s = data[paths.series];
+  s.runtime_source_identity = {
+    runtime_boot_id: s.runtime_boot_id, status: 'BLOCKED', error: 'GITHUB_READ_RATE_LIMITED',
+    recovery: { state: 'WAITING', next_attempt_in_seconds: 772, detail: 'PRIVATE_TEXT' },
+  };
+  const ids = ['source-runtime-identity-state', 'source-runtime-identity-detail', 'source-runtime-series-state'];
+  const elements = new Map(ids.map(id => [id, {}]));
+  for (const id of ids) assert.equal(html.split('id="' + id + '"').length, 2);
+  const { fetch, calls } = fromFixtures(data);
+  await reader(fetch, id => elements.get(id)).refresh();
+  assert.equal(calls.length, 3);
+  assert.equal(elements.get(ids[2]).textContent, 'OBSERVED');
+  assert.equal(elements.get(ids[0]).textContent, 'BLOCKED');
+  assert.match(elements.get(ids[0]).className, /b-err/);
+  assert.equal(elements.get(ids[1]).textContent, 'Provider rate limit · retry estimate at read 13 min');
+  s.runtime_source_identity.runtime_boot_id = 'boot_' + '2'.repeat(32);
+  assert.equal((await readIdentity(data)).state, 'UNAVAILABLE');
+});
+
+test('retry estimates require bounded waiting evidence and never echo provider strings', async () => {
+  const data = identityFixture();
+  const id = data[paths.series].runtime_source_identity;
+  Object.assign(id, { status: 'BLOCKED', error: '<PRIVATE_TEXT>' });
+  for (const seconds of [0, -1, 2.5, '60', 3901, null, {}, [60]]) {
+    id.recovery = { state: 'WAITING', next_attempt_in_seconds: seconds };
+    assert.equal((await readIdentity(data)).note, 'Source identity check blocked');
+  }
+  for (const [seconds, minutes] of [[1, 1], [60, 1], [61, 2], [3900, 65]]) {
+    id.recovery = { state: 'WAITING', next_attempt_in_seconds: seconds };
+    assert.equal((await readIdentity(data)).note,
+      'Source identity check blocked · retry estimate at read ' + minutes + ' min');
+  }
+  id.recovery = { state: 'EXHAUSTED', next_attempt_in_seconds: 60 };
+  assert.equal((await readIdentity(data)).note, 'Source identity check blocked · retry window exhausted');
 });

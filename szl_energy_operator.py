@@ -543,6 +543,13 @@ def _forward_json(port: int, path: str, *, body=None, timeout=4.0) -> dict:
         conn.close()
 
 
+def _blackwell_counter_continuous(previous, current) -> bool:
+    """Compare consecutive validated (GPU, epoch, timestamp, joules) readings."""
+    return (previous[:2] == current[:2] and current[2] >= previous[2]
+            and current[3] >= previous[3]
+            and (current[2] != previous[2] or current[3] == previous[3]))
+
+
 class _BlackwellBindingChanged(ValueError):
     """The worker no longer matches its validated local settings."""
 
@@ -1895,7 +1902,9 @@ class OperatorDaemon:
             start = time.time()
             tokens = node.generate()
             end = time.time()
-            # The exporter samples on its own clock. Allow one or more real polls.
+            # Check every observation, including polls made before the exporter
+            # has caught up. A later endpoint cannot repair a broken sequence.
+            previous = before["gpu_readings"][0]
             deadline = time.monotonic() + 6.0
             while True:
                 node.require_current()
@@ -1908,6 +1917,10 @@ class OperatorDaemon:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError
+                current = after["gpu_readings"][0]
+                if not _blackwell_counter_continuous(previous, current):
+                    raise ValueError("discontinuous GPU counter")
+                previous = current
                 if after["exporter_last_seen_ts"] >= end:
                     break
                 if self._stop.wait(min(0.25, remaining)):
