@@ -502,12 +502,24 @@ def second_brain_binding(
         "LOCAL_ENDPOINT_UNAVAILABLE": "UNAVAILABLE_LOCAL_MODEL_ENDPOINT",
     }
     observed_state = profile_runtime.get("state")
-    availability_state = (
-        "EXACT_TAG_OBSERVED_ARTIFACT_UNBOUND" if exact_tag_observed
-        else "MODEL_CATALOG_UNAUTHORIZED" if catalog == "DENIED"
-        else observed_state if isinstance(observed_state, str)
-        and observed_state in unavailable_states else "MODEL_CATALOG_UNAVAILABLE"
-    )
+    # A failed catalog cannot establish that a particular tag is absent.
+    # Keep row-only diagnostics for callers predating the catalog envelope.
+    if exact_tag_observed:
+        availability_state = "EXACT_TAG_OBSERVED_ARTIFACT_UNBOUND"
+    elif catalog == "DENIED":
+        availability_state = "MODEL_CATALOG_UNAUTHORIZED"
+    elif catalog == "MALFORMED":
+        availability_state = "MODEL_CATALOG_MALFORMED"
+    elif catalog == "UNAVAILABLE":
+        availability_state = "MODEL_CATALOG_UNAVAILABLE"
+    elif forge_status.get("catalog_state") == "LOCAL_ENDPOINT_UNAVAILABLE":
+        availability_state = "LOCAL_ENDPOINT_UNAVAILABLE"
+    elif catalog == "UNKNOWN" and "catalog_state" in forge_status:
+        availability_state = "MODEL_CATALOG_UNAVAILABLE"
+    elif isinstance(observed_state, str) and observed_state in unavailable_states:
+        availability_state = observed_state
+    else:
+        availability_state = "MODEL_CATALOG_UNAVAILABLE"
     index_ready = rag.get("built") is True
     ready = exact_tag_observed and index_ready
     if ready:

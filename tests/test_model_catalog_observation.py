@@ -300,6 +300,41 @@ def test_second_brain_preserves_catalog_reason_and_independent_index_gate(
     assert "untrusted provider text" not in json.dumps(result)
 
 
+@pytest.mark.parametrize("catalog_state,denial,reason", [
+    ("MODEL_CATALOG_MALFORMED", None, "MODEL_CATALOG_MALFORMED"),
+    ("MODEL_CATALOG_UNAVAILABLE", None, "MODEL_CATALOG_UNAVAILABLE"),
+    ("LOCAL_ENDPOINT_UNAVAILABLE", None, "LOCAL_ENDPOINT_UNAVAILABLE"),
+    ("MODEL_CATALOG_MALFORMED", 403, "MODEL_CATALOG_UNAUTHORIZED"),
+    ("MODEL_CATALOG_OBSERVED", None, "MODEL_CATALOG_UNAVAILABLE"),  # invalid count
+    (["untrusted"], None, "MODEL_CATALOG_UNAVAILABLE"),
+])
+@pytest.mark.parametrize("stale_state", ["MODEL_TAG_MISSING", "MODEL_CATALOG_UNAUTHORIZED"])
+@pytest.mark.parametrize("built", [True, False])
+def test_catalog_failure_takes_precedence_over_stale_profile(
+    catalog_state, denial, reason, stale_state, built,
+):
+    catalog = {
+        "catalog_state": catalog_state, "catalog_denial_http_status": denial,
+        "served_model_count": None,
+        "profiles": {"BrainNavigator-v1": {
+            "state": stale_state, "available": False, "served_model": None,
+            "expected_model": "khipu:latest", "catalog_state": "MODEL_CATALOG_OBSERVED",
+        }},
+    }
+    result = second_brain_binding(
+        backend_status={"forge_profiles": catalog}, rag_status={"built": built},
+    )
+    profile = result["profile"]
+    assert profile["availability_state"] == reason
+    assert "catalog_denial_http_status" not in profile
+    assert profile["exact_tag_observed"] is False
+    assert profile["served_model"] is None
+    assert result["ready_for_grounded_navigation"] is False
+    expected = ("UNAVAILABLE_LOCAL_MODEL_ENDPOINT" if reason == "LOCAL_ENDPOINT_UNAVAILABLE"
+                else "UNAVAILABLE_" + reason)
+    assert result["state"] == (expected if built else "UNAVAILABLE_MODEL_AND_INDEX")
+
+
 @pytest.mark.parametrize("scope, override", [
     ("profile", {"served_model": "different:latest"}),
     ("profile", {"served_model": None}),
