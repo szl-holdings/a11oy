@@ -326,8 +326,8 @@ def collection_payloads(c):
     ("OBSERVED", ["github_inventory_unavailable"], {}, "SERIES_A_ESTATE_UNAVAILABLE"),
     ("STALE", ["github_inventory_unavailable"], {}, "SERIES_A_ESTATE_UNAVAILABLE"),
     ("BLOCKED", ["github_inventory_unavailable"], {"mount_verified": False}, "SERIES_A_PERSISTENCE_UNAVAILABLE"),
-    ("BLOCKED", ["github_inventory_unavailable"], {"chain_head": None}, "SERIES_A_PERSISTENCE_UNAVAILABLE"),
-    ("OBSERVED", [], {"receipt_count": True}, "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+    ("BLOCKED", ["github_inventory_unavailable"], {"chain_head": None}, "SERIES_A_CHAIN_HEAD_INVALID"),
+    ("OBSERVED", [], {"receipt_count": True}, "SERIES_A_STORE_IDENTITY_REQUIRED"),
 ])
 def test_series_a_refusal_before_export(combined, state, failures, storage_patch, expected):
     import httpx
@@ -356,7 +356,7 @@ def test_series_a_refusal_before_export(combined, state, failures, storage_patch
     (["huggingface_inventory_unavailable"], None, "SERIES_A_HF_INVENTORY_UNAVAILABLE"),
     (["canonical_a11oy_singleton_failed"], None, "SERIES_A_SINGLETON_FAILED"),
     (["github_inventory_unavailable", "private-sentinel"], None, "SERIES_A_ESTATE_UNAVAILABLE"),
-    (["github_inventory_unavailable"], "chain", "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+    (["github_inventory_unavailable"], "chain", "SERIES_A_CHAIN_HEAD_INVALID"),
     (["github_inventory_unavailable"], "mount", "SERIES_A_PERSISTENCE_UNAVAILABLE"),
     (["github_inventory_unavailable"], "writer", "FENCED_STORAGE_UNAVAILABLE"),
     (["github_inventory_unavailable"], "boot", "PROCESS_IDENTITY_MISMATCH"),
