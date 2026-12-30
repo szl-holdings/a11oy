@@ -1627,3 +1627,62 @@ def test_cpu_rejects_large_composed_prompt_and_releases_slot(monkeypatch):
     assert result["reason"] == "READER_PROMPT_TOO_LONG"
     assert result["proposal"] is None and not r.calls and sr._CODING_SLOT.acquire(blocking=False)
     sr._CODING_SLOT.release()
+
+
+@pytest.mark.parametrize("at, stage, panel", [
+    (1, "proposer", False), (2, "reader", False),
+    (1, "proposer", True), (2, "reader", True), (3, "panel_reader", True),
+])
+@pytest.mark.parametrize("marker, content, reason", [
+    ("length", "", "REPLY_TRUNCATED"),
+    ("length", "private_piece", "REPLY_TRUNCATED"),
+    ("stop", "   ", "REPLY_EMPTY"),
+    ("private_marker", "private_piece", "REPLY_INVALID"),
+])
+def test_coding_reply_issue_stops_at_the_failing_role(monkeypatch, at, stage, panel,
+                                                       marker, content, reason):
+    import httpx
+    from packages.inference.src.voters import get_voter
+
+    sent = []
+    scores = _scores_text([1.0] * 4, [item["id"] for item in sr.CODING_CHECKS])
+
+    def respond(request):
+        data = json.loads(request.content)
+        sent.append(data["model"])
+        text = ANSWER if len(sent) == 1 else scores
+        return httpx.Response(200, json={
+            "model": data["model"].removesuffix(":cloud"), "done": True,
+            "done_reason": marker if len(sent) == at else "stop",
+            "message": {"role": "assistant", "content": content if len(sent) == at else text},
+            "prompt_eval_count": 17, "eval_count": 9,
+        })
+
+    original = sr._coding_lookup
+    transport = httpx.MockTransport(respond)
+
+    def offline(name):
+        voter = original(name)
+        monkeypatch.setitem(vars(voter), "_transport", transport)
+        return voter
+
+    for name in (sr.DEFAULT_PROPOSER_ID, sr.DEFAULT_READER_ID):
+        monkeypatch.setitem(vars(get_voter(name)), "_transport", transport)
+    monkeypatch.setattr(sr, "_coding_lookup", offline)
+    monkeypatch.setenv("A11OY_OLLAMA_URL", "http://ollama.test:11434")
+    monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "1")
+    review = _panel() if panel else sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert len(sent) == at
+    assert (review["status"], review["stage"], review["reason"]) == ("UNAVAILABLE", stage, reason)
+    assert review["proposal"] is None and review["replay"] is None
+    assert review.get("score_token") is None and review["public_route"] == "BLOCKED"
+    assert not any(secret in json.dumps(review) for secret in ("private_marker", "private_piece"))
+    assert sum(v is not None for v in review["usage"].values()) == at - 1
+    assert review["receipt"]["payload_digest"]
+
+
+def test_coding_reply_issue_does_not_infer_codes_from_descriptions():
+    for code in (None, [], "provider_detail", "REPLY_TRUNCATED extra"):
+        assert sr._response_issue({"status": "error", "reason": "REPLY_EMPTY",
+                                   "response_issue": code}) is None
+    assert sr._response_issue({"status": "ok", "response_issue": "REPLY_EMPTY"}) is None
