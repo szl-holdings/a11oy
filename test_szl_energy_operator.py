@@ -1475,17 +1475,34 @@ def test_energy_dispatch_failure_is_per_kind_and_never_a_job(monkeypatch):
 
 
 def test_shared_gateway_checks_exact_models_per_sweep_before_jobs_and_soak(monkeypatch, tmp_path):
-    from email.message import Message
-
     origin = "https://gateway.invalid/v1"
     monkeypatch.setenv("A11OY_MODEL_BASE_URL", origin)
     monkeypatch.setenv("A11OY_BTW_GEN_MODEL", "chat-fixture")
     monkeypatch.setenv("A11OY_BTW_EMBED_MODEL", "embed-fixture")
+    node, *others = OP._default_nodes()
+    assert node.require_catalog and not any(n.require_catalog for n in others)
+    _exercise_catalog_node(monkeypatch, tmp_path, node)
+
+
+def test_protected_anchor_checks_exact_models_before_jobs_and_soak(monkeypatch, tmp_path):
+    monkeypatch.delenv("A11OY_MODEL_BASE_URL", raising=False)
+    monkeypatch.setenv("A11OY_OMEN_BASE_URL", "https://anchor.invalid/v1")
+    monkeypatch.setenv("A11OY_OMEN_CF_ACCESS_ORIGIN", "https://anchor.invalid")
+    monkeypatch.setenv("A11OY_OMEN_GEN_MODEL", "chat-fixture")
+    monkeypatch.setenv("A11OY_OMEN_EMBED_MODEL", "embed-fixture")
+    *others, node = OP._default_nodes()
+    assert node.require_catalog and not any(n.require_catalog for n in others)
+    _exercise_catalog_node(monkeypatch, tmp_path, node)
+
+
+def _exercise_catalog_node(monkeypatch, tmp_path, node):
+    from email.message import Message
+
+    origin = node.base_url
+    public = OP._public_node(node.name)
     monkeypatch.setattr(OP, "_with_model_access_headers", lambda headers, url: headers)
     monkeypatch.setattr(OP, "_fetch_joule_meter", lambda: None)
     monkeypatch.setattr(OP, "_soak_batch_size", lambda: 3)
-    node, *others = OP._default_nodes()
-    assert node.require_catalog and not any(n.require_catalog for n in others)
     op = OP.OperatorDaemon(nodes=[node], state_path=str(tmp_path / "state.json"), allow_stub=True)
     monkeypatch.setattr(op, "_resolve_posture", lambda: (OP.WORK_MODE_SOAK, "fixture"))
     monkeypatch.setattr(op, "_get_rag", lambda: None)
@@ -1522,6 +1539,18 @@ def test_shared_gateway_checks_exact_models_per_sweep_before_jobs_and_soak(monke
             batches.clear()
             reads.clear()
             raw = json.dumps({"data": [{"id": name} for name in ids]}).encode()
+            assert op.any_lung_reachable() is True
+            readback = op.status()["lung_probe"][public]
+            assert readback["configured_generate_advertised"] == ("generate" in expected)
+            assert readback["configured_embed_advertised"] == ("embed" in expected)
+            assert jobs == [] and batches == [] and "fixture" not in json.dumps(readback)
+            other = OP.NodeCfg(node.name, node.base_url, "another-selection", node.embed_model,
+                               node.exporter_node, require_catalog=True)
+            shared_url = OP._lung_probe_rows([other])[public]
+            assert shared_url["reachable"] and "configured_generate_advertised" not in shared_url
+            assert "configured_embed_advertised" not in shared_url and "fixture" not in json.dumps(shared_url)
+            assert reads == [("GET", origin + "/models")]
+            reads.clear()
             assert op.run_once() == []
             assert reads == [("GET", origin + "/models")]
             assert jobs == expected and batches == extra
@@ -1533,12 +1562,15 @@ def test_shared_gateway_checks_exact_models_per_sweep_before_jobs_and_soak(monke
             assert status["dispatch_failures"][0]["observed_at"] == "earlier"
             assert status["jobs_done"] == status["window_measured_jobs"] == 0
             if blocks:
-                assert status["node_status"]["Sovereign GPU 1"] == "DEGRADED"
+                assert status["node_status"][public] == "DEGRADED"
         raw = b'{"data":[{"id":"chat-fixture"}],"data":[]}'
         jobs.clear()
         assert op.run_once() == [] and jobs == []
         assert {r["reason"] for r in op.status()["catalog_blocks"]} == {"catalog_unavailable"}
-        assert op.status()["lung_probe"]["Sovereign GPU 1"]["reachable"] is True
+        readback = op.status()["lung_probe"][public]
+        assert readback["reachable"] is True
+        assert "configured_generate_advertised" not in readback
+        assert "configured_embed_advertised" not in readback
 
 
 def test_shared_gateway_rejects_invalid_catalog_and_never_uses_root(monkeypatch):
