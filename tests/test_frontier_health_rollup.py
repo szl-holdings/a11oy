@@ -150,6 +150,8 @@ def test_service_fault_blocks_otherwise_ready_capabilities(health_route, monkeyp
     assert body["status"] == "degraded"
     assert body["operational_readiness"]["ready"] is False
     assert body["operational_readiness"]["service_blockers"] == ["storage-unavailable"]
+    assert body["operational_readiness"]["status"] == "NOT_READY"
+    assert body["operational_readiness"]["frontier"]["blocked_tiles"] == []
 
 
 def test_unknown_capability_evidence_never_becomes_ready(health_route):
@@ -406,6 +408,8 @@ def test_health_deadline_is_shared_and_preserves_independent_observations(
                 assert body["operational_readiness"]["ready"] is False
                 assert body["operational_readiness"]["status"] == "UNAVAILABLE"
                 assert "frontier-probe-unavailable" in body["degraded_reasons"]
+                assert body["operational_readiness"]["frontier"] is None
+                assert body["operational_readiness"]["service_blockers"] == body["degraded_reasons"]
                 assert body["rollup"]["frontier"]["error"] == "HEALTH_PROBE_DEADLINE"
                 assert body["rollup"]["sovereign"] == {"label": "observed"}
                 assert body["rollup"]["brain"] == {"pulse_ok": True}
@@ -525,3 +529,223 @@ def test_slow_storage_read_is_shared_and_cannot_block_unrelated_liveness(health_
             assert calls == [1]
         finally:
             release.set()
+
+
+_MISSING = {"status": "unavailable", "endpoints_total": None, "endpoints_live": None,
+            "error": "HEALTH_PROBE_DEADLINE"}
+
+
+def _not_ready(seconds_ago=0.0, **changes):
+    from datetime import datetime, timedelta, timezone
+
+    composed = datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)
+    value = {"status": "degraded", "endpoints_total": 3, "endpoints_live": 1,
+             "composed_at": composed.isoformat().replace("+00:00", "Z"),
+             "operational_readiness": {
+                 "ready": False, "state": "NOT_READY", "ready_tiles": ["ledger"],
+                 "blocked_tiles": [{"name": "operator", "ready": False},
+                                   {"name": "governance", "ready": False}]}}
+    value.update(changes)
+    return value
+
+
+def _read_during_refresh(*completed):
+    """Complete each given frontier read in turn, then return one that misses the deadline."""
+    import asyncio
+    import threading
+
+    import szl_backend_hardening as bh
+
+    async def scenario():
+        app = FastAPI()
+        release = threading.Event()
+        pending = list(completed)
+
+        def probe():
+            if pending:
+                value = pending.pop(0)
+                if isinstance(value, Exception):
+                    raise value
+                return value
+            assert release.wait(5)
+            return {"status": "ok", "operational_readiness": {"ready": True}}
+
+        async def dep():
+            return {"status": "ok"}
+
+        async def read():
+            return (await bh.health_probe_snapshot(app, dep, probe, dict, dict))[1]
+
+        try:
+            for _ in completed:
+                await read()
+            return await read()
+        finally:
+            release.set()
+
+    return asyncio.run(scenario())
+
+
+@pytest.fixture
+def short_budget(monkeypatch):
+    import szl_backend_hardening as bh
+
+    monkeypatch.setattr(bh, "HEALTH_PROBE_BUDGET_S", 0.2)
+    return bh
+
+
+def test_missing_frontier_read_stays_missing_and_adds_only_last_known_blocked_tiles(
+        short_budget):
+    during_refresh = _read_during_refresh(_not_ready())
+    last_known = during_refresh.pop("last_known")
+    assert during_refresh == _MISSING
+    assert last_known["scope"] == "DIAGNOSTIC_ONLY"
+    assert last_known["readiness_asserted"] is False
+    assert last_known["blocked_tiles"] == ["operator", "governance"]
+    assert 0 <= last_known["age_seconds"] <= last_known["max_age_seconds"] == 90.0
+    assert set(last_known) == {"scope", "readiness_asserted", "blocked_tiles",
+                               "composed_at", "age_seconds", "max_age_seconds"}
+    assert "ledger" not in str(last_known)
+
+
+@pytest.mark.parametrize("changes", [
+    {"status": "ok", "operational_readiness": {"ready": True, "state": "READY"}},
+    {"operational_readiness": {"ready": True, "blocked_tiles": [{"name": "x"}]}},
+    {"operational_readiness": {"ready": False, "blocked_tiles": []}},
+    {"operational_readiness": {"ready": False, "blocked_tiles": [{"name": ""}]}},
+    {"operational_readiness": {"ready": False, "blocked_tiles": ["operator"]}},
+    {"operational_readiness": {"ready": False}},
+    {"composed_at": None},
+    {"composed_at": "not a time"},
+    {"composed_at": "2026-12-28T00:00:00"},
+    {"status": "unavailable"},
+])
+def test_ready_or_unusable_read_is_never_remembered(changes, short_budget):
+    # Fixtures are built here, not at collection, so their age is never the reason.
+    assert "last_known" in _read_during_refresh(_not_ready())
+    assert _read_during_refresh(_not_ready(**changes)) == _MISSING
+
+
+def test_real_signal_from_a_real_manifest_is_remembered_by_tile_name(
+        signal, monkeypatch, short_budget):
+    observed = producer(monkeypatch, tile("operator", ready=False, running=False),
+                        tile("running"))
+    result = signal()
+    assert result["composed_at"] == observed["timestamp_utc"]
+    last_known = _read_during_refresh(result)["last_known"]
+    assert last_known["blocked_tiles"] == [
+        row["name"] for row in observed["summary"]["operational_readiness"]["blocked_tiles"]]
+    assert "running" not in last_known["blocked_tiles"]
+
+
+@pytest.mark.parametrize("failure", [ValueError("sensitive probe details"), "not a dict",
+                                     {"status": "unavailable", "error": "ValueError: x"}])
+def test_failed_read_clears_what_was_remembered(failure, short_budget):
+    assert "last_known" in _read_during_refresh(_not_ready())
+    assert _read_during_refresh(_not_ready(), failure) == _MISSING
+
+
+def test_age_is_measured_from_composition_and_a_cached_reread_does_not_reset_it(short_budget):
+    cached = _not_ready(seconds_ago=60)
+    age = _read_during_refresh(cached, dict(cached))["last_known"]["age_seconds"]
+    assert 60 <= age < 70
+
+
+@pytest.mark.parametrize("seconds_ago", [91, 3600, -30])
+def test_old_or_future_dated_composition_is_not_shown(seconds_ago, short_budget):
+    assert _read_during_refresh(_not_ready(seconds_ago=seconds_ago)) == _MISSING
+
+
+def test_health_route_still_reports_the_missing_probe_with_last_known_beside_it(
+        health_route, short_budget):
+    import threading
+
+    client, scope = health_route
+    release = threading.Event()
+    values = [_not_ready()]
+
+    def frontier():
+        if values:
+            return values.pop()
+        assert release.wait(5)
+        return {"status": "ok", "operational_readiness": {"ready": True}}
+
+    scope["_frontier_liveness_signal"] = frontier
+    with client:
+        try:
+            assert client.get("/api/a11oy/healthz").json()["degraded_reasons"] == []
+            body = client.get("/api/a11oy/healthz").json()
+        finally:
+            release.set()
+    assert body["status"] == "degraded"
+    assert body["degraded_reasons"] == ["frontier-probe-unavailable"]
+    assert body["operational_readiness"] == {
+        "scope": "FRONTIER_CAPABILITIES_AND_SERVICE_HEALTH", "ready": False,
+        "status": "UNAVAILABLE", "service_blockers": ["frontier-probe-unavailable"],
+        "frontier": None}
+    assert body["rollup"]["frontier"]["error"] == "HEALTH_PROBE_DEADLINE"
+    assert body["rollup"]["frontier"]["last_known"]["blocked_tiles"] == ["operator", "governance"]
+
+
+def test_unreadable_composition_stamp_clears_without_failing_the_read(short_budget):
+    import asyncio
+
+    class Unprintable:
+        def __str__(self):
+            raise RuntimeError("sensitive")
+
+    async def scenario():
+        app = FastAPI()
+        values = [_not_ready(), _not_ready(composed_at=Unprintable())]
+        expected = values[1]
+
+        async def dep():
+            return {"status": "ok"}
+
+        async def read():
+            return (await short_budget.health_probe_snapshot(
+                app, dep, lambda: values.pop(0), dict, dict))[1]
+
+        await read()
+        assert getattr(app.state, short_budget._HEALTH_LAST_KNOWN_ATTR) is not None
+        assert await read() is expected
+        assert getattr(app.state, short_budget._HEALTH_LAST_KNOWN_ATTR) is None
+
+    asyncio.run(scenario())
+
+
+def test_cancelled_frontier_read_clears_what_was_remembered(short_budget):
+    import asyncio
+    import threading
+
+    async def scenario():
+        app = FastAPI()
+        release = threading.Event()
+        values = [_not_ready()]
+
+        def probe():
+            if values:
+                return values.pop()
+            assert release.wait(5)
+            return {"status": "ok"}
+
+        async def dep():
+            return {"status": "ok"}
+
+        async def read():
+            return (await short_budget.health_probe_snapshot(app, dep, probe, dict, dict))[1]
+
+        try:
+            await read()
+            assert "last_known" in await read()
+            key = (asyncio.get_running_loop(), id(app), "frontier")
+            in_flight = short_budget._HEALTH_FLIGHTS[key]
+            in_flight.cancel()
+            await asyncio.wait([in_flight])
+            assert in_flight.cancelled()
+            assert getattr(app.state, short_budget._HEALTH_LAST_KNOWN_ATTR) is None
+            assert await read() == _MISSING
+        finally:
+            release.set()
+
+    asyncio.run(scenario())

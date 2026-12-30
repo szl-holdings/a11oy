@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-12-28T18:46:14Z",
+  "observedAt": "2026-12-29T03:49:20Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
@@ -27,8 +27,8 @@
     "githubReadinessEntries": 19,
     "huggingFacePublic": {
       "models": 123,
-      "datasets": 156,
-      "spaces": 92,
+      "datasets": 155,
+      "spaces": 91,
       "kernels": 14
     },
     "huggingFaceScope": {
@@ -3138,16 +3138,6 @@
       ]
     },
     {
-      "id": "SZLHOLDINGS/szl-evidence",
-      "repoType": "dataset",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/datasets/SZLHOLDINGS/szl-evidence"
-      ]
-    },
-    {
       "id": "SZLHOLDINGS/szl-formulas",
       "repoType": "dataset",
       "stage": "inventory",
@@ -3967,16 +3957,6 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/spaces/SZLHOLDINGS/nexus"
-      ]
-    },
-    {
-      "id": "SZLHOLDINGS/oac-system-health-lab",
-      "repoType": "space",
-      "stage": "inventory",
-      "private": false,
-      "unsafeFlags": [],
-      "evidenceUrls": [
-        "https://huggingface.co/spaces/SZLHOLDINGS/oac-system-health-lab"
       ]
     },
     {

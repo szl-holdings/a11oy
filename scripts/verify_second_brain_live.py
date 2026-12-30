@@ -35,6 +35,19 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 
+# The command also supports direct execution from the scripts directory.
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ayllu.khipu_plan_guard import (
+    legacy_plan_citations, parse_navigator_answer, validate_khipu_plan,
+)
+
+EXPECTED_ROUTES = {
+    "Maskaq": ("BrainNavigator-v1", "khipu:latest"),
+    "Yupaq": ("ReceiptAgent-v1", "receiptagent:latest"),
+}
+
 SCHEMA = "szl.khipu.second-brain-live-verification.v1"
 SECOND_BRAIN_SCHEMA = "szl.khipu.compound-second-brain.v1"
 RECEIPT_PAYLOAD_TYPE = "application/vnd.szl.receipt+json"
@@ -82,7 +95,7 @@ def _strict_json_bytes(body: bytes, *, label: str) -> Any:
         out: dict[str, Any] = {}
         for key, value in pairs:
             if key in out:
-                raise VerificationError(f"{label}: duplicate JSON key {key!r}")
+                raise VerificationError(f"{label}: duplicate JSON key")
             out[key] = value
         return out
 
@@ -198,23 +211,21 @@ def verify_dsse_receipt(envelope: Mapping[str, Any], public_pem: bytes) -> dict[
     return payload
 
 
-def _parse_citation_answer(answer: str) -> list[str]:
-    candidate = answer.strip()
-    if candidate.startswith("```") and candidate.endswith("```"):
-        candidate = candidate[3:-3].strip()
-        if candidate.lower().startswith("json"):
-            candidate = candidate[4:].lstrip()
-    parsed = _strict_json_bytes(candidate.encode("utf-8"), label="Maskaq answer")
+def _parse_citation_answer(
+    answer: str, *, prompt: str, handles: list, evidence: list,
+) -> list[str]:
+    """A valid abstention remains a refusal to supply positive navigation evidence."""
+    parsed = parse_navigator_answer(answer)
     _require(isinstance(parsed, dict), "Maskaq answer is not a JSON object")
-    if "citedNodeIds" in parsed:
-        cited = parsed["citedNodeIds"]
-    else:
-        cited = parsed.get("cited_node_ids")
-    _require(isinstance(cited, list), "Maskaq answer has no citation list")
-    _require(all(isinstance(item, str) and item for item in cited),
-             "Maskaq answer has a malformed citation")
-    _require(len(cited) == len(set(cited)), "Maskaq answer repeats a citation")
-    return cited
+    if parsed.get("decision") == "PLAN":
+        cited = legacy_plan_citations(parsed)
+        _require(cited is not None, "Maskaq legacy PLAN requires unique citations only")
+        return list(cited)
+    _require(parsed.get("decision") == "NAVIGATE", "Maskaq gave no positive navigation decision")
+    check = validate_khipu_plan(parsed, handles, evidence, requested_query=prompt)
+    _require(check.admitted_structure and bool(check.cited_node_ids),
+             "Maskaq navigation plan failed the controller contract")
+    return list(check.cited_node_ids)
 
 
 def _validate_grounding(prompt: str, turn: Mapping[str, Any], receipt: Mapping[str, Any]) -> dict[str, Any]:
@@ -250,7 +261,8 @@ def _validate_grounding(prompt: str, turn: Mapping[str, Any], receipt: Mapping[s
                  "grounding evidence lacks node/chunk/digest identity")
         _require(bool(HEX64.fullmatch(values[2])), "grounding evidence has invalid digest")
         evidence_rows.append(values)  # type: ignore[arg-type]
-    _require(len(handle_rows) == len(set(handle_rows)), "duplicate grounding handle")
+    _require(len(handle_rows) == len({row[0] for row in handle_rows}),
+             "ambiguous grounding handle identity")
     _require(len(evidence_rows) == len(set(evidence_rows)), "duplicate grounding evidence")
     _require(set(handle_rows) == set(evidence_rows),
              "handle and evidence memberships are not equivalent")
@@ -283,7 +295,7 @@ def _validate_grounding(prompt: str, turn: Mapping[str, Any], receipt: Mapping[s
 
     answer = turn.get("answer")
     _require(isinstance(answer, str) and answer, "Maskaq returned no grounded answer")
-    cited = _parse_citation_answer(answer)
+    cited = _parse_citation_answer(answer, prompt=prompt, handles=handles, evidence=evidence)
     offered = {row[0] for row in handle_rows}
     _require(set(cited) <= offered, "Maskaq cited an unoffered node")
     validation = grounding.get("citation_validation")
@@ -375,14 +387,15 @@ def verify_turn(
              f"{persona} receipt attestation digest mismatch")
 
     profile = binding.get("primary_profile")
-    _require(isinstance(profile, str) and profile, f"{persona} profile intent is missing")
+    _require(persona in EXPECTED_ROUTES and profile == EXPECTED_ROUTES[persona][0],
+             f"{persona} profile differs from the required route")
+    _require(binding.get("persona") == persona, f"{persona} binding persona mismatch")
     runtime = _profile_runtime(binding_contract, profile)
     expected_tag = runtime.get("expected_model")
     served_tag = runtime.get("served_model")
     actual_tag = turn.get("model")
     _require(runtime.get("available") is True, f"{persona} profile is not available")
-    _require(isinstance(expected_tag, str) and expected_tag,
-             f"{persona} expected tag is missing")
+    _require(expected_tag == EXPECTED_ROUTES[persona][1], f"{persona} unexpected model tag")
     _require(served_tag == expected_tag, f"{persona} runtime served/expected tag mismatch")
     _require(actual_tag == expected_tag, f"{persona} response did not use exact expected tag")
     _require(binding.get("actual_model") == actual_tag,
@@ -406,6 +419,20 @@ def verify_turn(
         grounding_summary = _validate_grounding(prompt, turn, receipt)
         binding_grounding = binding.get("grounding")
         _require(isinstance(binding_grounding, dict), "Maskaq binding grounding is missing")
+        grounding = turn["grounding"]
+        _require(type(grounding.get("grounded_count")) is int
+                 and grounding["grounded_count"] == len(grounding["handles"]),
+                 "Maskaq grounded count does not match handles")
+        _require(grounding.get("rejected_model_output_sha256") is None,
+                 "Maskaq contains a rejected model output")
+        summary_keys = (
+            "schema", "state", "content_access", "query_sha256", "handles_sha256",
+            "evidence_set_sha256", "augmented_prompt_sha256", "handle_evidence_set_equivalent",
+            "citation_validation", "rejected_model_output_sha256", "grounded_count",
+        )
+        projection = {key: grounding.get(key) for key in summary_keys}
+        _require(_canonical_json(binding_grounding) == _canonical_json(projection),
+                 "Maskaq binding differs from observed grounding")
         grounding_sha = _sha256_json(binding_grounding)
         _require(binding.get("grounding_sha256") == grounding_sha,
                  "Maskaq binding grounding digest mismatch")
@@ -564,6 +591,8 @@ def verify_live(
              "Second Brain exact tag was not observed")
     _require(profile.get("served_model") == profile.get("expected_model"),
              "Second Brain served tag differs from expected tag")
+    _require(profile.get("expected_model") == EXPECTED_ROUTES["Maskaq"][1],
+             "Second Brain unexpected navigator tag")
     memory = second_brain.get("memory")
     _require(isinstance(memory, dict) and memory.get("built") is True,
              "Second Brain memory is not built")
@@ -571,11 +600,20 @@ def verify_live(
     _require(isinstance(training, dict), "Second Brain training boundary is missing")
     _require(training.get("raw_brain_nodes_observed") == EXPECTED_RAW_BRAIN_NODE_COUNT,
              f"Second Brain raw-node inventory is not {EXPECTED_RAW_BRAIN_NODE_COUNT}")
-    _require(isinstance(training.get("raw_brain_nodes_admitted_to_gradients"), int),
-             "Second Brain gradient admission count is missing")
+    admitted = training.get("raw_brain_nodes_admitted_to_gradients")
+    _require(type(admitted) is int and admitted == 0,
+             "Second Brain requires zero raw-node gradient admissions")
 
     binding_contract = http.json("GET", "/api/a11oy/v1/ayllu/model-binding")
     rag_status = http.json("GET", "/api/a11oy/code/rag/status")
+    handle_plane = _handle_plane_observation(second_brain, rag_status)
+    _require(handle_plane["state"] == "VERIFIED", "Second Brain handle inventory is missing")
+    # Check both catalog entries before the first model call.
+    for persona, (profile_id, tag) in EXPECTED_ROUTES.items():
+        route = _profile_runtime(binding_contract, profile_id)
+        _require(route.get("available") is True and route.get("expected_model") == tag
+                 and route.get("served_model") == tag,
+                 f"{persona} required model route is unavailable")
     turns = []
     for persona, prompt in (("Maskaq", MASKAQ_PROMPT), ("Yupaq", YUPAQ_PROMPT)):
         response = http.json(
@@ -590,7 +628,6 @@ def verify_live(
             binding_contract=binding_contract,
         ))
 
-    handle_plane = _handle_plane_observation(second_brain, rag_status)
     signing_identities = [turn["signing_identity"] for turn in turns]
     _require(
         all(identity == signing_identities[0] for identity in signing_identities),

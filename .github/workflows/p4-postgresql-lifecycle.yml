@@ -94,11 +94,14 @@ jobs:
           python -B -m pytest -q -p no:cacheprovider
           tests/test_p4_release_lifecycle.py
           tests/test_p4_runtime_gaps.py
+          tests/test_p4_activation_canary.py
           tests/test_p4_schema_permissions.py
           tests/test_execution_acceptance.py
           --junitxml=p4-postgresql-results.xml
       - name: Verify distinct lifecycle states in the UI renderer
-        run: node tests/p4_release_lifecycle_ui.test.js
+        run: |
+          node tests/p4_release_lifecycle_ui.test.js
+          node tests/p4_observation_ui.test.js
       - name: Preserve test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

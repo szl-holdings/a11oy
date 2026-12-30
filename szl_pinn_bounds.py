@@ -396,6 +396,7 @@ def _h_index(req: Request):
             f"{base}/solve": "governed agentic decision trail (per-round refine + Λ-gate)",
             f"{base}/residual": "compact per-round residual / rel-L2 summary",
             f"{base}/thermal": "MODELED GPU-die temperature field for thermal-aware scheduling (NOT measured)",
+            f"{base}/heat-verification": "Synthetic periodic heat equation code verification",
         },
         "bounds": ["Landauer (1961)", "Margolus-Levitin (1998)", "Bremermann (1962)",
                    "Bekenstein (1981)", "Bekenstein-Hawking (Hawking 1975)"],
@@ -865,6 +866,19 @@ def _evaluate_residual_payload(params):
     return payload
 
 
+def _h_heat_verification(req: Request):
+    """Read-only synthetic numerical benchmark. No release authority."""
+    try:
+        from szl_pinn_heat_verification import payload
+        result = payload()
+        return JSONResponse(result, status_code=200 if result["passed"] is True else 503,
+                            headers={"Cache-Control": "no-store"})
+    except Exception:
+        return JSONResponse({"schema": "szl.heat.verification.v2", "passed": False,
+                             "production_authority": False, "status": "UNAVAILABLE"},
+                            status_code=503, headers={"Cache-Control": "no-store"})
+
+
 def register(app, ns="a11oy"):
     """Wire the PINN/bounds mesh onto the app under /api/<ns>/v1/pinn/*.
 
@@ -883,6 +897,7 @@ def register(app, ns="a11oy"):
         (f"{base}/solve", _h_solve),
         (f"{base}/residual", _h_residual),
         (f"{base}/thermal", _h_thermal),
+        (f"{base}/heat-verification", _h_heat_verification),
     ]
     residual_eval_path = f"{base}/residual/evaluate"
     add_api_route = getattr(app, "add_api_route", None)
