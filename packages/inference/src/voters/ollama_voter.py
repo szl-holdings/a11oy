@@ -320,3 +320,10 @@ class Nemotron35SuperVoter(OllamaChatVoter):
     VOTER_ID = "nemotron-3.5-super"
     MODEL_ID = "nemotron-3.5-super:cloud"
     CONTEXT_WINDOW = 262144  # MEASURED 2026-12-28: Ollama 0.40.11 /api/show
+
+
+class Nemotron3UltraVoter(OllamaChatVoter):
+    """Explicit coding reviewer only. Kept out of the public voter registry."""
+
+    VOTER_ID = "nemotron-3-ultra"
+    MODEL_ID = "nemotron-3-ultra:cloud"
