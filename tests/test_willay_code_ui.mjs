@@ -160,8 +160,28 @@ test("bound syntax failures and missing checker remain distinct", async () => {
   noPreview(missing);
 });
 
+test("only the requested show names in declaration order can render", async () => {
+  const draft = "source z is Synthetic\nsource a is Unavailable\n  show z  \n \nshow a";
+  const z = {id:"z", source_labels:["Synthetic"], contains_unavailable:false};
+  const a = {id:"a", source_labels:["Unavailable"], contains_unavailable:true};
+  const other = {...z, id:"other"};
+  const ui = harness(req => response(req, {outputs:[z, a]}));
+  ui.edit("willayDeclaration", draft);
+  await ui.submit();
+  assert.equal(ui.state(), "STATIC_CHECKED_UNQUALIFIED");
+  assert.match(ui.willayOutputs.textContent, /^z .*Synthetic\na .*Unavailable/);
+  for (const outputs of [[a, z], [z], [z, a, other], [other, a], [{...z, id:"Z"}, a]]) {
+    const wrong = harness(req => response(req, {outputs}));
+    wrong.edit("willayDeclaration", draft);
+    await wrong.submit();
+    assert.equal(wrong.state(), "HOLD");
+    assert.equal(wrong.willayDigest.textContent, "\u2014");
+    noPreview(wrong);
+  }
+});
+
 test("wrong bindings, malformed outputs, lost Unavailable, or authority claims never render", async () => {
-  const row = {id:"x", source_labels:["Synthetic","Unavailable"], contains_unavailable:true};
+  const row = {id:"result", source_labels:["Synthetic","Unavailable"], contains_unavailable:true};
   for (const changes of [
     {request_id:"wrong"}, {schema:"wrong"}, {declaration_bytes:1}, {declaration_sha256:sha(sample+" ")},
     {expected_checker_source_revision:revision.slice(1)}, {checker_binding:"UNAVAILABLE"},
