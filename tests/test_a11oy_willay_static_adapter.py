@@ -106,6 +106,41 @@ class WillayCheckTests(unittest.TestCase):
                                              "contains_unavailable": True}])
         self.assertNotEqual(lf["declaration_sha256"], crlf["declaration_sha256"])
 
+    def test_success_binds_ordered_shows_digest_and_label_union(self):
+        raw = (b"source z is Synthetic\r\nsource a is Unavailable\r\n"
+               b"link item from z\r\njoin result from item and a\r\n"
+               b"  show result  \r\n \r\nshow item")
+        good = service._CHECK(raw)
+        result, item = good["outputs"]
+        self.assertEqual([result["id"], item["id"]], ["result", "item"])
+        self.assertEqual(self.post(raw)["outputs"], [result, item])
+        for change in (
+            {"outputs": [item, result]},
+            {"outputs": [result]},
+            {"outputs": [result, item, {**item, "id": "z"}]},
+            {"outputs": [result, {**item, "id": "z"}]},
+            {"outputs": [{**result, "source_labels": ["Synthetic"],
+                          "contains_unavailable": False}, item]},
+            {"outputs": [result, {**item, "source_labels": ["Measured"]}]},
+            {"ir_sha256": "0"*64},
+        ):
+            with self.subTest(change=change), patch.object(service, "_CHECK", return_value={**good, **change}):
+                refused = self.post(raw, status=503)
+                self.assertEqual(refused["status"], "UNAVAILABLE")
+                self.assertEqual(refused["outputs"], [])
+                self.assertIsNone(refused["ir_sha256"])
+
+    def test_result_from_another_declaration_is_never_rebound(self):
+        other = DECLARATION.replace(b"demo", b"other")
+        wrong = service._CHECK(other)
+        self.assertEqual(wrong["outputs"], service._CHECK(DECLARATION)["outputs"])
+        with patch.object(service, "_CHECK", return_value=wrong):
+            self.assertEqual(self.post(status=503)["outputs"], [])
+            self.assertEqual(self.post(b"invalid", status=503)["outputs"], [])
+        with patch.object(service, "_LOWER", side_effect=AssertionError("unexpected lowering")) as lower:
+            self.assertEqual(self.post(b"invalid")["status"], "HOLD")
+            lower.assert_not_called()
+
     def test_rejections_redact_source(self):
         for data, reason in (
             (b"source PRIVATE is Certified\nshow PRIVATE", "INVALID_LABEL"),
@@ -230,7 +265,9 @@ class WillayCheckTests(unittest.TestCase):
         with patch.dict(service._PACKAGED, {"readable_flow.py": "0"*64}):
             self.assertIsNone(service._bind())
         with patch.dict(sys.modules, {"readable_flow": object(), "evidence_flow": object()}):
-            self.assertIs(service._bind(), service._CHECK)
+            check, lower = service._bind()
+            self.assertIs(check, service._CHECK)
+            self.assertIs(lower, service._LOWER)
         original = __import__
         with patch("builtins.__import__") as importer:
 
