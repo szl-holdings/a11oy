@@ -51,9 +51,9 @@ def test_polls_real_endpoints_via_ctx_live():
     assert '/api/a11oy/v1/pinn/residual' in SRC
 
 
-def test_endpoints_array_lists_all_three():
+def test_endpoints_array_lists_all_routes():
     # the endpoints[] the shell advertises must include all polled endpoints
-    assert "endpoints: [EP_CERT, EP_LIMITS, EP_RESIDUAL]" in SRC
+    assert "endpoints: [EP_CERT, EP_LIMITS, EP_RESIDUAL, EP_RESIDUAL_EVAL, EP_HEAT]" in SRC
 
 
 # ---- honesty: doctrine labels, no fabricated telemetry --------------------
@@ -125,7 +125,8 @@ def test_uses_stage_three_not_new_import():
     # surface modules use ctx.THREE / ctx.stage (the shared boot), not their own import
     assert "ctx.THREE" in SRC
     assert "ctx.stage" in SRC
-    assert "import" not in SRC.replace("import(", ""), "surface must not statically import three"
+    imports = [line.strip() for line in SRC.splitlines() if line.strip().startswith("import ")]
+    assert imports == ['import { createShowcase } from "./_showcase.js";']
 
 
 # ---- the genius demo set (>=15) -------------------------------------------
