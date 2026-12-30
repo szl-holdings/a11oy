@@ -610,6 +610,47 @@ def test_replay_refuses_inconsistent_policy_even_when_digest_matches():
                            checks=[{**c, "text": "different"} for c in sr.DEFAULT_CHECKS])
 
 
+def test_coding_replay_rejects_a_valid_generic_verdict_without_calling_voters():
+    ids = [c["id"] for c in sr.CODING_CHECKS]
+    out, p, r, dag = _run(reader=StubVoter("other", _scores_text([0.95] * 4, ids)),
+                           checks=sr.CODING_CHECKS)
+    digest = dag.tail(1)[0]["payload_digest"]
+    record = out["replay"]
+    assert sr.replay_decision(record, payload_digest=digest, checks=sr.CODING_CHECKS)["status"] == "ADMITTED"
+    with pytest.raises(ValueError, match="coding pair"):
+        sr.replay_coding_review(record, payload_digest=digest)
+    assert dag.depth() == len(p.calls) == len(r.calls) == 1
+
+
+@pytest.mark.parametrize("last,status", [(0.95, "ADMITTED"), (0, "DENY")])
+def test_coding_replay_binds_caller_weights_and_optional_text(monkeypatch, last, status):
+    ids = [c["id"] for c in sr.CODING_CHECKS]
+    p = StubVoter(sr.DEFAULT_PROPOSER_ID, ANSWER, model_id="kimi-k3.1-pro:cloud")
+    r = StubVoter(sr.DEFAULT_READER_ID, _scores_text([0.95, 0.95, 0.95, last], ids),
+                  model_id="nemotron-3.5-super:cloud")
+    dag = RecordingDag()
+    monkeypatch.setattr(sr, "_default_lookup", {p.VOTER_ID: p, r.VOTER_ID: r}.get)
+    monkeypatch.setattr(szl_khipu, "get_dag", lambda *args: dag)
+    weights = [4, 1, 2, 1]
+    out = sr.coding_review_sync(QUESTION, declared="PUBLIC", weights=iter(weights))
+    assert out["status"] == status
+    assert out["proposal"] == (ANSWER if status == "ADMITTED" else None)
+    record = json.loads(json.dumps(out["replay"]))
+    digest = dag.tail(1)[0]["payload_digest"]
+    monkeypatch.setattr(sr, "_default_lookup", lambda _: pytest.fail("replay looked up a voter"))
+    monkeypatch.setattr(szl_khipu, "get_dag", lambda *args: pytest.fail("replay opened a DAG"))
+    result = sr.replay_coding_review(record, payload_digest=digest, weights=iter(weights),
+                                     task=QUESTION, proposal=out["proposal"])
+    assert result["status"] == status and result["advisory"] is True
+    assert sr.replay_coding_review(record, payload_digest=digest, weights=weights) == result
+    for options in ({}, {"weights": list(reversed(weights))},
+                    {"weights": weights, "task": QUESTION + " changed"},
+                    {"weights": weights, "proposal": ANSWER + " changed"}):
+        with pytest.raises(ValueError):
+            sr.replay_coding_review(record, payload_digest=digest, **options)
+    assert dag.depth() == len(p.calls) == len(r.calls) == 1
+
+
 def test_coding_pair_withholds_unreviewed_or_rejected_text(monkeypatch):
     ids = [c["id"] for c in sr.CODING_CHECKS]
     ok = _scores_text((0.95,) * 4, ids)
@@ -746,7 +787,7 @@ def test_concise_is_strict_and_ordinary_votes_keep_provider_default():
         _run(concise=1)
 
 
-@pytest.mark.parametrize("field", ["prompt", "answer", "score", "digest", "model", "role", "usage"])
+@pytest.mark.parametrize("field", ["prompt", "answer", "score", "digest", "model", "role", "usage", "weights", "threshold"])
 def test_coding_pair_withholds_mismatched_replay(monkeypatch, field):
     original = sr.second_read_sync
     checks = [check["id"] for check in sr.CODING_CHECKS]
@@ -754,6 +795,10 @@ def test_coding_pair_withholds_mismatched_replay(monkeypatch, field):
     def change(prompt, **kwargs):
         if field == "prompt":
             prompt += " changed"
+        if field == "weights":
+            kwargs["weights"] = [1, 1, 2, 3]
+        if field == "threshold":
+            kwargs["tau"] = 0.85
         p = StubVoter(sr.DEFAULT_PROPOSER_ID, ANSWER, model_id="kimi-k3.1-pro:cloud")
         r = StubVoter(sr.DEFAULT_READER_ID, _scores_text([0.9] * 4, checks),
                       model_id="nemotron-3.5-super:cloud")
@@ -907,6 +952,17 @@ def test_ultra_transport_and_replay(monkeypatch, returned):
     assert result["usage"]["reader"]["output_tokens"] == 12
     assert sr.replay_decision(result["replay"], checks=sr.CODING_CHECKS,
                               payload_digest=result["receipt"]["payload_digest"])["status"] == "ADMITTED"
+    digest = result["receipt"]["payload_digest"]
+    policy = {"reader_id": sr.ULTRA_READER_ID, "task": QUESTION,
+              "proposal": ANSWER, "max_proposal_chars": len(ANSWER)}
+    assert sr.replay_coding_review(result["replay"], payload_digest=digest, **policy)["status"] == "ADMITTED"
+    for override in ({"reader_id": sr.DEFAULT_READER_ID}, {"reader_id": "unknown"},
+                     {"task": None}, {"max_proposal_chars": len(ANSWER) + 1},
+                     {"max_proposal_chars": None}, {"max_proposal_chars": True},
+                     {"proposal": ANSWER + "!"}):
+        with pytest.raises(ValueError):
+            sr.replay_coding_review(result["replay"], payload_digest=digest, **{**policy, **override})
+    assert len(sent) == 2
 
 
 def test_coding_review_imports_from_runtime_copy_set(tmp_path):

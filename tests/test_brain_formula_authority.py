@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # (c) 2026 Lutar, Stephen P. - SZL Holdings - ORCID 0009-0001-0110-4173
-"""Regressions for the formal-authority/numerical-case Brain boundary."""
+"""Regressions for Brain graph authority, origin counts and filtered projections."""
 
 import copy
+from pathlib import Path
 
 import pytest
 
@@ -153,3 +154,61 @@ def test_graph_projection_does_not_evaluate_or_rewrite_numerical_sources(monkeyp
             monkeypatch.setattr(puriq, name, forbidden)
     brain.build_brain_graph()
     assert puriq.FORMULA_META == before
+
+
+@pytest.fixture
+def mixed_graph(monkeypatch):
+    records = [
+        ("node", {"id": "paper:test", "kind": "paper"}),
+        ("node", {"id": "paper:test", "kind": "paper"}),
+        ("node", {"id": "author:test", "kind": "author"}),
+        ("node", {"id": "person:test", "kind": "person"}),
+        ("node", {"id": "estate:" + brain.CANONICAL_DOMAIN, "kind": "repo"}),
+    ]
+    monkeypatch.setattr(brain, "_iter_harvest_records", lambda: iter(records))
+    original = brain.build_brain_graph()
+    monkeypatch.setattr(brain, "get_brain_graph", lambda ns: original)
+    return original
+
+
+def test_counts_after_deduplication(mixed_graph):
+    s = mixed_graph["summary"]
+    assert s["harvest_node_count"] == 3
+    assert mixed_graph["harvested_artifacts"] == 1
+    assert mixed_graph["person_node_count"] == 2
+    assert mixed_graph["estate_artifacts"] == s["estate_node_count"] > 0
+    assert mixed_graph["distinct_artifacts"] == s["distinct_artifacts"] == mixed_graph["estate_artifacts"] + 1
+    assert mixed_graph["node_count"] == mixed_graph["distinct_artifacts"] + 2
+    assert mixed_graph["label"] == "MODELED"
+    assert "1 harvested" in mixed_graph["artifact_note"]
+
+
+@pytest.mark.parametrize("summary", [True, False])
+@pytest.mark.parametrize("filters,expected", [
+    ({"layer": brain.FIELD_LAYER}, (1, 0, 2)),
+    ({"kind": "estate"}, (0, 1, 0)),
+    ({"kind": "person"}, (0, 0, 1)),
+    ({"kind": "author"}, (0, 0, 1)),
+    ({"kind": "missing"}, (0, 0, 0)),
+])
+def test_filtered_note_matches_selection(mixed_graph, summary, filters, expected):
+    note = mixed_graph["artifact_note"]
+    view = brain.filtered_graph(summary=summary, **filters)
+    harvested, estate, people = expected
+    assert view["harvested_artifacts"] == harvested
+    assert view["estate_artifacts"] == estate
+    assert view["person_node_count"] == people
+    assert view["distinct_artifacts"] == harvested + estate
+    assert view["node_count"] == sum(expected)
+    assert f"{harvested} harvested" in view["artifact_note"]
+    assert f"{estate} estate" in view["artifact_note"]
+    assert mixed_graph["artifact_note"] == note
+    assert view["full_node_count"] == mixed_graph["node_count"]
+    assert ("nodes" in view) is not summary
+
+
+def test_surface_uses_current_note_and_no_fixed_share():
+    ui = (Path(__file__).resolve().parents[1] / "static/3d/surfaces/brain.js").read_text()
+    assert "Every node is a REAL harvested artifact" not in ui
+    assert '" (~56%' not in ui
+    assert "_noteEl.textContent" in ui and "S.artifactNote" in ui

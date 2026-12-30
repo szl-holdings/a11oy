@@ -115,6 +115,53 @@ for label,checks,statuses,expect_allow,expected_pages in cases:
     if expected_pages:
         match=match and page_counts["statuses"]>=expected_pages
     results.append({"fixture":label,"expected":"ALLOW" if expect_allow else "DENY","observed":"ALLOW" if allow else "DENY","pass":match,"status_pages":page_counts["statuses"],"check_pages":page_counts["checks"],"diagnostic":diagnostic})
+
+# A peer that registers between two pages of one read moves total_count. That
+# read proves nothing either way: the lane has to discard it and read again,
+# still deny on a real failure, and still time out if the inventory never settles.
+def moving_inventory(label, late_state, settles, expect_allow, expect_text):
+    peers=[check(name="peer"+str(i),ident=i+1) for i in range(150)]
+    full=peers+[check(name="late",ident=999,state=late_state)]
+    seen={"checks":0,"sleeps":0}
+    def fake_check_output(cmd,text=True,**kwargs):
+        decoded=urllib.parse.urlsplit("https://api.github.com/"+cmd[-1].lstrip("/"))
+        page=int(urllib.parse.parse_qs(decoded.query).get("page",["1"])[0])
+        if decoded.path.endswith("/statuses"):
+            return json.dumps([])
+        if not decoded.path.endswith("/check-runs"):
+            raise AssertionError("unexpected API endpoint: "+cmd[-1])
+        seen["checks"]+=1
+        if page==1 and (not settles or seen["checks"]==1):
+            return json.dumps({"total_count":150,"check_runs":peers[:100]})
+        return json.dumps({"total_count":151,"check_runs":full[(page-1)*100:page*100]})
+    mod_sub=types.ModuleType("subprocess")
+    mod_sub.check_output=fake_check_output
+    mod_sub.PIPE=-1
+    mod_sub.CalledProcessError=RuntimeError
+    mod_time=types.ModuleType("time")
+    mod_time.sleep=lambda _:seen.__setitem__("sleeps",seen["sleeps"]+1)
+    mod_os=types.ModuleType("os")
+    mod_os.environ={"GITHUB_REPOSITORY":"szl-holdings/a11oy","HEAD_SHA":"deadbeef","SELF_RUN_ID":"999"}
+    real_import=builtins.__import__
+    def limited_import(name,*args,**kwargs):
+        return {"subprocess":mod_sub,"time":mod_time,"os":mod_os}.get(name) or real_import(name,*args,**kwargs)
+    builtins_fake=dict(vars(builtins))
+    builtins_fake["__import__"]=limited_import
+    out=io.StringIO()
+    try:
+        env={"__builtins__":builtins_fake}
+        with contextlib.redirect_stdout(out): exec(code,env,env)
+        allow=True;diagnostic=out.getvalue().strip()[-130:]
+    except SystemExit as e:
+        allow=False;diagnostic=str(e)[:130]
+    except Exception as e:
+        allow=False;diagnostic=type(e).__name__+":"+str(e)[:150]
+    results.append({"fixture":label,"expected":"ALLOW" if expect_allow else "DENY","observed":"ALLOW" if allow else "DENY",
+        "pass":allow==expect_allow and expect_text in diagnostic,"check_reads":seen["checks"],"sleeps":seen["sleeps"],"diagnostic":diagnostic})
+
+moving_inventory("inventory-moves-then-green","success",True,True,"peer check-runs and latest legacy statuses are green")
+moving_inventory("inventory-moves-then-failure","failure",True,False,"peer check failure")
+moving_inventory("inventory-never-settles","success",False,False,"timed out waiting for a stable green check set")
 import pytest
 
 @pytest.mark.parametrize("result", results, ids=[x["fixture"] for x in results])
@@ -123,3 +170,62 @@ def test_fail_closed_admission_fixture(result):
 
 def test_inline_python_compiles():
     compile(code, str(PATH), "exec")
+
+@pytest.mark.parametrize("scenario, expected_pages, hold_reason", [
+    ("stabilizes", [1, 2, 1, 2], None),
+    ("new-failure", [1, 2, 1, 2], "peer check failure"),
+    ("always-moving", [1, 2] * 3, "total_count changed"),
+    ("cap-on-second", [1, 2], "suite cap"),
+    ("bad-shape", [1, 2], "invalid page shape"),
+    ("invalid-total", [1, 2], "missing/invalid total_count"),
+    ("short-read", [1, 2], "inventory inconsistent"),
+    ("duplicate-id", [1, 2], "duplicate"),
+])
+def test_live_check_inventory(monkeypatch, scenario, expected_pages, hold_reason):
+    """Run the workflow's inline gate with a check arriving between pages."""
+    import subprocess
+    import time
+
+    pages, status_reads, waits = [], [], []
+    rows = [check(name=f"test-{i}", ident=i + 1) for i in range(102)]
+    if scenario == "new-failure":
+        rows[-1]["conclusion"] = "failure"
+    if scenario == "duplicate-id":
+        rows[100]["id"] = rows[0]["id"]
+
+    def respond(cmd, **kwargs):
+        url = urllib.parse.urlsplit(cmd[-1])
+        page = int(urllib.parse.parse_qs(url.query)["page"][0])
+        if url.path.endswith("/statuses"):
+            status_reads.append(page)
+            return "[]"
+        assert url.path.endswith("/check-runs")
+        pages.append(page)
+        total = 101
+        if scenario in ("stabilizes", "new-failure") and len(pages) > 1:
+            total = 102
+        if page == 2:
+            total = {"always-moving": 102, "cap-on-second": 1000,
+                     "invalid-total": True}.get(scenario, total)
+        batch = rows[(page - 1) * 100:min(page * 100, int(total))]
+        if scenario == "stabilizes" and len(pages) == 2:
+            batch = [rows[99], rows[100]]  # a new first row shifted the page boundary
+        if scenario == "bad-shape" and page == 2:
+            total, batch = 102, {}
+        if scenario == "short-read" and page == 2:
+            batch = []
+        return json.dumps({"total_count": total, "check_runs": batch})
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "szl-holdings/a11oy")
+    monkeypatch.setenv("HEAD_SHA", "deadbeef")
+    monkeypatch.setenv("SELF_RUN_ID", "999")
+    monkeypatch.setattr(subprocess, "check_output", respond)
+    monkeypatch.setattr(time, "sleep", waits.append)
+    if hold_reason:
+        with pytest.raises(SystemExit, match=hold_reason):
+            exec(code, {})
+    else:
+        exec(code, {})
+    assert pages == expected_pages
+    assert len(waits) == pages.count(1) - 1
+    assert status_reads == ([] if hold_reason else [1])
