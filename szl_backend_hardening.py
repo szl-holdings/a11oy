@@ -86,8 +86,34 @@ DOCTRINE: Dict[str, Any] = {
 # their own transport timeouts and only one worker per probe can be outstanding
 # for an application on this event loop.
 HEALTH_PROBE_BUDGET_S = 2.5
+# A cold frontier sweep outlasts the budget. That observation is still reported
+# as missing. Beside it, for diagnosis only, go the tiles that were blocked when
+# the manifest was last composed: never a ready tile, never a readiness verdict,
+# and aged from composition time because a cached read is not newer evidence.
+HEALTH_LAST_KNOWN_MAX_AGE_S = 90.0
+_HEALTH_LAST_KNOWN_ATTR = "szl_health_frontier_last_known"
 _HEALTH_FLIGHTS: dict[tuple, asyncio.Task] = {}
 _HEALTH_FLIGHTS_LOCK = threading.Lock()
+
+
+def _blocked_at_composition(value):
+    """Blocked tile names and composition time of a NOT_READY frontier read, else None."""
+    if not isinstance(value, dict) or value.get("status") != "degraded":
+        return None
+    readiness = value.get("operational_readiness")
+    if not isinstance(readiness, dict) or readiness.get("ready") is not False:
+        return None
+    rows = readiness.get("blocked_tiles")
+    if not isinstance(rows, list) or not rows:
+        return None
+    names = [row.get("name") if isinstance(row, dict) else None for row in rows]
+    if not all(isinstance(name, str) and name for name in names):
+        return None
+    try:
+        composed = datetime.fromisoformat(str(value.get("composed_at")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (names, composed) if composed.tzinfo is not None else None
 
 
 async def health_probe_snapshot(app, dependency, frontier, sovereign, brain, *, storage=None):
@@ -95,15 +121,36 @@ async def health_probe_snapshot(app, dependency, frontier, sovereign, brain, *, 
     loop = asyncio.get_running_loop()
 
     async def observe(name, read):
+        value = remembered = None
         try:
             if name == "node":
-                value = await asyncio.wait_for(read(), timeout=HEALTH_PROBE_BUDGET_S)
+                raw = await asyncio.wait_for(read(), timeout=HEALTH_PROBE_BUDGET_S)
             else:
-                value = await asyncio.to_thread(read)
-            return value if isinstance(value, dict) else None
+                raw = await asyncio.to_thread(read)
+            value = raw if isinstance(raw, dict) else None
+            if name == "frontier":
+                remembered = _blocked_at_composition(value)
         except Exception:
             # Never propagate internal transport details to a public health endpoint.
+            remembered = None
+        finally:
+            if name == "frontier":
+                # A failed, cancelled, ready or unusable read clears what was remembered.
+                setattr(app.state, _HEALTH_LAST_KNOWN_ATTR, remembered)
+        return value
+
+    def last_known_frontier():
+        entry = getattr(app.state, _HEALTH_LAST_KNOWN_ATTR, None)
+        if entry is None:
             return None
+        names, composed = entry
+        age = (datetime.now(timezone.utc) - composed).total_seconds()
+        if not 0 <= age <= HEALTH_LAST_KNOWN_MAX_AGE_S:
+            return None
+        return {"scope": "DIAGNOSTIC_ONLY", "readiness_asserted": False,
+                "blocked_tiles": list(names), "composed_at": composed.isoformat(),
+                "age_seconds": round(age, 1),
+                "max_age_seconds": HEALTH_LAST_KNOWN_MAX_AGE_S}
 
     def flight(name, read):
         key = (loop, id(app), name)
@@ -146,6 +193,10 @@ async def health_probe_snapshot(app, dependency, frontier, sovereign, brain, *, 
         observation(tasks[3], {"knowledge_nodes": None, "energy_label": "UNAVAILABLE",
                                "surfaces_lit": None, "pulse_ok": False}),
     )
+    if tasks[1] not in done:
+        last_known = last_known_frontier()
+        if last_known is not None:
+            snapshot = (snapshot[0], {**snapshot[1], "last_known": last_known}, *snapshot[2:])
     if storage is not None:
         snapshot += (observation(tasks[4], {"status": "unavailable", "bounded": None}),)
     return snapshot

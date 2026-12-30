@@ -52,6 +52,7 @@ class PinRefreshFailure(Exception):
         # Set when a write's outcome is interrupted: its result is unknown,
         # never claimed applied, atomic, or undone.
         self.indeterminate = indeterminate
+        self.operation = None
 
 
 HF_METADATA_URL = "https://huggingface.co/api/spaces/SZLHOLDINGS/a11oy"
@@ -230,38 +231,42 @@ def _write_uncertain(error):
                 and 400 <= status < 500)
 
 
-def read_variable(token, repository, name, timeout):
-    status, body = api_request(token, repository, "GET", "/actions/variables/" + name,
-                               timeout=timeout)
-    if status == 200:
-        if (not isinstance(body, dict) or body.get("name") != name
-                or not isinstance(body.get("value"), str)):
-            raise _request_failure("GET", status, "invalid_response")
-        return body["value"]
-    if status == 404:
-        return None
-    raise PinRefreshFailure("PIN_VARIABLE_WRITE_FAILED",
-                            diagnostic={"operation": "GET", "status": status,
-                                        "category": "http_error"})
+def _variable_request(token, repository, name, phase, timeout, value=None):
+    """Keep the workflow's phase and the transport diagnosis on the same failure."""
+    method = {"read_prior": "GET", "verify": "GET", "update": "PATCH", "create": "POST"}[phase]
+    path = "/actions/variables" + ("" if method == "POST" else "/" + name)
+    body = None if method == "GET" else {"name": name, "value": value}
+    try:
+        status, response = api_request(token, repository, method, path, body, timeout=timeout)
+        if status == 404 and method in ("GET", "PATCH"):
+            return None
+        if status != {"GET": 200, "PATCH": 204, "POST": 201}[method]:
+            raise _request_failure(method, status, "http_error")
+        if method == "GET":
+            if (not isinstance(response, dict) or response.get("name") != name
+                    or not isinstance(response.get("value"), str)):
+                raise _request_failure(method, status, "invalid_response")
+            return response["value"]
+        return "updated" if method == "PATCH" else "created"
+    except PinRefreshFailure as error:
+        error.operation = {
+            "phase": phase,
+            "variable": name if name in PIN_VARIABLES else "unknown",
+            "http_status": (error.diagnostic or {}).get("status"),
+        }
+        raise
 
 
-def write_variable(token, repository, name, value, timeout):
-    status, _ = api_request(token, repository, "PATCH",
-                            "/actions/variables/" + name, {"name": name, "value": value},
-                            timeout=timeout)
-    if status == 204:
-        return "updated"
-    if status == 404:
-        status, _ = api_request(token, repository, "POST", "/actions/variables",
-                                {"name": name, "value": value}, timeout=timeout)
-        if status == 201:
-            return "created"
-        raise PinRefreshFailure("PIN_VARIABLE_WRITE_FAILED",
-                                diagnostic={"operation": "POST", "status": status,
-                                            "category": "http_error"})
-    raise PinRefreshFailure("PIN_VARIABLE_WRITE_FAILED",
-                            diagnostic={"operation": "PATCH", "status": status,
-                                        "category": "http_error"})
+def read_variable(token, repository, name, timeout=30.0, *, verify=False):
+    phase = "verify" if verify else "read_prior"
+    return _variable_request(token, repository, name, phase, timeout)
+
+
+def write_variable(token, repository, name, value, timeout=30.0):
+    action = _variable_request(token, repository, name, "update", timeout, value)
+    if action is None:
+        return _variable_request(token, repository, name, "create", timeout, value)
+    return action
 
 
 def rollback_pins(token, repository, written, prior, timeout):
@@ -276,7 +281,8 @@ def rollback_pins(token, repository, written, prior, timeout):
             write_variable(token, repository, name, old, timeout)
             rollback.append({"name": name, "restored": True})
         except PinRefreshFailure as error:
-            result = {"name": name, "restored": False, "reason": "rollback write failed"}
+            result = {"name": name, "restored": False, "reason": "rollback write failed",
+                      "operation": error.operation}
             if error.diagnostic is not None:
                 result["diagnostic"] = error.diagnostic
             if _write_uncertain(error):
@@ -306,7 +312,7 @@ def advance_pins(token, repository, pins, timeout):
             written.append(name)
             in_flight = None
         for name, value in pins.items():
-            if read_variable(token, repository, name, timeout) != value:
+            if read_variable(token, repository, name, timeout, verify=True) != value:
                 raise PinRefreshFailure("PIN_VERIFY_MISMATCH")
     except PinRefreshFailure as error:
         rollback = rollback_pins(token, repository, written, prior, timeout)
@@ -315,9 +321,9 @@ def advance_pins(token, repository, pins, timeout):
             name, _ = in_flight
             operation = (error.diagnostic or {}).get("operation")
             indeterminate = {"name": name, "operation": operation}
-        raise PinRefreshFailure(error.code, rollback=rollback,
-                                diagnostic=error.diagnostic,
-                                indeterminate=indeterminate) from error
+        error.rollback = rollback
+        error.indeterminate = indeterminate
+        raise
     return writes, prior
 
 
@@ -377,7 +383,12 @@ def main(argv=None):
             receipt["diagnostic"] = error.diagnostic
         if error.indeterminate is not None:
             receipt["indeterminate_write"] = error.indeterminate
+        if error.operation is not None:
+            receipt["failed_operation"] = error.operation
         write_receipt(args.receipt, receipt)
+        if error.operation is not None or error.rollback is not None:
+            print(json.dumps({"failed_operation": error.operation,
+                              "rollback": error.rollback}, sort_keys=True))
         print(error.code)
         return 3
 

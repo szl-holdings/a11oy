@@ -185,6 +185,54 @@ class AdvanceExecutionPinsTests(unittest.TestCase):
         self.assertIn("PIN_BOOT_ID_MISSING", stdout)
         self.assertEqual(self.github.calls, [])
 
+    def test_denied_read_is_distinct_from_a_failed_write(self):
+        self.github = mock.Mock(return_value=(403, {"message": "private-detail"}))
+        rc, stdout = self.run_main(measured=sample())
+        self.assertEqual(rc, 3)
+        self.assertEqual(self.github.call_count, 1)
+        receipt = self.receipt_json()
+        self.assertEqual(receipt["failed_operation"], {
+            "phase": "read_prior", "variable": advance.PIN_VARIABLES[0], "http_status": 403})
+        self.assertNotIn("rollback", receipt)
+        self.assertNotIn("private-detail", json.dumps(receipt) + stdout)
+        self.assertIn('"http_status": 403', stdout)
+        self.assertNotIn(BOOT, stdout)
+        self.assertNotIn(HF_SHA, stdout)
+        self.assertFalse(Path(self.output).exists())
+
+    def test_failed_creation_preserves_status_and_unknown_previous_state(self):
+        self.github = FakeGitHub()
+        self.github.fail_on = ("POST", "/actions/variables")
+        rc, stdout = self.run_main(measured=sample())
+        self.assertEqual(rc, 3)
+        self.assertEqual(self.receipt_json()["failed_operation"], {
+            "phase": "create", "variable": advance.PIN_VARIABLES[0], "http_status": 500})
+        self.assertEqual(self.receipt_json()["rollback"], [])
+        self.assertNotIn("PIN_REFRESH_GREEN", stdout)
+        self.assertFalse(Path(self.output).exists())
+
+    def test_failed_verification_keeps_both_primary_and_restore_diagnoses(self):
+        self.github = mock.Mock(side_effect=[
+            (200, {"name": advance.PIN_VARIABLES[0], "value": "prior-revision"}),
+            (200, {"name": advance.PIN_VARIABLES[1], "value": "prior-boot"}),
+            (204, {}), (204, {}), (429, {"message": "private-detail"}),
+            (503, {}), (204, {}),
+        ])
+        rc, stdout = self.run_main(measured=sample())
+        self.assertEqual(rc, 3)
+        receipt = self.receipt_json()
+        self.assertEqual(receipt["failed_operation"], {
+            "phase": "verify", "variable": advance.PIN_VARIABLES[0], "http_status": 429})
+        first, second = receipt["rollback"]
+        self.assertFalse(first["restored"])
+        self.assertEqual(first["operation"]["phase"], "update")
+        self.assertEqual(first["operation"]["http_status"], 503)
+        self.assertTrue(second["restored"])
+        for value in ("prior-boot", "prior-revision", "private-detail", "token"):
+            self.assertNotIn(value, stdout + json.dumps(receipt))
+        self.assertEqual(self.github.call_count, 7)
+        self.assertFalse(Path(self.output).exists())
+
     def test_write_failure_rolls_back_and_fails_closed(self):
         self.github.fail_on = ("PATCH", "/actions/variables/A11OY_EXECUTION_BOOT_ID")
         rc, stdout = self.run_main(measured=sample())
@@ -192,6 +240,8 @@ class AdvanceExecutionPinsTests(unittest.TestCase):
         self.assertIn("PIN_VARIABLE_WRITE_FAILED", stdout)
         receipt = self.receipt_json()
         self.assertEqual(receipt["outcome"], "PIN_VARIABLE_WRITE_FAILED")
+        self.assertEqual(receipt["failed_operation"], {
+            "phase": "update", "variable": advance.PIN_VARIABLES[1], "http_status": 500})
         self.assertEqual(receipt["rollback"],
                          [{"name": "A11OY_EXECUTION_HF_REVISION", "restored": True}])
         self.assertEqual(self.github.variables["A11OY_EXECUTION_HF_REVISION"], OTHER_SHA)
@@ -593,6 +643,28 @@ class GitHubRequestDiagnosticsTests(unittest.TestCase):
 
     def receipt_json(self):
         return json.loads(Path(self.receipt).read_text(encoding="utf-8"))
+
+    def test_failed_create_keeps_phase_and_unknown_write_together(self):
+        calls = []
+
+        def interrupted(request, timeout=None):
+            calls.append(request.method)
+            if request.method == "POST":
+                raise TimeoutError("private provider detail")
+            return _Response(404)
+
+        self.assertEqual(self.run_main_urlopen(interrupted), 3)
+        receipt = self.receipt_json()
+        self.assertEqual(calls, ["GET", "GET", "PATCH", "POST"])
+        self.assertEqual(receipt["failed_operation"], {
+            "phase": "create", "variable": advance.PIN_VARIABLES[0], "http_status": None})
+        self.assertEqual(receipt["diagnostic"], {
+            "operation": "POST", "status": None, "category": "timeout"})
+        self.assertEqual(receipt["indeterminate_write"], {
+            "name": advance.PIN_VARIABLES[0], "operation": "POST"})
+        self.assertEqual(receipt["rollback"], [])
+        self.assertNotIn("private provider detail", json.dumps(receipt))
+        self.assertFalse(Path(self.output).exists())
 
     def test_get_prior_read_status_diagnostic_and_no_writes(self):
         seen = []
