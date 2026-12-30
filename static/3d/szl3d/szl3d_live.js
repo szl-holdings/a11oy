@@ -29,9 +29,9 @@ export function readHonestyLabel(json) {
   if (!json || typeof json !== "object") return null;
   const raw = json.label || json.joules_label || json.data_label || json.status_label ||
               (json.joules_evidence && json.joules_evidence.label) || null;
-  if (!raw) return null;
-  const t = String(raw).trim().toUpperCase();
-  if (t.indexOf("MEASURED") >= 0) return "MEASURED";
+  if (typeof raw !== "string" || !raw) return null;
+  const t = raw.trim().toUpperCase();
+  if (t === "MEASURED" || t === "MEASURED_SHARED_BOUNDED") return t;
   if (t.indexOf("MODELED") >= 0 || t.indexOf("MODELLED") >= 0) return "MODELED";
   if (t.indexOf("SAMPLE") >= 0) return "SAMPLE";
   if (t.indexOf("STRUCTURAL") >= 0) return "STRUCTURAL-ONLY";
@@ -116,6 +116,7 @@ export function createBadge(opts = {}) {
 //   onState(meta)         optional state-change callback (live/degraded/missing/error)
 //   degradedField         field name treated as the degraded flag (default "degraded")
 //   fetchInit             passed to fetch() (headers, signal, ...)
+//   timeoutMs             optional deadline per request, including JSON decoding
 //   tickBadgeMs           how often to refresh the badge "Xs ago" (default 1000)
 //   immediate             fetch once immediately (default true)
 export function poll(endpoint, intervalMs, onData, opts = {}) {
@@ -127,6 +128,7 @@ export function poll(endpoint, intervalMs, onData, opts = {}) {
   let lastMeta = { state: LIVE_STATES.INIT, label: null, status: 0, at: null, error: null };
 
   function _emitState(meta) {
+    if (_stopped) return;
     lastMeta = meta;
     if (badge) badge.set(meta.state, { label: meta.label, at: meta.at });
     if (typeof opts.onState === "function") { try { opts.onState(meta); } catch (_) {} }
@@ -135,7 +137,9 @@ export function poll(endpoint, intervalMs, onData, opts = {}) {
   async function _fetchOnce() {
     if (_stopped) return;
     try {
-      const res = await fetch(endpoint, Object.assign({ headers: { "accept": "application/json" } }, opts.fetchInit || {}));
+      const init = Object.assign({ headers: { "accept": "application/json" } }, opts.fetchInit || {});
+      if (!init.signal && opts.timeoutMs > 0) init.signal = AbortSignal.timeout(opts.timeoutMs);
+      const res = await fetch(endpoint, init);
       if (res.status === 404) {
         _emitState({ state: LIVE_STATES.MISSING, label: null, status: 404, at: lastMeta.at, error: null });
         return;
@@ -150,6 +154,7 @@ export function poll(endpoint, intervalMs, onData, opts = {}) {
         _emitState({ state: LIVE_STATES.ERROR, label: null, status: res.status, at: lastMeta.at, error: "bad json" });
         return;
       }
+      if (_stopped) return;
       const degraded = !!(json && json[degradedField]);
       const label = readHonestyLabel(json);
       const at = Date.now();
