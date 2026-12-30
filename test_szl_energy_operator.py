@@ -1544,7 +1544,8 @@ def _exercise_catalog_node(monkeypatch, tmp_path, node):
             assert readback["configured_generate_advertised"] == ("generate" in expected)
             assert readback["configured_embed_advertised"] == ("embed" in expected)
             assert jobs == [] and batches == [] and "fixture" not in json.dumps(readback)
-            other = OP.NodeCfg(node.name, node.base_url, "another-selection", node.embed_model, node.exporter_node)
+            other = OP.NodeCfg(node.name, node.base_url, "another-selection", node.embed_model,
+                               node.exporter_node, require_catalog=True)
             shared_url = OP._lung_probe_rows([other])[public]
             assert shared_url["reachable"] and "configured_generate_advertised" not in shared_url
             assert "configured_embed_advertised" not in shared_url and "fixture" not in json.dumps(shared_url)

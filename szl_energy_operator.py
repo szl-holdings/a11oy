@@ -1296,7 +1296,8 @@ def _probe_outcome(base_url: str, node: Optional[NodeCfg] = None) -> dict:
         return {"reachable": None, "reason": "not_probed", "observed_at": None}
     public = dict(row)
     selection = public.pop("_configured_models", None)
-    if selection is None or node is None or selection != (node.name, node.gen_model, node.embed_model):
+    if (selection is None or not getattr(node, "require_catalog", False)
+            or selection != (node.name, node.gen_model, node.embed_model)):
         public.pop("configured_generate_advertised", None)
         public.pop("configured_embed_advertised", None)
     return public
