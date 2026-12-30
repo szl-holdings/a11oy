@@ -873,10 +873,10 @@ REVIEWED_EXECUTION_HANDOFF_JOB_SHA256 = "47050a7683666de9caaedf6a8c724047082a28d
 REVIEWED_DEPLOY_HELPERS_SHA256 = {
     ".github/scripts/stage_execution_evidence.sh": "60368092ef16aa055049f309aa40863a0dbeca89d2b8496b7ed786f7d0cce254",
     # Reviewed GET-only handoff, collection, public authority materialization and crypto closure.
-    ".github/scripts/admit_execution_handoff.py": "dd84ddcdd40fd68a87cfe59ed5b977e0cba9c24f58321f3f954d93a63ccf1a6e",
+    ".github/scripts/admit_execution_handoff.py": "e5778f3fd0c7805a862e2fce537c2ee1d8eb486695829ab48e3c024dc40d4e82",
     # The first source-admission gate imports this pure plan parser by a fixed path.
     # Its complete bytes are part of the reviewed deployment helper closure.
-    "scripts/estate_repair_dispatch.py": "94bbbf48839e9d394264986255d87590e33a2b75aba3fd7d8d9a17b62e68982e",    ".github/scripts/collect_execution_readiness.py": "0fd2097ff98afbd4ef9bfd54fe7dbbb151ac800825e22e3af33fabcb95b2036a",
+    "scripts/estate_repair_dispatch.py": "94bbbf48839e9d394264986255d87590e33a2b75aba3fd7d8d9a17b62e68982e",    ".github/scripts/collect_execution_readiness.py": "6ee84655db368b1235056773756a86d57e5f7ab1fbb0917eac6835cc031cd9d1",
     ".github/scripts/materialize_execution_authority_pins.py": "70c0aa8857127ce4cec78e512b8f1ccc36affb78ab5ee334f6b8c6f003f448df",
     "szl_execution_readiness.py": "9b4b4102037ee1f941bf4a6e01ad05e163c9159722ab394a6833a58fb51e49cd",
     "observer_adapters.py": "84b80c124c8e6e70c0292934f150873ea93340a8995795e48cab477628e90b66",
@@ -909,7 +909,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     "tools/readiness-harness/canonical_unavailable.mjs": "ca50ca28195281bccdc3cfae09831eabdacff2028946ebaf0c403776cb905e24",
     "tools/readiness-harness/tabs.json": "612c58b45c69811305c96b1b23fa010a842a1a1b960fc83bcaf82bc589484c0a",
     # Read-only terminal verifier used by the exact relock job.
-    ".github/scripts/verify_canonical_a11oy.py": "61f6d991d9b400d2470401e95c3fe71a30e7f2b9900f2736e301776c1f431c9f",
+    ".github/scripts/verify_canonical_a11oy.py": "4059bfbc9cc6018dd1435fab1d6ab22ac7d30df97d338118884d47ec531e38b7",
     # LAP119 execution-pin-refresh lane: fresh-read pin helpers.
     # 2026-12-10 pin-contract fix: the Space publish is derived (never the
     # GitHub SHA), so pin advance proves the source via build_revision and
