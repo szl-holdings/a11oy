@@ -436,12 +436,10 @@ function _buildOverlay(ctx) {
     chips: [{ label: "MODELED", text: "knowledge graph", name: "src" }],
     legend: ["MEASURED", "MODELED", "SAMPLE"],
     description:
-      "<b>The estate's own brain.</b> Every node is a REAL harvested artifact — a repo, " +
-      "surface, formula, topic, or a field leader (paper / lab / org / person) — laid out " +
-      "feed-forward: harvested field leaders (outer) &rarr; repos &amp; surfaces (input) &rarr; " +
-      "topics &rarr; formulas (the <b>locked-8</b> proven core in proof-teal) &rarr; the estate " +
-      "thesis (output). Pulses fire along real edges; node size grows with connectivity. " +
-      "This is the SZL answer to the leaked Obsidian neural-vault — but real, owned, and honest.",
+      "<b>How to read the graph.</b> Harvested papers, repositories, organizations and people " +
+      "connect to the estate’s own projects, surfaces, topics and formulas. " +
+      "The distinct count combines harvested and estate records and excludes people. " +
+      "Node size reflects connectivity. The 3D view draws a subset of the graph.",
     citations:
       "Graph is LIVE from /api/a11oy/v1/brain/graph (pure read — no signing on GET). " +
       "Inspiration: the viral “self-writing Obsidian neural-vault”, cited as prior art, " +
@@ -450,16 +448,16 @@ function _buildOverlay(ctx) {
   });
 
   // HONEST count pills (always visible in the pill row): BOTH the distinct
-  // headline AND the raw total, with the ~56% co-author note in the tooltip.
-  _pillDistinct = _mkPill("— distinct", "Distinct real artifacts (repos+papers+orgs+datasets+…) — the honest headline.");
-  _pillNodes    = _mkPill("— nodes", "Raw node total. Includes arXiv co-author person nodes (~56%); NOT all distinct work.");
+  // headline AND the raw total, with the scope of each count in its tooltip.
+  _pillDistinct = _mkPill("— distinct", "Non-person nodes from the research harvest and the estate combined.");
+  _pillNodes    = _mkPill("— nodes", "All graph nodes, including people.");
   _show.pills.appendChild(_pillDistinct);
   _show.pills.appendChild(_pillNodes);
 
   // KPI rows (collapsible body)
-  _el.distinct = _show.addField("Distinct artifacts");
+  _el.distinct = _show.addField("Non-person nodes");
   _el.nodes    = _show.addField("Total nodes");
-  _el.persons  = _show.addField("Co-author nodes");
+  _el.persons  = _show.addField("People");
   _el.links    = _show.addField("Edges");
   _el.locked   = _show.addField("Locked-proven");
   _el.rendered = _show.addField("Rendered (subset)");
@@ -541,14 +539,14 @@ function _paintOverlay() {
   const set = (k, v) => { if (_el[k]) _el[k].textContent = v; };
   set("distinct", deg ? "—" : _fmt(S.distinct));
   set("nodes", deg ? "—" : _fmt(S.nodeCount));
-  set("persons", deg ? "—" : (S.persons != null ? _fmt(S.persons) + " (~56%, not distinct work)" : "—"));
+  set("persons", deg ? "—" : _fmt(S.persons));
   set("links", deg ? "—" : _fmt(S.linkCount));
   set("locked", deg ? "—" : (S.lockedFlagged != null ? S.lockedFlagged + " (exactly 8)" : "8 (exactly 8)"));
   set("rendered", S.loaded ? _fmt(S.renderedNodes) + " nodes · " + _fmt(S.renderedEdges) + " edges" : "loading…");
   const fieldTotal = S.byLayer && S.byLayer["-1"] != null ? S.byLayer["-1"] : null;
   set("field", S.loaded ? _fmt(S.fieldShown) + (fieldTotal != null ? " of " + _fmt(fieldTotal) : "") : "loading…");
 
-  if (_noteEl) _noteEl.textContent = S.artifactNote || "";
+  if (_noteEl) _noteEl.textContent = deg ? "" : (S.artifactNote || "");
   if (_show.refreshPlain) _show.refreshPlain();
 }
 
@@ -560,9 +558,9 @@ function _plainHtml() {
     "through our inputs, through topics and formulas, to the estate's thesis on the right. The " +
     "bright teal balls are the <b>8 formulas we've actually machine-proven</b>; grey balls (like " +
     "Λ) are things we <b>have not</b> proven and never light up green. Two counts are shown on " +
-    "purpose: <b>" + _fmt(S.distinct) + " distinct artifacts</b> is the honest headline, while the raw " +
-    "<b>" + _fmt(S.nodeCount) + " nodes</b> includes ~56% arXiv co-author names — real, but not distinct " +
-    "work. We render a fast subset (the estate core + the best-connected leaders); tap an axis to " +
+    "purpose. The <b>" + _fmt(S.distinct) + " distinct artifacts</b> include estate records and " +
+    "harvested records. People count only toward the <b>" + _fmt(S.nodeCount) + " total nodes</b>. " +
+    "We render a subset of the graph. Tap an axis to " +
     "pull in more. Label <b>" + (S.label || "MODELED") + "</b> — a faithful drawing of our real graph."
   );
 }
