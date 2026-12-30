@@ -15,11 +15,17 @@ import szl_agentic_loop as loop
 
 @pytest.mark.parametrize("available", [True, False])
 def test_mesh_uses_exact_backend_observation_without_minting(monkeypatch, available):
-    runtime = {"forge_profiles": {"profiles": {"BrainNavigator-v1": {
-        "expected_model": "khipu:latest",
-        "available": available,
-        "served_model": "khipu:latest" if available else None,
-    }}}}
+    runtime = {"forge_profiles": {
+        "catalog_state": "MODEL_CATALOG_OBSERVED",
+        "served_model_count": int(available),
+        "profiles": {"BrainNavigator-v1": {
+            "expected_model": "khipu:latest",
+            "available": available,
+            "served_model": "khipu:latest" if available else None,
+            "catalog_state": "MODEL_CATALOG_OBSERVED",
+            "state": "EXACT_TAG_OBSERVED_ARTIFACT_UNBOUND" if available else "MODEL_TAG_MISSING",
+        }},
+    }}
     rag = {"built": True, "chunks": 4, "state": "READY"}
     calls = {"backend": 0, "signer": 0}
 
