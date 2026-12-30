@@ -4,8 +4,9 @@ The operator can call `coding_review_sync` from the repository root in an
 existing Python environment. The configured Ollama endpoint must serve
 `kimi-k3.1-pro:cloud` and the selected reviewer. The default reviewer is
 `nemotron-3.5-super:cloud`. Both calls can incur
-cloud usage. The operator supplies `A11OY_OLLAMA_URL` and explicitly opts
-in with `A11OY_OLLAMA_ALLOW_CLOUD=1`. Use a task already cleared for that
+cloud usage. The operator supplies `A11OY_OLLAMA_URL`, or `OLLAMA_API_KEY`
+to call `https://ollama.com` directly, and explicitly opts in with
+`A11OY_OLLAMA_ALLOW_CLOUD=1` either way. Use a task already cleared for that
 provider. The classifier can miss confidential material.
 
 ```python

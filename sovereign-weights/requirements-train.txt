@@ -10,7 +10,7 @@
 # imports these only on the REAL training path — --dry-run needs none of them.
 transformers>=5.27.1
 peft>=0.22.0
-trl>=1.19.0
+trl>=1.20.0
 datasets>=5.2.0
 accelerate>=1.16.0
 bitsandbytes>=0.51.0
