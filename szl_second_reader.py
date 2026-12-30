@@ -940,6 +940,32 @@ def replay_coding_panel(record: dict, *, payload_digest: str, task: str,
     return {"advisory": True, **decision}
 
 
+def replay_packed_panel(value: str, *, payload_digest: str, first_digest: str,
+                        task: str, proposal: Optional[str], max_proposal_chars: int,
+                        weights=None) -> dict:
+    """Recheck a transported panel with separately retained receipts and policy.
+
+    A denial withholds the proposal. Replay still verifies the task, both
+    reviews and joint decision. This is advisory and cannot authorize work.
+    """
+    from tools.coding_score_transport import unpack_panel
+
+    panel = unpack_panel(value, payload_digest=payload_digest, first_digest=first_digest)
+    if type(task) is not str or not task.strip() or type(max_proposal_chars) is not int:
+        raise ValueError("original bounded task required")
+    decision = panel["decision"]
+    status = decision.get("status") if type(decision) is dict else None
+    if status == szl_verify_nine.ADMITTED:
+        if type(proposal) is not str or not proposal.strip():
+            raise ValueError("original panel proposal required")
+    elif status != szl_verify_nine.DENY or proposal is not None:
+        raise ValueError("unexpected panel decision or proposal")
+    return replay_coding_panel(
+        panel, payload_digest=payload_digest, task=task, proposal=proposal,
+        max_proposal_chars=max_proposal_chars, weights=weights,
+    )
+
+
 def coding_panel_sync(task: str, *, declared: str, max_proposal_chars: int,
                       weights=None) -> dict:
     """One Kimi proposal, then blind Ultra and Super scores. Public tasks only.
@@ -963,10 +989,28 @@ def coding_panel_sync(task: str, *, declared: str, max_proposal_chars: int,
     # Unscored first attempts retain their original receipt. Never expose the
     # diagnostic answer field, including when Ultra returned malformed data.
     if "proposal" in out:
+        out["score_token"] = None
+        if out["stage"] == "panel" and out["replay"] is not None:
+            try:
+                from tools.coding_score_transport import pack_panel_score
+
+                digests = dict(payload_digest=out["receipt"]["payload_digest"],
+                               first_digest=out["first_receipt"]["payload_digest"])
+                token = pack_panel_score(out["replay"], **digests)
+                checked = replay_packed_panel(
+                    token, task=task, proposal=out["proposal"], weights=effective,
+                    max_proposal_chars=max_proposal_chars, **digests,
+                )
+                if checked["status"] != out["status"]:
+                    raise ValueError("inconsistent panel status")
+                out["score_token"] = token
+            except (ImportError, KeyError, TypeError, ValueError):
+                out.update(status=szl_verify_nine.BLOCKED, stage="replay",
+                           reason="PANEL_REPLAY_MISMATCH", proposal=None, replay=None)
         return out
     return {**{key: out[key] for key in ("advisory", "public_route", "status", "reason",
                                          "stage", "receipt", "replay")},
-            "proposal": None, "first_receipt": out["receipt"],
+            "proposal": None, "score_token": None, "first_receipt": out["receipt"],
             "usage": {"proposer": out["usage"]["proposer"],
                       ULTRA_READER_ID: out["usage"]["reader"], DEFAULT_READER_ID: None}}
 

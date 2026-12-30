@@ -1254,6 +1254,26 @@ def test_panel_blind_same_proposal_and_policy(monkeypatch, left, right, expected
     check = sr.replay_coding_panel(result["replay"], payload_digest=result["receipt"]["payload_digest"],
                                    task=QUESTION, proposal=ANSWER, max_proposal_chars=500)
     assert check["status"] == expected and len(dag.payloads) == 2
+    packed = sr.replay_packed_panel(
+        result["score_token"], task=QUESTION, proposal=result["proposal"], max_proposal_chars=500,
+        payload_digest=result["receipt"]["payload_digest"],
+        first_digest=result["first_receipt"]["payload_digest"],
+    )
+    assert packed == check and len(dag.payloads) == 2
+
+
+def test_panel_transport_error_withholds_proposal(monkeypatch):
+    from tools import coding_score_transport
+
+    _panel_voters(monkeypatch)
+
+    def reject(*args, **kwargs):
+        raise ValueError("unavailable panel encoding")
+
+    monkeypatch.setattr(coding_score_transport, "pack_panel_score", reject)
+    result = _panel()
+    assert result["status"] == "BLOCKED" and result["reason"] == "PANEL_REPLAY_MISMATCH"
+    assert result["score_token"] is result["proposal"] is result["replay"] is None
 
 
 @pytest.mark.parametrize("issue,status,reason", [
@@ -1348,6 +1368,7 @@ def test_panel_never_falls_back(monkeypatch, issue):
             return await original(out, *a, **kw)
         monkeypatch.setattr(sr, "_complete_panel", corrupt)
     out = _panel()
+    assert out["score_token"] is None
     assert out["proposal"] is None and out["replay"] is None
     assert out["status"] in ("UNAVAILABLE", "BLOCKED")
     assert len(p.calls) == 1 and len(u.calls) <= 1
