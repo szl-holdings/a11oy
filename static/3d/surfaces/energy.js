@@ -58,6 +58,7 @@
 //
 // CONTRACT: default-export { id, title, endpoints[], mount(ctx), unmount() }.
 
+import { buildShowcase, fleetReading } from "/static/3d/energy_showcase/showcase.js";
 import { createShowcase } from "./_showcase.js";
 import { attachFidelityBadge } from "./_fidelity.js";
 
@@ -164,23 +165,28 @@ function _getNegWindows(json) {
 }
 // per-node energy from /energy/mesh. Returns a normalized node list; each entry carries
 // its OWN honesty verdict read STRAIGHT off the JSON — never inferred, never fabricated:
-//   measured : joules_label==MEASURED AND a numeric watts/joules is present.
-//   offline  : node exists in the mesh but is not measured (no live reading / not live).
-function _num2(x) { return _num(x); }
+//   measured : exact joules label and a finite numeric counter value.
+//   offline  : no qualified meter data for this node.
+function _energyValue(x) {
+  return typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : null;
+}
+function _energyLabel(x) {
+  return typeof x === "string" ? x.toUpperCase() : "";
+}
 function _meshNodes(json) {
   const arr = (json && Array.isArray(json.nodes)) ? json.nodes : [];
   return arr.map((n, i) => {
-    const label = String((n && n.joules_label) || "").toUpperCase();
-    const watts = _num(n && n.watts);
-    const joules = _num(n && n.joules);
+    const label = _energyLabel(n && n.joules_label);
+    const watts = _energyValue(n && n.watts);
+    const joules = _energyValue(n && n.joules);
     const live = (n && n.live) === true;
-    const measured = label.indexOf("MEASURED") >= 0 && (watts !== null || joules !== null);
+    const measured = label === "MEASURED" && joules !== null;
     // Per-inference GPU energy for the GLM node (from the probe's models[] entry).
     // jptLabel is carried VERBATIM off the JSON (MEASURED / MEASURED_SHARED_BOUNDED /
     // UNAVAILABLE) and is NEVER upgraded here — an upper-bound stays an upper bound.
-    const jpt = _num(n && n.joules_per_token);
-    const jptLabel = String((n && n.joules_per_token_label) || "").toUpperCase();
-    const jptMeasured = jpt !== null && jptLabel.indexOf("MEASURED") >= 0;
+    const jpt = _energyValue(n && n.joules_per_token);
+    const jptLabel = _energyLabel(n && n.joules_per_token_label);
+    const jptMeasured = jpt !== null && ["MEASURED", "MEASURED_SHARED_BOUNDED"].includes(jptLabel);
     return {
       key: String((n && (n.name || n.role)) || ("node" + i)),
       name: String((n && n.name) || (n && n.role) || ("node " + i)),
@@ -205,16 +211,15 @@ function _meshNodes(json) {
 // exporter_node, power_w_sample}. Otherwise joules_label="sample" + joules_evidence={} and
 // we render the honest empty posture — never a fabricated joule.
 function _getJoules(json) {
-  const ev = (json && json.joules_evidence) || {};
-  const total = _num(ev.joules_measured_total);
-  const powerW = _num(ev.power_w_sample);
+  const ev = json.joules_evidence || {};
+  const total = _energyValue(ev.joules_measured_total);
+  const powerW = _energyValue(ev.power_w_sample);
   const node = ev.exporter_node || null;
   // joules_label is the doctrine truth token straight off the JSON ("measured"/"sample")
-  const label = (json && (json.joules_label || (json.joules_evidence && json.joules_evidence.label))) || null;
+  const label = _energyLabel(json.joules_label ?? ev.label);
   return {
-    total, powerW, node,
-    label: label ? String(label).toUpperCase() : null,
-    measured: total !== null && String(label || "").toLowerCase().indexOf("measured") >= 0,
+    total, powerW, node, label,
+    measured: total !== null && label === "MEASURED",
   };
 }
 
@@ -441,8 +446,11 @@ function build() {
   try { _stage.setBloom(true); } catch (_) {}
 
   // ---- per-frame animation (eases _anim.*  toward live targets) ----
+  const mountedRoot = _root;
   _frameFn = () => {
-    if (!_root) return; // unmounted — guard (shell keeps frame cbs registered)
+    if (_root !== mountedRoot) return;
+    if (_charts) { _charts.frame(performance.now() / 1000); return; }
+    if (!_root.visible) return;
     const t = (typeof performance !== "undefined" ? performance.now() : Date.now()) / 1000;
     const ease = (cur, target, k) => cur + (target - cur) * k;
 
@@ -616,7 +624,7 @@ function buildHUD() {
   _hud.nodeBox = document.createElement("div");
   Object.assign(_hud.nodeBox.style, { display: "flex", flexDirection: "column", gap: "6px" });
   _overlay.appendChild(_hud.nodeBox);
-  _hud.nodeRows = {};
+  _hud.nodeRows = Object.create(null);
 
   // doctrine note (the joules honesty reality: measured only on a live meter read)
   const note = document.createElement("div");
@@ -665,26 +673,53 @@ function _ensurePillars(nodes) {
   P.built = true;
 }
 
-// The LIVE per-node upgrade. Reads /energy/mesh; renders each GPU's real watts/joules with
-// an honest MEASURED/OFFLINE label; drives the reservoir + power gauge from the aggregate
-// MEASURED reading. NEVER fabricates: an absent/errored endpoint = STRUCTURAL-ONLY fallback,
-// an OFFLINE node = flat dim pillar + null value.
+function _reservoirLabel(label, text) {
+  const res = _scene.RES;
+  if (res.chip) {
+    res.group.remove(res.chip);
+    res.chip.material?.map?.dispose();
+    res.chip.material?.dispose();
+    res.chip = null;
+  }
+  res.chip = _ctx.label.billboard(_THREE, label, {
+    text, scale: 0.55, position: [0, 2.55, 0], depthTest: false,
+  });
+  res.group.add(res.chip);
+}
+
+function _showPower(watts, suffix = "") {
+  if (watts === null) {
+    _anim.powerW = _anim.powerWT = 0;
+    _setRow("power", "NO-LIVE-DATA", "STRUCTURAL-ONLY");
+    return;
+  }
+  _anim.powerWT = Math.min(1, watts / 1000);
+  _setRow("power", watts.toFixed(1) + " W" + suffix, "MEASURED");
+}
+
+function _clearMeter(sample = false) {
+  _anim.fill = _anim.fillT = 0;
+  _showPower(null);
+  const label = sample ? "SAMPLE" : "STRUCTURAL-ONLY";
+  _setRow("joules", sample ? "sample (no live meter this request)" : "NO-LIVE-DATA", label);
+  _scene.RES.fluidMat.color.setHex(C.blue);
+  _scene.RES.fluidMat.emissive.setHex(C.blue);
+  _reservoirLabel(label, "joules");
+}
+
 function onMesh(json, meta) {
   if (!_scene) return;
   const P = _scene.PNODES;
-
-  // endpoint missing/errored -> honest STRUCTURAL-ONLY; do NOT touch the reservoir/gauge
-  // that the posture poller manages, and clear the mesh-measured override so posture wins.
-  if (meta.state === "missing" || meta.state === "error") {
-    _meshMeasured = false;
-    _setRow("fleet", "NO-LIVE-DATA", "STRUCTURAL-ONLY");
-    // gray any existing pillars (don't fabricate motion)
-    if (P) for (const it of P.items) { it.hT = 0.05; it.measured = false; it.mesh.material.color.setHex(C.dim); it.mesh.material.emissive.setHex(C.dim); }
-    return;
-  }
-
-  const nodes = _meshNodes(json);
+  const missing = !json || json.ok === false || meta.state !== "live";
+  const nodes = missing ? [] : _meshNodes(json);
   _ensurePillars(nodes);
+  const active = new Set(nodes.map(nd => nd.key));
+  for (const [key, row] of Object.entries(_hud.nodeRows || {})) {
+    if (!active.has(key)) {
+      row.wrap.remove();
+      delete _hud.nodeRows[key];
+    }
+  }
 
   let measuredCount = 0, liveCount = 0;
   // draw denominator: busiest MEASURED node's watts (for pillar height normalization)
@@ -739,7 +774,7 @@ function onMesh(json, meta) {
         right.appendChild(val); right.appendChild(chip);
         wrap.appendChild(left); wrap.appendChild(right);
         _hud.nodeBox.appendChild(wrap);
-        r = _hud.nodeRows[nd.key] = { val, chip };
+        r = _hud.nodeRows[nd.key] = { wrap, val, chip };
       }
       if (nd.jptMeasured) {
         // GLM inference node: show REAL per-inference energy (joules/token). The pill
@@ -769,30 +804,27 @@ function onMesh(json, meta) {
     _setRow("fleet", "NO-LIVE-DATA", "STRUCTURAL-ONLY");
   }
 
-  // AGGREGATE drives the funnel + power gauge from REAL merged joules/watts when MEASURED.
-  // This is the source of truth over the off-box posture (which carries no NVML sample).
-  const totalJ = _num(json.total_joules);
-  const totalW = _num(json.total_watts);
-  const aggMeasured = String((json.joules_label || "")).toUpperCase().indexOf("MEASURED") >= 0
-                      && totalJ !== null && measuredCount > 0;
-  _meshMeasured = aggMeasured;
-  if (aggMeasured) {
-    // fill the reservoir from the REAL merged joules (log-scaled, same visual law as on-box)
-    _anim.fillT = Math.max(0.02, Math.min(1, Math.log10(1 + totalJ) / 6));
-    _scene.RES.fluidMat.color.setHex(C.green); _scene.RES.fluidMat.emissive.setHex(C.green);
-    _setRow("joules", totalJ.toFixed(0) + " J (fleet, " + measuredCount + " GPU)", "MEASURED");
-    if (totalW !== null) { _anim.powerWT = Math.min(1, totalW / 1000); _setRow("power", totalW.toFixed(1) + " W (fleet)", "MEASURED"); }
-    // energy is genuinely flowing into the funnel when we're metering real watts
-    _anim.flowT = Math.max(_anim.flowT || 0, 0.6);
-    // update the reservoir billboard to the honest measured fleet total
-    if (_scene.RES.chip) {
-      try {
-        _scene.RES.group.remove(_scene.RES.chip);
-        _scene.RES.chip = _ctx.label.billboard(_THREE, "MEASURED", { text: totalJ.toFixed(0) + " J", scale: 0.55, position: [0, 2.55, 0], depthTest: false });
-        _scene.RES.group.add(_scene.RES.chip);
-      } catch (_) {}
+  // Per-node scrapes are independent. Only the server's qualified fleet sample
+  // supplies the aggregate, even if no node can be matched to the visualization.
+  const fleet = missing ? null : fleetReading(json);
+  if (!fleet) {
+    // Clear only the lost mesh reading. A valid independent posture can own the display.
+    if (_meshMeasured) {
+      _meshMeasured = false;
+      _anim.flow = _anim.flowT = 0;
+      _clearMeter();
     }
+    return;
   }
+  const totalJ = fleet.joules;
+  _meshMeasured = true;
+  _anim.fillT = Math.max(0.02, Math.min(1, Math.log10(1 + totalJ) / 6));
+  _scene.RES.fluidMat.color.setHex(C.green);
+  _scene.RES.fluidMat.emissive.setHex(C.green);
+  _setRow("joules", totalJ.toFixed(0) + " J (fleet)", "MEASURED");
+  _showPower(fleet.watts, " (fleet)");
+  _anim.flowT = Math.max(_anim.flowT || 0, 0.6);
+  _reservoirLabel("MEASURED", totalJ.toFixed(0) + " J");
 }
 
 function onPosture(json, meta) {
@@ -800,13 +832,14 @@ function onPosture(json, meta) {
 
   // degraded / missing posture → honest HUD, don't fabricate. If the LIVE mesh is still
   // MEASURED this session it owns the joules/power rows + reservoir fill — don't blank those.
-  if (meta.state === "missing" || meta.state === "error") {
-    const baseRows = _meshMeasured
-      ? ["posture", "price", "renew", "carbon", "neg", "health"]
-      : ["posture", "price", "renew", "carbon", "neg", "joules", "power", "health"];
+  if (!json || meta.state === "missing" || meta.state === "error") {
+    const baseRows = ["posture", "price", "renew", "carbon", "neg", "health"];
     baseRows.forEach((k) => _setRow(k, "NO-LIVE-DATA", "STRUCTURAL-ONLY"));
     _anim.soakT = 0;
-    if (!_meshMeasured) { _anim.flowT = 0; _anim.fillT = 0; }
+    if (!_meshMeasured) {
+      _anim.flow = _anim.flowT = 0;
+      _clearMeter();
+    }
     return;
   }
   const degraded = meta.state === "degraded" || json.ok === false;
@@ -862,37 +895,18 @@ function onPosture(json, meta) {
   // this request), but when the per-node mesh is already MEASURED it is the finer-grained
   // source of truth, so we must NOT let posture overwrite the mesh-measured values.
   // We therefore GUARD every reservoir/gauge/joules write below behind !_meshMeasured.
-  const j = _getJoules(json);
-  const jlabel = j.label || (json.joules_label ? String(json.joules_label).toUpperCase() : "STRUCTURAL-ONLY");
   if (!_meshMeasured) {
-    if (_scene.RES.chip) {
-      try {
-        _scene.RES.group.remove(_scene.RES.chip);
-        _scene.RES.chip = _ctx.label.billboard(_THREE, jlabel, {
-          text: j.measured && j.total !== null ? (j.total.toFixed(0) + " J") : "joules",
-          scale: 0.55, position: [0, 2.55, 0], depthTest: false,
-        });
-        _scene.RES.group.add(_scene.RES.chip);
-      } catch (_) {}
-    }
-    if (j.measured && j.total !== null) {
-      // on-box: fill the reservoir from REAL measured joules (log-scaled to a sane visual range)
-      const frac = Math.max(0.02, Math.min(1, Math.log10(1 + j.total) / 6)); // 1e6 J ~= full
-      _anim.fillT = frac;
+    const j = _getJoules(json);
+    if (j.measured && !degraded) {
+      _anim.fillT = Math.max(0.02, Math.min(1, Math.log10(1 + j.total) / 6));
       _setRow("joules", j.total.toFixed(0) + " J (" + (j.node || "exporter") + ")", "MEASURED");
-      _scene.RES.fluidMat.color.setHex(C.green); _scene.RES.fluidMat.emissive.setHex(C.green);
+      _scene.RES.fluidMat.color.setHex(C.green);
+      _scene.RES.fluidMat.emissive.setHex(C.green);
+      _showPower(j.powerW);
+      _reservoirLabel("MEASURED", j.total.toFixed(0) + " J");
     } else {
-      // no live meter reading this request: honest — reservoir stays empty, label sample/structural
-      _anim.fillT = 0;
-      _setRow("joules", jlabel === "SAMPLE" ? "sample (no live meter this request)" : "NO-LIVE-DATA", jlabel === "SAMPLE" ? "SAMPLE" : "STRUCTURAL-ONLY");
-      _scene.RES.fluidMat.color.setHex(C.blue); _scene.RES.fluidMat.emissive.setHex(C.blue);
+      _clearMeter(j.label === "SAMPLE");
     }
-
-    // power_w gauge
-    if (j.powerW !== null) {
-      _setRow("power", j.powerW.toFixed(1) + " W", j.measured ? "MEASURED" : "SAMPLE");
-      _anim.powerWT = Math.min(1, j.powerW / 1000);
-    } else { _setRow("power", "NO-LIVE-DATA", "STRUCTURAL-ONLY"); _anim.powerWT = 0; }
   }
 
   // grid-feed health constellation + badge (n reachable / total)
@@ -939,6 +953,57 @@ function onLoop(json, meta) {
 // Wave 32: server-authoritative fidelity chip (label shown VERBATIM;
 // STRUCTURAL-ONLY until the server answers, never upgraded client-side).
 let _fid32 = null;
+let _charts = null;
+
+function _pollEnergy(ctx, endpoint, handler, badge) {
+  return ctx.live.poll(endpoint, endpoint === LOOP_EP ? 7000 : 5000, handler, {
+    badge, timeoutMs: 10000,
+    onState(meta) {
+      // The poller emits no data callback for HTTP and decoding failures.
+      if (meta.state === "missing" || meta.state === "error") handler(null, meta);
+    },
+  });
+}
+
+function _startMeter(ctx) {
+  _hMesh = _pollEnergy(ctx, MESH_EP, onMesh, _hud.badge);
+  _hPosture = _pollEnergy(ctx, POSTURE_EP, onPosture);
+  _hLoop = _pollEnergy(ctx, LOOP_EP, onLoop);
+}
+
+function _stopMeter() {
+  for (const h of [_hMesh, _hPosture, _hLoop]) h?.stop();
+  _hMesh = _hPosture = _hLoop = null;
+}
+
+function _addChartSwitch(ctx) {
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.style.cssText = "cursor:pointer;border:1px solid #385679;border-radius:6px;background:#102234;color:#dcecff;padding:5px 9px";
+  toggle.textContent = "View charts";
+  toggle.setAttribute("aria-pressed", "false");
+  _show.pills.prepend(toggle);
+  toggle.onclick = () => {
+    if (_charts) {
+      _charts.dispose();
+      _charts = null;
+      _root.visible = true;
+      _startMeter(ctx);
+    } else {
+      _stopMeter();
+      onMesh(null, {state:"missing"});
+      onPosture(null, {state:"missing"});
+      onLoop(null, {state:"missing"});
+      _hud.badge.set("init", {label:null});
+      _show.setExpanded(false);
+      _root.visible = false;
+      // Use this surface's frame callback and legend. Only one view polls at a time.
+      _charts = buildShowcase({...ctx, embedded:true});
+    }
+    toggle.textContent = _charts ? "View meter" : "View charts";
+    toggle.setAttribute("aria-pressed", String(!!_charts));
+  };
+}
 
 function mount(ctx) {
   try { _fid32 = attachFidelityBadge(ID, ctx); } catch (_) {}
@@ -949,13 +1014,8 @@ function mount(ctx) {
   build();
   buildHUD();
 
-  // wire ALL THREE live endpoints. /energy/mesh is the FLAGSHIP per-node meter (Dev2), so the
-  // HUD badge tracks IT — its live/degraded/missing state is what the surface headline reports.
-  // posture + loop feed the surrounding grid/price/credits context but no longer own the
-  // reservoir once mesh is MEASURED (see the _meshMeasured guards in onPosture).
-  _hMesh = ctx.live.poll(MESH_EP, 5000, onMesh, { badge: _hud.badge });
-  _hPosture = ctx.live.poll(POSTURE_EP, 5000, onPosture);
-  _hLoop = ctx.live.poll(LOOP_EP, 7000, onLoop);
+  _startMeter(ctx);
+  _addChartSwitch(ctx);
 
   return { id: ID, started: true };
 }
@@ -963,9 +1023,9 @@ function mount(ctx) {
 function unmount() {
   try { if (_fid32) _fid32.stop(); } catch (_) {}
   _fid32 = null;
-  try { if (_hMesh) _hMesh.stop(); } catch (_) {}
-  try { if (_hPosture) _hPosture.stop(); } catch (_) {}
-  try { if (_hLoop) _hLoop.stop(); } catch (_) {}
+  _stopMeter();
+  _charts?.dispose();
+  _charts = null;
   try { if (_show) _show.destroy(); } catch (_) {}
   try { if (_overlay && _overlay.parentNode) _overlay.parentNode.removeChild(_overlay); } catch (_) {}
   try { if (_root && _stage) _stage.scene.remove(_root); } catch (_) {}

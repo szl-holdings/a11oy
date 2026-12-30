@@ -175,6 +175,33 @@ def test_missing_configured_peer_nulls_aggregate_even_with_local_counter(monkeyp
     payload = exporter._meter_json(now=103.0)
     assert payload["engines"][0]["gpus"][0]["joules"] == 0.1
     assert payload["totals"]["joules"] is None
+    assert payload["peers_complete"] is False
+
+    import szl_energy_live as energy
+    import szl_governed_api as governed
+    import szl_surface_fidelity as fidelity
+
+    parsed = energy.parse_meter_metrics(json.dumps(payload), now=103.0)
+    assert parsed["total_joules"] is None and parsed["total_watts"] is None
+    assert governed._counter_samples(payload, now=103.0) is None
+    monkeypatch.setattr(fidelity, "meter_urls_configured", lambda: ["test"])
+    monkeypatch.setattr(fidelity, "_read_one_meter", lambda u, t: {"url": u, "ok": True, "doc": payload})
+    monkeypatch.setattr(fidelity._time, "time", lambda: 103.0)
+    gate = fidelity.meter_gate()
+    assert gate["incomplete_sources"] == ["test"]
+    assert gate["joules_total"] is None and gate["watts_total"] is None
+
+
+def test_incomplete_nested_peer_is_propagated(monkeypatch):
+    from io import BytesIO
+
+    body = {"engines": [{"engine": "other", "gpus": [{"live": False}]}], "peers_complete": False}
+    monkeypatch.setattr(exporter, "PEER_EXPORTERS", ["https://peer.example"])
+    monkeypatch.setattr(exporter, "open_meter_get", lambda *a, **k: BytesIO(json.dumps(body).encode()))
+    assert exporter._meter_json(now=103.0)["peers_complete"] is False
+    body["peers_complete"] = True
+    body["engines"][0]["gpus"].append(None)
+    assert exporter._meter_json(now=103.0)["peers_complete"] is False
 
 
 def test_exporter_counter_payload_is_accepted_by_live_consumer():
