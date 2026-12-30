@@ -16,8 +16,8 @@ on that runtime. An unset or inaccessible input returns UNAVAILABLE after auth.
 
 ## Ownership and data flow
 
-The producer remains `tools/salad/training_observer.py` in
-[szl-gpu-bridge](https://github.com/szl-holdings/szl-gpu-bridge).
+The `szl-gpu-bridge` repository contains the producer at
+`tools/salad/training_observer.py`. Viewing the source requires repository access.
 The reader accepts `szl.training-observation/v1`. It never edits or copies that
 report and never treats file modification time as an observation time.
 
