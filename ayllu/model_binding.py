@@ -449,13 +449,17 @@ def roster_evidence(backend: dict[str, Any]) -> dict[str, Any]:
     if type(count) is not int or count < 0 or not isinstance(profiles, dict) or not profiles:
         return result
     matches = []
+    missing = set()
     for profile in profiles.values():
         observation = profile_state(profile)
         if observation == "TAG_ONLY":
             matches.append(profile["expected_model"])
-        elif observation != "MISSING":
+        elif observation == "MISSING":
+            missing.add(profile["expected_model"])
+        else:
             return result
-    if len(set(matches)) > count:
+    # Profiles may share a model, but one snapshot cannot both serve and miss it.
+    if len(set(matches)) > count or not missing.isdisjoint(matches):
         return result
     result.update(catalog="OBSERVED" if count else "EMPTY",
                   matched_profiles=len(matches), reported_profiles=len(profiles))
@@ -488,10 +492,8 @@ def second_brain_binding(
     if not isinstance(profile_runtime, dict):
         profile_runtime = {}
     # Validate the same snapshot as the roster, without a second provider call.
-    exact_tag_observed = (
-        roster_evidence(backend)["catalog"] == "OBSERVED"
-        and profile_state(profile_runtime) == "TAG_ONLY"
-    )
+    catalog = roster_evidence(backend)["catalog"]
+    exact_tag_observed = catalog == "OBSERVED" and profile_state(profile_runtime) == "TAG_ONLY"
     unavailable_states = {
         "MODEL_TAG_MISSING": "UNAVAILABLE_MODEL_TAG_MISSING",
         "MODEL_CATALOG_UNAUTHORIZED": "UNAVAILABLE_MODEL_CATALOG_UNAUTHORIZED",
@@ -502,6 +504,7 @@ def second_brain_binding(
     observed_state = profile_runtime.get("state")
     availability_state = (
         "EXACT_TAG_OBSERVED_ARTIFACT_UNBOUND" if exact_tag_observed
+        else "MODEL_CATALOG_UNAUTHORIZED" if catalog == "DENIED"
         else observed_state if isinstance(observed_state, str)
         and observed_state in unavailable_states else "MODEL_CATALOG_UNAVAILABLE"
     )
@@ -518,7 +521,7 @@ def second_brain_binding(
     profile = {
         "profile_id": "BrainNavigator-v1",
         "expected_model": profile_runtime.get("expected_model", "khipu:latest"),
-        "served_model": profile_runtime.get("served_model"),
+        "served_model": profile_runtime.get("served_model") if exact_tag_observed else None,
         "exact_tag_observed": exact_tag_observed,
         "availability_state": availability_state,
         "original_tensor_replay": _original_tensor_replay(),
@@ -527,6 +530,7 @@ def second_brain_binding(
     }
     denial_status = forge_status.get("catalog_denial_http_status")
     if (availability_state == "MODEL_CATALOG_UNAUTHORIZED"
+            and observed_state == availability_state
             and forge_status.get("catalog_state") == availability_state
             and type(denial_status) is int and denial_status in (401, 403)):
         profile["catalog_denial_http_status"] = denial_status

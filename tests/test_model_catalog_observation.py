@@ -324,9 +324,30 @@ def test_second_brain_rejects_contradictory_catalog(provider, scope, override):
     {"backend": backend, "catalog": catalog, "profile": row}[scope].update(override)
     result = second_brain_binding(backend_status=backend, rag_status={"built": True})
     assert result["profile"]["exact_tag_observed"] is False
+    assert result["profile"]["served_model"] is None
+    if override.get("catalog_denial_http_status") == 403:
+        assert result["state"] == "UNAVAILABLE_MODEL_CATALOG_UNAUTHORIZED"
+        assert "catalog_denial_http_status" not in result["profile"]
     assert result["ready_for_grounded_navigation"] is False
     assert result["memory"]["built"] is True
     assert result["profile"]["artifact_binding"] == "UNBOUND"
+    assert len(provider["calls"]) == 1
+
+
+@pytest.mark.parametrize("shared_match", [True, False])
+def test_second_brain_shared_tag_must_agree_across_profiles(provider, shared_match):
+    catalog = orchestrator.forge_profile_runtime_status()
+    row = catalog["profiles"]["BrainNavigator-v1"]
+    other = row.copy()
+    if not shared_match:
+        other.update(available=False, served_model=None, state="MODEL_TAG_MISSING")
+    catalog["profiles"]["another"] = other
+    result = second_brain_binding(
+        backend_status={"forge_profiles": catalog}, rag_status={"built": True},
+    )
+    assert result["profile"]["exact_tag_observed"] is shared_match
+    assert result["ready_for_grounded_navigation"] is shared_match
+    assert result["profile"]["served_model"] == ("khipu:latest" if shared_match else None)
     assert len(provider["calls"]) == 1
 
 
