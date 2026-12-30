@@ -173,6 +173,49 @@ class PreflightClassificationTests(unittest.TestCase):
             self.assertEqual(github_output.read_text(encoding="utf-8").splitlines(),
                              ["restart_required=true", "converge=false", "stage=PAUSED"])
 
+    def test_cli_startup_rechecks(self) -> None:
+        cases = (
+            ("APP_STARTING", "RUNNING", "RUNNING", "true", "false"),
+            ("RUNNING_APP_STARTING", "RUNNING", "RUNNING", "true", "false"),
+            ("RUNNING_APP_STARTING", "PAUSED", "RUNNING_APP_STARTING", "false", "true"),
+            ("APP_STARTING", "RUNTIME_ERROR", "APP_STARTING", "false", "true"),
+            ("APP_STARTING", "BUILDING", "APP_STARTING", "false", "false"),
+            ("APP_STARTING", "APP_STARTING", "APP_STARTING", "false", "true"),
+        )
+        for first, last, stage, converge, restart in cases:
+            with self.subTest(first=first, last=last), tempfile.TemporaryDirectory() as tmp:
+                api = RecordingApi(first, later_stages=[last])
+                output = Path(tmp) / "report.json"
+                github_output = Path(tmp) / "github-output"
+                hub = SimpleNamespace(HfApi=lambda token: api)
+                with (
+                    patch.object(MODULE.time, "sleep"),
+                    patch.dict("os.environ", {"HF_TOKEN": "fixture"}),
+                    patch.dict("sys.modules", {"huggingface_hub": hub}),
+                ):
+                    self.assertEqual(MODULE.main([
+                        "--repo-id", CANONICAL, "--output", str(output),
+                        "--github-output", str(github_output),
+                    ]), 0)
+                report = json.loads(output.read_text(encoding="utf-8"))
+                self.assertEqual(report["observed_stage"], first)
+                self.assertEqual(report["final_stage"], last)
+                self.assertIs(report["provider_writes_performed"], False)
+                self.assertEqual(github_output.read_text(encoding="utf-8").splitlines(), [
+                    f"restart_required={restart}", f"converge={converge}", f"stage={stage}",
+                ])
+                self.assertEqual(api.effects, [])
+
+    def test_serving_recheck_needs_a_consistent_decision(self) -> None:
+        report = {"observed_stage": "APP_STARTING", "final_stage": "RUNNING"}
+        for decision in (
+            {"converge": "false", "restart_required": "false"},
+            {"converge": "true", "restart_required": "true"},
+            {},
+        ):
+            with self.subTest(decision=decision):
+                self.assertEqual(MODULE._window_stage(report, decision), "APP_STARTING")
+
     def test_cli_failure_still_writes_report_and_no_outputs(self) -> None:
         api = RecordingApi("DELETING")
         with tempfile.TemporaryDirectory() as temporary:
