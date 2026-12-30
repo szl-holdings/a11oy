@@ -1316,6 +1316,61 @@ class CanonicalA11oyRelockTests(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
 
+def _never_written() -> dict:
+    return {
+        "kind": "sqlite", "origin": "FRESH", "health": "OK", "blocked_code": None,
+        "last_error_code": None, "snapshot_failures": 0, "sha16": None, "integrity": None,
+        "last_snapshot_age_s": None, "unsnapshotted_change_age_s": None,
+    }
+
+
+class SpendStoreContractTests(unittest.TestCase):
+    """ADR-0021: spend is the one optional store; the seven keep today's contract."""
+
+    @staticmethod
+    def status() -> dict:
+        return v2_session("https://szlholdings-a11oy.hf.space", "a" * 40)[2]
+
+    def test_v2_storage_accepts_a_never_written_spend_row(self) -> None:
+        status = self.status()
+        status["stores"]["spend"] = _never_written()
+        self.assertIn("spend", relock.validate_state_store_status(status)["stores"])
+
+    def test_v2_storage_accepts_a_snapshotted_spend_row(self) -> None:
+        for origin in ("RESTORED", "FRESH"):
+            with self.subTest(origin=origin):
+                status = self.status()
+                status["stores"]["spend"] = {**status["stores"]["gdw"], "origin": origin}
+                relock.validate_state_store_status(status)
+
+    def test_v2_storage_refuses_a_spend_row_that_is_neither(self) -> None:
+        for change in ({"origin": "RESTORED"}, {"integrity": "quick_check"},
+                       {"last_snapshot_age_s": 1.0}, {"unsnapshotted_change_age_s": 1.0},
+                       {"snapshot_failures": 1}, {"health": "BLOCKED"},
+                       {"blocked_code": "NO_VERIFIED_SNAPSHOT"},
+                       {"last_error_code": "OperationalError"}, {"kind": "lmdb"}):
+            with self.subTest(change=change):
+                status = self.status()
+                status["stores"]["spend"] = {**_never_written(), **change}
+                with self.assertRaises(relock.RelockError):
+                    relock.validate_state_store_status(status)
+        status = self.status()
+        status["stores"]["spend"] = {**status["stores"]["gdw"], "last_snapshot_age_s": 901.0}
+        with self.assertRaises(relock.RelockError):
+            relock.validate_state_store_status(status)
+
+    def test_v2_storage_refuses_any_other_extra_store(self) -> None:
+        status = self.status()
+        status["stores"]["ledger"] = _never_written()
+        with self.assertRaises(relock.RelockError):
+            relock.validate_state_store_status(status)
+        status = self.status()
+        status["stores"]["spend"] = _never_written()
+        del status["stores"]["gdw"]
+        with self.assertRaises(relock.RelockError):
+            relock.validate_state_store_status(status)
+
+
 class HfSyncWorkflowContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

@@ -515,6 +515,8 @@ def await_readback(
 # Configuration writes can restart a process without changing its code revision.
 # This is a fresh refusal gate, not an atomic lock or an audited handover.
 STORAGE_STATUS_URL = DEFAULT_CANONICAL_ORIGIN + "/api/a11oy/v1/storage/status"
+# ADR-0021: the one store a writer may report without it being registered here.
+OPTIONAL_STORE_KINDS = {"spend": "sqlite"}
 STATE_OBSERVATION_SECONDS = 30.0
 CONFIG_SUBMISSION_SECONDS = 5.0
 MAX_STORAGE_STATUS_BYTES = 256 * 1024
@@ -662,19 +664,31 @@ class ReleasedStateGuard:
                         and type(status["lease"].get("sequence")) is int
                         and status["lease"]["sequence"] == head["sequence"]
                         and status.get("claim") == head["claim"]["kind"])
-                stores = status.get("stores")
-                labels = {spec.label for spec in ss.STORES}
-                require(type(stores) is dict and set(stores) == labels
-                        and set(head["snapshots"]) == labels)
-                for spec in ss.STORES:
-                    row, entry = stores[spec.label], head["snapshots"][spec.label]
+                stores, snapshots = status.get("stores"), head["snapshots"]
+                # ADR-0021: core is every registered store except the optional one, so this holds
+                # whether or not this commit registers spend, and for an image on either side.
+                kinds = {**OPTIONAL_STORE_KINDS, **{spec.label: spec.kind for spec in ss.STORES}}
+                core = set(kinds) - set(OPTIONAL_STORE_KINDS)
+                allowed = (core, core | set(OPTIONAL_STORE_KINDS))
+                require(type(stores) is dict and set(stores) in allowed
+                        and set(snapshots) in allowed and set(snapshots) <= set(stores))
+                for label in sorted(stores):
+                    row = stores[label]
                     require(type(row) is dict and row.get("health") == "OK"
-                            and row.get("kind") == spec.kind
+                            and row.get("kind") == kinds[label]
                             and type(row.get("snapshot_failures")) is int and row["snapshot_failures"] == 0
-                            and row.get("blocked_code") is None and row.get("last_error_code") is None
-                            and row.get("sha16") == entry["sha256"][:16]
-                            and entry["kind"] == spec.kind
-                            and row.get("integrity") == entry["integrity"])
+                            and row.get("blocked_code") is None and row.get("last_error_code") is None)
+                    if label in snapshots:
+                        entry = snapshots[label]
+                        require(row.get("sha16") == entry["sha256"][:16]
+                                and entry["kind"] == kinds[label]
+                                and row.get("integrity") == entry["integrity"])
+                    else:
+                        # Only the optional store reaches here, and only if nothing has written it.
+                        require(row.get("origin") == "FRESH"
+                                and all(key in row and row[key] is None for key in (
+                                    "sha16", "integrity", "last_snapshot_age_s",
+                                    "unsnapshotted_change_age_s")))
                 pinned = (observed.revision, hashlib.sha256(observed.body).hexdigest(),
                           head["epoch"], head["writer_id"], head["boot_id"])
                 # Do not mistake reading an old immutable release for ownership

@@ -5695,6 +5695,7 @@ def _frontier_liveness_signal() -> dict:
             "all_sources_live": readiness["ready"],
             "source_reachability": source,
             "operational_readiness": readiness,
+            "composed_at": manifest.get("timestamp_utc"),
         }
     except Exception as exc:
         val = {"status": "unavailable", "endpoints_total": None,

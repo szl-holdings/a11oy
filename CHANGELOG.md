@@ -9,6 +9,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - deploy checks accept the spend store (no runtime change)
+- ADR-0021, PR A. Six deploy checks treat `spend` as the one optional store,
+  of kind `sqlite`. The reported stores and HEAD's snapshots must be the seven
+  existing stores, or the seven plus `spend`. The seven keep exactly today's
+  rules, and any other extra store is still refused.
+- A `spend` row that nothing has written must be FRESH and healthy, with every
+  snapshot field null. After a restart, `spend` may come back FRESH only when
+  HEAD names no spend snapshot from an earlier epoch. Otherwise the deploy
+  holds.
+- No runtime change: no served module, image or route changes, nothing calls
+  the spend ledger, and spending stays blocked. The four pinned deploy helpers
+  carry new SHA-256 pins in `tools/check_copy_sync_lockstep.py`. Registering
+  the store follows in a separate PR, after this one has deployed.
+
+### Added - Dispatch-only keyless signer for Hugging Face receipt files (no signature minted yet)
+- `.github/workflows/sign-hf-receipt.yml` signs one file per manual dispatch on `main`. The
+  dispatch names an `SZLHOLDINGS` repository, a full 40-character revision, a path and the
+  expected sha256. `scripts/sign_hf_receipt.py` refuses any mismatch, then signs a canonical
+  subject naming that location, the file hash and the workflow, using GitHub OIDC with a
+  Fulcio certificate and a Rekor entry. It re-verifies the signature and the exact signed
+  subject, then appends the envelope to `governance-receipts` under `attestations/hf-receipts/`.
+- A signature attests only that this workflow fetched those bytes from that revision, not that
+  the file's contents are true. SLSA stays L1. Outside CI the signer refuses and writes no
+  placeholder. `rekor-recheck.yml` does not yet re-check `attestations/hf-receipts/`. Files in
+  private repositories cannot be fetched because the workflow uses no secrets.
+- Pull requests touching the signer run its 44 tests only; nothing is signed from a PR.
+
+### Fixed - second reader refuses proposer answers that carry leaked reasoning
+- A live second read on 2026-12-28 (forever-home Ollama, `kimi-k3.1-pro:cloud`, with
+  `think=false`) returned Kimi's chain of thought inside the answer, wrapped in
+  chat-template control tokens (`<|close|>think<|sep|><|open|>response<|sep|>`).
+  Nemotron still scored that text 0.97 and the read was ADMITTED.
+- `szl_second_reader` now refuses an answer that contains chat-template control
+  tokens (`<|name|>`) or think tags. The result is UNAVAILABLE with reason
+  `PROPOSER_REASONING_LEAKED`, and the reader is not called. The answer is never
+  trimmed or spliced. Ordinary angle brackets in an answer are unaffected.
+
 ### Added - Ollama Cloud route for the Kimi and Nemotron voters (still BLOCKED through a11oy)
 - The two voters also accept `OLLAMA_API_KEY`, which posts to `https://ollama.com/api/chat`
   with the plain model names, so `vote()` can reach a model from a host off the tailnet,
@@ -52,6 +89,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   additive field distinguishes a rate-limit wait from exhausted or terminal
   recovery. Readers that validate exact field sets should accept the new object.
   Verification, fixed retry bounds, and execution authority remain unchanged.
+
+### Fixed - Ollama voters name the missing cloud opt-in when unavailable
+- With `A11OY_OLLAMA_URL` set and `A11OY_OLLAMA_ALLOW_CLOUD` not exactly `"1"`,
+  `kimi-k3.1-pro` and `nemotron-3.5-super` were unavailable for the right
+  reason but reported `token_not_present — none of ['A11OY_OLLAMA_URL'] found`,
+  so `szl_second_reader` showed that text in `result["proposer"]["reason"]`.
+  They now report `cloud_opt_in_absent`, naming `A11OY_OLLAMA_ALLOW_CLOUD` and
+  whichever route variable is set (`A11OY_OLLAMA_URL` or `OLLAMA_API_KEY`).
+  With no route variable and no opt-in, the `token_not_present` reason names
+  the route variables and the opt-in; with only the opt-in set it names only
+  the route variables, as before. `BaseVoter` gains an overridable `unavailable_reason()` whose default is the
+  old text. Reasons name variables, never their values. The voters stay
+  unavailable and send no request; the public agent route remains BLOCKED.
 
 ### Fixed - second reader sends only PUBLIC and INTERNAL text to a model
 - `szl_second_reader` gated text with the Colang flows and the codename scan
@@ -123,6 +173,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   voters are Kimi K3.1 Pro and Nemotron 3.5 Super from #4962. Without an
   operator endpoint and explicit cloud opt-in, the result is UNAVAILABLE.
   No route serves either module.
+
+### Added - `/healthz` names the last known blocked frontier tiles beside a missed probe
+- When the frontier probe misses the 2.5 s health budget, the response is
+  unchanged: `rollup.frontier` is `unavailable` with `HEALTH_PROBE_DEADLINE`,
+  `frontier-probe-unavailable` is a service blocker, and
+  `operational_readiness` is `UNAVAILABLE` with no frontier evidence.
+- `rollup.frontier.last_known` is added beside it for diagnosis only
+  (`scope` `DIAGNOSTIC_ONLY`, `readiness_asserted` false). It lists the names
+  of the tiles that were blocked when the manifest was last composed, with
+  `composed_at` and `age_seconds` measured from that composition time. It
+  never lists a ready tile or a count. It is present only when the previous
+  completed frontier read was NOT_READY and was composed at most 90 s ago; a
+  failed, cancelled, READY or unusable read clears it.
 
 ### Fixed - Finance Space preserves upstream 429 and readiness cooldown
 - The public Finance projection treated an upstream HTTP 429 as
