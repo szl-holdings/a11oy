@@ -154,6 +154,60 @@ class AdvanceExecutionPinsTests(unittest.TestCase):
         self.assertIn("PIN_BRACKET_UNSTABLE", stdout)
         self.assertEqual(self.github.calls, [])
 
+    def test_live_series_identity_required_before_repository_access(self):
+        hub = {"sha": HF_SHA, "runtime": {"sha": HF_SHA, "stage": "RUNNING"}}
+        build = {"build": {"revision": SHA}}
+        valid = {"schema": "szl.series-a-status/v1", "source_revision": SHA,
+                 "runtime_boot_id": BOOT, "signing_key_source": "persistent:env:SZL_COSIGN_PRIVATE_PEM"}
+        for key in ("schema", "source_revision", "signing_key_source"):
+            for wrong in ({k: v for k, v in valid.items() if k != key},
+                          {**valid, key: "private-detail"}, {**valid, key: None}):
+                for pair in ((wrong, valid), (valid, wrong)):
+                    replies = [hub, build, pair[0], hub, build, pair[1]]
+                    with self.subTest(key=key, first=pair[0] == wrong), mock.patch.object(
+                            advance, "fetch_json", side_effect=replies):
+                        rc, out = self.run_main(measure=advance.measure)
+                        self.assertEqual(rc, 3)
+                        self.assertIn("PIN_PROCESS_IDENTITY_MISMATCH", out)
+                        self.assertNotIn("private-detail", out + Path(self.receipt).read_text())
+                        self.assertFalse(Path(self.output).exists())
+                        self.assertEqual(self.github.calls, [])
+        with mock.patch.object(advance, "fetch_json", side_effect=[hub, build, valid] * 2):
+            rc, out = self.run_main(measure=advance.measure)
+            self.assertEqual(rc, 0)
+            self.assertIn("PIN_REFRESH_GREEN", out)
+            self.assertEqual(self.github.variables["A11OY_EXECUTION_BOOT_ID"], BOOT)
+
+    def test_boot_drift_and_line_breaks_never_become_pins(self):
+        for malformed in (sample(boot_id=BOOT + "\n"), sample(space_sha=HF_SHA + "\n")):
+            self.assertEqual(self.run_main(measured=malformed)[0], 3)
+            self.assertEqual(self.github.calls, [])
+        different = sample(boot_id="boot_fixture_1")
+        self.args[self.args.index("--budget-seconds") + 1] = "0.05"
+        self.args[self.args.index("--bracket-delay") + 1] = "0.01"
+        observations = iter([sample(), different] * 8)
+        self.assertEqual(self.run_main(measure=lambda *a: next(observations))[0], 3)
+        self.assertEqual(self.github.calls, [])
+
+    def test_prior_read_rate_signal_is_bounded_and_never_replayed(self):
+        for status, headers, category in (
+                (403, {}, "http_error"), (403, {"X-RateLimit-Remaining": "0"}, "rate_limited"),
+                (403, {"Retry-After": "120"}, "rate_limited"), (429, {}, "rate_limited")):
+            error = urllib.error.HTTPError("private-url", status, "private-body", headers, None)
+            with self.subTest(status=status, headers=headers), mock.patch.dict(
+                    os.environ, {"GITHUB_TOKEN": "writer-fixture"}), mock.patch.object(
+                    advance, "measure", return_value=sample()), mock.patch.object(
+                    advance.urllib.request, "urlopen", side_effect=error) as read, redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(advance.main(self.args), 3)
+                read.assert_called_once()
+                receipt = self.receipt_json()
+                self.assertEqual(receipt["diagnostic"]["category"], category)
+                self.assertEqual(receipt["failed_operation"]["phase"], "read_prior")
+                self.assertEqual("PIN_VARIABLE_RATE_LIMITED" in out.getvalue(), category == "rate_limited")
+                self.assertNotIn("private-", out.getvalue() + json.dumps(receipt))
+                self.assertNotIn("writes", receipt)
+                self.assertFalse(Path(self.output).exists())
+
     def test_unproven_revision_fails_closed(self):
         rc, stdout = self.run_main(measured=sample(runtime_sha=OTHER_SHA))
         self.assertEqual(rc, 3)
@@ -262,7 +316,15 @@ class MetadataReadTests(unittest.TestCase):
 
             def opened(request, timeout):
                 seen.append(request)
-                response = io.BytesIO(b"{}")
+                payload = {
+                    advance.HF_METADATA_URL: {"sha": HF_SHA, "runtime": {"sha": HF_SHA, "stage": "RUNNING"}},
+                    "https://example.invalid/api/build-info": {"build": {"revision": SHA}},
+                    "https://example.invalid/api/a11oy/v1/series-a/status": {
+                        "schema": "szl.series-a-status/v1", "source_revision": SHA,
+                        "signing_key_source": "persistent:env:SZL_COSIGN_PRIVATE_PEM",
+                        "runtime_boot_id": BOOT},
+                }.get(request.full_url, {})
+                response = io.BytesIO(json.dumps(payload).encode())
                 response.geturl = lambda: request.full_url
                 return response
 

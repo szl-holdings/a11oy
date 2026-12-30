@@ -19,7 +19,8 @@ Fail-closed typed failure codes:
   PIN_BRACKET_UNSTABLE            bracketed reads disagreed within the budget
   PIN_ATTESTED_REVISION_MISMATCH  live runtime does not prove the deployed SHA
   PIN_BOOT_ID_MISSING             the live status carries no runtime boot id
-  PIN_VARIABLE_WRITE_FAILED       a repository variable write or rollback failed
+  PIN_PROCESS_IDENTITY_MISMATCH   Series A does not match the attested process contract
+  PIN_VARIABLE_WRITE_FAILED       a repository variable read, write or rollback failed
   PIN_VERIFY_MISMATCH             a re-read after the write did not reproduce it
 """
 
@@ -33,6 +34,8 @@ import urllib.error
 import urllib.request
 from http.client import HTTPException
 
+SERIES_SCHEMA = "szl.series-a-status/v1"
+PERSISTENT_SIGNER = "persistent:env:SZL_COSIGN_PRIVATE_PEM"
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 BOOT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 PIN_VARIABLES = ("A11OY_EXECUTION_HF_REVISION", "A11OY_EXECUTION_BOOT_ID")
@@ -82,14 +85,27 @@ def fetch_json(url, timeout):
 def measure(space, origin, timeout):
     """One governed GET pass over the live runtime identity."""
     info = fetch_json("https://huggingface.co/api/spaces/" + space, timeout)
-    runtime = info.get("runtime") or {}
+    runtime = info.get("runtime") if type(info) is dict else None
+    if type(runtime) is not dict:
+        raise PinRefreshFailure("PIN_ATTESTED_REVISION_MISMATCH")
+    if runtime.get("stage") != "RUNNING":
+        return {"runtime_stage": runtime.get("stage")}
     build = fetch_json(origin + "/api/build-info", timeout)
     status = fetch_json(origin + "/api/a11oy/v1/series-a/status", timeout)
+    source = build.get("build") if type(build) is dict else None
+    if type(source) is not dict:
+        raise PinRefreshFailure("PIN_ATTESTED_REVISION_MISMATCH")
+    # Compare the process contract on both bracket reads, before any variable
+    # access. Do not persist unexpected response values in the receipt.
+    expected = {"schema": SERIES_SCHEMA, "source_revision": source.get("revision"),
+                "signing_key_source": PERSISTENT_SIGNER}
+    if type(status) is not dict or any(status.get(k) != v for k, v in expected.items()):
+        raise PinRefreshFailure("PIN_PROCESS_IDENTITY_MISMATCH")
     return {
         "space_sha": info.get("sha"),
         "runtime_sha": runtime.get("sha"),
         "runtime_stage": runtime.get("stage"),
-        "build_revision": (build.get("build") or {}).get("revision"),
+        "build_revision": source.get("revision"),
         "boot_id": status.get("runtime_boot_id"),
     }
 
@@ -155,13 +171,13 @@ def validate(measured, expected_sha):
     """
     space_sha = measured.get("space_sha")
     runtime_sha = measured.get("runtime_sha")
-    if (not isinstance(space_sha, str) or not HEX40.match(space_sha)
-            or not isinstance(runtime_sha, str) or not HEX40.match(runtime_sha)
+    if (not isinstance(space_sha, str) or not HEX40.fullmatch(space_sha)
+            or not isinstance(runtime_sha, str) or not HEX40.fullmatch(runtime_sha)
             or space_sha != runtime_sha
             or measured.get("build_revision") != expected_sha):
         raise PinRefreshFailure("PIN_ATTESTED_REVISION_MISMATCH")
     boot_id = measured.get("boot_id")
-    if not isinstance(boot_id, str) or not BOOT_ID.match(boot_id):
+    if not isinstance(boot_id, str) or not BOOT_ID.fullmatch(boot_id):
         raise PinRefreshFailure("PIN_BOOT_ID_MISSING")
     return {
         "A11OY_EXECUTION_HF_REVISION": measured["runtime_sha"],
@@ -214,6 +230,13 @@ def api_request(token, repository, method, path, body=None, timeout=30.0):
             error.close()
         except Exception:
             pass
+        # A bare 403 does not establish either a permissions or quota issue.
+        # Never replay a variable request or copy response headers into logs.
+        headers = error.headers or {}
+        if status == 429 or (status == 403 and
+                             (headers.get("X-RateLimit-Remaining") == "0"
+                              or bool(headers.get("Retry-After")))):
+            raise _request_failure(method, status, "rate_limited") from None
         return status, {}
     except (urllib.error.URLError, TimeoutError, OSError, HTTPException) as error:
         timed_out = (isinstance(error, TimeoutError)
@@ -358,7 +381,7 @@ def main(argv=None):
     try:
         if not token:
             raise PinRefreshFailure("PIN_CREDENTIAL_MISSING")
-        if not HEX40.match(args.expected_sha):
+        if not HEX40.fullmatch(args.expected_sha):
             raise PinRefreshFailure("PIN_ATTESTED_REVISION_MISMATCH")
         measured = bracketed_measure(args.space, args.origin, args.request_timeout,
                                      args.bracket_delay, args.budget_seconds)
@@ -386,6 +409,8 @@ def main(argv=None):
         if error.operation is not None:
             receipt["failed_operation"] = error.operation
         write_receipt(args.receipt, receipt)
+        if error.diagnostic and error.diagnostic.get("category") == "rate_limited":
+            print("PIN_VARIABLE_RATE_LIMITED")
         if error.operation is not None or error.rollback is not None:
             print(json.dumps({"failed_operation": error.operation,
                               "rollback": error.rollback}, sort_keys=True))
