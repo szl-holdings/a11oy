@@ -68,7 +68,7 @@ def create_session(*, capability, owner, input_text, model, spend_limit_cents,
             or type(spend_limit_cents) is not int
             or not 1 <= spend_limit_cents <= 10000
             or type(timeout_seconds) not in (int, float)
-            or not math.isfinite(timeout_seconds) or not 0 < timeout_seconds <= 30
+            or not 0 < timeout_seconds <= 30 or not math.isfinite(timeout_seconds)
             or not isinstance(api_key, str) or not 1 <= len(api_key) <= 4096
             or any(ord(c) < 33 or ord(c) > 126 for c in api_key)):
         return unavailable
@@ -113,7 +113,8 @@ def create_session(*, capability, owner, input_text, model, spend_limit_cents,
             if not declared.isascii() or not declared.isdigit() or int(declared) > _MAX_RESPONSE_BYTES:
                 return CreateResult(Outcome.UNCERTAIN, "provider_response")
         body = response.read(_MAX_RESPONSE_BYTES + 1)
-        if len(body) > _MAX_RESPONSE_BYTES:
+        if (len(body) > _MAX_RESPONSE_BYTES
+                or (declared is not None and len(body) != int(declared))):
             return CreateResult(Outcome.UNCERTAIN, "provider_response")
         parsed = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_object,
                             parse_constant=_invalid_constant)
@@ -121,6 +122,7 @@ def create_session(*, capability, owner, input_text, model, spend_limit_cents,
             raise ValueError("invalid response")
         agent = parsed.get("agent")
         environment = parsed.get("environment")
+        spend_control = parsed.get("spend_control")
         if (parsed.get("object") != "agent.session"
                 or not isinstance(parsed.get("id"), str)
                 or _SESSION.fullmatch(parsed["id"]) is None
@@ -129,10 +131,12 @@ def create_session(*, capability, owner, input_text, model, spend_limit_cents,
                 or agent.get("tools") != []
                 or not isinstance(agent.get("multi_agent"), dict)
                 or agent["multi_agent"].get("enabled") is not False
+                or not isinstance(spend_control, dict)
+                or type(spend_control.get("limit")) is not int
+                or spend_control["limit"] != spend_limit_cents
+                or parsed.get("required_actions") != []
                 or not isinstance(parsed.get("status"), str)
-                or parsed["status"] not in {"idle", "in_progress", "queued",
-                                             "requires_action", "budget_reached",
-                                             "failed", "completed", "cancelled"}):
+                or parsed["status"] not in {"idle", "in_progress", "failed", "budget_reached"}):
             raise ValueError("invalid response")
         return CreateResult(Outcome.ACCEPTED, "create_observed")
     except Exception:

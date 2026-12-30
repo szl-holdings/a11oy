@@ -15,7 +15,8 @@ def response_body(**changes):
            "environment": {"type": "none"},
            "agent": {"model": "approved-model", "tools": [],
                      "multi_agent": {"enabled": False}},
-           "status": "idle"}
+           "status": "idle", "required_actions": [],
+           "spend_control": {"limit": 25, "consumed": 0}}
     obj.update(changes)
     return json.dumps(obj).encode()
 
@@ -118,7 +119,7 @@ class ManagedTransportTests(unittest.TestCase):
                       "owner": ["", None, "x" * 257],
                       "model": ["", "https://attacker", "x" * 129],
                       "spend_limit_cents": [0, -1, 10001, True, 1.0],
-                      "timeout_seconds": [0, -1, 31, float("nan"), True],
+                      "timeout_seconds": [0, -1, 31, float("nan"), True, 10 ** 1000],
                       "api_key": ["", "abc\nheader", None]}
         for field, values in bad_values.items():
             for value in values:
@@ -148,6 +149,7 @@ class ManagedTransportTests(unittest.TestCase):
             Response(status=302), Response(status=500),
             Response(headers={"Content-Type": "text/plain"}),
             Response(headers={"Content-Type": "application/json", "Content-Length": "65537"}),
+            Response(headers={"Content-Type": "application/json", "Content-Length": "1"}),
             Response(body=b"x" * 65537),
             Response(body=b"{"), Response(body=b"[]"),
             Response(body=b'{"id":"a","id":"b"}'),
@@ -158,6 +160,9 @@ class ManagedTransportTests(unittest.TestCase):
             Response(body=response_body(agent={"model": "approved-model", "tools": [],
                                                "multi_agent": {"enabled": True}})),
             Response(body=response_body(status="unknown")),
+            Response(body=response_body(status="queued")),
+            Response(body=response_body(required_actions=[{"type": "function_call"}])),
+            Response(body=response_body(spend_control={"limit": None})),
         ]
         for response in bad:
             with self.subTest(response=response.body[:50]):
