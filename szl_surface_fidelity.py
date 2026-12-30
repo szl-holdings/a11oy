@@ -113,6 +113,16 @@ def _read_one_meter(url: str, timeout: float) -> dict:
                 "doc": None, "error": f"{type(e).__name__}: {e}"[:200]}
 
 
+def _meter_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
+
+
 def meter_gate(timeout: float = None) -> dict:
     """Read every configured joule meter LIVE, THIS request, and decide the label.
 
@@ -138,7 +148,8 @@ def meter_gate(timeout: float = None) -> dict:
     for r in reads:
         doc = r.get("doc") or {}
         source_engines = doc.get("engines") if isinstance(doc, dict) else None
-        if not r.get("ok") or not isinstance(source_engines, list) or not source_engines:
+        if (not r.get("ok") or not isinstance(source_engines, list) or not source_engines
+                or doc.get("peers_complete", True) is not True):
             incomplete_sources.append(r.get("url"))
             continue
         source_valid = True
@@ -162,27 +173,23 @@ def meter_gate(timeout: float = None) -> dict:
                         break
                     uuid = g.get("gpu_uuid")
                     epoch = g.get("counter_epoch")
-                    ts = g.get("sample_ts")
-                    joules = g.get("joules")
+                    ts = _meter_number(g.get("sample_ts"))
+                    joules = _meter_number(g.get("joules"))
                     if (g.get("live") is not True or
                             g.get("joules_method") != "NVML_COUNTER_DELTA" or
                             not isinstance(uuid, str) or not uuid.strip() or
                             uuid in seen_uuids or
                             not isinstance(epoch, str) or not epoch.strip() or
-                            isinstance(ts, bool) or not isinstance(ts, (int, float)) or
-                            not math.isfinite(ts) or
-                            not 0 <= sample_now - ts <= METER_SAMPLE_MAX_AGE_S or
-                            isinstance(joules, bool) or
-                            not isinstance(joules, (int, float)) or
-                            not math.isfinite(joules) or joules < 0):
+                            ts is None or not 0 <= sample_now - ts <= METER_SAMPLE_MAX_AGE_S or
+                            joules is None):
                         valid = False
                         break
                     seen_uuids.add(uuid)
                     gpu_evidence.append({
                         "gpu_uuid": uuid, "counter_epoch": epoch,
-                        "sample_ts": float(ts), "joules": float(joules),
+                        "sample_ts": ts, "joules": joules,
                         "joules_method": "NVML_COUNTER_DELTA",
-                        "power_w": g.get("power_w"),
+                        "power_w": _meter_number(g.get("power_w")),
                     })
             # A partial GPU set is not an engine total. Never trust the exporter
             # aggregate or substitute the time of this HTTP scrape for sample time.
@@ -194,13 +201,11 @@ def meter_gate(timeout: float = None) -> dict:
                 gpu_evidence = []
             else:
                 seen_global_gpu_uuids.update(g["gpu_uuid"] for g in gpu_evidence)
-            eng_j = sum(g["joules"] for g in gpu_evidence) if gpu_evidence else None
+            eng_j = _meter_number(sum(g["joules"] for g in gpu_evidence)) if gpu_evidence else None
+            if eng_j is None:
+                source_valid = False
             powers = [g["power_w"] for g in gpu_evidence]
-            live_w = (sum(float(w) for w in powers)
-                      if powers and all(not isinstance(w, bool) and
-                                        isinstance(w, (int, float)) and
-                                        math.isfinite(w) and w >= 0 for w in powers)
-                      else None)
+            live_w = _meter_number(sum(powers)) if powers and None not in powers else None
             if live_w is not None:
                 watt_vals.append(live_w)
             if eng_j is not None:
@@ -219,7 +224,9 @@ def meter_gate(timeout: float = None) -> dict:
             incomplete_sources.append(r.get("url"))
 
     live_now = bool(joule_vals)
-    all_sources_qualified = bool(env_set and not incomplete_sources)
+    total_j = _meter_number(sum(joule_vals)) if live_now else None
+    total_w = _meter_number(sum(watt_vals)) if len(watt_vals) == len(engines) else None
+    all_sources_qualified = bool(env_set and not incomplete_sources and total_j is not None)
     measured = bool(all_sources_qualified and live_now)
     gate = {
         "label": MEASURED if measured else STRUCTURAL_ONLY,
@@ -232,8 +239,8 @@ def meter_gate(timeout: float = None) -> dict:
         "live_this_request": live_now,
         "engines": engines,
         "engine_count": len(engines),
-        "joules_total": (round(sum(joule_vals), 6) if joule_vals else None),
-        "watts_total": (round(sum(watt_vals), 6) if watt_vals else None),
+        "joules_total": round(total_j, 6) if measured else None,
+        "watts_total": round(total_w, 6) if measured and total_w is not None else None,
         "reads": [{k: v for k, v in r.items() if k != "doc"} for r in reads],
         "probe_user_agent": METER_UA,
         "read_at": _now_iso(),
@@ -244,8 +251,6 @@ def meter_gate(timeout: float = None) -> dict:
         ),
     }
     if not measured:
-        gate["joules_total"] = None
-        gate["watts_total"] = None
         gate["structural_only_reason"] = (
             "%s is not set — this deployment has no fleet joule meter, so no joule "
             "exists to report." % METER_URLS_ENV
