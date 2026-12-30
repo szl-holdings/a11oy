@@ -339,6 +339,21 @@ async def _vote(voter: Any, prompt: str, system: str, max_tokens: int,
     return out
 
 
+# OllamaChatVoter raises these fixed messages before reading an error body.
+# BaseVoter prefixes the exception type. Only classify exact, known failures.
+_OLLAMA_FAILURES = {
+    f"RuntimeError: Ollama returned HTTP {code}": f"OLLAMA_HTTP_{code}"
+    for code in (401, 403, 429, 503)
+}
+
+
+def _coding_failure(vote: dict, fallback: str) -> str:
+    reason = vote.get("reason")
+    if vote.get("status") == "error" and type(reason) is str:
+        return _OLLAMA_FAILURES.get(reason, fallback)
+    return fallback
+
+
 def _reported_usage(out: dict) -> Optional[dict]:
     """Allow-list only complete counter pairs from successful votes."""
     counts = out.get("usage")
@@ -638,8 +653,9 @@ async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         if deadline is not None and _monotonic() >= deadline:
             return finish(szl_verify_nine.UNAVAILABLE, "proposer", "CODING_PAIR_DEADLINE")
         if proposed.get("status") != "ok":
+            reason = "PROPOSER_" + str(proposed.get("status")).upper()
             return finish(szl_verify_nine.UNAVAILABLE, "proposer",
-                          "PROPOSER_" + str(proposed.get("status")).upper())
+                          _coding_failure(proposed, reason) if require_coding_pair else reason)
         answer = proposed.get("text")
         if not isinstance(answer, str) or (require_coding_pair and type(answer) is not str) or not answer.strip():
             return finish(szl_verify_nine.UNAVAILABLE, "proposer", "PROPOSER_EMPTY")
@@ -678,8 +694,9 @@ async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         if deadline is not None and _monotonic() >= deadline:
             return finish(szl_verify_nine.UNAVAILABLE, "reader", "CODING_PAIR_DEADLINE")
         if read.get("status") != "ok":
+            reason = "READER_" + str(read.get("status")).upper()
             return finish(szl_verify_nine.UNAVAILABLE, "reader",
-                          "READER_" + str(read.get("status")).upper())
+                          _coding_failure(read, reason) if require_coding_pair else reason)
         if require_coding_pair and not pair_matches():
             return finish(szl_verify_nine.BLOCKED, "reader", "CODING_PAIR_MISMATCH")
         parsed = parse_reader_scores(read.get("text"), check_ids)
@@ -972,7 +989,8 @@ async def _complete_panel(first, task, prompt, max_proposal_chars, effective,
     if not matches():
         return finish(szl_verify_nine.BLOCKED, "panel_reader", "CODING_PAIR_MISMATCH")
     if vote.get("status") != "ok":
-        return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "PANEL_READER_UNAVAILABLE")
+        return finish(szl_verify_nine.UNAVAILABLE, "panel_reader",
+                      _coding_failure(vote, "PANEL_READER_UNAVAILABLE"))
     parsed = parse_reader_scores(vote.get("text"), original["check_ids"])
     if not parsed["ok"]:
         return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", parsed["reason"])

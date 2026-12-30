@@ -137,6 +137,25 @@ independent boundary cases beyond examples provided by the author. Review
 and test the draft independently before using it. A second model can repeat
 a mistake or supply incorrect assertions.
 
+## When an Ollama request fails
+
+The coding helpers report the failing stage. `proposer` identifies Kimi,
+`reader` identifies the first review and `panel_reader` identifies the
+second review. An HTTP failure can occur before the model receives a task.
+
+| Reason | What to check |
+| --- | --- |
+| `OLLAMA_HTTP_401` | Check sign-in on the worker that serves the configured Ollama endpoint. |
+| `OLLAMA_HTTP_403` | Confirm that the configured account has access to the requested model. |
+| `OLLAMA_HTTP_429` | Wait for provider capacity before requesting another review. |
+| `OLLAMA_HTTP_503` | Check provider availability before requesting another review. |
+
+These codes describe the HTTP response. They do not identify the cause.
+Unknown failures retain the existing generic reason. The helper records
+no provider body, header, address or exception detail in the coding
+receipt. It withholds the draft and keeps observed usage from earlier
+stages. It never signs in, retries the request or switches providers.
+
 ## Provider usage
 
 `review["usage"]` separates the proposer and reader. A successful text vote

@@ -1282,6 +1282,70 @@ def test_panel_replay_rejects_drift(monkeypatch, name):
         sr.replay_coding_panel(record, payload_digest=digest, **opts)
 
 
+@pytest.mark.parametrize("failed_vote,stage", [(1, "proposer"), (2, "reader"), (3, "panel_reader")])
+@pytest.mark.parametrize("code", [401, 403, 429, 503])
+def test_panel_records_only_known_http_status(monkeypatch, failed_vote, stage, code):
+    import httpx
+
+    sent = []
+    dag = RecordingDag()
+    monkeypatch.setattr(szl_khipu, "get_dag", lambda *a: dag)
+
+    def respond(request):
+        data = json.loads(request.content)
+        sent.append(data["model"])
+        if len(sent) == failed_vote:
+            return httpx.Response(code, text="private-provider-marker",
+                                  headers={"Retry-After": "123", "X-Trace": "private-trace-marker"})
+        scores = _scores_text([1.0] * 4, [check["id"] for check in sr.CODING_CHECKS])
+        return httpx.Response(200, json={
+            "model": data["model"].removesuffix(":cloud"), "done": True, "done_reason": "stop",
+            "message": {"role": "assistant", "content": ANSWER if len(sent) == 1 else scores},
+            "prompt_eval_count": 20, "eval_count": len(sent),
+        })
+
+    lookup = sr._coding_lookup
+
+    def offline(name):
+        voter = lookup(name)
+        monkeypatch.setitem(vars(voter), "_transport", httpx.MockTransport(respond))
+        return voter
+
+    monkeypatch.setattr(sr, "_coding_lookup", offline)
+    monkeypatch.setenv("A11OY_OLLAMA_URL", "http://ollama.test:11434")
+    monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "1")
+    out = _panel()
+    assert len(sent) == failed_vote
+    assert (out["status"], out["stage"]) == ("UNAVAILABLE", stage)
+    assert out["reason"] == f"OLLAMA_HTTP_{code}"
+    assert out["proposal"] is out["replay"] is None
+    assert out["public_route"] == "BLOCKED" and out["advisory"] is True
+    assert sum(x is not None for x in out["usage"].values()) == failed_vote - 1
+    assert dag.payloads[-1]["reason"] == out["reason"]
+    assert dag.verify_chain()["ok"]
+    rendered = json.dumps([out, dag.payloads])
+    for marker in ("private-provider-marker", "private-trace-marker", "ollama.test", "RuntimeError", ANSWER):
+        assert marker not in rendered
+
+
+@pytest.mark.parametrize("reason", [
+    "RuntimeError: Ollama returned HTTP 401 with extra text",
+    "RuntimeError: Ollama returned HTTP 401\n", "RuntimeError: Ollama returned HTTP 418",
+    "Ollama returned HTTP 401", "VOTE_RAISED:RuntimeError", None, [], {},
+])
+def test_coding_error_keeps_unrecognized_provider_text_private(monkeypatch, reason):
+    proposer, _, reviewer = _panel_voters(monkeypatch)
+    monkeypatch.setattr(sr, "_default_lookup", {v.VOTER_ID: v for v in (proposer, reviewer)}.get)
+
+    async def fail(**kwargs):
+        return {"status": "error", "text": None, "reason": reason}
+
+    monkeypatch.setattr(proposer, "vote", fail)
+    out = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert out["reason"] == "PROPOSER_ERROR" and out["proposal"] is None
+    assert "Ollama returned" not in json.dumps(out)
+
+
 def test_panel_ollama_adapter_and_usage(monkeypatch):
     import httpx
     sent = []
