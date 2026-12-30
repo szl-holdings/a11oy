@@ -883,7 +883,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     "tools/__init__.py": "977b49ccb946ca7e2517eca225e7601a9d0762a7edfea904b519c1cc29f68ab0",
     "tools/execution_acceptance.py": "85bb391bf9d8423c35cc7043be5862e13a1e8b8c0540813b0e85123f2e6504d3",
     # Read-only runtime-stage classifier; it has no provider write path.
-    ".github/scripts/resume_hf_space.py": "26cb21d2f0be37ebe6aa7e3be28f456489560f740f29215edd4b1d957ec53d49",
+    ".github/scripts/resume_hf_space.py": "169bce8b9258908dd1d21fd286920204ccf769370da999ecb5e8fc6e46e6ed9a",
     # Read-only wait for the deployed revision after a convergence write.
     ".github/scripts/await_hf_runtime_serving.py": "2fb80ffe94124f359e55166f51e2c24105033348adc624421619a4311d42b98e",
     # Read-only observation after each configuration batch, including deferred writes.

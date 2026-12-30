@@ -133,6 +133,7 @@ HOLO_V2_COPY_ADDITIONS = {"index.html", "szl-holo-v2.css", "szl-holo-v2.js",
 # runtime-identity COPY beside szl_semantic_entropy.py; historical
 # source counts and digests stay frozen by excluding this addition.
 BLACKWELL_OPERATOR_COPY_ADDITIONS = {"tools/check_blackwell_operator.py"}
+CODING_TRANSPORT_COPY_ADDITIONS = {"tools/coding_score_transport.py"}
 CODING_REVIEW_COPY_ADDITIONS = {"szl_second_reader.py", "szl_verify_nine.py"}
 ENTROPY_ABSTENTION_COPY_ADDITIONS = {"szl_entropy_abstention_trigger.py"}
 
@@ -324,6 +325,7 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
     assert HOLO_V2_COPY_ADDITIONS <= copy_sources
     assert CODING_REVIEW_COPY_ADDITIONS <= copy_sources
     assert BLACKWELL_OPERATOR_COPY_ADDITIONS <= copy_sources
+    assert CODING_TRANSPORT_COPY_ADDITIONS <= copy_sources
     copy_sources -= (
         MODEL_SUPPORT_COPY_ADDITIONS
         | X402_ORIGIN_COPY_ADDITIONS
@@ -364,6 +366,7 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
         | HOLO_V2_COPY_ADDITIONS
         | CODING_REVIEW_COPY_ADDITIONS
         | BLACKWELL_OPERATOR_COPY_ADDITIONS
+        | CODING_TRANSPORT_COPY_ADDITIONS
     )
     encoded_allowlist = ("\n".join(sorted(copy_sources)) + "\n").encode("utf-8")
     assert len(copy_sources) == COPY_SOURCE_ALLOWLIST_COUNT
@@ -412,6 +415,7 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
     assert HOLO_V2_COPY_ADDITIONS <= sources
     assert CODING_REVIEW_COPY_ADDITIONS <= sources
     assert BLACKWELL_OPERATOR_COPY_ADDITIONS <= sources
+    assert CODING_TRANSPORT_COPY_ADDITIONS <= sources
     assert WILLAY_CODE_COPY_ADDITIONS <= sources
     assert HEAT_VERIFICATION_COPY_ADDITIONS <= sources
     assert ENTROPY_ABSTENTION_COPY_ADDITIONS <= sources
@@ -453,6 +457,7 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
         - HOLO_V2_COPY_ADDITIONS
         - CODING_REVIEW_COPY_ADDITIONS
         - BLACKWELL_OPERATOR_COPY_ADDITIONS
+        - CODING_TRANSPORT_COPY_ADDITIONS
         - WILLAY_CODE_COPY_ADDITIONS
         - HEAT_VERIFICATION_COPY_ADDITIONS
         - ENTROPY_ABSTENTION_COPY_ADDITIONS
@@ -502,6 +507,7 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
     assert HOLO_V2_COPY_ADDITIONS <= sources
     assert CODING_REVIEW_COPY_ADDITIONS <= sources
     assert BLACKWELL_OPERATOR_COPY_ADDITIONS <= sources
+    assert CODING_TRANSPORT_COPY_ADDITIONS <= sources
     assert WILLAY_CODE_COPY_ADDITIONS <= sources
     assert HEAT_VERIFICATION_COPY_ADDITIONS <= sources
     assert ENTROPY_ABSTENTION_COPY_ADDITIONS <= sources
@@ -540,6 +546,7 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
         - HOLO_V2_COPY_ADDITIONS
         - CODING_REVIEW_COPY_ADDITIONS
         - BLACKWELL_OPERATOR_COPY_ADDITIONS
+        - CODING_TRANSPORT_COPY_ADDITIONS
         - WILLAY_CODE_COPY_ADDITIONS
         - HEAT_VERIFICATION_COPY_ADDITIONS
         - ENTROPY_ABSTENTION_COPY_ADDITIONS
@@ -673,3 +680,13 @@ def test_operator_review_modules_ship_once_in_existing_cortex_layer() -> None:
     for source in CODING_REVIEW_COPY_ADDITIONS:
         assert sources.count(source) == 1
         assert (ROOT / source).is_file()
+
+
+def test_coding_score_transport_ships_once_with_existing_operator_tools() -> None:
+    source = "tools/coding_score_transport.py"
+    copies = [line for _, line in _logical_instructions()
+              if line.upper().startswith("COPY ") and source in _copy_sources(line)]
+    assert len(copies) == 1 and _copy_sources(copies[0]).count(source) == 1
+    assert "tools/__init__.py" in _copy_sources(copies[0])
+    assert shlex.split(copies[0])[-1] == "./tools/"
+    assert (ROOT / source).is_file()

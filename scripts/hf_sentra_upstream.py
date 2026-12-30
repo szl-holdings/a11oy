@@ -113,8 +113,11 @@ if CFG.get("slug") == "sentra":
                                 attempt["quota_reset_seconds"] = reset
                                 retry = max(retry, reset)
                             attempt["rate_limit"] = self._rate_limit_fingerprint(response)
-                        if response.is_success:
-                            if "json" not in response.headers.get("content-type", "").lower():
+                        # The synchronous verifier GET publishes a full JSON document.
+                        # An accepted or partial response cannot seed or refresh it.
+                        if response.status_code == 200:
+                            media_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+                            if media_type != "application/json":
                                 attempt["reason"] = "UPSTREAM_NOT_JSON"
                             else:
                                 try:

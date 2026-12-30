@@ -643,6 +643,8 @@ def test_coding_replay_binds_caller_weights_and_optional_text(monkeypatch, last,
                                      task=QUESTION, proposal=out["proposal"])
     assert result["status"] == status and result["advisory"] is True
     assert sr.replay_coding_review(record, payload_digest=digest, weights=weights) == result
+    assert sr.replay_packed_review(out["score_token"], payload_digest=digest, weights=weights,
+                                   task=QUESTION, proposal=out["proposal"]) == result
     for options in ({}, {"weights": list(reversed(weights))},
                     {"weights": weights, "task": QUESTION + " changed"},
                     {"weights": weights, "proposal": ANSWER + " changed"}):
@@ -1036,6 +1038,15 @@ def test_coding_review_imports_from_runtime_copy_set(tmp_path):
         assert name in sources
         shutil.copyfile(_REPO / name, tmp_path / name)
     assert "COPY packages/inference/ ./packages/inference/" in runtime.splitlines()
+    tool_sources = set()
+    for line in runtime.splitlines():
+        fields = line.split()
+        if fields[:1] == ["COPY"] and fields[-1] == "./tools/":
+            tool_sources.update(fields[1:-1])
+    (tmp_path / "tools").mkdir()
+    for name in ("tools/__init__.py", "tools/coding_score_transport.py"):
+        assert name in tool_sources
+        shutil.copyfile(_REPO / name, tmp_path / name)
     shutil.copytree(_REPO / "packages/inference/src/voters",
                     tmp_path / "packages/inference/src/voters",
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -1043,11 +1054,30 @@ def test_coding_review_imports_from_runtime_copy_set(tmp_path):
 import sys
 sys.path.insert(0, sys.argv[1])
 import szl_second_reader as sr
+from tools.coding_score_transport import pack_score, unpack_score
+assert callable(sr.replay_packed_review)
 assert sr.PUBLIC_ROUTE == 'BLOCKED'
 assert sr._coding_lookup(sr.ULTRA_READER_ID).MODEL_ID == 'nemotron-3-ultra:cloud'
 assert sr._default_lookup(sr.DEFAULT_PROPOSER_ID).MODEL_ID == 'kimi-k3.1-pro:cloud'
 assert sr._default_lookup(sr.ULTRA_READER_ID) is None
 """, str(tmp_path)], cwd=tmp_path, check=True, timeout=30)
+
+
+def test_coding_transport_failure_withholds_draft(monkeypatch):
+    from tools import coding_score_transport
+
+    p, r = _pair_fixture(monkeypatch)
+    dag = RecordingDag()
+    monkeypatch.setattr(szl_khipu, "get_dag", lambda *args: dag)
+
+    def reject(*args, **kwargs):
+        raise ValueError("cannot transport record")
+
+    monkeypatch.setattr(coding_score_transport, "pack_score", reject)
+    out = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert out["status"] == "BLOCKED" and out["stage"] == "replay"
+    assert out["score_token"] is None and out["proposal"] is None
+    assert dag.depth() == len(p.calls) == len(r.calls) == 1
 
 
 def _pair_fixture(monkeypatch):
@@ -1136,6 +1166,22 @@ def test_pair_releases_slot_on_cancellation(monkeypatch):
     assert len(critic.calls) == 1
 
 
+@pytest.mark.parametrize("field", ["timeout_s", "weights", "tau"])
+def test_numeric_policy_rejects_custom_types_without_calling_equality(field):
+    class CustomMeta(type):
+        def __eq__(cls, other):
+            pytest.fail("policy validation called custom type equality")
+
+    class Seconds(float, metaclass=CustomMeta):
+        pass
+
+    value = Seconds(1)
+    kwargs = {field: [value] * len(sr.CODING_CHECKS) if field == "weights" else value}
+    with pytest.raises(ValueError, match=field):
+        asyncio.run(sr.second_read(QUESTION, checks=sr.CODING_CHECKS, require_coding_pair=True,
+                                   lookup=lambda _: pytest.fail("unexpected lookup"), **kwargs))
+
+
 @pytest.mark.parametrize("seconds", [None, 0, -1, True, float("inf"), float("nan"), "120", pytest.param(10**500, id="huge")])
 def test_pair_refuses_invalid_timeout_before_dispatch(seconds):
     with pytest.raises(ValueError, match="timeout_s"):
@@ -1162,3 +1208,372 @@ def test_pair_never_dispatches_after_local_checks_spend_deadline(monkeypatch, ex
     assert out["proposal"] is out["replay"] is None
     assert len(p.calls) == (0 if expire_at == "setup" else 1)
     assert not r.calls
+
+
+def _panel_voters(monkeypatch, left=(0.97,) * 4, right=(0.97,) * 4):
+    ids = [check["id"] for check in sr.CODING_CHECKS]
+    proposer, ultra = _ultra_stubs(monkeypatch)
+    ultra.text = _scores_text(left, ids)
+    super_reader = StubVoter(sr.DEFAULT_READER_ID, _scores_text(right, ids),
+                             model_id=sr.CODING_PAIR[1][1])
+    voters = (proposer, ultra, super_reader)
+    monkeypatch.setattr(sr, "_coding_lookup", {v.VOTER_ID: v for v in voters}.get)
+    return voters
+
+
+def _panel(**kwargs):
+    return sr.coding_panel_sync(QUESTION, **{"declared": "PUBLIC", "max_proposal_chars": 500, **kwargs})
+
+
+@pytest.mark.parametrize("left,right,expected", [
+    ((0.97,) * 4, (0.97,) * 4, "ADMITTED"),
+    ((0.55, 0.96, 0.96, 0.96), (0.96, 0.55, 0.96, 0.96), "DENY"),
+    ((0.97,) * 4, (0.799999,) * 4, "DENY"),
+    ((0.0,) * 4, (0.97,) * 4, "DENY"),
+    ((0.1, 0.8, 0.5, 0.97), (0.2, 0.7, 0.5, 0.0), "DENY"),
+])
+def test_panel_blind_same_proposal_and_policy(monkeypatch, left, right, expected):
+    p, u, s = _panel_voters(monkeypatch, left, right)
+    dag = RecordingDag()
+    monkeypatch.setattr(szl_khipu, "get_dag", lambda *a: dag)
+    result = _panel(weights=iter([1.0] * 4))
+    assert [len(x.calls) for x in (p, u, s)] == [1, 1, 1]
+    assert u.calls == s.calls and ANSWER in s.calls[0]["prompt"]
+    assert result["advisory"] and result["public_route"] == "BLOCKED"
+    assert result["status"] == expected
+    assert result["proposal"] == (ANSWER if expected == "ADMITTED" else None)
+    assert list(result["replay"]["decision"]["lower"].values()) == list(map(min, left, right))
+    if left[0] == 0.55:
+        assert set(result["replay"]["decision"]["alone"].values()) == {"ADMITTED"}
+    if right[0] == 0.799999:
+        assert result["replay"]["decision"]["admit"]["gm"] == 0.8
+    assert len(dag.payloads) == 2 and dag.verify_chain()["ok"]
+    assert ANSWER not in json.dumps(dag.payloads) and QUESTION not in json.dumps(dag.payloads)
+    assert all(v is None for v in result["usage"].values())
+    monkeypatch.setattr(sr, "_coding_lookup", lambda _: pytest.fail("unexpected vote"))
+    check = sr.replay_coding_panel(result["replay"], payload_digest=result["receipt"]["payload_digest"],
+                                   task=QUESTION, proposal=ANSWER, max_proposal_chars=500)
+    assert check["status"] == expected and len(dag.payloads) == 2
+
+
+@pytest.mark.parametrize("issue", ["missing", "swapped", "timeout", "malformed", "leak",
+                                   "refusal", "truncated", "gate", "ultra", "change", "digest"])
+def test_panel_never_falls_back(monkeypatch, issue):
+    p, u, s = _panel_voters(monkeypatch)
+    if issue == "missing":
+        monkeypatch.setattr(sr, "_coding_lookup", {v.VOTER_ID: v for v in (p, u)}.get)
+    elif issue == "swapped":
+        s.MODEL_ID = u.MODEL_ID
+    elif issue == "timeout":
+        s.status = "unavailable"
+    elif issue == "malformed":
+        s.text = '{"scores":{}}'
+    elif issue == "refusal":
+        s.text = '{"refusal":true,' + s.text[1:]
+    elif issue == "leak":
+        p.text = "<think>private</think>draft"
+    elif issue == "ultra":
+        u.status = "unavailable"
+    elif issue == "truncated":
+        p.text = "x" * 501
+    elif issue == "gate":
+        gate = sr.egress_gate
+        def change_gate(*args):
+            out = gate(*args)
+            if u.calls:
+                out["class"] = "INTERNAL"
+            return out
+        monkeypatch.setattr(sr, "egress_gate", change_gate)
+    elif issue == "change":
+        prior = s.vote
+        async def swap(**kwargs):
+            response = await prior(**kwargs)
+            s.MODEL_ID = u.MODEL_ID
+            return response
+        monkeypatch.setattr(s, "vote", swap)
+    elif issue == "digest":
+        original = sr._complete_panel
+        async def corrupt(out, *a, **kw):
+            out["answer"] += "!"
+            return await original(out, *a, **kw)
+        monkeypatch.setattr(sr, "_complete_panel", corrupt)
+    out = _panel()
+    assert out["proposal"] is None and out["replay"] is None
+    assert out["status"] in ("UNAVAILABLE", "BLOCKED")
+    assert len(p.calls) == 1 and len(u.calls) <= 1
+    assert len(s.calls) == int(issue in {"malformed", "refusal", "timeout", "change"})
+
+
+@pytest.mark.parametrize("opts", [{"declared": "INTERNAL"}, {"declared": "SECRET"},
+                                  {"max_proposal_chars": None}, {"max_proposal_chars": True},
+                                  {"weights": [1, 1, 1, 0]}])
+def test_panel_policy_before_spending(monkeypatch, opts):
+    monkeypatch.setattr(sr, "_coding_lookup", lambda _: pytest.fail("unexpected lookup"))
+    with pytest.raises(ValueError):
+        _panel(**opts)
+
+
+@pytest.mark.parametrize("name", ["reader_model", "reader", "first_digest", "answer_sha256",
+                                  "prompt_sha256", "scores", "decision", "weight", "task",
+                                  "proposal", "limit", "payload_digest"])
+def test_panel_replay_rejects_drift(monkeypatch, name):
+    _panel_voters(monkeypatch)
+    result = _panel()
+    record = result["replay"]
+    opts = dict(task=QUESTION, proposal=ANSWER, max_proposal_chars=500)
+    if name == "scores":
+        record["scores"]["tests"] = True
+    elif name == "decision":
+        record["decision"]["status"] = "DENY"
+    elif name == "weight":
+        opts["weights"] = [1, 1, 1, 2]
+    elif name in ("task", "proposal"):
+        opts[name] += "!"
+    elif name == "limit":
+        opts["max_proposal_chars"] = 501
+    elif name != "payload_digest":
+        record[name] = "x"
+    digest = "x" if name == "payload_digest" else szl_khipu.KhipuDAG._digest(record)
+    with pytest.raises(ValueError):
+        sr.replay_coding_panel(record, payload_digest=digest, **opts)
+
+
+def test_panel_ollama_adapter_and_usage(monkeypatch):
+    import httpx
+    sent = []
+    def respond(request):
+        data = json.loads(request.content)
+        sent.append(data)
+        scores = _scores_text([1.0] * 4, [check["id"] for check in sr.CODING_CHECKS])
+        return httpx.Response(200, json={
+            "model": data["model"].removesuffix(":cloud"), "done": True, "done_reason": "stop",
+            "message": {"role": "assistant", "content": ANSWER if len(sent) == 1 else scores},
+            "prompt_eval_count": 20, "eval_count": len(sent),
+        })
+
+    lookup = sr._coding_lookup
+    def offline(voter_id):
+        voter = lookup(voter_id)
+        monkeypatch.setitem(vars(voter), "_transport", httpx.MockTransport(respond))
+        return voter
+
+    monkeypatch.setattr(sr, "_coding_lookup", offline)
+    monkeypatch.setenv("A11OY_OLLAMA_URL", "http://ollama.test:11434")
+    monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
+    assert _panel()["proposal"] is None and not sent
+    monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "1")
+    result = _panel()
+    assert [m["model"] for m in sent] == ["kimi-k3.1-pro:cloud", "nemotron-3-ultra:cloud",
+                                          "nemotron-3.5-super:cloud"]
+    assert sent[1]["messages"] == sent[2]["messages"]
+    assert all(m["think"] is False for m in sent)
+    assert result["status"] == "ADMITTED" and result["proposal"] == ANSWER
+    assert [result["usage"][k]["output_tokens"] for k in
+            ("proposer", sr.ULTRA_READER_ID, sr.DEFAULT_READER_ID)] == [1, 2, 3]
+    assert result["replay"]["reader_usage"] == result["usage"][sr.DEFAULT_READER_ID]
+
+
+def test_panel_replay_failure_withholds_code(monkeypatch):
+    _panel_voters(monkeypatch)
+    def reject(*args, **kwargs):
+        raise ValueError("changed record")
+    monkeypatch.setattr(sr, "replay_coding_panel", reject)
+    out = _panel()
+    assert out["proposal"] is None and out["replay"] is None
+    assert out["status"] == "BLOCKED" and out["reason"] == "PANEL_REPLAY_MISMATCH"
+
+
+@pytest.mark.parametrize("delay,expected", [(29.0, "ADMITTED"), (30.0, "UNAVAILABLE")])
+def test_panel_one_deadline_across_all_three_votes(monkeypatch, delay, expected):
+    _panel_voters(monkeypatch)
+    clock, budgets = [0.0], []
+    monkeypatch.setattr(sr, "_monotonic", lambda: clock[0])
+    original = sr._vote
+    async def timed(voter, prompt, system, max_tokens, timeout_s, **options):
+        budgets.append(timeout_s)
+        clock[0] += (50.0, 40.0, delay)[len(budgets) - 1]
+        out = await original(voter, prompt, system, max_tokens, timeout_s, **options)
+        out["usage"] = {"input_tokens": 9, "output_tokens": 8}
+        return out
+    monkeypatch.setattr(sr, "_vote", timed)
+    result = _panel()
+    assert budgets == [120, 70, 30] and result["status"] == expected
+    assert result["usage"][sr.DEFAULT_READER_ID]["output_tokens"] == 8
+    if expected == "UNAVAILABLE":
+        assert result["reason"] == "CODING_PAIR_DEADLINE" and result["proposal"] is None
+
+
+def test_panel_deadline_before_super(monkeypatch):
+    _, u, s = _panel_voters(monkeypatch)
+    clock = [0.0]
+    monkeypatch.setattr(sr, "_monotonic", lambda: clock[0])
+    gate = sr.egress_gate
+    def slow(*a):
+        if u.calls:
+            clock[0] += 121
+        return gate(*a)
+    monkeypatch.setattr(sr, "egress_gate", slow)
+    assert _panel()["reason"] == "CODING_PAIR_DEADLINE" and not s.calls
+
+
+def test_panel_third_vote_holds_shared_slot_and_cancel_releases(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    p, u, s = _panel_voters(monkeypatch)
+    entered, proceed = threading.Event(), threading.Event()
+    original = s.vote
+    async def pause(**kwargs):
+        entered.set()
+        assert proceed.wait(5)
+        raise asyncio.CancelledError()
+    monkeypatch.setattr(s, "vote", pause)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(_panel)
+        try:
+            assert entered.wait(5)
+            assert _panel()["reason"] == "CODING_PAIR_BUSY"
+            pair = sr.coding_review_sync(QUESTION, declared="PUBLIC", reader_id=sr.ULTRA_READER_ID)
+            assert pair["reason"] == "CODING_PAIR_BUSY"
+            assert len(p.calls) == len(u.calls) == 1
+        finally:
+            proceed.set()
+        with pytest.raises(asyncio.CancelledError):
+            first.result(timeout=5)
+    monkeypatch.setattr(s, "vote", original)
+    assert _panel()["status"] == "ADMITTED"
+
+
+@pytest.mark.parametrize("mode", ["good", "missing", "remote", "ambiguous", "redirect",
+                                  "mismatch", "internal", "no_opt_in", "cloud_only", "other_host",
+                                  "bad_json", "oversize", "late", "weak"])
+def test_operator_cpu_pair(monkeypatch, mode):
+    import httpx
+    from packages.inference.src.voters import get_voter
+
+    assert get_voter(sr.CPU_READER_ID) is None
+    sent, reads, clock = [], [], [1.0]
+    monkeypatch.setattr(sr, "_monotonic", lambda: clock[0])
+    model = sr.CPU_PAIR[1][1]
+
+    def respond(request):
+        assert request.url.host == "127.0.0.1" and "authorization" not in request.headers
+        if request.method == "GET":
+            reads.append(request.url.path)
+            if mode == "redirect":
+                return httpx.Response(302, headers={"location": "https://example.invalid"})
+            if mode == "bad_json":
+                return httpx.Response(200, content=b"{")
+            if mode == "oversize":
+                return httpx.Response(200, content=b"x" * 1_000_001)
+            entry = {"name": model, "model": model}
+            if mode == "remote":
+                entry["remote_host"] = "https://example.invalid"
+            tags = [] if mode == "missing" else [entry] * (2 if mode == "ambiguous" else 1)
+            return httpx.Response(200, json={"models": tags})
+        assert request.method == "POST" and request.url.path == "/api/chat"
+        payload = json.loads(request.content)
+        sent.append(payload)
+        first = len(sent) == 1
+        if mode == "late" and not first:
+            clock[0] += 125
+        scores = _scores_text([1, 1, 0 if mode == "weak" else 1, 1],
+                              [c["id"] for c in sr.CODING_CHECKS])
+        return httpx.Response(200, json={
+            "model": "wrong" if mode == "mismatch" and not first else payload["model"],
+            "done": True, "done_reason": "stop", "prompt_eval_count": 21, "eval_count": 11,
+            "message": {"role": "assistant", "content": ANSWER if first else scores},
+        })
+
+    original = sr._coding_lookup
+    transport = httpx.MockTransport(respond)
+
+    def lookup(name):
+        voter = original(name)
+        monkeypatch.setitem(vars(voter), "_transport", transport)
+        return voter
+
+    monkeypatch.setattr(sr, "_coding_lookup", lookup)
+    monkeypatch.setenv("OLLAMA_API_KEY", "test-only")
+    monkeypatch.setenv("A11OY_OLLAMA_URL", "http://127.0.0.1:11434")
+    monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "0" if mode == "no_opt_in" else "1")
+    if mode == "cloud_only":
+        monkeypatch.delenv("A11OY_OLLAMA_URL")
+    if mode == "other_host":
+        monkeypatch.setenv("A11OY_OLLAMA_URL", "https://example.invalid")
+    result = sr.coding_review_sync(QUESTION, declared="INTERNAL" if mode == "internal" else "PUBLIC",
+                                   reader_id=sr.CPU_READER_ID)
+    assert result["public_route"] == "BLOCKED"
+    if mode in ("internal", "cloud_only", "other_host", "no_opt_in"):
+        assert not reads
+    else:
+        assert reads == ["/api/tags"]
+    if mode not in ("good", "weak", "mismatch", "late"):
+        assert not sent and result["proposal"] is None
+        return
+    assert [p["model"] for p in sent] == ["kimi-k3.1-pro:cloud", model]
+    assert "format" not in sent[0] and ANSWER in sent[1]["messages"][-1]["content"]
+    assert sent[1]["options"]["num_gpu"] == 0 and sent[1]["options"]["num_predict"] <= 256
+    assert sent[1]["format"]["properties"]["scores"]["required"] == [c["id"] for c in sr.CODING_CHECKS]
+    if mode != "good":
+        assert result["proposal"] is None and result["status"] != "ADMITTED"
+        if mode == "late":
+            assert result["reason"] == "CODING_PAIR_DEADLINE" and result["replay"] is None
+            assert result["usage"]["reader"]["output_tokens"] == 11
+        return
+    assert result["status"] == "ADMITTED" and result["proposal"] == ANSWER
+    digest = result["receipt"]["payload_digest"]
+    assert sr.replay_coding_review(result["replay"], payload_digest=digest, reader_id=sr.CPU_READER_ID,
+                                   task=QUESTION, proposal=ANSWER)["status"] == "ADMITTED"
+    with pytest.raises(ValueError, match="coding pair mismatch"):
+        sr.replay_coding_review(result["replay"], payload_digest=digest)
+
+
+def test_cpu_single_flight_and_cancellation_release(monkeypatch):
+    entered = asyncio.Event()
+    p = StubVoter(sr.DEFAULT_PROPOSER_ID, ANSWER, model_id=sr.CPU_PAIR[0][1])
+    r = StubVoter(sr.CPU_READER_ID, model_id=sr.CPU_PAIR[1][1])
+    calls = []
+
+    async def wait_for_inventory():
+        calls.append("preflight")
+        entered.set()
+        await asyncio.Event().wait()
+
+    r.preflight = wait_for_inventory
+
+    async def review():
+        return await sr.second_read(QUESTION, proposer=sr.DEFAULT_PROPOSER_ID, reader=sr.CPU_READER_ID,
+                                    require_coding_pair=True, declared="PUBLIC", checks=sr.CODING_CHECKS,
+                                    lookup={p.VOTER_ID: p, r.VOTER_ID: r}.get, dag=_dag())
+
+    async def exercise():
+        pending = asyncio.create_task(review())
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=2)
+            blocked = await review()
+            assert blocked["reason"] == "CODING_PAIR_BUSY" and blocked["answer"] is None
+            assert blocked["receipt"]["payload_digest"]
+        finally:
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+        assert sr._CODING_SLOT.acquire(blocking=False)
+        sr._CODING_SLOT.release()
+        assert calls == ["preflight"] and not p.calls and not r.calls
+
+    asyncio.run(exercise())
+
+
+def test_cpu_rejects_large_composed_prompt_and_releases_slot(monkeypatch):
+    p = StubVoter(sr.DEFAULT_PROPOSER_ID, "\u754c" * 990, model_id=sr.CPU_PAIR[0][1])
+    r = StubVoter(sr.CPU_READER_ID, model_id=sr.CPU_PAIR[1][1])
+
+    async def ready():
+        return True
+
+    r.preflight = ready
+    monkeypatch.setattr(sr, "_coding_lookup", {p.VOTER_ID: p, r.VOTER_ID: r}.get)
+    result = sr.coding_review_sync(QUESTION, declared="PUBLIC", reader_id=sr.CPU_READER_ID)
+    assert result["reason"] == "READER_PROMPT_TOO_LONG"
+    assert result["proposal"] is None and not r.calls and sr._CODING_SLOT.acquire(blocking=False)
+    sr._CODING_SLOT.release()

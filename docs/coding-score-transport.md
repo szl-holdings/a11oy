@@ -7,31 +7,46 @@ digest changes. Pack on the emitting side **before** any such conversion.
 
 ## Operator procedure
 
-In the repository Python environment, keep the matching receipt separately.
+Use this format for `coding_review_sync` with one reviewer. Keep two-reviewer
+panel records in Python with their own replay procedure.
+
+Keep the matching receipt separately.
 Retain its namespace, organ and sequence. Exclude prompts and generated code
 from the record. For a scored result from the [operator workflow](ollama-coding-review.md),
 run the following locally.
 
 ```python
-from tools.coding_score_transport import pack_score
-
-token = pack_score(review["replay"], payload_digest=review["receipt"]["payload_digest"])
+token = review["score_token"]
+if token is None:
+    raise ValueError("no scored review available")
 ```
 
 Store the string as an opaque JSON value. On the receiving Python side, look
-up the expected digest independently. Use the returned dictionary as the
-original replay input to the operator's scoring and policy checks.
+up the expected digest independently. Call `replay_packed_review` with the
+original task and the exact proposal from the coding helper. For a denied
+result pass `proposal=None`.
+The helper withholds denied drafts, so their text cannot be compared.
 
 ```python
-from tools.coding_score_transport import unpack_score
+from szl_second_reader import replay_packed_review
 
-saved_record = unpack_score(token, payload_digest=retained_receipt["payload_digest"])
+decision = replay_packed_review(
+    token,
+    payload_digest=retained_receipt["payload_digest"],
+    task=original_task,
+    proposal=original_proposal,
+)
 ```
 
-A successful decode proves only consistency with that digest. A rejected
-proposal can round-trip too. Always replay the score, check the original
-ordered models and weights, and independently test any draft. The string
-provides no confidentiality, authentication, execution rights or approval.
+Supply the original `reader_id`, `weights` and `max_proposal_chars` if
+the caller changed any defaults. Obtain them from the caller's policy.
+A mismatched digest, role, task, proposal, limit or scoring policy raises
+`ValueError`. Stop on any error. A valid denial returns `DENY`. An
+`ADMITTED` score still requires independent review and tests. The function
+returns the advisory decision without the code and makes no model calls.
+
+Use `unpack_score` alone only to inspect representation and digest consistency.
+The string provides no confidentiality, authentication, execution rights or approval.
 Never take a digest provided alongside an untrusted token as authoritative.
 If the input has already lost precision or its receipt is unavailable, stop
 and recover the original record. Do not guess at a repair.
