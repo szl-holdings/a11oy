@@ -992,3 +992,117 @@ assert sr._coding_lookup(sr.ULTRA_READER_ID).MODEL_ID == 'nemotron-3-ultra:cloud
 assert sr._default_lookup(sr.DEFAULT_PROPOSER_ID).MODEL_ID == 'kimi-k3.1-pro:cloud'
 assert sr._default_lookup(sr.ULTRA_READER_ID) is None
 """, str(tmp_path)], cwd=tmp_path, check=True, timeout=30)
+
+
+def _pair_fixture(monkeypatch):
+    checks = [check["id"] for check in sr.CODING_CHECKS]
+    planner = StubVoter(sr.DEFAULT_PROPOSER_ID, ANSWER, model_id="kimi-k3.1-pro:cloud")
+    critic = StubVoter(sr.DEFAULT_READER_ID, _scores_text([1.0] * 4, checks),
+                       model_id="nemotron-3.5-super:cloud")
+    monkeypatch.setattr(sr, "_default_lookup", {v.VOTER_ID: v for v in (planner, critic)}.get)
+    return planner, critic
+
+
+@pytest.mark.parametrize("stage", ["proposer", "reader"])
+def test_pair_excludes_overlapping_reviews_and_recovers(monkeypatch, stage):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    started, proceed = threading.Event(), threading.Event()
+    planner, critic = _pair_fixture(monkeypatch)
+    other, ultra = _ultra_stubs(monkeypatch)
+    voter = planner if stage == "proposer" else critic
+    original = voter.vote
+
+    async def pause(**kwargs):
+        started.set()
+        assert proceed.wait(5)
+        return await original(**kwargs)
+
+    monkeypatch.setattr(voter, "vote", pause)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(sr.coding_review_sync, QUESTION, declared="PUBLIC")
+        try:
+            assert started.wait(5)
+            busy = sr.coding_review_sync(QUESTION, declared="PUBLIC", reader_id=sr.ULTRA_READER_ID)
+            assert (busy["status"], busy["reason"]) == ("UNAVAILABLE", "CODING_PAIR_BUSY")
+            assert busy["receipt"]["payload_digest"] and busy["proposal"] is busy["replay"] is None
+            assert busy["usage"] == {"proposer": None, "reader": None}
+            assert not other.calls and not ultra.calls
+        finally:
+            proceed.set()
+        assert first.result(timeout=5)["proposal"] == ANSWER
+    assert sr.coding_review_sync(QUESTION, declared="PUBLIC", reader_id=sr.ULTRA_READER_ID)["proposal"] == ANSWER
+    assert len(planner.calls) == len(critic.calls) == len(other.calls) == len(ultra.calls) == 1
+
+
+@pytest.mark.parametrize("spent,review_time,expected", [
+    (120, 0, "proposer"), (80, 40, "reader"), (80, 39, "admit"),
+])
+def test_pair_uses_one_deadline_and_preserves_usage(monkeypatch, spent, review_time, expected):
+    _pair_fixture(monkeypatch)
+    clock, limits = [100.0], []
+    monkeypatch.setattr(sr, "_monotonic", lambda: clock[0])
+    original = sr._vote
+
+    async def timed(voter, prompt, system, max_tokens, timeout_s, **kwargs):
+        limits.append(timeout_s)
+        clock[0] += spent if len(limits) == 1 else review_time
+        result = await original(voter, prompt, system, max_tokens, timeout_s, **kwargs)
+        result["usage"] = {"input_tokens": 7, "output_tokens": 2}
+        return result
+
+    monkeypatch.setattr(sr, "_vote", timed)
+    out = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert limits == ([120.0] if expected == "proposer" else [120.0, 40.0])
+    assert out["usage"]["proposer"] == {"input_tokens": 7, "output_tokens": 2}
+    assert out["stage"] == expected
+    if expected == "admit":
+        assert out["proposal"] == ANSWER and out["replay"]["gm"] == 0.97
+    else:
+        assert out["status"] == "UNAVAILABLE" and out["reason"] == "CODING_PAIR_DEADLINE"
+        assert out["proposal"] is out["replay"] is None
+        assert (out["usage"]["reader"] is None) == (expected == "proposer")
+
+
+def test_pair_releases_slot_on_cancellation(monkeypatch):
+    planner, critic = _pair_fixture(monkeypatch)
+    original = planner.vote
+
+    async def cancelled(**kwargs):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(planner, "vote", cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    monkeypatch.setattr(planner, "vote", original)
+    assert sr.coding_review_sync(QUESTION, declared="PUBLIC")["proposal"] == ANSWER
+    assert len(critic.calls) == 1
+
+
+@pytest.mark.parametrize("seconds", [None, 0, -1, True, float("inf"), float("nan"), "120", pytest.param(10**500, id="huge")])
+def test_pair_refuses_invalid_timeout_before_dispatch(seconds):
+    with pytest.raises(ValueError, match="timeout_s"):
+        asyncio.run(sr.second_read(QUESTION, require_coding_pair=True, timeout_s=seconds,
+                                   lookup=lambda _: pytest.fail("unexpected lookup")))
+
+
+@pytest.mark.parametrize("expire_at", ["setup", "review_gate"])
+def test_pair_never_dispatches_after_local_checks_spend_deadline(monkeypatch, expire_at):
+    p, r = _pair_fixture(monkeypatch)
+    now = [100.0]
+    monkeypatch.setattr(sr, "_monotonic", lambda: now[0])
+    original = sr.egress_gate
+
+    def slow_gate(text, stage, declared=None):
+        verdict = original(text, stage, declared)
+        if stage == ("input_egress" if expire_at == "setup" else "reader_egress"):
+            now[0] += 120.0
+        return verdict
+
+    monkeypatch.setattr(sr, "egress_gate", slow_gate)
+    out = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert out["reason"] == "CODING_PAIR_DEADLINE"
+    assert out["proposal"] is out["replay"] is None
+    assert len(p.calls) == (0 if expire_at == "setup" else 1)
+    assert not r.calls
