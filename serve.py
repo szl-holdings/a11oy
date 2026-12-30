@@ -6418,7 +6418,9 @@ def _ouroboros_run_all_sync() -> dict:
             for line in stdout.splitlines():
                 line = line.strip()
                 header = re.fullmatch(r"\[([^\]\s]+\.py)\]", line)
-                if header or re.match(r"\[[^\s\]]*\.py(?:\b|$)", line) or line == "[]":
+                # Only the first bracket group can name a module. Whitespace
+                # invalidates a header but must still close the previous section.
+                if header or re.match(r"\[[^\]]*\.py\b", line, re.I) or re.fullmatch(r"\[\s*\]", line):
                     # A malformed header ends the previous section too; it may
                     # not attach its following status to the previous module.
                     current_section = None

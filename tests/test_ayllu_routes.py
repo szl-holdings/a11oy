@@ -275,13 +275,9 @@ def test_second_brain_route_exposes_compound_runtime_boundary(monkeypatch):
         lambda: {
             "mode": "live",
             "forge_profiles": {
-                "profiles": {
-                    "BrainNavigator-v1": {
-                        "expected_model": "khipu:latest",
-                        "served_model": "khipu:latest",
-                        "available": True,
-                    }
-                }
+                "catalog_state": "MODEL_CATALOG_OBSERVED",
+                "served_model_count": 1,
+                "profiles": {"BrainNavigator-v1": _catalog_profile("khipu:latest", True)},
             },
         },
     )

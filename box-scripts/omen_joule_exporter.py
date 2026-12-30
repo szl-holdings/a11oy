@@ -107,7 +107,10 @@ _last_sample = {}         # gpu_index -> last actual poll, counter and validity
 def _finite_nonnegative(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
     return number if math.isfinite(number) and number >= 0 else None
 
 
@@ -351,6 +354,8 @@ def _fetch_peer_engines():
                     complete = False
                     continue
                 data = json.loads(body.decode("utf-8", "strict"))
+            if data.get("peers_complete", True) is not True:
+                complete = False
             peer_engines = data.get("engines")
             if not isinstance(peer_engines, list) or not peer_engines:
                 complete = False
@@ -479,6 +484,10 @@ def _meter_json(*, now=None):
                 complete = False
                 continue  # local wins on name collision; never double-count
             seen.add(name)
+            raw_gpus = e.get("gpus")
+            if (not isinstance(raw_gpus, list) or not raw_gpus
+                    or any(not isinstance(g, dict) for g in raw_gpus)):
+                complete = False
             engines.append(_sanitize_peer_engine(e, now=now))
     measured = [_finite_nonnegative(e.get("joules")) for e in engines]
     estimated = [_finite_nonnegative(e.get("estimated_joules")) for e in engines]
@@ -493,6 +502,9 @@ def _meter_json(*, now=None):
         if any(v is not None for v in estimated) else None
     payload = {
         "engines": engines,
+        # An omitted peer is invisible to consumers recomputing GPU sums.
+        # False vetoes fleet totals. True alone never qualifies a reading.
+        "peers_complete": complete,
         "totals": {
             "joules": round(total, 3) if total is not None else None,
             "joules_method": "NVML_COUNTER_DELTA" if total is not None else None,

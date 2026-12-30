@@ -94,7 +94,8 @@ class RunnerResultsTests(unittest.TestCase):
         self.assertEqual(result["receipts"][0]["status"], "UNAVAILABLE")
 
     def test_malformed_header_cannot_attach_result_to_previous_module(self):
-        for header in ("[beta.py] trailing", "[]", "[beta.py", "[[beta.py]]"):
+        for header in ("[beta.py] trailing", "[]", "[beta.py", "[[beta.py]]",
+                       "[ beta.py]", "[two words.py]", "[\tbad.py", "[  ]", "[UNKNOWN.PY]"):
             with self.subTest(header=header):
                 result = self.run_output(f"[alpha.py]\n{header}\n Status: GREEN\n[beta.py]\n Status: GREEN\n")
                 self.assertEqual(result["receipts"][0]["status"], "UNAVAILABLE")
@@ -104,7 +105,7 @@ class RunnerResultsTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "GREEN")
 
     def test_bracketed_diagnostics_preserve_module_result(self):
-        result = self.run_output("[alpha.py]\n [v14 A3] OK tests\n [pass]\n Status: GREEN\n[beta.py]\n Status: GREEN\n")
+        result = self.run_output("[alpha.py]\n [v14 A3] OK tests\n [pass]\n [step 3] inspected example.py\n Status: GREEN\n[beta.py]\n Status: GREEN\n")
         self.assertEqual(result["verdict"], "GREEN")
 
     def test_real_formatter_roundtrip(self):
