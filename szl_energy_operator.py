@@ -1409,7 +1409,7 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None, *,
 
 
 def _probe_node(node: NodeCfg, catalog: list[frozenset[str]]) -> bool:
-    if node.require_catalog:
+    if getattr(node, "require_catalog", False):
         return _http_reachable(node.base_url, catalog=catalog, configured=node)
     return _http_reachable(node.base_url)
 
