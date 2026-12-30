@@ -228,7 +228,16 @@ def test_agent_page_has_one_owner_and_never_falls_back_to_spa(monkeypatch):
     assert page.status_code == 200
     assert "text/html" in page.headers["content-type"]
     assert 'id="voter-responses"' in page.text
-    assert 'fetch("/api/a11oy/v4/agent/ask"' in page.text
+    assert 'fetch("/api/a11oy/v4/agent/voters"' in page.text
+    assert "/v4/agent/ask" not in page.text and "<textarea" not in page.text
+    catalog = client.get("/api/a11oy/v4/agent/voters")
+    assert catalog.status_code == 200
+    assert catalog.headers["cache-control"] == "no-store"
+    entries = {v["voter_id"]: v for v in catalog.json()["voters"]}
+    assert entries["khipu-gguf"]["state"] == "RETIRED"
+    for voter_id in ("kimi-k3.1-pro", "nemotron-3.5-super"):
+        assert entries[voter_id]["status"] == "BLOCKED"
+        assert entries[voter_id]["hard_budget_admission"] == "UNAVAILABLE"
     assert page.headers["cache-control"] == "no-store"
     head = client.head("/agent")
     assert head.status_code == 200

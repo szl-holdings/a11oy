@@ -292,75 +292,133 @@ def test_qwen_local_returns_stub_when_vllm_unreachable():
     assert "STUB" in result["text"] or "stub" in result["text"].lower() or len(result["text"]) > 0
 
 
-def test_agent_page_renders_adversarial_vote_fields_as_text_only():
-    """Execute the served page script against a DOM that rejects HTML parsing.
-
-    A model response, error reason, or other API field must never become markup.
-    This test is local: Node runs the page JavaScript with a minimal DOM and a
-    synthetic response; it makes no browser or voter-network request.
-    """
+def test_agent_page_checks_only_catalog_and_never_forwards_input(monkeypatch):
+    """Run the rendered script against real handler JSON and a strict fake DOM."""
     import a11oy_v4_agent as agent_mod
 
+    def unexpected(*args, **kwargs):
+        raise AssertionError("a catalog check cannot vote or sign")
+
+    for voter in get_all_voters():
+        monkeypatch.setattr(voter, "vote", unexpected)
+    monkeypatch.setattr(agent_mod, "_make_receipt", unexpected)
+    response = asyncio.run(agent_mod._handle_voters(None))
+    assert response.headers["cache-control"] == "no-store"
+    catalog = json.loads(response.body)
     html = agent_mod._build_agent_html()
+    assert "<textarea" not in html and "/v4/agent/ask" not in html
+    assert '<a hidden id="cpu-lab">' in html
     script = html.split("<script>", 1)[1].split("</script>", 1)[0]
     program = r"""
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const good = GOOD_CATALOG;
 const source = SOURCE_SCRIPT;
-const attack = '<img src=x onerror="globalThis.__injected=true">';
-let htmlParseAttempts = 0;
-class Element {
-  constructor(tagName) {
-    this.tagName = tagName;
-    this.className = '';
-    this.children = [];
-    this.style = {};
-    this.value = '';
-    this._text = '';
-  }
-  set textContent(value) { this._text = String(value); this.children = []; }
-  get textContent() { return this._text + this.children.map(child => child.textContent).join(''); }
-  set innerHTML(_value) { htmlParseAttempts += 1; throw new Error('HTML parsing attempted'); }
-  replaceChildren(...children) { this._text = ''; this.children = children; }
-  appendChild(child) { this.children.push(child); return child; }
-}
-const nodes = new Map();
+const ids = good.voters.map(v => v.voter_id);
+const nodes = {
+  'check-catalog': {addEventListener(type, fn) { assert.equal(type, 'click'); this.click = fn; }},
+  'cpu-lab': {hidden: true, removeAttribute(name) { delete this[name]; }},
+  'voter-responses': {set innerHTML(_) { throw new Error('Unexpected markup'); }}
+};
 const document = {
-  createElement: tagName => new Element(tagName),
-  getElementById: id => {
-    if (!nodes.has(id)) nodes.set(id, new Element('div'));
-    return nodes.get(id);
-  },
-  querySelectorAll: () => [],
+  getElementById: id => nodes[id],
+  querySelectorAll: selector => {
+    assert.equal(selector, '.voter-cb');
+    return ids.map(value => ({value}));
+  }
 };
-document.getElementById('prompt-input').value = 'local test';
-const response = {
-  aggregator: {winner_id: attack, lambda_score: 0.5},
-  votes: [
-    {voter_id: attack, status: 'ok', text: attack, latency_ms: attack},
-    {voter_id: 'second', status: 'unavailable', reason: attack, latency_ms: null},
-  ],
-};
-const context = vm.createContext({document, fetch: async () => ({json: async () => response})});
+const calls = [];
+let reply, status, mime, timeout, deadline, active;
+const context = vm.createContext({
+  document, AbortController,
+  setTimeout(fn, ms) { deadline = fn; active = true; assert.equal(ms, 8000); return 1; },
+  clearTimeout(id) { assert.equal(id, 1); active = false; },
+  fetch: async (url, opts) => {
+    calls.push({url, opts});
+    if (timeout) deadline();
+    if (reply instanceof Error) throw reply;
+    return {status, headers: {get: () => mime}, json: async () => reply};
+  }
+});
 vm.runInContext(source, context);
+assert.equal(calls.length, 0);
+const btn = nodes['check-catalog'], link = nodes['cpu-lab'], note = nodes['voter-responses'];
+async function check(data, allowed, code = 200, type = 'application/json; charset=utf-8', late = false) {
+  reply = data; status = code; mime = type; timeout = late;
+  const before = calls.length;
+  const pending = btn.click();
+  assert.equal(btn.disabled, true);
+  assert.equal(link.hidden, true);
+  assert.equal(link.href, undefined);
+  await btn.click();
+  await pending;
+  assert.equal(calls.length, before + 1);
+  const {url, opts} = calls.at(-1);
+  assert.equal(url, '/api/a11oy/v4/agent/voters');
+  assert.equal(opts.method, 'GET');
+  assert.equal(opts.cache, 'no-store');
+  assert.equal(opts.redirect, 'error');
+  assert.equal(opts.body, undefined);
+  assert.equal(opts.signal.aborted, late);
+  assert.equal(btn.disabled, false);
+  assert.equal(active, false);
+  assert.equal(link.hidden, !allowed);
+  assert.equal(link.href, allowed ? '/command-centre#cpu-work' : undefined);
+  assert.match(note.textContent, allowed ? /Retirement confirmed/ : /unavailable or changed/);
+  assert(!note.textContent.includes('<img'));
+}
 (async () => {
-  await vm.runInContext('doAsk()', context);
-  assert.equal(htmlParseAttempts, 0);
-  const cards = document.getElementById('voter-responses').children;
-  assert.equal(cards.length, 2);
-  assert.deepEqual(cards.map(card => card.className), ['vr-card', 'vr-card']);
-  assert.equal(cards[0].children[0].children[0].textContent, attack);
-  assert.equal(cards[0].children[0].children[1].className, 'status-pill ok');
-  assert.equal(cards[0].children[0].children[2].textContent, attack + 'ms');
-  assert.equal(cards[0].children[1].textContent, attack);
-  assert.equal(cards[1].children[0].children[1].className, 'status-pill unavailable');
-  assert.equal(cards[1].children[1].textContent, attack);
-  assert.equal(document.getElementById('lambda-winner').textContent, attack + ' · Λ=0.500000');
-  assert.equal(context.__injected, undefined);
-  const tags = cards.flatMap(card => [card, ...card.children, ...card.children.flatMap(node => node.children)]);
-  assert(tags.every(node => node.tagName === 'div' || node.tagName === 'span'));
-})().catch(error => { process.stderr.write(String(error.stack || error)); process.exitCode = 1; });
-""".replace("SOURCE_SCRIPT", json.dumps(script))
+  await check(good, true);
+  await check(good, false, 503);
+  await check(good, false, 200, 'text/html');
+  await check(good, false, 200, 'application/json', true);
+  await check(new Error('offline'), false);
+  for (const value of [null, {}, [], {voters: null}, {...good, count: 0}]) await check(value, false);
+  const shuffled = structuredClone(good);
+  shuffled.voters.reverse();
+  await check(shuffled, true);
+  for (const change of [
+    d => d.voters.pop(),
+    d => d.voters[1] = d.voters[2],
+    d => d.voters[1] = null,
+    d => d.voters[1].voter_id = '<img src=x>',
+    d => d.voters[1].status = 'available',
+    d => d.voters[1].requires_operator = false,
+    d => d.voters[1].anonymous_permitted = true,
+    d => d.voters[1].hard_budget_admission = 'READY',
+    d => d.sovereign_default = 'other',
+    d => d.voters[0].state = 'ACTIVE',
+    d => d.voters[0].status = 'available',
+    d => d.voters[0].requires_operator = true,
+    d => d.voters[0].anonymous_permitted = false,
+    d => delete d.voters[0].hard_budget_admission,
+    d => d.voters[0].successor = null,
+    d => d.voters[0].successor.ui = '/unexpected',
+    d => d.voters[0].successor.path = '/unexpected',
+    d => d.voters[0].successor.method = 'GET',
+    d => d.voters[0].successor.authority = 'EXECUTE',
+    d => d.voters[0].successor.declared = 'PRIVATE',
+    d => d.voters[0].successor.automatic_forwarding = true,
+    d => d.voters[0].successor.public_share_acknowledged = false,
+    d => d.voters[0].successor.operator_authentication_required = false,
+    d => d.voters[0].successor.grounding_required = false,
+  ]) {
+    const broken = structuredClone(good);
+    change(broken);
+    await check(broken, false);
+  }
+  const inert = structuredClone(good);
+  inert.voters[0].reason = '<img src=x>';
+  await check(inert, true);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+""".replace("SOURCE_SCRIPT", json.dumps(script)).replace("GOOD_CATALOG", json.dumps(catalog))
     result = subprocess.run(["node", "-"], input=program, text=True, encoding="utf-8",
                             capture_output=True, timeout=15, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_legacy_agent_file_points_to_canonical_catalog_only():
+    page = (_REPO / "agent.html").read_text(encoding="utf-8")
+    assert 'href="/agent"' in page
+    for forbidden in ("<script", "<form", "<textarea", "/agent/ask", "fetch("):
+        assert forbidden not in page
