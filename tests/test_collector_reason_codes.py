@@ -433,5 +433,87 @@ class CollectorReasonCodes(unittest.TestCase):
         self.assertEqual(str(caught.exception), "READ_RESPONSE_UNAVAILABLE")
 
 
+class ExecutionBindingTimes(unittest.TestCase):
+    """Use only fixture metadata. No credential reads or network requests."""
+
+    def setUp(self):
+        from tools import check_execution_binding_times as times
+        self.times = times
+        self.left = "2024-01-01T00:00:00Z"
+        self.right = "2023-12-31T19:00:00.000000-05:00"
+        self.pages = [{"total_count": 2, "secrets": [{"name": name, "updated_at": self.left}]}
+                      for name in times.FIELDS.values()]
+        self.rows = [{"key": name, "updated_at": self.right} for name in times.FIELDS.values()]
+
+    def report(self):
+        result = self.times.diagnose(self.pages, self.rows)
+        self.assertIs(result["execution_authorized"], False)
+        self.assertIs(result["binding_verified"], False)
+        self.assertEqual(result["export_lookup"], "NOT_REQUESTED")
+        return result["order"]
+
+    def test_independent_ordering(self):
+        self.assertEqual(self.report(), {"operator": "SAME_TIMESTAMP", "tenant": "SAME_TIMESTAMP"})
+        self.rows[0]["updated_at"] = "2023-12-31T23:59:59Z"
+        self.rows[1]["updated_at"] = "2024-01-01T00:00:00.000001+00:00"
+        self.assertEqual(self.report(), {"operator": "GITHUB_NEWER", "tenant": "SPACE_NEWER"})
+
+    def test_unusable_dates_are_unknown(self):
+        for bad in (None, True, {}, "2024-02-30T00:00:00Z", "2024-01-01T00:00:00",
+                    "2024-01-01T00:00:00.1234567Z", "2024-01-01T00:00:00-00:00",
+                    "2024-01-01T00:00:00+00:61", self.left + "\n", "0001-01-01T00:00:00+01:00"):
+            with self.subTest(value=bad):
+                self.rows[0]["updated_at"] = bad
+                self.assertEqual(self.report()["operator"], "TIMESTAMP_UNAVAILABLE")
+
+    def test_missing_is_distinct_from_unreadable(self):
+        self.rows.pop()
+        self.assertEqual(self.report()["tenant"], "NOT_LISTED_IN_SPACE")
+        self.pages.pop(0)
+        self.pages[0]["total_count"] = 1
+        self.assertEqual(self.report()["operator"], "NOT_LISTED_IN_GITHUB")
+        self.rows = []
+        self.assertEqual(self.report()["operator"], "NOT_LISTED_IN_EITHER")
+        self.rows = None
+        self.assertEqual(self.report()["operator"], "INVENTORY_UNAVAILABLE")
+
+    def test_changed_count_partial_and_duplicate_pages(self):
+        first, last = self.pages
+        for pages in ([], [first], [first, first], [first, dict(last, total_count=3)],
+                      [dict(first, total_count=True)], None, [{}], [None]):
+            self.pages = pages
+            self.assertEqual(set(self.report().values()), {"INVENTORY_UNAVAILABLE"})
+
+    def test_duplicate_and_malformed_space_rows(self):
+        first, last = self.rows
+        for rows in ([first, first], [last, {}], [None], {}, [dict(first, key=3)]):
+            self.rows = rows
+            self.assertEqual(self.report()["operator"], "INVENTORY_UNAVAILABLE")
+
+    def test_cli_prevents_data_and_error_echo(self):
+        t = self.times
+        self.rows[0]["description"] = "private fixture"
+        valid = json.dumps(self.rows).encode()
+        for second in (valid, b'[{"key":"a","key":"b"}]', b'not json',
+                       t.subprocess.TimeoutExpired("private fixture", 30), FileNotFoundError()):
+            def reply(raw):
+                return raw if isinstance(raw, Exception) else mock.Mock(stdout=raw)
+            outputs = [reply(json.dumps(self.pages).encode()), reply(second)]
+            with mock.patch.object(t.shutil, "which", side_effect=["gh", "hf.cmd"]), \
+                    mock.patch.object(t.subprocess, "run", side_effect=outputs) as run, \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                status = t.main()
+            self.assertEqual(status, 0 if second == valid else 2)
+            self.assertFalse(json.loads(out.getvalue())["binding_verified"])
+            self.assertNotIn("private fixture", out.getvalue())
+            self.assertNotIn(self.left, out.getvalue())
+            self.assertEqual(run.call_args_list[0].args[0], t.GITHUB)
+            self.assertEqual(run.call_args_list[1].args[0], ("hf.cmd", *t.SPACE[1:]))
+            for call in run.call_args_list:
+                self.assertEqual(call.kwargs["stderr"], t.subprocess.DEVNULL)
+                self.assertEqual(call.kwargs["timeout"], 30)
+                self.assertFalse(call.kwargs.get("shell", False))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
