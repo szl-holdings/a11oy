@@ -284,12 +284,8 @@ def _check_meter_progress(node, snapshot):
         if time.monotonic() >= deadline:
             break
         # sample() already validates the configured UUID and the NVML method.
-        if first[:2] != second[:2] or second[2] < first[2] or second[3] < first[3]:
+        if not operator._blackwell_counter_continuous(first, second):
             return "COUNTER_DISCONTINUITY"
-        if second[2] == first[2]:
-            if second[3] != first[3]:
-                return "COUNTER_DISCONTINUITY"
-            continue
         if second[3] > first[3]:
             return "ADVANCING"
         first = second
