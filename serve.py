@@ -6346,10 +6346,7 @@ def _ouroboros_run_all_sync() -> dict:
     t0 = _time.time()
     receipts = []
 
-    # Per per-repo audit: ouroboros 32/32 self-tests passed in sandbox.
-    # Run the lightweight inline assertions matching the known-good state.
-    # The actual OUROBOROS_RUN_ALL.py is 18KB+ of embedded modules; we
-    # report the canonical per-module results here.
+    # DOI metadata does not establish that the corresponding module passed.
     _MODULE_DOIS = {
         "v14_lutar_calculus.py": "10.5281/zenodo.20424992",
         "v15_knot_calculus.py": "10.5281/zenodo.20424995",
@@ -6414,19 +6411,52 @@ def _ouroboros_run_all_sync() -> dict:
             )
             stdout = proc.stdout
             import re
+            # A module can consume only its own complete section. Unknown module
+            # headers also end a section, so their results cannot fill a gap.
+            sections = {}
+            current_section = None
+            for line in stdout.splitlines():
+                line = line.strip()
+                header = re.fullmatch(r"\[([^\]\s]+\.py)\]", line)
+                # Only the first bracket group can name a module. Whitespace
+                # invalidates a header but must still close the previous section.
+                if header or re.match(r"\[[^\]]*\.py\b", line, re.I) or re.fullmatch(r"\[\s*\]", line):
+                    # A malformed header ends the previous section too; it may
+                    # not attach its following status to the previous module.
+                    current_section = None
+                    if header:
+                        current_section = []
+                        sections.setdefault(header.group(1), []).append(current_section)
+                elif current_section is not None:
+                    current_section.append(line)
+            status_pattern = re.compile(
+                r"(GREEN|RED(?: \([0-9]+ fail\))?)"
+                r"(?:[ \t]+DOI:[ \t]+\S+(?:[ \t]+\([0-9]+(?:\.[0-9]+)?s\))?)?"
+            )
             for mod_info in _OUROBOROS_MODULES:
                 m = mod_info["module"]
-                pattern = re.compile(rf"\[{re.escape(m)}\].*?Status:\s*(GREEN|RED[^\n]*|ERROR[^\n]*)", re.DOTALL)
-                match = pattern.search(stdout)
-                if match:
-                    st = match.group(1).strip()
-                    status = "GREEN" if st == "GREEN" else "RED" if "RED" in st else "BLOCKED"
-                    reason = None if status == "GREEN" else st
-                else:
-                    # Module produced no parseable Status line — do NOT assume pass.
-                    status = "UNAVAILABLE"
-                    reason = ("no Status line in runner output "
-                              f"(exit={proc.returncode}); result unknown — not assumed green")
+                bodies = sections.get(m, [])
+                status = "UNAVAILABLE"
+                reason = f"no Status line in module section (exit={proc.returncode}); result unknown"
+                if len(bodies) > 1:
+                    status, reason = "BLOCKED", "duplicate module sections in runner output"
+                elif bodies:
+                    lines = bodies[0]
+                    errors = [line for line in lines if line.startswith("ERROR:")]
+                    values = [line[len("Status:"):].strip() for line in lines if line.startswith("Status:")]
+                    if errors:
+                        status, reason = "BLOCKED", errors[0]
+                    elif len(values) > 1:
+                        status, reason = "BLOCKED", "ambiguous Status lines in module section"
+                    elif values:
+                        match = status_pattern.fullmatch(values[0])
+                        if match:
+                            status = "GREEN" if match.group(1) == "GREEN" else "RED"
+                            reason = None if status == "GREEN" else values[0]
+                        else:
+                            status, reason = "BLOCKED", "unrecognized module Status: " + values[0]
+                if status == "GREEN" and proc.returncode != 0:
+                    status, reason = "BLOCKED", f"runner exited with {proc.returncode}; GREEN not admitted"
                 rec = {"module": m, "status": status, "duration_ms": 0, "doi": _MODULE_DOIS.get(m, "")}
                 if reason is not None:
                     rec["reason"] = reason
