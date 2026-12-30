@@ -1644,6 +1644,8 @@ def test_coding_reply_issue_stops_at_the_failing_role(monkeypatch, at, stage, pa
     import httpx
     from packages.inference.src.voters import get_voter
 
+    dag = RecordingDag()
+    monkeypatch.setattr(szl_khipu, "get_dag", lambda *args: dag)
     sent = []
     scores = _scores_text([1.0] * 4, [item["id"] for item in sr.CODING_CHECKS])
 
@@ -1678,7 +1680,10 @@ def test_coding_reply_issue_stops_at_the_failing_role(monkeypatch, at, stage, pa
     assert review.get("score_token") is None and review["public_route"] == "BLOCKED"
     assert not any(secret in json.dumps(review) for secret in ("private_marker", "private_piece"))
     assert sum(v is not None for v in review["usage"].values()) == at - 1
-    assert review["receipt"]["payload_digest"]
+    payload = dag.payloads[-1]
+    assert (payload["stage"], payload["reason"]) == (stage, reason)
+    assert review["receipt"]["payload_digest"] == szl_khipu.KhipuDAG._digest(payload)
+    assert not any(part in json.dumps(payload) for part in ("private_marker", "private_piece"))
 
 
 def test_coding_reply_issue_does_not_infer_codes_from_descriptions():
@@ -1686,3 +1691,17 @@ def test_coding_reply_issue_does_not_infer_codes_from_descriptions():
         assert sr._response_issue({"status": "error", "reason": "REPLY_EMPTY",
                                    "response_issue": code}) is None
     assert sr._response_issue({"status": "ok", "response_issue": "REPLY_EMPTY"}) is None
+
+
+@pytest.mark.parametrize("role", ["proposer", "reader"])
+def test_ordinary_voter_failures_preserve_generic_receipt_reason(role):
+    class Rejected(StubVoter):
+        async def vote(self, **kwargs):
+            return {"status": "error", "text": None, "reason": "private_detail",
+                    "response_issue": "REPLY_TRUNCATED"}
+
+    dag = RecordingDag()
+    result, _, _, _ = _run(dag=dag, **{role: Rejected("rejected")})
+    assert result["status"] == "UNAVAILABLE"
+    assert result["reason"] == dag.payloads[-1]["reason"] == role.upper() + "_ERROR"
+    assert "private_detail" not in json.dumps(dag.payloads)
