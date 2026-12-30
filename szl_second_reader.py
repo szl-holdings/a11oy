@@ -32,7 +32,7 @@ unparseable reader output are UNAVAILABLE or BLOCKED, never a score of zero
 presented as a measurement.
 
 The operator library registers Kimi K3.1 Pro and Nemotron 3.5 Super.
-Only the explicit coding helper can select Nemotron 3 Ultra as an alternative.
+The coding helper can also select Ultra or the loopback CPU reader.
 The Ollama voters require A11OY_OLLAMA_URL or OLLAMA_API_KEY, and explicit
 cloud opt-in.
 coding_review_sync uses fixed checks and returns a proposal
@@ -66,12 +66,14 @@ CODING_PAIR = ((DEFAULT_PROPOSER_ID, "kimi-k3.1-pro:cloud"),
                (DEFAULT_READER_ID, "nemotron-3.5-super:cloud"))
 ULTRA_READER_ID = "nemotron-3-ultra"
 ULTRA_PAIR = (CODING_PAIR[0], (ULTRA_READER_ID, "nemotron-3-ultra:cloud"))
+CPU_READER_ID = "szl-nemotron-manual"
+CPU_PAIR = (CODING_PAIR[0], (CPU_READER_ID, "szl-nemotron-manual:cpu"))
 RECEIPT_ORGAN = "second-reader"
 PUBLIC_ROUTE = "BLOCKED"
 MAX_PROMPT_CHARS = 4096
 MAX_ANSWER_CHARS = 16000
 DEFAULT_TIMEOUT_S = 120.0
-# Super and Ultra share the same Kimi proposer. Never queue behind an active pair.
+# All coding readers share the same Kimi proposer. Never queue behind an active pair.
 _CODING_SLOT = threading.BoundedSemaphore(1)
 DEFAULT_PROPOSER_MAX_TOKENS = 1024
 # Measured 2026-12-28 on forever-home Ollama: at 1024 tokens Nemotron 3.5 Super spent the
@@ -290,6 +292,9 @@ def _default_lookup(voter_id: str) -> Any:
 
 def _coding_lookup(voter_id: str) -> Any:
     # Deliberately outside the shared registry and public fan-out.
+    if voter_id == CPU_READER_ID:
+        from packages.inference.src.voters.ollama_voter import NemotronCPUReader
+        return NemotronCPUReader()
     if voter_id == ULTRA_READER_ID:
         from packages.inference.src.voters.ollama_voter import Nemotron3UltraVoter
         return Nemotron3UltraVoter()
@@ -461,7 +466,9 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
             raise ValueError("declared must be one of %s" % ", ".join(SENSITIVITY))
         declared = declared.upper()
     ultra = require_coding_pair and type(reader) is str and reader == ULTRA_READER_ID
-    lookup = lookup or (_coding_lookup if ultra else _default_lookup)
+    cpu = require_coding_pair and type(reader) is str and reader == CPU_READER_ID
+    public_only = ultra or cpu
+    lookup = lookup or (_coding_lookup if public_only else _default_lookup)
     dag = dag if dag is not None else szl_khipu.get_dag(RECEIPT_ORGAN, ns)
     checks_sha256 = _sha256(json.dumps(frozen, sort_keys=True,
                                        separators=(",", ":")))
@@ -529,7 +536,7 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         return finish(szl_verify_nine.BLOCKED, "input_egress",
                       _egress_reason(result["gates"]["input_egress"]))
 
-    if ultra and (declared != "PUBLIC" or result["gates"]["input_egress"]["class"] != "PUBLIC"):
+    if public_only and (declared != "PUBLIC" or result["gates"]["input_egress"]["class"] != "PUBLIC"):
         return finish(szl_verify_nine.BLOCKED, "input_egress", "PUBLIC_TASK_REQUIRED")
 
     proposer_obj, proposer_id, problem = _resolve(proposer, lookup)
@@ -544,7 +551,7 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         return finish(szl_verify_nine.UNAVAILABLE, "reader", reader_problem)
 
     def pair_matches() -> bool:
-        expected = ULTRA_PAIR if ultra else CODING_PAIR
+        expected = CPU_PAIR if cpu else ULTRA_PAIR if ultra else CODING_PAIR
         actual = tuple((getattr(obj, "VOTER_ID", None), getattr(obj, "MODEL_ID", None))
                        for obj in (proposer_obj, reader_obj))
         return actual == expected and (proposer_id, reader_id) == (expected[0][0], expected[1][0])
@@ -569,6 +576,24 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     if deadline is not None and not _CODING_SLOT.acquire(blocking=False):
         return finish(szl_verify_nine.UNAVAILABLE, "setup", "CODING_PAIR_BUSY")
     try:
+        if cpu:
+            # Reserve space for one output character before paying for a proposal.
+            if len(_reader_prompt(prompt, "x", frozen).encode("utf-8")) > 3328:
+                return finish(szl_verify_nine.BLOCKED, "setup", "READER_PROMPT_TOO_LONG")
+            budget = deadline - _monotonic()
+            if budget <= 0:
+                return finish(szl_verify_nine.UNAVAILABLE, "setup", "CODING_PAIR_DEADLINE")
+            try:
+                ready = await asyncio.wait_for(reader_obj.preflight(), timeout=min(5.0, budget))
+            except Exception:
+                ready = False
+            if _monotonic() >= deadline:
+                return finish(szl_verify_nine.UNAVAILABLE, "setup", "CODING_PAIR_DEADLINE")
+            if ready is not True:
+                return finish(szl_verify_nine.UNAVAILABLE, "setup", "CPU_READER_UNAVAILABLE")
+            if not pair_matches():
+                return finish(szl_verify_nine.BLOCKED, "setup", "CODING_PAIR_MISMATCH")
+
         remaining = timeout_s if deadline is None else deadline - _monotonic()
         if deadline is not None and remaining <= 0:
             return finish(szl_verify_nine.UNAVAILABLE, "proposer", "CODING_PAIR_DEADLINE")
@@ -600,11 +625,12 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         if result["gates"]["reader_egress"]["decision"] != "PASS":
             return finish(szl_verify_nine.BLOCKED, "reader_egress",
                           _egress_reason(result["gates"]["reader_egress"]))
-        if ultra and result["gates"]["reader_egress"]["class"] != "PUBLIC":
+        if public_only and result["gates"]["reader_egress"]["class"] != "PUBLIC":
             return finish(szl_verify_nine.BLOCKED, "reader_egress", "PUBLIC_TASK_REQUIRED")
         if require_coding_pair and not pair_matches():
             return finish(szl_verify_nine.BLOCKED, "reader", "CODING_PAIR_MISMATCH")
-        if len(reader_prompt) > MAX_PROMPT_CHARS:
+        if (len(reader_prompt) > MAX_PROMPT_CHARS
+                or (cpu and len(reader_prompt.encode("utf-8")) > 3328)):
             return finish(szl_verify_nine.BLOCKED, "reader", "READER_PROMPT_TOO_LONG")
         result["answer"] = answer
 
@@ -643,8 +669,10 @@ def second_read_sync(prompt: str, **kwargs: Any) -> dict:
 
 
 def _coding_pair(reader_id: str):
-    if type(reader_id) is not str or reader_id not in (DEFAULT_READER_ID, ULTRA_READER_ID):
+    if type(reader_id) is not str or reader_id not in (DEFAULT_READER_ID, ULTRA_READER_ID, CPU_READER_ID):
         raise ValueError("unsupported coding reader")
+    if reader_id == CPU_READER_ID:
+        return CPU_PAIR
     return ULTRA_PAIR if reader_id == ULTRA_READER_ID else CODING_PAIR
 
 

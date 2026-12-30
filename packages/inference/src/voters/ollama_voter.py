@@ -220,6 +220,7 @@ class OllamaChatVoter(BaseVoter):
             "options": {"num_predict": max_tokens, "temperature": float(temperature)},
         }
 
+        self._configure_request(payload)
         try:
             raw = await asyncio.wait_for(
                 self._post(url, payload, headers), timeout=self.TIMEOUT_SECONDS
@@ -271,6 +272,9 @@ class OllamaChatVoter(BaseVoter):
         # Keep counters with this response. Registry voters are shared between requests.
         return content.strip(), token_usage(body.get("prompt_eval_count"), body.get("eval_count"))
 
+    def _configure_request(self, payload: Dict[str, Any]) -> None:
+        """Optional per-voter settings for the current request only."""
+
     async def _post(
         self, url: str, payload: Dict[str, Any], headers: Optional[Dict[str, str]] = None
     ) -> bytes:
@@ -304,6 +308,57 @@ class OllamaChatVoter(BaseVoter):
                     if len(raw) > MAX_RESPONSE_BYTES:
                         raise RuntimeError("Ollama response exceeds the size bound")
                 return bytes(raw)
+
+
+class NemotronCPUReader(OllamaChatVoter):
+    """Explicit operator-only reviewer. No registry entry or cloud fallback."""
+
+    VOTER_ID = "szl-nemotron-manual"
+    MODEL_ID = "szl-nemotron-manual:cpu"
+    ENV_VARS = [OLLAMA_URL_ENV]
+    PROVIDER = "Ollama (loopback CPU)"
+    CONTEXT_WINDOW = 4096
+    _URL = "http://127.0.0.1:11434/api/chat"
+
+    def route(self) -> Tuple[str, Dict[str, str], str]:
+        if ollama_chat_url(os.environ.get(OLLAMA_URL_ENV, "")) != self._URL:
+            raise ValueError("CPU review requires the local Ollama endpoint")
+        return self._URL, {}, self.MODEL_ID
+
+    async def preflight(self) -> bool:
+        if not self.is_available():
+            return False
+        url, _, model = self.route()
+        async with httpx.AsyncClient(transport=self._transport, timeout=5.0,
+                                     trust_env=False, follow_redirects=False) as client:
+            async with client.stream("GET", url.removesuffix("chat") + "tags",
+                                     headers={"Accept-Encoding": "identity"}) as response:
+                if (response.status_code != 200 or
+                        response.headers.get("content-encoding", "identity").lower() != "identity"):
+                    return False
+                data = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if len(data) + len(chunk) > MAX_RESPONSE_BYTES:
+                        return False
+                    data.extend(chunk)
+        tags = json.loads(data, object_pairs_hook=_object_without_duplicate_keys)
+        if not isinstance(tags, dict) or not isinstance(tags.get("models"), list):
+            return False
+        matches = [m for m in tags["models"] if isinstance(m, dict) and m.get("name") == model]
+        return (len(matches) == 1 and not matches[0].get("remote_host")
+                and not matches[0].get("remote_model")
+                and matches[0].get("model", model) == model)
+
+    def _configure_request(self, payload: Dict[str, Any]) -> None:
+        checks = ("task", "correctness", "boundaries", "tests")
+        scores = {"type": "object", "additionalProperties": False, "required": list(checks),
+                  "properties": {k: {"type": "number", "minimum": 0, "maximum": 1}
+                                 for k in checks}}
+        payload["format"] = {"type": "object", "additionalProperties": False,
+                             "required": ["scores"], "properties": {"scores": scores}}
+        opts = payload["options"]
+        opts.update(num_gpu=0, num_thread=4, num_ctx=self.CONTEXT_WINDOW,
+                    num_predict=min(opts["num_predict"], 256))
 
 
 class KimiK31ProVoter(OllamaChatVoter):
