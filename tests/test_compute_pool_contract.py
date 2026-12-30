@@ -484,7 +484,8 @@ def test_home_checks_upstream_model_and_is_never_an_ollama_anchor(
 
     bh = home_pin
     # A real timestamp can contain the private port digits in its microseconds.
-    monkeypatch.setattr(bh, "_now_iso", lambda: "2026-07-16T20:00:00+00:00")
+    cached_at = "2026-07-16T20:00:00+00:00"
+    monkeypatch.setattr(bh, "_now_iso", lambda: cached_at)
     monkeypatch.delenv("A11OY_COMPUTE_POOL_RECEIPT_DIR", raising=False)
     monkeypatch.setenv("A11OY_GPU_NODE_BLACKWELL_PRIMARY_IP", "example.invalid")
     connection = MagicMock()
@@ -499,6 +500,7 @@ def test_home_checks_upstream_model_and_is_never_an_ollama_anchor(
     response.read.return_value = body
     cache = bh.TTLCache()
     pool = bh.probe_fabric_pool(cache=cache, timeout=0.4)
+    assert pool["cached_at"] == cached_at
     connection.assert_called_once_with("127.0.0.1", 19765, timeout=0.4)
     conn.request.assert_called_once_with("GET", "/v1/models", headers={"Accept": "application/json"})
     conn.close.assert_called_once()

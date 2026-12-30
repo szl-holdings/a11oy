@@ -238,6 +238,9 @@ neither sees the other's score. They may still make correlated errors.
 Both reviewers score even if Ultra returns a valid low score. An unscored
 first review stops the operation. A failed or missing second review cannot
 release a draft. All three calls share the same process-local slot and 120-second deadline.
+Before requesting a proposal, the panel checks all three registered identities
+and voting methods locally. It looks up Super again after Ultra finishes.
+These checks cannot establish provider sign-in, quota or live availability.
 The maximum is one proposal and two reviews, each subject
 to the existing cloud opt-in, text limits and token limits. Use a short
 explicit proposal limit to leave room for the task and the rubric.
