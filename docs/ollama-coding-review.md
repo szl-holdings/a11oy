@@ -128,7 +128,10 @@ A proposal can contain errors even if the reader assigned full marks.
 
 ## Replay
 
-For a scored decision retain only `review["replay"]` and separately preserve
+For a scored `coding_review_sync` result, retain `review["score_token"]` for the
+[JavaScript handoff](coding-score-transport.md) or `review["replay"]` in
+Python. A token can carry a denial. An unscored or blocked review has
+no token. A packing failure withholds the draft. Separately preserve
 the matching Khipu receipt. Obtain its payload digest from the retained
 receipt for the same namespace, organ and sequence. Never accept an expected
 digest supplied by the record under test. The in-process DAG does not survive

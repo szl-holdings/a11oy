@@ -748,8 +748,11 @@ def coding_review_sync(task: str, *, declared: str, weights=None,
         "advisory", "public_route", "status", "reason", "stage", "receipt", "replay")}
     result["usage"] = out["usage"]
     result["proposal"] = None
+    result["score_token"] = None
     if out["stage"] == "admit":
         try:
+            from tools.coding_score_transport import pack_score
+
             record = out["replay"]
             replay = replay_coding_review(
                 record, payload_digest=out["receipt"]["payload_digest"],
@@ -760,13 +763,40 @@ def coding_review_sync(task: str, *, declared: str, weights=None,
                     or record.get("usage", {"proposer": None, "reader": None}) != out["usage"]
                     or out["status"] != replay["status"] or replay["admit"] != out["admit"]):
                 raise ValueError("inconsistent coding review")
-        except (KeyError, TypeError, ValueError):
+            result["score_token"] = pack_score(record, payload_digest=out["receipt"]["payload_digest"])
+        except (ImportError, KeyError, TypeError, ValueError):
             result.update(status=szl_verify_nine.BLOCKED, stage="replay",
                           reason="CODING_REPLAY_MISMATCH")
             return result
         if replay["status"] == szl_verify_nine.ADMITTED:
             result["proposal"] = out["answer"]
     return result
+
+
+def replay_packed_review(value: str, *, payload_digest: str, task: str, proposal: Optional[str],
+                         weights=None, reader_id: str = DEFAULT_READER_ID,
+                         max_proposal_chars: Optional[int] = None) -> dict:
+    """Replay the operator's transported coding verdict against the original inputs.
+
+    Supply the retained receipt digest and caller policy independently. For an
+    admitted result pass the exact proposed text. For a denial the coding helper
+    withholds the text, so only the task, policy and score can be replayed.
+    This returns an advisory verdict and never releases or runs a proposal.
+    """
+    from tools.coding_score_transport import unpack_score
+
+    record = unpack_score(value, payload_digest=payload_digest)
+    if type(task) is not str or not task.strip():
+        raise ValueError("original coding task required")
+    if record["status"] == szl_verify_nine.ADMITTED:
+        if type(proposal) is not str or not proposal.strip():
+            raise ValueError("original coding proposal required")
+    elif record["status"] != szl_verify_nine.DENY or proposal is not None:
+        raise ValueError("unexpected coding outcome or proposal")
+    return replay_coding_review(
+        record, payload_digest=payload_digest, task=task, proposal=proposal,
+        weights=weights, reader_id=reader_id, max_proposal_chars=max_proposal_chars,
+    )
 
 
 _PANEL_KIND = "szl.coding-panel/v1"
