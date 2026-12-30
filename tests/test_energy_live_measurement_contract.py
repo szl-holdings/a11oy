@@ -426,12 +426,39 @@ const scheduled = {...live, poll(endpoint, ms, data, opts) {
 }};
 mount({stage, THREE, live:scheduled, label, container:document.body});
 assert.equal(requests.size, 3);
+let sheetTop = 735;
+document.body.getBoundingClientRect = () => ({bottom:844, height:844});
+_show.el.getBoundingClientRect = () => ({top:sheetTop});
+const observers = new Set(), listeners = new Set();
+const media = {matches:true, addEventListener:(_,fn)=>listeners.add(fn),
+               removeEventListener:(_,fn)=>listeners.delete(fn)};
+globalThis.matchMedia = query => { assert.equal(query, "(max-width: 640px)"); return media; };
+globalThis.ResizeObserver = class {
+  constructor(fn) { this.notify = fn; this.targets = new Set(); observers.add(this); }
+  observe(target) { this.targets.add(target); }
+  disconnect() { observers.delete(this); }
+};
 const toggle = _show.pills.children[0];
 for (let i=0; i<2; ++i) {
   requests.get(MESH_EP).data(fleet, ok);
   frames[0]();
   toggle.onclick();
   assert.equal(_charts.count, 18);
+  const grid = document.body.children.find(c => c.className === "szl3d-showcase-hud");
+  assert.equal(grid.style.bottom, "109px");
+  assert.equal(observers.size, 1);
+  const watcher = [...observers][0];
+  assert.deepEqual(watcher.targets, new Set([_show.el, document.body]));
+  sheetTop = 320;
+  watcher.notify();
+  assert.equal(grid.style.bottom, "524px");
+  assert.equal(grid.style.maxHeight, "320px");
+  media.matches = false;
+  listeners.forEach(fn => fn());
+  assert.equal(grid.style.bottom, "0px");
+  assert.equal(grid.style.maxHeight, "46%");
+  sheetTop = 735;
+  media.matches = true;
   assert.equal(requests.size, 6);
   assert.equal(frames.length, 1);
   const chart = _charts.cards.find(c => c.id === "power-gauge");
@@ -445,6 +472,8 @@ for (let i=0; i<2; ++i) {
   data({...fleet, total_watts:0}, ok);
   assert.equal(chart.card.children[1].textContent, "0.00 W");
   toggle.onclick();
+  assert.equal(observers.size, 0);
+  assert.equal(listeners.size, 0);
   assert.equal(requests.size, 3);
   assert.equal(stage.scene.children.length, 1);
 }

@@ -998,7 +998,7 @@ function _addChartSwitch(ctx) {
       _show.setExpanded(false);
       _root.visible = false;
       // Use this surface's frame callback and legend. Only one view polls at a time.
-      _charts = buildShowcase({...ctx, embedded:true});
+      _charts = buildShowcase({...ctx, embedded:true, panel:_show.el});
     }
     toggle.textContent = _charts ? "View meter" : "View charts";
     toggle.setAttribute("aria-pressed", String(!!_charts));
