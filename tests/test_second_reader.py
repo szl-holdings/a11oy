@@ -704,7 +704,7 @@ def test_registered_coding_pair_over_mock_http(monkeypatch):
         })
 
     for name in (sr.DEFAULT_PROPOSER_ID, sr.DEFAULT_READER_ID):
-        monkeypatch.setattr(get_voter(name), "_transport", httpx.MockTransport(respond))
+        monkeypatch.setitem(vars(get_voter(name)), "_transport", httpx.MockTransport(respond))
     monkeypatch.setenv("A11OY_OLLAMA_URL", "http://ollama.test:11434")
     monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
     unavailable = sr.coding_review_sync(QUESTION, declared="PUBLIC")
@@ -864,7 +864,6 @@ def test_ultra_rechecks_pair_and_review_egress(monkeypatch, phase):
 def test_ultra_transport_and_replay(monkeypatch, returned):
     import httpx
     from packages.inference.src.voters import get_voter
-    from packages.inference.src.voters.ollama_voter import OllamaChatVoter
 
     assert get_voter(sr.ULTRA_READER_ID) is None
     sent = []
@@ -880,7 +879,17 @@ def test_ultra_transport_and_replay(monkeypatch, returned):
             "prompt_eval_count": 54, "eval_count": 12,
         })
 
-    monkeypatch.setattr(OllamaChatVoter, "_transport", httpx.MockTransport(respond))
+    # A shared voter may already have its own transport. Restore its exact
+    # instance state on teardown, including an absent attribute.
+    lookup = sr._coding_lookup
+    transport = httpx.MockTransport(respond)
+
+    def offline_lookup(voter_id):
+        voter = lookup(voter_id)
+        monkeypatch.setitem(vars(voter), "_transport", transport)
+        return voter
+
+    monkeypatch.setattr(sr, "_coding_lookup", offline_lookup)
     monkeypatch.setenv("A11OY_OLLAMA_URL", "http://ollama.test:11434")
     opts = dict(declared="PUBLIC", reader_id=sr.ULTRA_READER_ID, max_proposal_chars=len(ANSWER))
     monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
