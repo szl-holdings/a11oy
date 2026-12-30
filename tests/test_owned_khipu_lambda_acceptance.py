@@ -48,6 +48,13 @@ class LambdaAcceptance(unittest.TestCase):
             with self.subTest(fields=fields):
                 self.assertEqual(score(json.dumps(fields))["status"], "FAIL")
 
+    def test_structured_answer_accepts_whitespace_after_citation(self):
+        for whitespace in (" ", "\n", "\r\n", "\t", "  "):
+            with self.subTest(whitespace=whitespace):
+                output = f"[{FORMAL}]{whitespace}{ANSWER}"
+                result = proof.assess_lambda_answer(output, EVIDENCE, [FORMAL], CASE)
+                self.assertEqual(result["status"], "PASS")
+
     def test_unstructured_answers_require_a_person(self):
         for answer in ("This synthetic example requires interpretation.", "null", "[]",
                        '{"formal_status":1,"formal_status":2}', ANSWER + " extra prose"):

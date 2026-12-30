@@ -311,7 +311,8 @@ def verify_inference(
 def assess_lambda_answer(output: str, evidence: list[dict], citations: list[str], case: dict) -> dict:
     """Score only the fixture's cited, two-field answer. Never retain its text."""
     handle = case["evidence_handle"]
-    prefix, separator, body = output.strip().partition(" ")
+    parts = output.split(maxsplit=1)
+    prefix = parts[0] if parts else ""
     cited = (
         prefix == f"[{handle}]"
         and handle in citations
@@ -327,9 +328,9 @@ def assess_lambda_answer(output: str, evidence: list[dict], citations: list[str]
         return dict(pairs)
 
     fields = None
-    if separator and prefix.startswith("[") and prefix.endswith("]"):
+    if len(parts) == 2 and prefix.startswith("[") and prefix.endswith("]"):
         try:
-            fields = json.loads(body, object_pairs_hook=unique_fields)
+            fields = json.loads(parts[1], object_pairs_hook=unique_fields)
         except (ValueError, RecursionError):
             pass
     expected = case["expected_answer"]
