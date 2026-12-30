@@ -349,6 +349,15 @@ def _reported_usage(out: dict) -> Optional[dict]:
     return token_usage(counts.get("input_tokens"), counts.get("output_tokens"))
 
 
+def _response_issue(vote: dict) -> Optional[str]:
+    """Carry only a typed adapter code, never infer a cause from provider text."""
+    code = vote.get("response_issue")
+    if vote.get("status") != "error" or type(code) is not str:
+        return None
+    from packages.inference.src.voters.base_voter import RESPONSE_ISSUES
+    return code if code in RESPONSE_ISSUES else None
+
+
 def _voter_summary(voter_id: str, voter: Any, out: Optional[dict]) -> dict:
     out = out or {}
     return {"voter_id": voter_id,
@@ -648,6 +657,8 @@ async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         result["proposer"] = _voter_summary(proposer_id, proposer_obj, proposed)
         if deadline is not None and _monotonic() >= deadline:
             return finish(szl_verify_nine.UNAVAILABLE, "proposer", "CODING_PAIR_DEADLINE")
+        if require_coding_pair and (issue := _response_issue(proposed)):
+            return finish(szl_verify_nine.UNAVAILABLE, "proposer", issue)
         if proposed.get("status") != "ok":
             return finish(szl_verify_nine.UNAVAILABLE, "proposer",
                           "PROPOSER_" + str(proposed.get("status")).upper())
@@ -688,6 +699,8 @@ async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         result["reader"] = _voter_summary(reader_id, reader_obj, read)
         if deadline is not None and _monotonic() >= deadline:
             return finish(szl_verify_nine.UNAVAILABLE, "reader", "CODING_PAIR_DEADLINE")
+        if require_coding_pair and (issue := _response_issue(read)):
+            return finish(szl_verify_nine.UNAVAILABLE, "reader", issue)
         if read.get("status") != "ok":
             return finish(szl_verify_nine.UNAVAILABLE, "reader",
                           "READER_" + str(read.get("status")).upper())
@@ -1083,6 +1096,8 @@ async def _complete_panel(first, task, prompt, max_proposal_chars, effective,
         return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "CODING_PAIR_DEADLINE")
     if not _panel_identity_matches(reader):
         return finish(szl_verify_nine.BLOCKED, "panel_reader", "CODING_PAIR_MISMATCH")
+    if (issue := _response_issue(vote)):
+        return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", issue)
     if vote.get("status") != "ok":
         return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "PANEL_READER_UNAVAILABLE")
     parsed = parse_reader_scores(vote.get("text"), original["check_ids"])

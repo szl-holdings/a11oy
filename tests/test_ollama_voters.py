@@ -731,3 +731,36 @@ def test_direct_call_with_a_key_still_needs_cloud_opt_in(monkeypatch):
     finally:
         voter._transport = None
     assert seen == []
+
+
+@pytest.mark.parametrize("content, marker, issue", [
+    ("draft", "length", "REPLY_TRUNCATED"),
+    ("", "length", "REPLY_TRUNCATED"),
+    (None, "length", "REPLY_TRUNCATED"),
+    (None, "stop", "REPLY_EMPTY"),
+    ("   ", "stop", "REPLY_EMPTY"),
+    (42, "stop", "REPLY_INVALID"),
+    ("draft", "private_marker", "REPLY_INVALID"),
+    ("draft", None, "REPLY_INVALID"),
+])
+def test_adapter_marks_rejected_replies_without_recording_finish_text(endpoint, content, marker, issue):
+    from packages.inference.src.voters.base_voter import VOTER_OUTPUT_SCHEMA
+    result, calls = _vote(KimiK31ProVoter(), lambda r: _reply("kimi-k3.1-pro", content, marker))
+    assert len(calls) == 1 and result["status"] == "error"
+    assert result["text"] is None and "usage" not in result
+    assert result["response_issue"] == issue
+    assert issue in VOTER_OUTPUT_SCHEMA["properties"]["response_issue"]["enum"]
+    assert "private_marker" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("raw", [b"not json", b'{"x":0,"x":1}', b"[]", b"\xff"])
+def test_unusable_ollama_body_is_classified(endpoint, raw):
+    result, _ = _vote(KimiK31ProVoter(), lambda r: httpx.Response(200, content=raw))
+    assert result["response_issue"] == "REPLY_INVALID"
+    assert result["text"] is None
+
+
+def test_http_errors_do_not_gain_response_codes_from_error_bodies(endpoint):
+    result, _ = _vote(KimiK31ProVoter(), lambda r: httpx.Response(
+        503, json={"response_issue": "REPLY_TRUNCATED"}))
+    assert "response_issue" not in result and "HTTP 503" in result["reason"]

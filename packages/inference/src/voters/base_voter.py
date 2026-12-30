@@ -59,6 +59,19 @@ def token_usage(input_tokens: Any, output_tokens: Any) -> Optional[Dict[str, int
     return {"input_tokens": input_tokens, "output_tokens": output_tokens}
 
 
+RESPONSE_ISSUES = ("REPLY_TRUNCATED", "REPLY_EMPTY", "REPLY_INVALID")
+
+
+class VoterResponseError(RuntimeError):
+    """A provider response failed validation. The code is safe to record."""
+
+    def __init__(self, code: str, message: str):
+        if type(code) is not str or code not in RESPONSE_ISSUES:
+            raise ValueError("unknown voter response issue")
+        super().__init__(message)
+        self.code = code
+
+
 VOTER_OUTPUT_SCHEMA: Dict[str, Any] = {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
@@ -69,6 +82,7 @@ VOTER_OUTPUT_SCHEMA: Dict[str, Any] = {
         "status": {"type": "string", "enum": ["ok", "unavailable", "error"]},
         "text": {"type": ["string", "null"]},
         "reason": {"type": ["string", "null"]},
+        "response_issue": {"type": "string", "enum": list(RESPONSE_ISSUES)},
         "latency_ms": {"type": ["number", "null"]},
         "usage": {
             "type": "object",
@@ -204,6 +218,7 @@ class BaseVoter(abc.ABC):
                 "status": "error",
                 "text": None,
                 "reason": f"{type(exc).__name__}: {exc}",
+                **({"response_issue": exc.code} if isinstance(exc, VoterResponseError) else {}),
                 "latency_ms": round((time.monotonic() - t0) * 1000, 1),
                 "provenance": provenance,
             }
