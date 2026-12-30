@@ -610,6 +610,17 @@ async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     if deadline is not None and not _CODING_SLOT.acquire(blocking=False):
         return finish(szl_verify_nine.UNAVAILABLE, "setup", "CODING_PAIR_BUSY")
     try:
+        if panel_task is not None:
+            # Resolve all three roles before spending a proposal. This checks the
+            # local registry only and runs under the existing slot and deadline.
+            for role, voter in (("proposer", proposer_obj), ("reader", reader_obj)):
+                if not callable(getattr(voter, "vote", None)):
+                    return finish(szl_verify_nine.UNAVAILABLE, role, "VOTER_INTERFACE_INVALID")
+            _, failure = _panel_reader()
+            if failure:
+                return finish(*failure)
+            if not pair_matches():
+                return finish(szl_verify_nine.BLOCKED, "setup", "CODING_PAIR_MISMATCH")
         if cpu:
             # Reserve space for one output character before paying for a proposal.
             if len(_reader_prompt(prompt, "x", frozen).encode("utf-8")) > 3328:
@@ -912,6 +923,21 @@ def coding_panel_sync(task: str, *, declared: str, max_proposal_chars: int,
                       ULTRA_READER_ID: out["usage"]["reader"], DEFAULT_READER_ID: None}}
 
 
+def _panel_identity_matches(reader) -> bool:
+    return (getattr(reader, "VOTER_ID", None), getattr(reader, "MODEL_ID", None)) == CODING_PAIR[1]
+
+
+def _panel_reader():
+    reader, _, error = _resolve(DEFAULT_READER_ID, _coding_lookup)
+    if error:
+        return None, (szl_verify_nine.UNAVAILABLE, "panel_reader", error)
+    if not _panel_identity_matches(reader):
+        return None, (szl_verify_nine.BLOCKED, "panel_reader", "CODING_PAIR_MISMATCH")
+    if not callable(getattr(reader, "vote", None)):
+        return None, (szl_verify_nine.UNAVAILABLE, "panel_reader", "VOTER_INTERFACE_INVALID")
+    return reader, None
+
+
 async def _complete_panel(first, task, prompt, max_proposal_chars, effective,
                           deadline, dag, question):
     usage = {"proposer": first["usage"]["proposer"], ULTRA_READER_ID: first["usage"]["reader"],
@@ -951,16 +977,10 @@ async def _complete_panel(first, task, prompt, max_proposal_chars, effective,
     if (gate["decision"] != "PASS" or gate["class"] != "PUBLIC"
             or len(question) > MAX_PROMPT_CHARS):
         return finish(szl_verify_nine.BLOCKED, "panel_egress", "PUBLIC_TASK_REQUIRED")
-    reader, voter_id, error = _resolve(DEFAULT_READER_ID, _coding_lookup)
-    if error:
-        return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", error)
-
-    def matches():
-        return (voter_id == DEFAULT_READER_ID and
-                (getattr(reader, "VOTER_ID", None), getattr(reader, "MODEL_ID", None)) == CODING_PAIR[1])
-
-    if not matches():
-        return finish(szl_verify_nine.BLOCKED, "panel_reader", "CODING_PAIR_MISMATCH")
+    # Re-resolve after Ultra. A preflight result can become stale during either call.
+    reader, failure = _panel_reader()
+    if failure:
+        return finish(*failure)
     remaining = deadline - _monotonic()
     if remaining <= 0:
         return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "CODING_PAIR_DEADLINE")
@@ -969,7 +989,7 @@ async def _complete_panel(first, task, prompt, max_proposal_chars, effective,
     usage[DEFAULT_READER_ID] = _reported_usage(vote)
     if _monotonic() >= deadline:
         return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "CODING_PAIR_DEADLINE")
-    if not matches():
+    if not _panel_identity_matches(reader):
         return finish(szl_verify_nine.BLOCKED, "panel_reader", "CODING_PAIR_MISMATCH")
     if vote.get("status") != "ok":
         return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "PANEL_READER_UNAVAILABLE")
@@ -980,7 +1000,7 @@ async def _complete_panel(first, task, prompt, max_proposal_chars, effective,
     decision = _panel_decision(original["scores"], scores, effective)
     record = {"kind": _PANEL_KIND, "first": original, "first_digest": digest,
               "prompt_sha256": _sha256(prompt), "answer_sha256": _sha256(answer),
-              "reader": voter_id, "reader_model": reader.MODEL_ID,
+              "reader": DEFAULT_READER_ID, "reader_model": reader.MODEL_ID,
               "scores": scores, "reader_usage": usage[DEFAULT_READER_ID],
               "decision": decision}
     finish(decision["status"], "panel", decision["reason"], record)
