@@ -170,3 +170,62 @@ def test_fail_closed_admission_fixture(result):
 
 def test_inline_python_compiles():
     compile(code, str(PATH), "exec")
+
+@pytest.mark.parametrize("scenario, expected_pages, hold_reason", [
+    ("stabilizes", [1, 2, 1, 2], None),
+    ("new-failure", [1, 2, 1, 2], "peer check failure"),
+    ("always-moving", [1, 2] * 3, "total_count changed"),
+    ("cap-on-second", [1, 2], "suite cap"),
+    ("bad-shape", [1, 2], "invalid page shape"),
+    ("invalid-total", [1, 2], "missing/invalid total_count"),
+    ("short-read", [1, 2], "inventory inconsistent"),
+    ("duplicate-id", [1, 2], "duplicate"),
+])
+def test_live_check_inventory(monkeypatch, scenario, expected_pages, hold_reason):
+    """Run the workflow's inline gate with a check arriving between pages."""
+    import subprocess
+    import time
+
+    pages, status_reads, waits = [], [], []
+    rows = [check(name=f"test-{i}", ident=i + 1) for i in range(102)]
+    if scenario == "new-failure":
+        rows[-1]["conclusion"] = "failure"
+    if scenario == "duplicate-id":
+        rows[100]["id"] = rows[0]["id"]
+
+    def respond(cmd, **kwargs):
+        url = urllib.parse.urlsplit(cmd[-1])
+        page = int(urllib.parse.parse_qs(url.query)["page"][0])
+        if url.path.endswith("/statuses"):
+            status_reads.append(page)
+            return "[]"
+        assert url.path.endswith("/check-runs")
+        pages.append(page)
+        total = 101
+        if scenario in ("stabilizes", "new-failure") and len(pages) > 1:
+            total = 102
+        if page == 2:
+            total = {"always-moving": 102, "cap-on-second": 1000,
+                     "invalid-total": True}.get(scenario, total)
+        batch = rows[(page - 1) * 100:min(page * 100, int(total))]
+        if scenario == "stabilizes" and len(pages) == 2:
+            batch = [rows[99], rows[100]]  # a new first row shifted the page boundary
+        if scenario == "bad-shape" and page == 2:
+            total, batch = 102, {}
+        if scenario == "short-read" and page == 2:
+            batch = []
+        return json.dumps({"total_count": total, "check_runs": batch})
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "szl-holdings/a11oy")
+    monkeypatch.setenv("HEAD_SHA", "deadbeef")
+    monkeypatch.setenv("SELF_RUN_ID", "999")
+    monkeypatch.setattr(subprocess, "check_output", respond)
+    monkeypatch.setattr(time, "sleep", waits.append)
+    if hold_reason:
+        with pytest.raises(SystemExit, match=hold_reason):
+            exec(code, {})
+    else:
+        exec(code, {})
+    assert pages == expected_pages
+    assert len(waits) == pages.count(1) - 1
+    assert status_reads == ([] if hold_reason else [1])
