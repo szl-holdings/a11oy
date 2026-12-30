@@ -51,6 +51,7 @@ def sample(stage="RUNNING", space_sha=HF_SHA, runtime_sha=None,
         "runtime_sha": runtime_sha or space_sha,
         "runtime_stage": stage,
         "build_revision": build_revision,
+        "series_revision": build_revision,
         "boot_id": boot_id,
     }
 
@@ -128,6 +129,70 @@ class AdvanceExecutionPinsTests(unittest.TestCase):
         self.assertIn("pins_refreshed=true", output)
         self.assertIn("hf_revision=" + HF_SHA, output)
         self.assertIn("boot_id=" + BOOT, output)
+
+    def test_series_build_disagreement_prevents_all_variable_requests(self):
+        rc, stdout = self.run_main(measured=dict(sample(), series_revision=OTHER_SHA))
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_ATTESTED_REVISION_MISMATCH", stdout)
+        self.assertEqual(self.github.calls, [])
+
+    def test_restart_during_prior_reads_stops_before_first_write(self):
+        readings = iter([sample(), sample(), sample(boot_id="boot_replaced")])
+        rc, stdout = self.run_main(measure=lambda *args: next(readings))
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_BOOT_CHANGED", stdout)
+        self.assertEqual([method for method, _ in self.github.calls], ["GET", "GET"])
+        self.assertNotIn("rollback", self.receipt_json())
+        self.assertFalse(Path(self.output).exists())
+
+    def test_restart_during_update_restores_existing_pins_and_withholds_output(self):
+        prior = self.github.variables.copy()
+        readings = iter([sample()] * 3 + [sample(boot_id="boot_replaced")])
+        rc, stdout = self.run_main(measure=lambda *args: next(readings))
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_BOOT_CHANGED", stdout)
+        self.assertNotIn("boot_replaced", stdout)
+        self.assertEqual(self.github.variables, prior)
+        self.assertEqual(self.receipt_json()["rollback"], [
+            {"name": k, "restored": True} for k in advance.PIN_VARIABLES])
+        self.assertFalse(Path(self.output).exists())
+
+    def test_recheck_rejects_release_drift_even_if_boot_matches(self):
+        for key in ("runtime_stage", "runtime_sha", "space_sha", "build_revision", "series_revision"):
+            with self.subTest(field=key):
+                readings = iter([sample(), sample(), dict(sample(), **{key: "changed"})])
+                rc, stdout = self.run_main(measure=lambda *args: next(readings))
+                self.assertEqual(rc, 3)
+                self.assertIn("PIN_RUNTIME_CHANGED", stdout)
+                self.assertFalse(Path(self.output).exists())
+        self.assertTrue(all(method == "GET" for method, _ in self.github.calls))
+
+    def test_unavailable_closing_observation_is_sanitized_and_compensated(self):
+        prior = self.github.variables.copy()
+        measure = mock.Mock(side_effect=[sample(), sample(), sample(), TimeoutError("private-detail")])
+        rc, stdout = self.run_main(measure=measure)
+        self.assertEqual(rc, 3)
+        self.assertEqual(measure.call_count, 4)
+        self.assertIn("PIN_RUNTIME_RECHECK_UNAVAILABLE", stdout)
+        self.assertNotIn("private-detail", stdout + str(self.receipt_json()))
+        self.assertEqual(self.github.variables, prior)
+        self.assertFalse(Path(self.output).exists())
+
+    def test_restart_after_create_reports_unrestored_values(self):
+        self.github = FakeGitHub()
+        readings = iter([sample()] * 3 + [sample(boot_id="boot_replaced")])
+        rc, stdout = self.run_main(measure=lambda *args: next(readings))
+        self.assertEqual(rc, 3)
+        self.assertEqual(self.receipt_json()["rollback"], [
+            {"name": k, "restored": False, "reason": "no prior value"} for k in advance.PIN_VARIABLES])
+        self.assertNotIn("PIN_REFRESH_GREEN", stdout)
+        self.assertFalse(Path(self.output).exists())
+
+    def test_line_terminated_boot_is_never_written(self):
+        rc, stdout = self.run_main(measured=sample(boot_id=BOOT + "\n"))
+        self.assertEqual(rc, 3)
+        self.assertIn("PIN_BOOT_ID_MISSING", stdout)
+        self.assertEqual(self.github.calls, [])
 
     def test_missing_credential_fails_closed(self):
         rc, stdout = self.run_main(measured=sample(), env={"GITHUB_TOKEN": ""})
