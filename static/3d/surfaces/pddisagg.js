@@ -2,23 +2,23 @@
 // © 2026 Lutar, Stephen P. — SZL Holdings · ORCID 0009-0001-0110-4173 · Doctrine v11
 //
 // surfaces/pddisagg.js — PREFILL/DECODE DISAGGREGATION MAP for the holographic frontier
-// ring. An HONEST, STRUCTURAL-ONLY diagram + latency-model of splitting the PREFILL stage
+// ring. A MODELED diagram + latency-model of splitting the PREFILL stage
 // (compute-bound, prompt ingestion, TTFT) from the DECODE stage (memory-bandwidth-bound,
 // token generation, TPOT) across the a11oy mesh nodes (omen / betterwithage). Two node
 // pillars are drawn (prefill node → decode node) with a KV-cache handoff arc between them;
 // paired bars contrast the COLOCATED single-pool baseline against the DISAGGREGATED split.
 // a11oy does NOT yet disaggregate — nothing here routes a real request; every latency
-// figure is a closed-form arithmetic MODEL, so the label is STRUCTURAL-ONLY / ROADMAP.
+// figure is a closed-form arithmetic MODEL, so the estimate is MODELED and split execution remains ROADMAP.
 // Live snapshot (same-origin, szl_pddisagg.py):
 //   /api/a11oy/v1/frontier/pddisagg
 //
 // FRONTIER CONTEXT (cited; NOT claimed as SZL's own):
 //   NVIDIA Dynamo v1.2.0 — disaggregated serving / PD disaggregation, github.com/ai-dynamo/dynamo.
 //   PD-disaggregation survey — arXiv:2603.13358.
-//   DeepSeek/DistServe — Zhong et al. 2024, arXiv:2401.09670.
+//   DistServe — Zhong et al. 2024, arXiv:2401.09670.
 //   Splitwise — Patel et al. 2024, arXiv:2311.18677.
 //
-// HONESTY LABEL: STRUCTURAL-ONLY (roadmap latency model; a11oy does not disaggregate today,
+// HONESTY LABEL: MODELED (roadmap latency model; a11oy does not disaggregate today,
 //   never MEASURED). Read from the JSON; never upgraded.
 // COLOURS: grey base grid, lattice-blue 0x5b8dee (prefill / colocated bar), proof-teal
 //   0x3af4c8 (decode / disaggregated bar), violet-blue 0x8a6bff (KV handoff arc / HUD accent).
@@ -31,7 +31,7 @@ import { createShowcase } from "./_showcase.js";
 import { attachFidelityBadge } from "./_fidelity.js";
 
 const ID    = "pddisagg";
-const TITLE = "Prefill/Decode Disaggregation Map (STRUCTURAL-ONLY)";
+const TITLE = "Prefill and decode latency";
 
 // Served SAME-ORIGIN by szl_pddisagg.py — a closed-form structural latency model.
 const EP = "/api/a11oy/v1/frontier/pddisagg?prompt_tokens=1024&gen_tokens=256";
@@ -50,7 +50,16 @@ const BAR_W    = 1.2;    // latency bar width
 const BAR_CAP  = 8.0;    // world height for the tallest latency bar
 
 let _stage = null, _THREE = null, _ctx = null, _group = null, _show = null;
-let _frameReg = false, _polls = [], _badge = null, _f = {};
+let _frameReg = false, _badge = null, _f = {};
+let _request = null;
+const SCENARIOS = [
+  ["256 tokens · standard limits", 256, 500, 50],
+  ["1 token · no decode interval", 1, 500, 50],
+  ["5 tokens · short answer", 5, 500, 50],
+  ["6 tokens · longer answer", 6, 500, 50],
+  ["256 tokens · first token in 340 ms", 256, 340, 50],
+  ["256 tokens · 13 ms per interval", 256, 500, 13],
+];
 
 // geometry handles
 let _floor = null;
@@ -67,7 +76,7 @@ const S = {
   prefillNode: null, decodeNode: null,
   coTtft: null, coTpot: null, coTotal: null,
   diTtft: null, diTpot: null, diTotal: null, kvTransfer: null,
-  speedup: null,
+  speedup: null, comparison: null,
   receiptSigned: null, receiptDigest: null,
   state: "init",
 };
@@ -98,9 +107,7 @@ export function mount(ctx) {
   _badge = ctx.live.createBadge();
   _buildShowcase(ctx);
 
-  _polls.push(ctx.live.poll(EP, 8000, _onData, {
-    badge: _badge, onState: (m) => { S.state = m.state; _paint(); },
-  }));
+  _loadScenario(0);
   return { id: ID, started: true };
 }
 
@@ -165,7 +172,62 @@ function _buildBars() {
 // =============================================================================
 // live data handler
 // =============================================================================
+function _loadScenario(index) {
+  _request?.abort();
+  const controller = new AbortController();
+  _request = controller;
+  const [, tokens, first, step] = SCENARIOS[index];
+  const url = EP.split("?")[0] + "?" + new URLSearchParams({
+    prompt_tokens: 1024, gen_tokens: tokens, ttft_limit_ms: first, tpot_limit_ms: step,
+  });
+  const current = () => _request === controller;
+  S.state = "init";
+  _badge.set("init", { label: null });
+  S.label = S.comparison = null;
+  _updateScene();
+  _paint();
+  const handle = _ctx.live.poll(url, 8000, (data, meta) => {
+    if (!current() || meta.state !== "live") return;
+    const p = data?.payload;
+    const c = p?.comparison;
+    if (data?.label !== "MODELED" || p?.label !== data.label ||
+        p.prompt_tokens !== 1024 || p.gen_tokens !== tokens ||
+        c?.decode_intervals !== tokens - 1 || c.ttft_limit_ms !== first ||
+        c.tpot_limit_ms !== step || c.release_authorized !== false ||
+        typeof c.colocated_meets_limits !== "boolean" ||
+        typeof c.disaggregated_meets_limits !== "boolean" ||
+        !Number.isSafeInteger(c.first_faster_split_tokens) || c.first_faster_split_tokens < 1 ||
+        ![p.colocated, p.disaggregated].every(plan =>
+          [plan?.ttft_ms, plan?.tpot_ms, plan?.total_ms].every(v => Number.isFinite(v) && v >= 0)) ||
+        p.receipt_design?.signed !== false || p.receipt_design?.minted_on_this_get !== false) {
+      S.state = "degraded";
+      S.label = S.comparison = null;
+      _badge.set("degraded", { label: null });
+      _updateScene();
+      _paint();
+      return;
+    }
+    S.state = "live";
+    _onData(data);
+  }, {
+    fetchInit: { signal: controller.signal },
+    badge: { set() {}, tick: () => { if (current()) _badge.tick(); } },
+    onState(meta) {
+      if (!current()) return;
+      if (meta.state === "live") return; // Wait for the validated payload.
+      _badge.set(meta.state, { label: null, at: meta.at });
+      S.state = meta.state;
+      S.label = S.comparison = null;
+      _updateScene();
+      _paint();
+    },
+  });
+  controller.signal.addEventListener("abort", () => handle.stop(), { once: true });
+}
+
 function _onData(j) {
+  _badge.set("live", { label: j.label, at: Date.now() });
+  S.comparison = j.payload.comparison;
   const p = (j && typeof j.payload === "object" && j.payload) ? j.payload : j;
   const raw = (j && j.label) || (p && p.label) || "STRUCTURAL-ONLY";
   // honesty label read from JSON; runtime default STRUCTURAL-ONLY, never upgraded.
@@ -225,7 +287,7 @@ function _updateScene() {
     _kvArc.material.opacity = live ? 0.85 : 0.4;
   }
 
-  // latency bars scaled to a shared cap (colocated is the taller/slower baseline).
+  // Scale both bars together. The faster layout depends on output length.
   const maxV = Math.max(1, S.coTotal || 1, S.diTotal || 1);
   const norm = (v) => Math.max(0.05, (v / maxV) * BAR_CAP);
   if (_coBar) {
@@ -268,34 +330,41 @@ function _buildShowcase(ctx) {
     chips: [
       { label: "STRUCTURAL-ONLY", text: "prefill ↔ decode split", name: "pd" },
     ],
-    legend: ["STRUCTURAL-ONLY", "ROADMAP"],
+    legend: ["MODELED", "ROADMAP"],
     description:
-      "<b>Prefill/Decode Disaggregation Map.</b> A closed-form latency model of splitting the " +
-      "<b style=\"color:#5b8dee\">prefill</b> stage (compute-bound, prompt ingestion / TTFT) from " +
-      "the <b style=\"color:#3af4c8\">decode</b> stage (memory-bandwidth-bound, token generation / " +
-      "TPOT) across the a11oy mesh nodes (omen / betterwithage). The " +
-      "<b style=\"color:#8a6bff\">violet</b> arc is the cross-node KV-cache handoff — the tax paid " +
-      "to disaggregate. Paired bars contrast the COLOCATED single-pool baseline against the " +
-      "DISAGGREGATED split. a11oy does NOT disaggregate today — every figure is " +
-      "<b>STRUCTURAL-ONLY / ROADMAP</b>, never a MEASURED serving result.",
+      "Each plan reads the same 1,024-token prompt. Blue keeps both stages together. " +
+      "Teal moves the cached prompt to a second node before the first token. " +
+      "Shorter bars mean less time. No GPU job runs here.",
     citations:
-      "NVIDIA Dynamo v1.2.0 (github.com/ai-dynamo/dynamo) · PD-disaggregation survey " +
-      "arXiv:2603.13358 · DistServe arXiv:2401.09670 · Splitwise arXiv:2311.18677. " +
-      "STRUCTURAL-ONLY · ROADMAP — a11oy claims none of these systems as its own and does not " +
-      "route a real disaggregated request. Nothing here is in the locked-8.",
+      "DistServe · arXiv:2401.09670 · Splitwise · arXiv:2311.18677 · NVIDIA Dynamo · vLLM serving benchmark",
     plain: {
       html: () =>
-        "Serving a big model has two very different phases: <b>reading your prompt</b> (fast, " +
-        "compute-heavy) and <b>writing the answer</b> one token at a time (slow, memory-heavy). " +
-        "Running both on the same GPU makes them fight for resources. <b>Disaggregation</b> puts " +
-        "each phase on its own machine so neither slows the other down — at the cost of shipping " +
-        "the prompt's cached state between them. This map <b>estimates</b> what that split would " +
-        "cost across a11oy's two nodes. These are <b>modeled estimates</b>, not measurements — " +
-        "a11oy does not actually split requests this way yet, and nothing is signed just by " +
-        "viewing this page.",
+        "The first token arrives after prompt processing. Each later token adds one interval. " +
+        "The split plan can recover its transfer cost on longer answers. " +
+        "The two limits test how long you wait for the first token and for each later one. " +
+        "These illustrative limits do not qualify a machine to serve traffic.",
     },
   });
 
+  const label = document.createElement("label");
+  label.textContent = "Answer length and latency targets";
+  const select = document.createElement("select");
+  select.style.cssText = "display:block;width:100%;margin-top:5px;padding:8px;background:#0e1722;color:#f5f7fa;border:1px solid #4776a6;border-radius:6px;font:inherit";
+  for (const [text] of SCENARIOS) {
+    const option = document.createElement("option");
+    option.textContent = text;
+    select.appendChild(option);
+  }
+  select.addEventListener("change", () => _loadScenario(select.selectedIndex));
+  label.appendChild(select);
+  _show.body.prepend(label);
+
+  _f.result  = _show.addField("Within both limits", "result");
+  _f.result.setAttribute("role", "status");
+  _f.limits  = _show.addField("First / interval limits", "limits");
+  _f.cross   = _show.addField("Split faster from", "cross");
+  _f.first   = _show.addField("First token · together / split", "first");
+  _f.step    = _show.addField("Interval · together / split", "step");
   _f.tokens  = _show.addField("prompt / gen tokens", "tokens");
   _f.map     = _show.addField("prefill → decode node", "map");
   _f.co      = _show.addField("colocated total (ms)", "co");
@@ -303,7 +372,8 @@ function _buildShowcase(ctx) {
   _f.kv      = _show.addField("KV-cache handoff (ms)", "kv");
   _f.speedup = _show.addField("modeled speedup", "speedup");
   _f.receipt = _show.addField("map receipt", "receipt");
-  _f.label   = _show.addField("honesty label", "label");
+  _f.label   = _show.addField("Evidence", "label");
+  label.after(_show.card());
   _paint();
 }
 
@@ -323,6 +393,15 @@ function _paint() {
   const t = _tok(S.state);
   if (_show.setChip) _show.setChip("pd", S.label || "STRUCTURAL-ONLY", { text: "prefill ↔ decode split" });
 
+  const c = S.comparison;
+  const pending = t || (!c && "—");
+  _set("result", pending || (c.colocated_meets_limits
+    ? (c.disaggregated_meets_limits ? "Both plans" : "Together only")
+    : (c.disaggregated_meets_limits ? "Split only" : "Neither plan")));
+  _set("limits", pending || c.ttft_limit_ms + " / " + c.tpot_limit_ms + " ms");
+  _set("cross", pending || c.first_faster_split_tokens + " tokens");
+  _set("first", pending || fx(S.coTtft, 3) + " / " + fx(S.diTtft, 3) + " ms");
+  _set("step", pending || (c.decode_intervals ? fx(S.coTpot, 2) + " / " + fx(S.diTpot, 2) + " ms" : "No interval"));
   _set("tokens", t || ((S.promptTokens != null ? S.promptTokens : "—") + " / " + (S.genTokens != null ? S.genTokens : "—")));
   _set("map",    t || ((S.prefillNode || "—") + " → " + (S.decodeNode || "—")));
   _set("co",     t || fx(S.coTotal, 2));
@@ -341,7 +420,9 @@ function _paint() {
 export function unmount() {
   try { if (_fid32) _fid32.stop(); } catch (_) {}
   _fid32 = null;
-  _polls.forEach((p) => { try { p.stop(); } catch (_) {} }); _polls = [];
+  _request?.abort();
+  _request = null;
+  S.comparison = null;
   try { if (_show) _show.destroy(); } catch (_) {}
   try {
     if (_group && _stage) {
