@@ -22,7 +22,8 @@ def test_healthy_release(tmp_path):
 @pytest.mark.parametrize("label",LABELS)
 def test_blocked_store_cannot_release_cleanly(tmp_path,label):
     a,b=world(tmp_path)
-    assert set(LABELS)==set(a.stores)
+    assert set(a.stores) == set(LABELS) | {"spend"}
+    assert {k for k, v in a.stores.items() if v.spec.isolated} == {"spend"}
     a.stores[label].health="BLOCKED"
     a.stores[label].blocked_code="SYNTHETIC_TEST_BLOCKED"
     a.close()
@@ -40,3 +41,29 @@ def test_periodic_capture_can_skip_blocked_store(tmp_path):
     assert "series_a" in b.head()["snapshots"]
     assert a.role==ss.ROLE_WRITER
     a._close_watchers()
+
+
+def test_only_blocked_spend_can_release_cleanly(tmp_path):
+    a, backend = world(tmp_path)
+    a.stores["spend"].health = "BLOCKED"
+    a.stores["spend"].blocked_code = "SYNTHETIC_TEST_BLOCKED"
+    assert a.writable()
+    a.close()
+    assert a.role == ss.ROLE_RELEASED
+    head = backend.head()
+    assert head["transition"] == "RELEASE"
+    assert "series_a" in head["snapshots"]
+    assert "spend" not in head["snapshots"]
+
+
+@pytest.mark.parametrize("label", LABELS)
+def test_blocked_spend_cannot_mask_a_blocked_core_store(tmp_path, label):
+    a, backend = world(tmp_path)
+    for name in ("spend", label):
+        a.stores[name].health = "BLOCKED"
+        a.stores[name].blocked_code = "SYNTHETIC_TEST_BLOCKED"
+    a.close()
+    assert a.role == ss.ROLE_FENCED
+    assert a.last_error["code"] == "STATE_FINAL_SNAPSHOT_INCOMPLETE"
+    assert all(ss.parse_head(data)["transition"] != "RELEASE"
+               for _, data in backend.commits if data is not None)

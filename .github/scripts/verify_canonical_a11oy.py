@@ -110,6 +110,8 @@ STATE_STORE_KINDS = {
     "khipu_lmdb": "lmdb",
     "khipu_repl": "lmdb",
 }
+# ADR-0021: the one store a writer may report in addition to the seven above.
+OPTIONAL_STORE_KINDS = {"spend": "sqlite"}
 SERIES_A_VARIABLES = {
     "A11OY_REQUIRE_PERSISTENT_SIGNING": "1",
     "A11OY_REQUIRE_PERSISTENT_STORAGE": "1",
@@ -140,6 +142,16 @@ ROUTES = {
 
 class RelockError(RuntimeError):
     """The live canonical deployment does not satisfy the reviewed contract."""
+
+
+class SeriesAStatusError(RelockError):
+    """Fixed diagnostic for the first rejected group in the canonical validator."""
+
+    def __init__(self, code: str, message: str = (
+        "Series-A estate state, signer, or persistent storage contract is incomplete"
+    )):
+        super().__init__(message)
+        self.code = code
 
 
 class SeriesAEstateError(RelockError):
@@ -760,6 +772,22 @@ def validate_verdict_evidence(
     }
 
 
+def never_written_store_row(store: Mapping[str, Any]) -> bool:
+    """The optional store's exact row before anything wrote it: FRESH, healthy, no snapshot."""
+    return (
+        isinstance(store, Mapping)
+        and store.get("kind") == OPTIONAL_STORE_KINDS["spend"]
+        and store.get("origin") == "FRESH"
+        and store.get("health") == "OK"
+        and store.get("blocked_code") is None
+        and store.get("last_error_code") is None
+        and type(store.get("snapshot_failures")) is int
+        and store.get("snapshot_failures") == 0
+        and all(key in store and store[key] is None for key in (
+            "sha16", "integrity", "last_snapshot_age_s", "unsnapshotted_change_age_s"))
+    )
+
+
 def validate_state_store_status(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Require observed fencing and snapshots; release admission separately requires CLEAN."""
     def positive_integer(value: Any) -> bool:
@@ -794,10 +822,14 @@ def validate_state_store_status(payload: Mapping[str, Any]) -> dict[str, Any]:
         or not positive_integer(lease.get("sequence"))
         or not fresh_age(lease.get("heartbeat_age_s"), 120)
         or not isinstance(stores, Mapping)
-        or set(stores) != set(STATE_STORE_KINDS)
+        or not set(STATE_STORE_KINDS) <= set(stores) <= set(STATE_STORE_KINDS) | set(OPTIONAL_STORE_KINDS)
     ):
         raise RelockError("v2 storage lacks a healthy fenced writer and active lease")
-    for label, kind in STATE_STORE_KINDS.items():
+    kinds = dict(STATE_STORE_KINDS)
+    for label in sorted(set(stores) & set(OPTIONAL_STORE_KINDS)):
+        if not never_written_store_row(stores[label]):
+            kinds[label] = OPTIONAL_STORE_KINDS[label]
+    for label, kind in kinds.items():
         store = stores[label]
         integrity = {"lmdb_read"} if kind == "lmdb" else {"quick_check", "integrity_check"}
         if (
@@ -941,18 +973,22 @@ def validate_route(
         critical_failures = payload.get("critical_failures")
         if (
             payload.get("schema") != "szl.series-a-status/v1"
-            or payload.get("terminal") is not True
             or str(payload.get("source_revision") or "").lower() != source_sha
             or payload.get("signing_key_source")
             != "persistent:env:SZL_COSIGN_PRIVATE_PEM"
-            or payload.get("database")
-            != series_a_database
+        ):
+            raise SeriesAStatusError("SERIES_A_IDENTITY_UNAVAILABLE")
+        if (
+            payload.get("database") != series_a_database
             or not isinstance(storage, Mapping)
             or storage.get("persistence_required") is not True
             or storage.get("required_mount") != "/data"
             or storage.get("mount_verified") is not True
             or storage.get("journal_mode") != "DELETE"
-            or re.fullmatch(
+        ):
+            raise SeriesAStatusError("SERIES_A_PERSISTENCE_UNAVAILABLE")
+        if (
+            re.fullmatch(
                 r"store_[0-9a-f]{32}",
                 str(storage.get("instance_id") or ""),
             )
@@ -966,18 +1002,11 @@ def validate_route(
             or isinstance(storage.get("last_receipt_sequence"), bool)
             or storage.get("last_receipt_sequence") < storage.get("receipt_count")
         ):
-            raise RelockError(
-                "Series-A estate state, signer, or persistent storage contract is incomplete"
-            )
-        chain_head = storage.get("chain_head")
-        receipt_count = storage["receipt_count"]
-        if receipt_count == 0:
-            if chain_head is not None:
-                raise RelockError("empty Series-A receipt chain has a head")
-        elif re.fullmatch(r"[0-9a-f]{64}", str(chain_head or "")) is None:
-            raise RelockError("Series-A receipt chain head is invalid")
+            raise SeriesAStatusError("SERIES_A_STORE_IDENTITY_REQUIRED")
+        if re.fullmatch(r"[0-9a-f]{64}", str(storage.get("chain_head") or "")) is None:
+            raise SeriesAStatusError("SERIES_A_CHAIN_HEAD_INVALID", "Series-A receipt chain head is invalid")
         # Check storage first so an estate outage cannot hide a broken chain.
-        if (payload.get("state") != "OBSERVED"
+        if (payload.get("terminal") is not True or payload.get("state") != "OBSERVED"
                 or not isinstance(critical_failures, list) or critical_failures):
             raise SeriesAEstateError("Series-A estate state is incomplete or blocked")
         evidence["source_bound"] = True

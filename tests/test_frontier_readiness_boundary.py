@@ -114,10 +114,11 @@ def _assert_browser_accepts(browser_validator, explanation):
 
 
 @pytest.mark.parametrize("read_s,change,ready", [
-    (30, None, True), (30.001, None, False), (-30, None, True), (-30.001, None, False),
+    (29.999999, None, True), (30, None, True), (30.000001, None, False),
+    (-30, None, True), (-30.000001, "fresh_probe_expired_receipt", False),
     (29, "same", True), (29, "model", False), (29, "digest", False),
     (29, "missing", False), (29, "disabled", False), (29, "port", False),
-    (29, "mid_read", False),
+    (29, "mid_read", False), (-30, "probe_clock_rollback", True),
 ])
 def test_cached_fabric_tracks_pool_receipt_window(
     monkeypatch, tmp_path, browser_validator, read_s, change, ready,
@@ -170,6 +171,7 @@ def test_cached_fabric_tracks_pool_receipt_window(
     monkeypatch.setenv(bh.BLACKWELL_MODEL_ENV, model)
     monkeypatch.setenv(bh.BLACKWELL_DIGEST_ENV, "a" * 64)
     fabric = {
+        "cached_at": start.isoformat(),
         "nodes": [{"name": node, "kind": "sovereign-gpu", "reachable": True,
                    "sovereign": True, "endpoint": "fixture"}],
         "counts": {"nodes_total": 1, "nodes_reachable": 1, "gpu_nodes_reachable": 1,
@@ -179,6 +181,12 @@ def test_cached_fabric_tracks_pool_receipt_window(
         # The simulated transport answers only through the original forward.
         if bh.blackwell_pin() is None or bh.blackwell_pin()[2] != 19765:
             return {"nodes": [], "counts": {}}
+        if change in {"probe_clock_rollback", "fresh_probe_expired_receipt"}:
+            # Refresh transport independently of the signed receipt. Otherwise
+            # a rollback beyond 30s invalidates the probe and masks the receipt boundary.
+            monkeypatch.setattr(bh, "_now_iso", lambda: Clock.now(timezone.utc).isoformat())
+            sweep = {k: v for k, v in fabric.items() if k != "cached_at"}
+            return bh.TTLCache(ttl=15).get_or_compute(lambda: sweep)
         return fabric
 
     monkeypatch.setattr(bh, "probe_fabric_pool", inventory)
@@ -263,7 +271,17 @@ def test_cached_fabric_tracks_pool_receipt_window(
         assert second["summary"]["operational_readiness"]["ready"] is ready
         assert card["ownership_verified"] is False
         assert card["inference_evidence"] == ([evidence] if ready else [])
-        if ready:
+        if change == "probe_clock_rollback":
+            # The receipt is still valid at -30s. The original sweep at +29s
+            # is now 59s in the future and cannot support a cached result.
+            assert first["cached_at"] != second["cached_at"]
+            assert card["provenance"]["cached_at"] == Clock.now(timezone.utc).isoformat()
+        elif change == "fresh_probe_expired_receipt":
+            assert card["provenance"]["cached_at"] == Clock.now(timezone.utc).isoformat()
+            assert card["sovereign_gpu_reachable"] == 1
+            assert "fabric_transport_observation_not_current" not in explanation["reasons"]
+            assert "sovereign_gpu_inference_not_verified" in explanation["reasons"]
+        elif ready:
             assert first["cached_at"] == second["cached_at"]
         elif change in {"disabled", "missing", "port", "mid_read"}:
             assert "no_sovereign_gpu_reachable" in explanation["reasons"]
@@ -285,6 +303,7 @@ def test_cached_fabric_checks_every_receipt(monkeypatch, second, elapsed):
                 if isinstance(second, int) else second)
     evidence = [{"observed_at": now.isoformat()}, {"observed_at": observed}]
     cached = {"capabilities": [{"category": "compute", "inference_verified": True,
+                                "provenance": {"cached_at": now.isoformat()},
                                 "inference_evidence": evidence}]}
     assert manifest._fabric_window_elapsed(cached) is elapsed
 
@@ -318,6 +337,7 @@ def test_receipts_at_manifest_return(monkeypatch, path, age_us, valid):
             clock[0] += timedelta(microseconds=delta)
         evidence = [{"observed_at": clock[0].isoformat()}, {"observed_at": observed.isoformat()}]
         return {"ok": True, "capabilities": [{"category": "compute", "inference_verified": True,
+                                             "provenance": {"cached_at": observed.isoformat()},
                                              "inference_evidence": evidence}]}
 
     def pin():
@@ -406,3 +426,21 @@ def test_repeated_rotation_is_bounded_and_discloses_no_binding(monkeypatch):
     assert "compute inventory changed" in result["error"]
     assert len(reads) == 2
     assert "fixture:1" not in json.dumps(result) and "1976" not in result["error"]
+
+
+@pytest.mark.parametrize("age,elapsed", [
+    (-30, False), (-30.001, True), (119.999, False), (120, True), (None, True),
+])
+@pytest.mark.parametrize("verified", [False, True])
+def test_cached_compute_card_rechecks_transport_before_return(monkeypatch, age, elapsed, verified):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    clock = SimpleNamespace(now=lambda tz: now)
+    monkeypatch.setattr(manifest, "datetime", SimpleNamespace(datetime=clock, timezone=timezone))
+    stamp = (now - timedelta(seconds=age)).isoformat() if age is not None else None
+    card = {"category": "compute", "nodes_reachable": 1, "inference_verified": verified,
+            "inference_evidence": [{"observed_at": now.isoformat()}] if verified else [],
+            "provenance": {"cached_at": stamp}}
+    assert manifest._fabric_window_elapsed({"capabilities": [card]}) is elapsed

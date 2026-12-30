@@ -1,0 +1,143 @@
+# Advisory coding review with Kimi and Nemotron
+
+The operator can call `coding_review_sync` from the repository root in an
+existing Python environment. The configured Ollama endpoint must serve
+`kimi-k3.1-pro:cloud` and the selected reviewer. The default reviewer is
+`nemotron-3.5-super:cloud`. Both calls can incur
+cloud usage. The operator supplies `A11OY_OLLAMA_URL`, or `OLLAMA_API_KEY`
+to call `https://ollama.com` directly, and explicitly opts in with
+`A11OY_OLLAMA_ALLOW_CLOUD=1` either way. Use a task already cleared for that
+provider. The classifier can miss confidential material.
+
+```python
+from szl_second_reader import coding_review_sync, replay_coding_review
+
+review = coding_review_sync(
+    "Write a Python median function and test even, odd and empty inputs.",
+    declared="PUBLIC",
+)
+print(review["stage"], review["status"])
+if review["proposal"] is not None:
+    print("Draft ready for independent tests and review")
+```
+
+This is a single operator call. Kimi gets at most 2,048 generated tokens.
+Nemotron gets at most 4,096. The helper requests [Ollama's direct response
+mode](https://docs.ollama.com/api/chat) with `think=false` on both calls.
+A truncated response still fails the review. The composed review prompt
+must fit 4,096 characters. Oversized proposals, missing reviewers, conflicting
+JSON reports and explicit reader error or refusal fields yield no proposal. The helper does not run the code,
+retry, open a route or authorize publication. Public fan-out remains blocked.
+There is no shared spending or concurrency control in this helper.
+
+The coding helper checks both registry identities and their exact cloud model
+IDs before dispatch. The replay must identify Kimi as proposer and Nemotron as
+reader. A swapped pair cannot release a draft. The generic second-reader API
+continues to accept other pairs.
+
+The runtime image includes the helper and its scoring module for an operator
+shell in `/app`. Importing these files makes no request. The operator must
+provide a reachable endpoint or separately configured provider access. A
+deployment does not automatically inherit a workstation's Ollama connection.
+
+## Explicit Ultra review
+
+For public tasks approved for both cloud models, select the Ultra reader by
+its exact ID. The helper never switches readers on error. This choice does
+not register Ultra for public requests. The task and the combined review
+prompt must both be classified PUBLIC. Keep private data out of the task.
+
+```python
+from szl_second_reader import ULTRA_READER_ID, coding_review_sync
+
+review = coding_review_sync(
+    "Write a Python function to count distinct strings, with two tests.",
+    declared="PUBLIC",
+    reader_id=ULTRA_READER_ID,
+    max_proposal_chars=1200,
+)
+```
+
+The optional inclusive limit is an integer from 1 through 4096. It counts
+Unicode code points in the text returned by the proposer after the Ollama
+adapter strips surrounding whitespace. Exceeding the limit stops before
+the review request and returns `PROPOSAL_LIMIT_EXCEEDED`. The separate
+4096-character bound on the complete review prompt still applies. Neither
+check truncates the proposal. The limit is included in the proposal prompt
+and therefore in its recorded digest. A score alone cannot establish that
+a draft complied with a hard requirement.
+
+Use the [EvalPlus approach](https://arxiv.org/abs/2305.01210) of adding
+independent boundary cases beyond examples provided by the author. Review
+and test the draft independently before using it. A second model can repeat
+a mistake or supply incorrect assertions.
+
+## Provider usage
+
+`review["usage"]` separates the proposer and reader. A successful text vote
+reports the [Ollama chat counters](https://docs.ollama.com/api/chat)
+`prompt_eval_count` and `eval_count` as `input_tokens` and `output_tokens`.
+Both must be integers from 0 to 10,000,000, the bounds used by
+`szl_spend_admission`. A missing, partial or malformed pair, a failed vote or
+an uncalled role yields `None`. A failed request can still incur usage.
+Never treat unknown counts as zero.
+
+When at least one pair is known, the verdict payload includes the two roles'
+usage. Counts do not affect the score, settle a charge or grant permission
+to call either model. A valid text response can still be scored without
+provider usage. An invalid score report can still consume tokens.
+
+## What the score means
+
+The four checks cover the task, correctness, boundaries and tests. Each has
+weight one unless the caller supplies an ordered sequence of positive weights.
+Rescale extremes to ordinary finite values. Boolean, subnormal, unordered and
+unrepresentable weight inputs are rejected. A11oy caps scores at 0.97 and
+uses the existing `szl_verify_nine.admit` rule. The unrounded geometric mean
+must reach 0.80 and every score must be positive. A score that displays as
+0.8000 can still fall below the threshold. The check scores are model opinions.
+A proposal can contain errors even if the reader assigned full marks.
+
+## Replay
+
+For a scored decision retain only `review["replay"]` and separately preserve
+the matching Khipu receipt. Obtain its payload digest from the retained
+receipt for the same namespace, organ and sequence. Never accept an expected
+digest supplied by the record under test. The in-process DAG does not survive
+a restart. A digest comparison alone establishes neither authorship nor truth.
+
+```python
+result = replay_coding_review(
+    saved_record, payload_digest=retained_receipt["payload_digest"],
+)
+```
+
+For a custom policy, supply the original weights and reader ID independently.
+The default review uses Nemotron Super. An Ultra review requires
+`reader_id=ULTRA_READER_ID`. For a bounded prompt, pass the original
+`task` and `max_proposal_chars` to check the exact prompt. Pass `proposal`
+to check the answer and its size. Omitted text is never verified by replay.
+The generic `replay_decision` also accepts other model pairs.
+
+The record binds the ordered IDs, check-text digest, effective weights, model
+identifiers, post-cap scores, threshold, ceiling and decision. It omits task,
+answer and rubric text. Treat custom identifiers as metadata and keep them
+free of private information. A replay performs no network calls and emits no
+new receipt. Older receipts without a record cannot be reconstructed from
+their digest alone. Unscored outcomes set `replay` to `None`.
+
+The lower-level `second_read` retains its existing diagnostic answer field.
+Use the coding helper for draft selection. Reader parsing now accepts a
+single JSON document with an optional initial reasoning block and code fence.
+The hosted test job runs `tests/test_second_reader.py` with offline voters.
+
+## Design references
+
+- [Anthropic's evaluator workflow](https://www.anthropic.com/research/building-effective-agents)
+  informed the separation of proposal and critique.
+- [OpenAI's engineering account](https://openai.com/index/harness-engineering/)
+  informed the use of machine-checkable regression tests.
+- [Google DeepMind's AlphaEvolve](https://deepmind.google/blog/alphaevolve-a-gemini-powered-coding-agent-for-designing-advanced-algorithms/)
+  illustrates independent evaluation of generated programs.
+- [Ollama structured output support](https://docs.ollama.com/capabilities/structured-outputs)
+  motivates validating the reader response in application code.

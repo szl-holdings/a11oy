@@ -204,7 +204,8 @@ class StoreSpec:
     local: str  # path relative to the local root
     legacy_env: Optional[str]
     legacy_suffix: Optional[str]  # joined to the legacy_env directory, if any
-    legacy_default: str  # path relative to the legacy root
+    legacy_default: Optional[str]  # path relative to the legacy root, if one existed
+    isolated: bool = False  # BLOCKED at boot stops only this store (ADR-0021)
 
     @property
     def extension(self) -> str:
@@ -229,6 +230,8 @@ STORES: tuple[StoreSpec, ...] = (
               "khipu_lmdb_a11oy", "khipu_lmdb_a11oy"),
     StoreSpec("khipu_repl", "lmdb", "unay/khipu_repl_a11oy", "UNAY_DATA_DIR",
               "khipu_repl_a11oy", "khipu_repl_a11oy"),
+    StoreSpec("spend", "sqlite", "spend/spend_a11oy.sqlite3", None, None, None,
+              isolated=True),
 )
 # Module directories handed to code that derives its own file names.
 DIRECTORIES = {"khipu": "khipu", "unay": "unay"}
@@ -285,7 +288,7 @@ def enabled(environ: Optional[Mapping[str, str]] = None) -> bool:
     return (values.get(ENABLE_ENV) or "").strip().lower() == ENABLED_VALUE
 
 
-def legacy_path(spec: StoreSpec, environ: Mapping[str, str], legacy_root: Path) -> Path:
+def legacy_path(spec: StoreSpec, environ: Mapping[str, str], legacy_root: Path) -> Optional[Path]:
     """Where the pre-v2 runtime kept this store. Read once, never written."""
     configured = (environ.get(spec.legacy_env) or "").strip() if spec.legacy_env else ""
     if configured:
@@ -293,7 +296,7 @@ def legacy_path(spec: StoreSpec, environ: Mapping[str, str], legacy_root: Path) 
         if spec.legacy_suffix:
             candidate = candidate / spec.legacy_suffix
         return candidate
-    return legacy_root / spec.legacy_default
+    return legacy_root / spec.legacy_default if spec.legacy_default is not None else None
 
 
 # --------------------------------------------------------------------------- #
@@ -1135,15 +1138,19 @@ class StateStore:
     def blocked_labels(self) -> list[str]:
         return sorted(label for label, state in self.stores.items() if state.health == "BLOCKED")
 
+    def _fencing_labels(self) -> list[str]:
+        # GDW has its own degraded mode, but still requires a complete final snapshot.
+        return [label for label in self.blocked_labels()
+                if label != "gdw" and not self.stores[label].spec.isolated]
+
     def writable(self) -> bool:
-        return self.role in WRITABLE_ROLES and not [
-            label for label in self.blocked_labels() if label != "gdw"]
+        return self.role in WRITABLE_ROLES and not self._fencing_labels()
 
     def fence_reason(self) -> str:
         if self.role not in WRITABLE_ROLES:
             return f"STATE_STORE_{self.role}"
         return "STATE_STORE_BLOCKED_" + "_".join(
-            label.upper() for label in self.blocked_labels() if label != "gdw")
+            label.upper() for label in self._fencing_labels())
 
     def begin_write(self) -> bool:
         with self._inflight_cond:
@@ -1168,7 +1175,7 @@ class StateStore:
             if _ACTIVE is not None and _ACTIVE is not self:
                 raise StateWriteUnavailable("STATE_STORE_OWNER_CHANGED")
             if (self.role not in (*WRITABLE_ROLES, ROLE_HANDOVER)
-                    or any(label != "gdw" for label in self.blocked_labels())):
+                    or self._fencing_labels()):
                 raise StateWriteUnavailable(self.fence_reason())
 
     @contextlib.contextmanager
@@ -1520,6 +1527,8 @@ class StateStore:
             if frozen:
                 continue
             source = legacy_path(spec, self.environ, self.settings.legacy_root)
+            if source is None:
+                continue
             exists = source.is_file() if spec.kind == "sqlite" else (source / "data.mdb").is_file()
             if exists:
                 self._bootstrap_legacy(spec, source)
@@ -1824,7 +1833,10 @@ class StateStore:
             state = self.stores[label]
             spec = state.spec
             if state.health == "BLOCKED":
-                incomplete = True
+                # Isolated stores refused every connection this boot. Carry their HEAD
+                # entries forward. A healthy store must still capture all its changes.
+                if not spec.isolated:
+                    incomplete = True
                 continue
             now = self.clock()
             if not force and now < state.next_attempt_at:
@@ -2075,7 +2087,8 @@ class StateStore:
             due = []
             for label, state in self.stores.items():
                 if state.health == "BLOCKED":
-                    complete = False
+                    if not state.spec.isolated:
+                        complete = False
                     continue
                 try:
                     signature = self._signature(state.spec)

@@ -286,3 +286,108 @@ await show({ running: false });
 assert.equal(get('play').disabled, false);
 assert.equal(get('run-text').textContent, 'Operator stopped');
 console.log('operator polling and dispatch diagnostics passed');
+
+// Test the route display with the real page code, including out-of-order reads.
+{
+  const source = page.slice(page.indexOf('  var routeLabels ='), page.indexOf('  // ---- poll loop ---'));
+  assert.match(page, /function tickSlow\(\) \{[^}]*refreshRoute\(\)/);
+  const controls = new Map();
+  for (const id of ['route-label', 'route-time', 'route-help']) {
+    assert.ok(page.includes('id="' + id + '"'));
+    controls.set(id, {});
+  }
+  const pending = [];
+  const timers = new Map();
+  let id = 0;
+  const now = Date.parse('2026-12-01T12:00:00Z');
+  const ctx = vm.createContext({
+    API: '/api/a11oy/v1', Date: class extends Date { static now() { return now; } },
+    document: { getElementById: key => controls.get(key) },
+    setTimeout(fn, delay) { timers.set(id, { fn, delay }); return id++; },
+    clearTimeout(key) { timers.delete(key); },
+    poll(url, opts) {
+      assert.equal(url, '/api/a11oy/v1/energy/operator/blackwell-route');
+      assert.equal(opts, undefined);
+      return new Promise(resolve => pending.push(resolve));
+    },
+  });
+  vm.runInContext(source, ctx);
+  const good = { schema: 'szl.blackwell-route/v1', result: 'ROUTE_MATCH_ONLY', checked_at: '2026-12-01T11:59:59.123456Z' };
+  const code = patch => ctx.projectRoute({ ...good, ...patch }, now);
+  for (const result of ['ROUTE_MATCH_ONLY', 'MODEL_ID_MISSING', 'MODEL_ID_INVALID',
+    'PRIVATE_ROUTE_UNAVAILABLE', 'ROUTE_MODEL_MISMATCH']) assert.equal(code({ result }), result);
+  for (const patch of [{ result: 'constructor' }, { result: ['ROUTE_MATCH_ONLY'] }, { result: 'READY' },
+    { extra: 'hidden' }, { schema: 'unknown' }, { checked_at: '2026-02-30T12:00:00Z' },
+    { checked_at: '2026-12-01T12:00:01Z' }, { checked_at: 'bad' }]) assert.equal(code(patch), 'unavailable');
+  assert.equal(code({ checked_at: '2026-12-01T11:57:59Z' }), 'stale');
+  const label = controls.get('route-label');
+  async function show(data) {
+    const done = ctx.refreshRoute();
+    pending.pop()(data);
+    await done;
+  }
+  await show(good);
+  assert.equal(label.textContent, 'Catalog match only');
+  assert.equal(controls.get('route-time').textContent, '11:59:59 UTC');
+  assert.equal(timers.get(0).delay, 20000);
+  const late = ctx.refreshRoute();
+  await show({ ...good, result: 'MODEL_ID_MISSING' });
+  pending.pop()(good);
+  await late;
+  assert.equal(label.textContent, 'Model ID missing');
+  assert.equal(controls.get('route-help').hidden, false);
+  assert.equal(timers.has(0), false);
+  await show({ __error: true });
+  assert.equal(timers.size, 0);
+  assert.equal(label.textContent, 'Check unavailable');
+  assert.equal(controls.get('route-time').textContent, '');
+  assert.equal(controls.get('route-help').hidden, true);
+  await show({ ...good, checked_at: '2026-12-01T11:58:00Z' });
+  const [expiry] = timers.values();
+  assert.equal(expiry.delay, 1);
+  expiry.fn();
+  assert.equal(label.textContent, 'Check expired');
+}
+
+// Start the complete operator script. Extracting functions alone cannot detect
+// references crossing the page's separate telemetry and operator closures.
+{
+  const tick = page.indexOf('function tickSlow()');
+  const start = page.lastIndexOf('<script>', tick);
+  const end = page.indexOf('</script>', tick);
+  assert.ok(start >= 0 && start < tick && end > tick);
+  const script = page.slice(start + '<script>'.length, end);
+  const reads = [];
+  const intervals = new Map();
+  const api = '/api/a11oy/v1';
+  vm.runInNewContext(script, {
+    API: api, REDUCED: true,
+    document: { getElementById: () => ({ addEventListener() {} }) },
+    setInterval(fn, ms) { intervals.set(ms, fn); },
+    poll(url, opts) {
+      assert.equal(opts, undefined);
+      reads.push(url);
+      return new Promise(() => {});
+    },
+  });
+  assert.deepEqual([...intervals.keys()], [3000, 8000]);
+  intervals.get(3000)();
+  intervals.get(8000)();
+  for (const path of ['/energy/operator/status', '/energy/ledger', '/energy/projection?window=running',
+    '/harvest/posture', '/energy/operator/blackwell-route']) {
+    assert.equal(reads.filter(url => url === api + path).length, 2, path);
+  }
+}
+
+// The chart should fit the content box at both phone and desktop widths.
+{
+  const source = page.match(/function chartWidth\(\) \{[^}]+\}/)?.[0];
+  assert.ok(source);
+  const chartEl = { clientWidth: 258 };
+  const width = vm.runInNewContext('(' + source + ')', { chartEl });
+  assert.equal(width(), 258);
+  chartEl.clientWidth = 302;
+  assert.equal(width(), 302);
+  chartEl.clientWidth = 1100;
+  assert.equal(width(), 1100);
+}

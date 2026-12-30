@@ -181,6 +181,28 @@ def harvest_available() -> bool:
 # GRAPH BUILDER
 # --------------------------------------------------------------------------- #
 
+def _artifact_counts(nodes: list) -> dict:
+    """Partition the current view by origin after excluding people."""
+    persons = harvested = 0
+    for node in nodes:
+        if node.get("kind") in _PERSON_KINDS:
+            persons += 1
+        elif node["layer"] == FIELD_LAYER:
+            harvested += 1
+    distinct = len(nodes) - persons
+    estate = distinct - harvested
+    return {
+        "distinct_artifacts": distinct,
+        "person_node_count": persons,
+        "harvested_artifacts": harvested,
+        "estate_artifacts": estate,
+        "artifact_note": (
+            f"{len(nodes):,} total · {persons:,} people · {distinct:,} non-person nodes "
+            f"({harvested:,} harvested and {estate:,} estate)"
+        ),
+    }
+
+
 def build_brain_graph(ns: str = "a11oy") -> dict:
     """Harvest the real estate into a layered node/link brain graph.
 
@@ -441,8 +463,7 @@ def build_brain_graph(ns: str = "a11oy") -> dict:
     # datasets + benchmarks + labs + standards + axes + surfaces + formulas +
     # topics + endpoints + estate. Never present the raw total as if it were all
     # distinct work.
-    person_node_count = sum(kind_counts.get(k, 0) for k in _PERSON_KINDS)
-    distinct_artifacts = len(nodes) - person_node_count
+    counts = _artifact_counts(nodes)
 
     return {
         "label": "MODELED",
@@ -503,21 +524,12 @@ def build_brain_graph(ns: str = "a11oy") -> dict:
         },
         "node_count": len(nodes),
         "link_count": len(links),
-        # HONEST headline: distinct real artifacts (repos+papers+orgs+datasets+
-        # …) vs the raw total, which is inflated by arXiv co-author person nodes.
-        "distinct_artifacts": distinct_artifacts,
-        "person_node_count": person_node_count,
-        "artifact_note": (
-            f"node_count {len(nodes)} includes {person_node_count} arXiv "
-            f"co-author person nodes (a real but multiplying construction); "
-            f"distinct_artifacts {distinct_artifacts} is the honest count of "
-            f"non-person nodes (repos+papers+orgs+datasets+benchmarks+…). Never "
-            f"present the raw total as if it were all distinct work."),
+        **counts,
         "summary": {
             "node_count": len(nodes),
             "link_count": len(links),
-            "distinct_artifacts": distinct_artifacts,
-            "person_node_count": person_node_count,
+            "distinct_artifacts": counts["distinct_artifacts"],
+            "person_node_count": counts["person_node_count"],
             "estate_node_count": estate_node_count,
             "estate_link_count": estate_link_count,
             "harvest_node_count": harvested_added,
@@ -604,10 +616,9 @@ def filtered_graph(ns: str = "a11oy", *, layer=None, axis=None, source=None,
                       "kind": kind}
     view["node_count"] = len(keep_nodes)
     view["link_count"] = len(keep_links)
-    view["distinct_artifacts"] = sum(
-        1 for n in keep_nodes if n.get("kind") not in _PERSON_KINDS)
-    view["person_node_count"] = sum(
-        1 for n in keep_nodes if n.get("kind") in _PERSON_KINDS)
+    # The nested summary is the full-graph context. Top-level values and
+    # the human-readable note always describe this selection.
+    view.update(_artifact_counts(keep_nodes))
     view["full_node_count"] = graph["node_count"]
     view["full_link_count"] = graph["link_count"]
     if summary:

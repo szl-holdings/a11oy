@@ -56,8 +56,14 @@ It performs no chat, signing or upload. Success means the files matched the
 supplied pin and the listener reported the expected path and ID at both checks.
 This cannot prove the source of the pin, GPU residency or serving authorization.
 
-The private pool and energy operator accept one model ID with aliases absent,
-empty or equal to that same ID alone. The energy operator checks inventory
+The private pool, energy operator and standalone split-file check require
+one exact ID. Aliases must be absent, empty or contain only that same ID.
+When [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/server-context.cpp)
+returns both `data` and `models`, the companion list must contain one entry
+whose `name` and `model` agree with `data[0].id`. The check rejects null
+model metadata and any explicit router status other than a loaded model
+without failure or eviction. A minimal single-ID response remains supported.
+This check never requests a load or treats an advertised ID as proof of inference. The energy operator checks inventory
 again after the closing counter sample. A model change or a reply containing
 a refusal or a tool or function call prevents recording a successful job.
 

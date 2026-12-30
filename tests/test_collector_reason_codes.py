@@ -90,6 +90,97 @@ class CollectorReasonCodes(unittest.TestCase):
                 self.c.validate_current_export(export, context)
             verify.assert_called_once_with(export["bundle"], context, source=context.source_revision, now=None)
 
+    def test_series_a_bracket_distinguishes_failures_without_exposing_values(self):
+        ctx = mock.Mock(source_revision="a" * 40, runtime_revision="b" * 40,
+                        runtime_boot_id="boot")
+        hf = {"id": "SZLHOLDINGS/a11oy", "sdk": "docker", "private": False,
+              "sha": ctx.runtime_revision, "runtime": {"stage": "RUNNING", "sha": ctx.runtime_revision}}
+        build = {"build": {"revision": ctx.source_revision}}
+        storage = {"epoch": 1, "lease": {"sequence": 2}, "stores": {}}
+        series = {"schema": "szl.series-a-status/v1", "state": "OBSERVED", "terminal": True,
+                  "critical_failures": [], "source_revision": ctx.source_revision,
+                  "runtime_boot_id": ctx.runtime_boot_id,
+                  "signing_key_source": "persistent:env:SZL_COSIGN_PRIVATE_PEM",
+                  "database": "/tmp/a11oy-state/series-a/control-plane-v2.sqlite3"}
+        store = {"instance_id": "store_" + "d" * 32, "created_at": "2026-12-01T00:00:00Z",
+                 "persistence_required": True, "required_mount": "/data",
+                 "mount_verified": True, "journal_mode": "DELETE", "receipt_count": 3,
+                 "last_receipt_sequence": 3, "chain_head": "e" * 64}
+        validator = self.c._relock()
+
+        def run(fields, items):
+            payload = {**series, "storage": {**store, **items}, **fields}
+            with (mock.patch.object(self.c, "fetch_json", side_effect=[hf, build, payload, storage]),
+                  mock.patch.object(validator, "validate_state_store_status")):
+                return self.c.bracket(None, ctx)
+
+        self.assertEqual(run({}, {})["series_receipt_count"], 3)
+        for fields, items, reason in (
+            ({"terminal": False}, {}, "SERIES_A_ESTATE_UNAVAILABLE"),
+            ({"state": "PENDING"}, {}, "SERIES_A_ESTATE_UNAVAILABLE"),
+            ({"critical_failures": ["private detail"]}, {}, "SERIES_A_ESTATE_UNAVAILABLE"),
+            ({"critical_failures": None}, {}, "SERIES_A_ESTATE_UNAVAILABLE"),
+            ({"database": "/private/path"}, {}, "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+            ({}, {"mount_verified": False}, "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+            ({}, {"journal_mode": "WAL"}, "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+            ({}, {"receipt_count": "3"}, "SERIES_A_STORE_IDENTITY_REQUIRED"),
+            ({}, {"receipt_count": True}, "SERIES_A_STORE_IDENTITY_REQUIRED"),
+            ({}, {"receipt_count": 0}, "SERIES_A_STORE_IDENTITY_REQUIRED"),
+            ({}, {"last_receipt_sequence": 2}, "SERIES_A_STORE_IDENTITY_REQUIRED"),
+            ({}, {"chain_head": "private detail"}, "SERIES_A_CHAIN_HEAD_INVALID"),
+            ({"signing_key_source": "unknown"}, {"chain_head": None}, "PROCESS_IDENTITY_MISMATCH"),
+            ({"state": "PENDING"}, {"mount_verified": False}, "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+            ({"terminal": False, "state": "BLOCKED", "critical_failures": ["github_inventory_unavailable"]},
+             {}, "SERIES_A_ESTATE_UNAVAILABLE"),
+        ):
+            with self.subTest(reason=reason), self.assertRaises(self.c.CollectionBlocked) as caught:
+                run(fields, items)
+            self.assertEqual(self.c._safe_reason(caught.exception), reason)
+            self.assertNotIn(reason, self.c.SERVING_RETRY_CODES)
+        for exc in (RuntimeError("private detail"), validator.SeriesAStatusError("UNKNOWN_PROVIDER_TEXT")):
+            with (mock.patch.object(validator, "validate_route", side_effect=exc),
+                  self.assertRaises(self.c.CollectionBlocked) as caught):
+                run({}, {})
+            self.assertEqual(self.c._safe_reason(caught.exception), "SERIES_A_VALIDATION_UNAVAILABLE")
+
+    def test_series_a_mixed_failures_preserve_validation_order(self):
+        ctx = mock.Mock(source_revision="a" * 40, runtime_revision="b" * 40,
+                        runtime_boot_id="boot")
+        hf = {"id": "SZLHOLDINGS/a11oy", "sdk": "docker", "private": False,
+              "sha": ctx.runtime_revision, "runtime": {"stage": "RUNNING", "sha": ctx.runtime_revision}}
+        build = {"build": {"revision": ctx.source_revision}}
+        storage = {"epoch": 1, "lease": {"sequence": 2}, "stores": {}}
+        series = {"schema": "szl.series-a-status/v1", "state": "OBSERVED", "terminal": True,
+                  "critical_failures": [], "source_revision": ctx.source_revision,
+                  "runtime_boot_id": ctx.runtime_boot_id,
+                  "signing_key_source": "persistent:env:SZL_COSIGN_PRIVATE_PEM",
+                  "database": "/tmp/a11oy-state/series-a/control-plane-v2.sqlite3"}
+        store = {"instance_id": "store_" + "d" * 32, "created_at": "2026-12-01T00:00:00Z",
+                 "persistence_required": True, "required_mount": "/data",
+                 "mount_verified": True, "journal_mode": "DELETE", "receipt_count": 3,
+                 "last_receipt_sequence": 3, "chain_head": "e" * 64}
+        validator = self.c._relock()
+        cases = (
+            ({}, {"mount_verified": False, "receipt_count": True}, "SERIES_A_PERSISTENCE_UNAVAILABLE"),
+            ({}, {"created_at": None, "chain_head": None}, "SERIES_A_STORE_IDENTITY_REQUIRED"),
+            ({"terminal": False, "state": "BLOCKED", "critical_failures": ["github_inventory_unavailable"]},
+             {"receipt_count": True}, "SERIES_A_STORE_IDENTITY_REQUIRED"),
+            ({"state": "BLOCKED", "critical_failures": ["github_inventory_unavailable"]},
+             {"chain_head": None}, "SERIES_A_CHAIN_HEAD_INVALID"),
+            ({"terminal": False, "state": "BLOCKED", "critical_failures": ["github_inventory_unavailable"]},
+             {}, "SERIES_A_ESTATE_UNAVAILABLE"),
+        )
+        for fields, items, reason in cases:
+            payload = {**series, "storage": {**store, **items}, **fields}
+            with (self.subTest(reason=reason),
+                  mock.patch.object(self.c, "fetch_json", side_effect=[hf, build, payload, storage]) as fetch,
+                  mock.patch.object(validator, "validate_state_store_status"),
+                  self.assertRaises(self.c.CollectionBlocked) as caught):
+                self.c.bracket(None, ctx)
+            self.assertEqual(str(caught.exception), reason)
+            self.assertNotIn(reason, self.c.SERVING_RETRY_CODES)
+            self.assertEqual(fetch.call_count, 4)
+
     def test_unset_context_code_unchanged(self):
         out = self.run_main("", "", "", {})
         self.assertEqual(out, {"collected": False, "error": "EXECUTION_CONTEXT_REQUIRED", "execution_authorized": False})
@@ -431,6 +522,88 @@ class CollectorReasonCodes(unittest.TestCase):
                 with self.assertRaises(self.c.CollectionBlocked) as caught:
                     self.c.collect(None, None, operator_token="t", tenant="n")
         self.assertEqual(str(caught.exception), "READ_RESPONSE_UNAVAILABLE")
+
+
+class ExecutionBindingTimes(unittest.TestCase):
+    """Use only fixture metadata. No credential reads or network requests."""
+
+    def setUp(self):
+        from tools import check_execution_binding_times as times
+        self.times = times
+        self.left = "2024-01-01T00:00:00Z"
+        self.right = "2023-12-31T19:00:00.000000-05:00"
+        self.pages = [{"total_count": 2, "secrets": [{"name": name, "updated_at": self.left}]}
+                      for name in times.FIELDS.values()]
+        self.rows = [{"key": name, "updated_at": self.right} for name in times.FIELDS.values()]
+
+    def report(self):
+        result = self.times.diagnose(self.pages, self.rows)
+        self.assertIs(result["execution_authorized"], False)
+        self.assertIs(result["binding_verified"], False)
+        self.assertEqual(result["export_lookup"], "NOT_REQUESTED")
+        return result["order"]
+
+    def test_independent_ordering(self):
+        self.assertEqual(self.report(), {"operator": "SAME_TIMESTAMP", "tenant": "SAME_TIMESTAMP"})
+        self.rows[0]["updated_at"] = "2023-12-31T23:59:59Z"
+        self.rows[1]["updated_at"] = "2024-01-01T00:00:00.000001+00:00"
+        self.assertEqual(self.report(), {"operator": "GITHUB_NEWER", "tenant": "SPACE_NEWER"})
+
+    def test_unusable_dates_are_unknown(self):
+        for bad in (None, True, {}, "2024-02-30T00:00:00Z", "2024-01-01T00:00:00",
+                    "2024-01-01T00:00:00.1234567Z", "2024-01-01T00:00:00-00:00",
+                    "2024-01-01T00:00:00+00:61", self.left + "\n", "0001-01-01T00:00:00+01:00"):
+            with self.subTest(value=bad):
+                self.rows[0]["updated_at"] = bad
+                self.assertEqual(self.report()["operator"], "TIMESTAMP_UNAVAILABLE")
+
+    def test_missing_is_distinct_from_unreadable(self):
+        self.rows.pop()
+        self.assertEqual(self.report()["tenant"], "NOT_LISTED_IN_SPACE")
+        self.pages.pop(0)
+        self.pages[0]["total_count"] = 1
+        self.assertEqual(self.report()["operator"], "NOT_LISTED_IN_GITHUB")
+        self.rows = []
+        self.assertEqual(self.report()["operator"], "NOT_LISTED_IN_EITHER")
+        self.rows = None
+        self.assertEqual(self.report()["operator"], "INVENTORY_UNAVAILABLE")
+
+    def test_changed_count_partial_and_duplicate_pages(self):
+        first, last = self.pages
+        for pages in ([], [first], [first, first], [first, dict(last, total_count=3)],
+                      [dict(first, total_count=True)], None, [{}], [None]):
+            self.pages = pages
+            self.assertEqual(set(self.report().values()), {"INVENTORY_UNAVAILABLE"})
+
+    def test_duplicate_and_malformed_space_rows(self):
+        first, last = self.rows
+        for rows in ([first, first], [last, {}], [None], {}, [dict(first, key=3)]):
+            self.rows = rows
+            self.assertEqual(self.report()["operator"], "INVENTORY_UNAVAILABLE")
+
+    def test_cli_prevents_data_and_error_echo(self):
+        t = self.times
+        self.rows[0]["description"] = "private fixture"
+        valid = json.dumps(self.rows).encode()
+        for second in (valid, b'[{"key":"a","key":"b"}]', b'not json',
+                       t.subprocess.TimeoutExpired("private fixture", 30), FileNotFoundError()):
+            def reply(raw):
+                return raw if isinstance(raw, Exception) else mock.Mock(stdout=raw)
+            outputs = [reply(json.dumps(self.pages).encode()), reply(second)]
+            with mock.patch.object(t.shutil, "which", side_effect=["gh", "hf.cmd"]), \
+                    mock.patch.object(t.subprocess, "run", side_effect=outputs) as run, \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                status = t.main()
+            self.assertEqual(status, 0 if second == valid else 2)
+            self.assertFalse(json.loads(out.getvalue())["binding_verified"])
+            self.assertNotIn("private fixture", out.getvalue())
+            self.assertNotIn(self.left, out.getvalue())
+            self.assertEqual(run.call_args_list[0].args[0], t.GITHUB)
+            self.assertEqual(run.call_args_list[1].args[0], ("hf.cmd", *t.SPACE[1:]))
+            for call in run.call_args_list:
+                self.assertEqual(call.kwargs["stderr"], t.subprocess.DEVNULL)
+                self.assertEqual(call.kwargs["timeout"], 30)
+                self.assertFalse(call.kwargs.get("shell", False))
 
 
 if __name__ == "__main__":

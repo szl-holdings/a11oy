@@ -3,6 +3,7 @@
 """The current v2 snapshot rehearsal stays read-only and does not admit restore."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -184,6 +185,65 @@ def test_incomplete_snapshot_set_is_not_a_pass(rehearsal, tmp_path):
         scratch=tmp_path / "scratch")
     assert report["status"] == "BLOCKED"
     assert report["reason"] == "SNAPSHOT_SET_INCOMPLETE"
+
+
+def unwritten_spend_fixture(rehearsal, root):
+    """The matching fixture as a HEAD that has never named spend, with the objects it names."""
+    pinned, _tip, objects = rehearsal.matching_fixture(root)
+    snapshots = ss.parse_head(pinned)["snapshots"]
+    spend = snapshots.pop("spend")
+    objects = {path: blob for path, blob in objects.items() if path != spend["path"]}
+    pinned = rehearsal._head_document(snapshots, sequence=1, previous=None,
+                                      renewed_at="2026-10-25T02:00:00Z")
+    tip = rehearsal._head_document(snapshots, sequence=2, previous=hashlib.sha256(pinned).hexdigest(),
+                                   renewed_at="2026-10-25T02:00:15Z")
+    return pinned, tip, objects
+
+
+def test_rehearsal_verifies_core_snapshots_while_spend_is_unwritten(rehearsal, tmp_path):
+    pinned, tip, objects = unwritten_spend_fixture(rehearsal, tmp_path / "fixture")
+    report = rehearsal.rehearse_pinned_head(head_body=pinned, tip_body=tip, objects=objects,
+                                            scratch=tmp_path / "scratch")
+    assert report["status"] == "SNAPSHOTS_VERIFIED"
+    assert set(report["stores"]) == {spec.label for spec in ss.STORES} - {"spend"}
+    public = rehearsal.public_view(report)
+    assert (public["store_count"], public["stores_ok"]) == (7, 7)
+
+
+def test_rehearsal_verifies_spend_when_head_names_it(rehearsal, tmp_path):
+    pinned, tip, objects = rehearsal.matching_fixture(tmp_path / "fixture")
+    report = rehearsal.rehearse_pinned_head(head_body=pinned, tip_body=tip, objects=objects,
+                                            scratch=tmp_path / "scratch")
+    assert report["status"] == "SNAPSHOTS_VERIFIED"
+    assert set(report["stores"]) == {spec.label for spec in ss.STORES}
+    public = rehearsal.public_view(report)
+    assert (public["store_count"], public["stores_ok"]) == (8, 8)
+
+
+def test_provider_rehearsal_reads_only_the_snapshots_head_names(rehearsal, tmp_path, monkeypatch):
+    pinned, tip, objects = unwritten_spend_fixture(rehearsal, tmp_path / "fixture")
+    observations = iter((ss.Observation("a" * 40, pinned), ss.Observation("b" * 40, tip)))
+    bodies = {"a" * 40: pinned, "b" * 40: tip}
+    monkeypatch.setattr(rehearsal, "provider_observe", lambda provider: next(observations))
+    monkeypatch.setattr(rehearsal, "provider_read", lambda provider, revision: bodies[revision])
+    requested = []
+
+    class Objects:
+        def __init__(self, _provider, bucket, _scratch):
+            assert bucket == ss.DEFAULT_BUCKET
+
+        def get_file(self, remote, local):
+            requested.append(remote)
+            Path(local).write_bytes(objects[remote])
+
+    monkeypatch.setattr(ss, "HFBucketObjectStore", Objects)
+    report = rehearsal.rehearse_from_provider(rehearsal.ReadOnlyHub(object()), tmp_path / "scratch")
+    assert report["status"] == "SNAPSHOTS_VERIFIED"
+    assert sorted(requested) == sorted(objects)
+
+
+def test_public_store_count_is_unknown_until_head_parses(rehearsal):
+    assert rehearsal.public_view(rehearsal._blocked("STATE_HEAD_INVALID"))["store_count"] is None
 
 
 def test_public_view_omits_private_head_and_content_hashes(rehearsal, tmp_path):

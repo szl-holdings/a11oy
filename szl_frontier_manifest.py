@@ -64,6 +64,8 @@ import json
 import math
 import sys
 import threading
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any, Callable
 
 # Honesty-label vocabulary (doctrine v11). Tests grep these exact strings.
@@ -694,23 +696,97 @@ def _fabric_inference_evidence(pool: dict) -> list[dict]:
     return evidence
 
 
+# A sweep with one dead node takes about seven seconds, longer than the health budget
+# for the whole manifest. Bound the wait, not the sweep.
+_FABRIC_WAIT_S = 1.5
+_FABRIC_PENDING = "reachability sweep in progress"
+_FABRIC_FLIGHTS: dict[Any, Future] = {}
+_FABRIC_FLIGHTS_LOCK = threading.Lock()
+
+
+class _FabricPending(RuntimeError):
+    """The current sweep has not finished, so there is no observation to report."""
+
+
+def _bounded_fabric_pool() -> dict:
+    """Return this sweep's result, or raise _FabricPending after _FABRIC_WAIT_S.
+
+    One sweep per inventory pin is outstanding at a time. A finished sweep leaves the
+    table at once: probe_fabric_pool owns caching and expiry, not this function.
+    """
+    import szl_backend_hardening as bh
+
+    pin = _manifest_pin()
+    with _FABRIC_FLIGHTS_LOCK:
+        flight = _FABRIC_FLIGHTS.get(pin)
+        if flight is None:
+            flight = Future()
+
+            def sweep(flight=flight):
+                value = error = None
+                try:
+                    value = bh.probe_fabric_pool()
+                except BaseException as exc:  # noqa: BLE001 — waiting readers must see it
+                    error = exc
+                # Leave the table first, so a reader that sees the result never
+                # finds this flight still listed as running.
+                with _FABRIC_FLIGHTS_LOCK:
+                    if _FABRIC_FLIGHTS.get(pin) is flight:
+                        del _FABRIC_FLIGHTS[pin]
+                if error is None:
+                    flight.set_result(value)
+                else:
+                    flight.set_exception(error)
+
+            _FABRIC_FLIGHTS[pin] = flight
+            try:
+                threading.Thread(target=sweep, daemon=True, name="frontier-fabric").start()
+            except BaseException:
+                del _FABRIC_FLIGHTS[pin]
+                raise
+    try:
+        return flight.result(timeout=_FABRIC_WAIT_S)
+    except FutureTimeout:
+        # A sweep may itself fail with TimeoutError; that is a result, not a wait.
+        if flight.done():
+            return flight.result()
+        raise _FabricPending(_FABRIC_PENDING) from None
+
+
+def _fabric_sweep_landed(snapshot: dict) -> bool:
+    """True when a snapshot still says pending but its sweep is no longer running."""
+    pending = any(tile.get("category") == "compute" and tile.get("error") == _FABRIC_PENDING
+                  for tile in snapshot.get("capabilities", []))
+    if not pending:
+        return False
+    pin = _manifest_pin()
+    with _FABRIC_FLIGHTS_LOCK:
+        return pin not in _FABRIC_FLIGHTS
+
+
 def _tile_compute_fabric() -> dict:
     # The transport probe tests process/TCP reachability only. Inference is
     # credited only from a verified compute-pool/v1 receipt bound to a reachable
     # node and a named model; nothing here can prove GPU ownership.
-    import szl_backend_hardening as bh
-    pool = bh.probe_fabric_pool()
+    from szl_compute_pool_contract import _iso, _transport_current
+
+    pool = _bounded_fabric_pool()
     nodes = pool.get("nodes", []) or []
-    reachable_n = sum(1 for n in nodes if n.get("reachable") is True)
-    gpu_reachable = sum(1 for n in nodes
+    transport_current = _transport_current(
+        _iso(pool.get("cached_at")), datetime.datetime.now(datetime.timezone.utc)
+    )
+    # Retain the configured inventory, but expired probes cannot measure reachability.
+    current_nodes = nodes if transport_current else []
+    reachable_n = sum(1 for n in current_nodes if n.get("reachable") is True)
+    gpu_reachable = sum(1 for n in current_nodes
                         if n.get("reachable") is True and "gpu" in str(n.get("kind", "")))
     # Rented capacity is excluded from the sovereign count whatever its flags say.
     sovereign_gpus = [
-        n for n in nodes if n.get("reachable") is True and n.get("sovereign") is True
+        n for n in current_nodes if n.get("reachable") is True and n.get("sovereign") is True
         and n.get("rented", False) is False and n.get("kind") in ("gpu", "sovereign-gpu")
     ]
     sovereign_gpu_reachable = len(sovereign_gpus)
-    rented_gpu_reachable = sum(1 for n in nodes
+    rented_gpu_reachable = sum(1 for n in current_nodes
                                if n.get("reachable") is True and n.get("rented") is True)
     # The pool contract keeps the first row per ID. Never join its receipt to
     # another row with the same name, even if both transports are reachable.
@@ -720,7 +796,7 @@ def _tile_compute_fabric() -> dict:
             for key in node_ids)
         and len(set(node_ids)) == len(node_ids)
     )
-    inference_evidence = _fabric_inference_evidence(pool) if identities_valid else []
+    inference_evidence = _fabric_inference_evidence(pool) if transport_current and identities_valid else []
     inference_verified = bool(inference_evidence)
     # Keep valid rental inference visible, but a different machine's receipt
     # cannot qualify the configured sovereign GPU.
@@ -736,7 +812,7 @@ def _tile_compute_fabric() -> dict:
         "sovereign_gpu_nodes_reachable": sovereign_gpu_reachable,
     }
     reported_counts = pool.get("counts") or {}
-    counts_consistent = isinstance(reported_counts, dict) and all(
+    counts_consistent = transport_current and isinstance(reported_counts, dict) and all(
         type(reported_counts.get(key)) is int and reported_counts[key] == value
         for key, value in expected_counts.items()
     )
@@ -757,6 +833,8 @@ def _tile_compute_fabric() -> dict:
         head = "OK" if whole else "DEGRADED"
         status = (f"{head} ({reachable_n}/{total} nodes transport reachable, "
                   f"{sovereign_gpu_reachable} configured sovereign GPU; {inference_note})")
+    elif not transport_current:
+        status = "UNAVAILABLE (no current transport observation)"
     else:
         # Empty fabric is UNAVAILABLE, not a live IDLE of 0. The probe count is
         # real; do not invent node numbers or stamp LIVE on an empty pool.
@@ -796,6 +874,7 @@ def _tile_compute_fabric() -> dict:
             "satisfied": counts_consistent and sovereign_inference_verified,
             "reasons": [
                 reason for failed, reason in (
+                    (not transport_current, "fabric_transport_observation_not_current"),
                     (not identities_valid, "fabric_node_identity_ambiguous"),
                     (sovereign_gpu_reachable < 1, "no_sovereign_gpu_reachable"),
                     (sovereign_gpu_reachable > 0 and not sovereign_inference_verified,
@@ -1214,21 +1293,32 @@ def _build_manifest(app=None) -> dict:
 
 
 def _fabric_window_elapsed(snapshot: dict) -> bool:
-    """Cached compute observations cannot extend a verified receipt's lifetime.
+    """A cached compute card cannot extend the transport or receipt window.
 
     Recheck only the clock on reads. A full composition still owns verification
     and the join to the reachable node. One expired row invalidates the entire
     snapshot so the card, explanation and aggregate change together.
     """
     for tile in snapshot.get("capabilities", []):
-        if tile.get("category") != "compute" or not tile.get("inference_verified"):
+        if tile.get("category") != "compute":
             continue
-        from szl_compute_pool_contract import _freshness_seconds, _iso, _RECEIPT_FUTURE_SKEW_S
+        # Once downgraded, a card with no reachability or receipt must be cacheable.
+        if not tile.get("nodes_reachable") and not tile.get("inference_verified"):
+            continue
+        from szl_compute_pool_contract import (
+            _freshness_seconds, _iso, _RECEIPT_FUTURE_SKEW_S, _transport_current,
+        )
 
+        now = datetime.datetime.now(datetime.timezone.utc)
+        provenance = tile.get("provenance")
+        probe = _iso(provenance.get("cached_at")) if isinstance(provenance, dict) else None
+        if not _transport_current(probe, now):
+            return True
+        if not tile.get("inference_verified"):
+            continue
         rows = tile.get("inference_evidence")
         if not isinstance(rows, list) or not rows:
             return True
-        now = datetime.datetime.now(datetime.timezone.utc)
         max_age = _freshness_seconds()
         for row in rows:
             observed = _iso(row.get("observed_at")) if isinstance(row, dict) else None
@@ -1269,6 +1359,12 @@ def build_manifest(app=None) -> dict:
                 continue
             _refresh_cached_inventory(cache, pin)
             snapshot = cache.get_or_compute(compose)
+            if _fabric_sweep_landed(snapshot):
+                # Recompose once. Skip the invalidation when another reader has
+                # already replaced this snapshot, so readers do not undo each other.
+                if cache.peek() is snapshot:
+                    cache.invalidate()
+                snapshot = cache.get_or_compute(compose)
             signer_changed = False
             if app is not None:
                 # A cached READY must not outlive its signer/verifier observation.

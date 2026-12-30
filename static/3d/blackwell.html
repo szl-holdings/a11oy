@@ -272,7 +272,7 @@
       }
       .metrics {
         display: grid;
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: repeat(6, minmax(0, 1fr));
         margin: 19px 0 13px;
       }
       .metric {
@@ -336,7 +336,7 @@
           grid-template-columns: 1fr 1fr;
           row-gap: 18px;
         }
-        .metric:nth-child(3) {
+        .metric:nth-child(odd) {
           border: 0;
           padding: 0;
         }
@@ -412,6 +412,12 @@
       #back {
         color: var(--cyan);
         text-underline-offset: 4px;
+      }
+      .host .row {
+        flex-wrap: wrap;
+      }
+      #node {
+        color: var(--cyan);
       }
       #poolState {
         color: var(--gold);
@@ -495,7 +501,7 @@
         <div class="brand">
           <svg viewBox="0 0 32 32" fill="none" stroke="#68e2eb" stroke-width="1.6">
             <path d="M16 2 30 10 16 18 2 10Z M2 16 16 24 30 16 M2 22 16 30 30 22" /></svg
-          ><a href="/energy-3d" id="back">A11oy <span> / Energy 3D</span></a>
+          ><a id="back">A11oy <span> / Energy 3D</span></a>
         </div>
         <div class="controls">
           <span class="stamp" id="stamp">Waiting for data</span><button id="reload">Refresh Space ↻</button>
@@ -546,28 +552,38 @@
       </section>
       <section class="surface host" aria-labelledby="poolHeading">
         <div class="row">
-          <h2 id="poolHeading">Blackwell in the compute pool</h2>
-          <span class="stamp" id="poolState">Unknown</span>
+          <h2 id="poolHeading">Blackwell <span id="node">—</span></h2>
+          <span class="stamp" id="poolState" role="status">Unknown</span>
         </div>
-        <div class="metrics">
+        <p id="poolMsg" role="status">Waiting for the Space to report its pool.</p>
+        <div class="metrics" role="group" aria-label="Cumulative pool counts">
           <div class="metric">
-            <div class="micro">Pool size</div>
-            <strong id="declared">—</strong><small>Declared nodes</small>
+            <div class="micro">Declared</div>
+            <strong id="declared">—</strong><small>All nodes</small>
+          </div>
+          <div class="metric">
+            <div class="micro">Configured</div>
+            <strong id="configured">—</strong><small>Routes set up</small>
           </div>
           <div class="metric">
             <div class="micro">Reachable</div>
-            <strong id="reachable">—</strong><small>Configured routes</small>
+            <strong id="reachable">—</strong><small>Probe passed</small>
           </div>
           <div class="metric">
-            <div class="micro">Pool qualified</div>
-            <strong id="qualified">—</strong><small>Serving <span id="serving">—</span> of these</small>
+            <div class="micro">Discovered</div>
+            <strong id="discovered">—</strong><small>Verified receipts</small>
           </div>
           <div class="metric">
-            <div class="micro">Blackwell</div>
-            <strong id="node">—</strong><small>Node state</small>
+            <div class="micro">Qualified</div>
+            <strong id="qualified">—</strong><small>Fresh successes</small>
+          </div>
+          <div class="metric">
+            <div class="micro">Serving</div>
+            <strong id="serving">—</strong><small>Serving receipts</small>
           </div>
         </div>
-        <p id="poolMsg">Waiting for the Space to report its pool.</p>
+        <p>Counts include later stages. Serving counts nodes with a recent serving-path receipt.
+          This view relies on Space verification. <span id="coverage">Probe coverage unknown.</span></p>
         <div class="route-check" aria-live="polite" aria-atomic="true">
           <h3>Restricted model route</h3>
           <span class="stamp" id="routeState">Unchecked</span>
@@ -631,7 +647,7 @@
       let state = [],
         selected = 0,
         observation = null,
-        expiry = 0,
+        poolNow,
         expiration,
         angle = -0.54,
         tilt = 0.64,
@@ -899,9 +915,13 @@
       };
       // Keep pool membership separate from the five Space-wide checks.
       const origin = location.origin;
-      by('back').href = origin + '/energy-3d';
-      by('manifest').href = origin + '/api/a11oy/v1/frontier/manifest';
-      by('pool').href = origin + '/api/a11oy/v1/compute-pool/v1';
+      const hosted =
+        (location.protocol === 'https:' || location.protocol === 'http:') && origin !== 'null';
+      if (hosted) {
+        by('back').href = origin + '/energy-3d';
+        by('manifest').href = origin + '/api/a11oy/v1/frontier/manifest';
+        by('pool').href = origin + '/api/a11oy/v1/compute-pool/v1';
+      }
       const freshness = 120000;
       const levels = ['DECLARED', 'CONFIGURED', 'REACHABLE', 'DISCOVERED', 'QUALIFIED', 'SERVING'];
       const reasons = [
@@ -994,6 +1014,48 @@
           return { name, ready: x.ready, explanation, reading: describeEvidence(i, hits[0]) };
         });
       }
+      // Preserve UTC microseconds for equality. Date.parse alone truncates them.
+      function utcKey(value) {
+        if (typeof value !== 'string') return null;
+        const m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?(?:Z|\+00:00)$/.exec(value);
+        if (!m) return null;
+        const ms = Date.parse(value);
+        if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 19) !== m[1]) return null;
+        return m[1] + '.' + (m[2] || '').padEnd(6, '0') + 'Z';
+      }
+      function receiptMatch(m, blackwell) {
+        if (!blackwell?.ready) return 'none';
+        const compute = m.capabilities.filter((c) => c?.category === 'compute');
+        const tile = compute[0];
+        if (
+          compute.length !== 1 ||
+          tile.name !== 'Sovereign compute fabric' ||
+          tile.operational_readiness?.ready !== true ||
+          tile.inference_verified !== true ||
+          tile.sovereign_inference_verified !== true ||
+          !Array.isArray(tile.inference_evidence) ||
+          tile.inference_evidence.length !== tile.inference_verified_nodes
+        ) return 'unconfirmed';
+        const ids = new Set();
+        let match = false;
+        for (const row of tile.inference_evidence) {
+          const id = row?.node;
+          if (typeof id !== 'string' || !id || id !== id.trim() || ids.has(id.toLowerCase()))
+            return 'unconfirmed';
+          ids.add(id.toLowerCase());
+          if (id !== blackwell.node_id) continue;
+          const receipt = blackwell.inference_receipt;
+          const observed = utcKey(row.observed_at);
+          match =
+            row.model_id === receipt.model_id &&
+            row.receipt_sha256 === receipt.receipt_sha256 &&
+            observed !== null &&
+            observed === utcKey(receipt.observed_at) &&
+            instant(receipt.observed_at) <= instant(m.timestamp_utc) + 30000;
+        }
+        if (!match) return 'unconfirmed';
+        return blackwell.state === 'SERVING' ? 'serving' : 'qualified';
+      }
       function inspect(m, p) {
         const mt = instant(m.timestamp_utc),
           pt = instant(p.generated_at);
@@ -1008,7 +1070,9 @@
         requireValue(Number.isInteger(age) && age >= 30 && age <= 3600);
         const names = new Set(),
           totals = levels.map(() => 0);
-        let node = 'Absent';
+        let node = 'Absent', blackwell = null,
+          unknown = 0,
+          reason = 'absent';
         for (const n of p.nodes) {
           const id = n.node_id,
             level = levels.indexOf(n.state);
@@ -1025,17 +1089,19 @@
           // A public endpoint may respond even when no model credentials are configured.
           requireValue([true, false, null].includes(n.reachability.value));
           requireValue((n.configuration.value && n.reachability.value === true) === (level >= 2));
-          if (level >= 2) {
+          if (level >= 1 && n.reachability.value === null) unknown++;
+          if (level >= 1 && n.reachability.value !== null) {
             requireValue(n.reachability.evidence_class === 'MEASURED');
             const probe = instant(n.reachability.observed_at);
             requireValue(probe <= pt + 30000);
             end = Math.min(end, probe + freshness);
           }
-          if (level >= 4) {
-            const r = n.inference_receipt;
+          const r = n.inference_receipt;
+          if (level === 2) requireValue(r?.verified !== true);
+          if (level >= 3) {
             requireValue(
               r.verified === true &&
-                r.fresh === true &&
+                typeof r.fresh === 'boolean' &&
                 r.bounded === true &&
                 r.evidence_class === 'MEASURED',
             );
@@ -1046,13 +1112,25 @@
                   (s) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s),
                 ),
             );
-            const observed = instant(r.observed_at);
-            requireValue(observed <= pt + 30000 && pt - observed <= age * 1000);
-            end = Math.min(end, observed + age * 1000);
+            if (level >= 4) requireValue(r.fresh);
+            if (r.fresh) {
+              const observed = instant(r.observed_at);
+              requireValue(observed <= pt + 30000 && pt - observed < age * 1000);
+              end = Math.min(end, observed + age * 1000);
+            }
           }
           if (id.toLowerCase() === 'blackwell-primary') {
             requireValue(id === 'blackwell-primary' && n.kind === 'sovereign-gpu' && n.sovereign === true);
+            blackwell = n;
             node = n.state[0] + n.state.slice(1).toLowerCase();
+            reason = [
+              'unconfigured',
+              n.reachability.value === null ? 'unknown' : 'offline',
+              'unverified',
+              r?.fresh ? 'unsuccessful' : 'expired',
+              'qualified',
+              'serving',
+            ][level];
           }
           for (let i = 0; i <= level; i++) totals[i]++;
         }
@@ -1068,7 +1146,13 @@
           pool_at: p.generated_at,
           expires_at: new Date(end).toISOString(),
           checks: decisions,
-          pool: { declared: totals[0], reachable: totals[2], qualified: totals[4], serving: totals[5], node },
+          pool: {
+            ...Object.fromEntries(levels.map((k, i) => [k.toLowerCase(), totals[i]])),
+            node,
+            reason,
+            unknown,
+            receipt_match: receiptMatch(m, blackwell),
+          },
           release_authorized: false,
         };
       }
@@ -1086,7 +1170,7 @@
         return { result: value.result, checked_at: value.checked_at };
       }
       async function readRoute(signal) {
-        requireValue(/^https?:\/\//.test(origin));
+        requireValue(hosted);
         const url = origin + '/api/a11oy/v1/energy/operator/blackwell-route';
         const res = await fetch(url, {
           signal, mode: 'same-origin', credentials: 'omit', cache: 'no-store',
@@ -1096,9 +1180,28 @@
         requireValue(res.headers.get('content-type')?.split(';')[0] === 'application/json');
         return validateRoute(await res.json());
       }
-      let routeReading = null, routeTimer, routeRequest = 0;
-      function showRoute(value, pending = false) {
+      // Each request keeps its own clock until the reading is discarded.
+      // Count time spent fetching. A forward wall jump (including sleep)
+      // consumes the budget even if a later clock correction reverses it.
+      function evidenceClock() {
+        const elapsed = () => globalThis.performance?.now() ?? Date.now();
+        let previous = elapsed();
+        let estimate = Date.now();
+        return () => {
+          const current = elapsed();
+          const delta = current - previous;
+          previous = current;
+          estimate = Math.max(Date.now(), estimate + delta);
+          if (delta < 0 || !Number.isFinite(estimate)) estimate = Infinity;
+          return estimate;
+        };
+      }
+      let routeReading = null, routeTimer, routeNow, routeRequest = 0;
+      function showRoute(value, pending = false, now = null) {
         clearTimeout(routeTimer);
+        const left = value ? Date.parse(value.checked_at) + freshness - now() : 0;
+        if (!(left > 0)) value = null;
+        routeNow = value ? now : null;
         routeReading = value;
         const [label, msg] = value
           ? routeLabels.get(value.result)
@@ -1111,11 +1214,11 @@
         by('routeTime').textContent = value
           ? 'Configuration only · ' + value.checked_at.slice(0, 19).replace('T', ' ') + ' UTC'
           : 'Configuration only';
-        if (value) routeTimer = setTimeout(expireRoute, Math.max(0, Date.parse(value.checked_at) + freshness - Date.now()));
+        if (value) routeTimer = setTimeout(expireRoute, left);
       }
       function expireRoute() {
         if (!routeReading) return;
-        const left = Date.parse(routeReading.checked_at) + freshness - Date.now();
+        const left = Date.parse(routeReading.checked_at) + freshness - routeNow();
         if (left <= 0) showRoute(null);
         else {
           clearTimeout(routeTimer);
@@ -1124,12 +1227,10 @@
       }
       // Bound both network and body reads. A suspended tab can delay its timer,
       // and a body reader can ignore abort. Never publish a late result.
-      async function withinDeadline(budget, readValue) {
+      async function withinDeadline(budget, readValue, now) {
         const ctrl = new AbortController();
-        const elapsed = () => globalThis.performance?.now() ?? Date.now();
-        const wallEnd = Date.now() + budget;
-        const elapsedEnd = elapsed() + budget;
-        const late = () => Date.now() >= wallEnd || elapsed() >= elapsedEnd;
+        const end = now() + budget;
+        const late = () => now() >= end;
         let timer;
         try {
           const timeout = new Promise((_, reject) => {
@@ -1150,8 +1251,9 @@
         const id = ++routeRequest;
         showRoute(null, true);
         try {
-          const value = await withinDeadline(4000, readRoute);
-          if (id === routeRequest) showRoute(value);
+          const now = evidenceClock();
+          const value = await withinDeadline(4000, readRoute, now);
+          if (id === routeRequest) showRoute(value, false, now);
         } catch {
           if (id === routeRequest) showRoute(null);
         }
@@ -1162,8 +1264,14 @@
         const aligned = [data.manifest_at, data.pool_at].every((t) => Math.abs(Date.parse(t) - stamp) <= 30000);
         return { ...data, route_configuration: aligned ? routeReading : null, release_authorized: false };
       }
-      function update(data, message) {
+      function update(data, message, now = null) {
         clearTimeout(expiration);
+        const left = data ? Date.parse(data.expires_at) - now() : 0;
+        if (data && !(left > 0)) {
+          data = null;
+          message = 'This reading expired. Refresh to check again.';
+        }
+        poolNow = data ? now : null;
         observation = data;
         state =
           data?.checks ??
@@ -1172,41 +1280,48 @@
         by('stamp').textContent = data
           ? new Date(data.manifest_at).toISOString().slice(0, 19).replace('T', ' ') + ' UTC'
           : 'Unverified';
-        for (const k of ['declared', 'reachable', 'qualified', 'serving', 'node'])
+        for (const k of [...levels.map((v) => v.toLowerCase()), 'node'])
           by(k).textContent = data?.pool[k] ?? '—';
-        const node = data?.pool.node;
-        const status = {
-          Absent: ['Not listed', 'The Space does not list Blackwell. A reachable host alone cannot prove enrollment.'],
-          Qualified: ['Qualified', 'Blackwell has a qualifying receipt. A request on the serving path remains unconfirmed.'],
-          Serving: [
-            'Serving',
-            'The Space reports a Blackwell receipt from the serving path. This view does not verify signatures independently.',
-          ],
-        };
-        const [label, detail] = data
-          ? status[node] ?? ['Awaiting qualification', 'Blackwell is listed without a fresh qualifying receipt.']
-          : ['Unknown', 'No verified pool reading.'];
-        by('poolState').textContent = label;
-        by('poolState').classList.toggle('ok', node === 'Serving');
-        by('poolMsg').textContent = detail;
-        if (data) {
-          expiry = Date.parse(data.expires_at);
-          expiration = setTimeout(expire, Math.max(0, expiry - Date.now()));
-        }
+        const reason = data?.pool.reason;
+        const [title, detail] = {
+          absent: ['Not listed', 'This Space has no Blackwell entry. Check enrollment and the model pin.'],
+          unconfigured: ['Declared only', 'Check the configured route before attempting qualification.'],
+          unknown: ['Probe unknown', 'No current transport result. Refresh the probe to check reachability.'],
+          offline: ['Probe failed', 'The latest transport check failed. Check the private forward and model inventory.'],
+          unverified: ['Probe passed', 'No verified inference receipt. Check the node binding and model digest.'],
+          expired: ['Outside time window', 'The verified receipt is stale or future-dated. Check clocks and collect a fresh receipt.'],
+          unsuccessful: ['Inference failed', 'The latest verified receipt did not report success. Review the bounded request.'],
+          qualified: ['Qualified', 'This Space reports a fresh successful test. Serving-path evidence is still missing.'],
+          serving: ['Serving', 'This Space reports a recent serving-path success. Current load and release approval remain separate.'],
+        }[reason] ?? ['Unknown', 'No verified pool reading.'];
+        const match = data?.pool.receipt_match;
+        const confirmed = match === 'serving' || match === 'qualified';
+        by('poolState').textContent = match === 'unconfirmed' ? 'Match unconfirmed' : title;
+        by('poolState').classList.toggle('ok', match === 'serving');
+        by('poolMsg').textContent = match === 'unconfirmed'
+          ? 'The pool reports a receipt. The manifest does not confirm the same Blackwell observation.'
+          : confirmed
+            ? detail + ' The model, receipt and time agree across both readings. This view does not verify signatures.'
+            : detail;
+        by('coverage').textContent = data
+          ? 'Configured nodes with unknown transport · ' + data.pool.unknown + '.'
+          : 'Probe coverage unknown.';
+        if (data) expiration = setTimeout(expire, left);
         by('save').disabled = !data;
         render();
       }
       function expire() {
         expireRoute();
         if (!observation) return;
-        if (Date.now() >= expiry) update(null, 'This reading expired. Refresh to check again.');
+        const left = Date.parse(observation.expires_at) - poolNow();
+        if (left <= 0) update(null, 'This reading expired. Refresh to check again.');
         else {
           clearTimeout(expiration);
-          expiration = setTimeout(expire, expiry - Date.now());
+          expiration = setTimeout(expire, left);
         }
       }
       async function read(id, signal) {
-        requireValue(origin !== 'null' && (id === 'manifest' || id === 'pool'));
+        requireValue(hosted && (id === 'manifest' || id === 'pool'));
         const url = by(id).href;
         requireValue(new URL(url).origin === origin);
         const res = await fetch(url, {
@@ -1222,16 +1337,25 @@
         return res.json();
       }
       async function refresh() {
+        if (!hosted) {
+          by('reload').disabled = true;
+          by('reload').textContent = 'Offline';
+          showRoute(null);
+          by('routeMsg').textContent = 'The route check needs a live connection to the Space.';
+          update(null, 'Open this view on the A11oy site to check the live Space.');
+          return;
+        }
         if (by('reload').disabled) return;
         by('reload').disabled = true;
         by('reload').textContent = 'Checking…';
         void refreshRoute();
         update(null, 'Requesting the manifest and compute pool…');
         try {
+          const now = evidenceClock();
           const data = await withinDeadline(18000, async (signal) => {
             const [m, p] = await Promise.all(['manifest', 'pool'].map((id) => read(id, signal)));
             return inspect(m, p);
-          });
+          }, now);
           if (!data) {
             update(null, 'The 18-second check timed out. Refresh to try again.');
             return;
@@ -1239,6 +1363,7 @@
           update(
             data,
             'Space readings expire at ' + data.expires_at.slice(11, 19) + ' UTC. Refresh to check again.',
+            now,
           );
         } catch {
           update(
