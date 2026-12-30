@@ -51,6 +51,11 @@ MAX_NEW_TOKENS = 128
 MAX_EVIDENCE = 4
 GENERATION_QUEUE_SECONDS = 2.0
 FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+# Bare F IDs and the public formal namespace are eligible. A numerical
+# handle such as formula:F23 belongs to a separate, non-authoritative graph.
+FORMAL_REFERENCE_RE = re.compile(
+    r"(?<![\w:.*?-])(?:formal-formula:)?(F[1-9][0-9]*)(?![\w*]|[.?:-][\w*-])", re.IGNORECASE
+)
 RESERVED_TOKENS = ("<|im_start|>", "<|im_end|>", "<s>", "</s>")
 
 _MODEL_LOCK = threading.Lock()
@@ -383,23 +388,68 @@ def _safe_fragment(value: Any, limit: int = 400) -> str:
     return text[:limit]
 
 
+def _grounding_nodes(index: Any, result: Mapping[str, Any], prompt: str, k: int) -> tuple[list, bool]:
+    nodes = (result.get("grounding_subgraph") or {}).get("nodes")
+    nodes = nodes if isinstance(nodes, list) else []
+    handles = {
+        f"formal-formula:{fid.upper()}": fid.upper()
+        for fid in FORMAL_REFERENCE_RE.findall(prompt)
+    }
+    if not handles:
+        if not nodes:
+            raise CortexBoundaryError("second_brain_returned_no_grounding")
+        return nodes[:MAX_EVIDENCE], False
+
+    # Resolve against the same public index. Its subgraph returns only
+    # present nodes and the same public projection used by ordinary ranking.
+    # Never substitute the similarly numbered historical numeric demo.
+    requested = index.subgraph(list(handles))
+    formal = {
+        node["id"]: node for node in requested["nodes"]
+        if node.get("id") in handles
+        and node.get("formula_id") == handles[node["id"]]
+        and node.get("kind") == "formal_formula"
+        and node.get("source") == "szl_formula_registry"
+    }
+    limit = min(k, MAX_EVIDENCE)
+    selected = [formal[handle] for handle in handles if handle in formal][:limit]
+    if not selected:
+        # If no named record qualifies, preserve the original ranked fallback.
+        # Drop only rows claiming a named ID the public registry could not validate.
+        fallback = [
+            node for node in nodes
+            if not isinstance(node, Mapping) or node.get("id") not in handles
+        ]
+        if not fallback:
+            raise CortexBoundaryError("second_brain_returned_no_grounding")
+        return fallback[:MAX_EVIDENCE], False
+
+    selected_ids = set(handles)
+    for node in nodes:
+        if len(selected) >= limit:
+            break
+        if isinstance(node, Mapping) and node.get("id") and node["id"] not in selected_ids:
+            selected.append(node)
+            selected_ids.add(node["id"])
+    return selected, True
+
+
 def _brain_evidence(prompt: str, k: int) -> dict[str, Any]:
     try:
         import szl_brain_api
 
         index = szl_brain_api.get_index("a11oy")
         result = index.ask(prompt, k=k)
+        raw_nodes, exact_match = _grounding_nodes(index, result, prompt, k)
         stats = index.stats()
+    except CortexBoundaryError:
+        raise
     except Exception as exc:
         raise CortexBoundaryError(
             f"second_brain_unavailable:{type(exc).__name__}"
         ) from exc
-    grounding = result.get("grounding_subgraph") or {}
-    raw_nodes = grounding.get("nodes") or []
-    if not isinstance(raw_nodes, list) or not raw_nodes:
-        raise CortexBoundaryError("second_brain_returned_no_grounding")
     projections: list[dict[str, Any]] = []
-    for raw in raw_nodes[:MAX_EVIDENCE]:
+    for raw in raw_nodes:
         if not isinstance(raw, Mapping):
             continue
         node_id = _safe_fragment(raw.get("id"), 160)
@@ -430,9 +480,12 @@ def _brain_evidence(prompt: str, k: int) -> dict[str, Any]:
         )
     if not projections:
         raise CortexBoundaryError("second_brain_returned_no_usable_handles")
+    retrieval = result.get("retrieval")
+    if exact_match:
+        retrieval = f"{retrieval} + exact public formal-registry ID lookup"
     return {
         "state": "READY",
-        "retrieval": result.get("retrieval"),
+        "retrieval": retrieval,
         "content_access": "PUBLIC_PROJECTION_HANDLES_ONLY",
         "private_graph_present": False,
         "node_count": stats.get("node_count"),
@@ -643,13 +696,17 @@ def _compose_messages(
         "from the supplied public evidence projections and cite supporting node "
         "IDs in square brackets. Begin the final proposal with a supporting "
         "node ID copied exactly from the supplied evidence, enclosed in square "
-        "brackets, followed by one concise sentence. If evidence is "
-        "insufficient, state that plainly. "
+        "brackets and a space. Use one concise sentence by default. If the "
+        "operator explicitly asks for a structured format, write the "
+        "requested fields on one line after the citation, without surrounding "
+        "prose. Use the field types requested and identifiers supported by the "
+        "evidence. If evidence is insufficient, disclose that in the response. "
         "Do not expose hidden reasoning. Do not issue tool calls or claim that an "
-        "action was executed. State Lambda's status using this affirmative "
-        "wording: Lambda remains Conjecture 1, advisory only, and cannot "
-        "authorize actions. Keep that status wording without a stronger "
-        "status comparison. State uncertainty and trust limits without "
+        "action was executed. For prose about Lambda, use affirmative wording: "
+        "Lambda remains Conjecture 1, advisory only, and cannot authorize "
+        "actions. In structured replies, express the same status and limits "
+        "in the requested fields. Avoid stronger status comparisons. "
+        "State uncertainty and trust limits without "
         "absolute trust claims. If asked about model "
         "training, disclose that SZL fine-tuned Khipu from Qwen2.5-1.5B-Instruct "
         "and did not train a foundation model from scratch. Label benchmark or "
