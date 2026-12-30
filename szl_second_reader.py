@@ -438,6 +438,35 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
                       require_coding_pair: bool = False,
                       max_proposal_chars: Optional[int] = None) -> dict:
     """Run one governed propose-then-read pass. Never raises on model failure."""
+    return await _second_read(prompt, proposer=proposer, reader=reader, checks=checks,
+                              weights=weights, tau=tau, declared=declared, ns=ns,
+                              lookup=lookup, dag=dag, timeout_s=timeout_s, max_tokens=max_tokens,
+                              reader_max_tokens=reader_max_tokens, concise=concise,
+                              require_coding_pair=require_coding_pair,
+                              max_proposal_chars=max_proposal_chars)
+
+
+async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
+                      reader: Any = DEFAULT_READER_ID,
+                      checks: Optional[Iterable[dict]] = None,
+                      weights: Optional[Iterable[float]] = None,
+                      tau: float = szl_verify_nine.POLICY_TAU,
+                      declared: Optional[str] = None,
+                      ns: str = "a11oy",
+                      lookup: Optional[Callable[[str], Any]] = None,
+                      dag: Any = None,
+                      timeout_s: float = DEFAULT_TIMEOUT_S,
+                      max_tokens: int = DEFAULT_PROPOSER_MAX_TOKENS,
+                      reader_max_tokens: int = DEFAULT_READER_MAX_TOKENS,
+                      concise: bool = False,
+                      require_coding_pair: bool = False,
+                      max_proposal_chars: Optional[int] = None,
+                      panel_task: Optional[str] = None) -> dict:
+    """The optional panel continuation runs inside the original slot and deadline."""
+    if panel_task is not None and not (
+            require_coding_pair and reader == ULTRA_READER_ID and declared == "PUBLIC"
+            and max_proposal_chars is not None):
+        raise ValueError("invalid panel policy")
     deadline = None
     if require_coding_pair:
         if type(timeout_s) not in (int, float) or not 0 < timeout_s <= DEFAULT_TIMEOUT_S:
@@ -631,7 +660,11 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         result["scores"] = parsed["scores"]
         verdict, reason = _decision(result["scores"], check_ids, effective_weights, tau)
         result["admit"] = verdict
-        return finish(verdict["status"], "admit", reason)
+        first = finish(verdict["status"], "admit", reason)
+        if panel_task is None:
+            return first
+        return await _complete_panel(first, panel_task, prompt, max_proposal_chars,
+                                     effective_weights, deadline, dag, reader_prompt)
     finally:
         if deadline is not None:
             _CODING_SLOT.release()
@@ -764,3 +797,167 @@ def replay_packed_review(value: str, *, payload_digest: str, task: str, proposal
         record, payload_digest=payload_digest, task=task, proposal=proposal,
         weights=weights, reader_id=reader_id, max_proposal_chars=max_proposal_chars,
     )
+
+
+_PANEL_KIND = "szl.coding-panel/v1"
+
+
+def _panel_decision(first: dict, second: dict, weights: list) -> dict:
+    """Score the lower endpoint of each criterion with the original policy."""
+    ids = [check["id"] for check in CODING_CHECKS]
+    for vector in (first, second):
+        if (type(vector) is not dict or set(vector) != set(ids)
+                or any(type(x) is not float or not 0 <= x <= szl_verify_nine.TRUST_CEILING
+                       for x in vector.values())):
+            raise ValueError("invalid panel score vector")
+    lower = {key: min(first[key], second[key]) for key in ids}
+    alone = {role: _decision(vector, ids, weights, szl_verify_nine.POLICY_TAU)[0]["status"]
+             for role, vector in ((ULTRA_READER_ID, first), (DEFAULT_READER_ID, second))}
+    verdict, reason = _decision(lower, ids, weights, szl_verify_nine.POLICY_TAU)
+    # Never infer either reviewer's decision from a rounded aggregate.
+    if verdict["admit"] and any(s != szl_verify_nine.ADMITTED for s in alone.values()):
+        raise ValueError("panel cannot override a denial")
+    return {"status": verdict["status"], "reason": reason, "alone": alone,
+            "lower": lower, "admit": verdict}
+
+
+def replay_coding_panel(record: dict, *, payload_digest: str, task: str,
+                        max_proposal_chars: int, weights=None,
+                        proposal: Optional[str] = None) -> dict:
+    """Recompute a scored panel offline using separately retained policy and digest."""
+    if (type(record) is not dict or record.get("kind") != _PANEL_KIND
+            or type(payload_digest) is not str
+            or szl_khipu.KhipuDAG._digest(record) != payload_digest
+            or max_proposal_chars is None or type(task) is not str
+            or record.get("reader") != DEFAULT_READER_ID
+            or record.get("reader_model") != CODING_PAIR[1][1]
+            or type(record.get("first")) is not dict):
+        raise ValueError("invalid panel record or policy")
+    effective = _weights(weights, len(CODING_CHECKS))
+    first = record["first"]
+    replay_coding_review(first, payload_digest=record.get("first_digest"),
+                         task=task, proposal=proposal, reader_id=ULTRA_READER_ID,
+                         max_proposal_chars=max_proposal_chars, weights=effective)
+    if (record.get("answer_sha256") != first["answer_sha256"]
+            or record.get("prompt_sha256") != first["prompt_sha256"]):
+        raise ValueError("panel text mismatch")
+    decision = _panel_decision(first["scores"], record.get("scores"), effective)
+    if (type(record.get("decision")) is not dict
+            or szl_khipu.KhipuDAG._digest(decision) != szl_khipu.KhipuDAG._digest(record["decision"])):
+        raise ValueError("panel decision mismatch")
+    return {"advisory": True, **decision}
+
+
+def coding_panel_sync(task: str, *, declared: str, max_proposal_chars: int,
+                      weights=None) -> dict:
+    """One Kimi proposal, then blind Ultra and Super scores. Public tasks only.
+
+    Explicit opt-in. No retry, fallback, generated-code execution or public route.
+    The second vote is requested even on a scored denial to measure disagreement.
+    """
+    if type(declared) is not str or declared.upper() != "PUBLIC":
+        raise ValueError("panel requires an explicit PUBLIC task")
+    if type(task) is not str:
+        raise ValueError("a coding task is required")
+    if max_proposal_chars is None:
+        raise ValueError("max_proposal_chars is required")
+    prompt = _coding_prompt(task, max_proposal_chars)
+    effective = _weights(weights, len(CODING_CHECKS))
+    out = asyncio.run(_second_read(
+        prompt, checks=CODING_CHECKS, weights=effective, declared="PUBLIC",
+        max_tokens=2048, concise=True, reader=ULTRA_READER_ID,
+        require_coding_pair=True, max_proposal_chars=max_proposal_chars, panel_task=task,
+    ))
+    # Unscored first attempts retain their original receipt. Never expose the
+    # diagnostic answer field, including when Ultra returned malformed data.
+    if "proposal" in out:
+        return out
+    return {**{key: out[key] for key in ("advisory", "public_route", "status", "reason",
+                                         "stage", "receipt", "replay")},
+            "proposal": None, "first_receipt": out["receipt"],
+            "usage": {"proposer": out["usage"]["proposer"],
+                      ULTRA_READER_ID: out["usage"]["reader"], DEFAULT_READER_ID: None}}
+
+
+async def _complete_panel(first, task, prompt, max_proposal_chars, effective,
+                          deadline, dag, question):
+    usage = {"proposer": first["usage"]["proposer"], ULTRA_READER_ID: first["usage"]["reader"],
+             DEFAULT_READER_ID: None}
+    result = {"advisory": True, "public_route": PUBLIC_ROUTE, "proposal": None,
+              "usage": usage, "first_receipt": first["receipt"], "replay": None}
+
+    def finish(status, stage, reason, record=None):
+        payload = record if record is not None else {
+            "kind": _PANEL_KIND, "status": status, "stage": stage, "reason": reason,
+            "first_digest": first["receipt"]["payload_digest"], "usage": usage,
+        }
+        receipt = dag.emit("second_reader.panel", payload)
+        result.update(status=status, stage=stage, reason=reason, replay=record,
+                      receipt={"digest": receipt["digest"], "payload_digest": receipt["payload_digest"],
+                               "signature_status": "UNSIGNED" if receipt.get("signature") in
+                               (None, "DSSE_PLACEHOLDER") else "SEE_RECEIPT"})
+        return result
+
+    answer = first["answer"]
+    original = first["replay"]
+    digest = first["receipt"]["payload_digest"]
+    policy = dict(task=task, proposal=answer, weights=effective,
+                  max_proposal_chars=max_proposal_chars)
+    try:
+        checked = replay_coding_review(original, payload_digest=digest, reader_id=ULTRA_READER_ID,
+                                       **policy)
+        if (type(answer) is not str or first["status"] != checked["status"]
+                or checked["admit"] != first["admit"]
+                or first["usage"] != original.get("usage", {"proposer": None, "reader": None})):
+            raise ValueError("inconsistent first review")
+    except (TypeError, KeyError, ValueError):
+        return finish(szl_verify_nine.BLOCKED, "replay", "CODING_REPLAY_MISMATCH")
+
+    # Reuse the exact message supplied to Ultra. Never show its scores.
+    gate = egress_gate(question, "reader_egress", "PUBLIC")
+    if (gate["decision"] != "PASS" or gate["class"] != "PUBLIC"
+            or len(question) > MAX_PROMPT_CHARS):
+        return finish(szl_verify_nine.BLOCKED, "panel_egress", "PUBLIC_TASK_REQUIRED")
+    reader, voter_id, error = _resolve(DEFAULT_READER_ID, _coding_lookup)
+    if error:
+        return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", error)
+
+    def matches():
+        return (voter_id == DEFAULT_READER_ID and
+                (getattr(reader, "VOTER_ID", None), getattr(reader, "MODEL_ID", None)) == CODING_PAIR[1])
+
+    if not matches():
+        return finish(szl_verify_nine.BLOCKED, "panel_reader", "CODING_PAIR_MISMATCH")
+    remaining = deadline - _monotonic()
+    if remaining <= 0:
+        return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "CODING_PAIR_DEADLINE")
+    vote = await _vote(reader, question, "Reply with JSON only.",
+                       DEFAULT_READER_MAX_TOKENS, remaining, concise=True)
+    usage[DEFAULT_READER_ID] = _reported_usage(vote)
+    if _monotonic() >= deadline:
+        return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "CODING_PAIR_DEADLINE")
+    if not matches():
+        return finish(szl_verify_nine.BLOCKED, "panel_reader", "CODING_PAIR_MISMATCH")
+    if vote.get("status") != "ok":
+        return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "PANEL_READER_UNAVAILABLE")
+    parsed = parse_reader_scores(vote.get("text"), original["check_ids"])
+    if not parsed["ok"]:
+        return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", parsed["reason"])
+    scores = parsed["scores"]
+    decision = _panel_decision(original["scores"], scores, effective)
+    record = {"kind": _PANEL_KIND, "first": original, "first_digest": digest,
+              "prompt_sha256": _sha256(prompt), "answer_sha256": _sha256(answer),
+              "reader": voter_id, "reader_model": reader.MODEL_ID,
+              "scores": scores, "reader_usage": usage[DEFAULT_READER_ID],
+              "decision": decision}
+    finish(decision["status"], "panel", decision["reason"], record)
+    try:
+        checked = replay_coding_panel(record, payload_digest=result["receipt"]["payload_digest"],
+                                      **policy)
+    except (TypeError, ValueError, KeyError):
+        result.update(status=szl_verify_nine.BLOCKED, stage="replay", reason="PANEL_REPLAY_MISMATCH",
+                      replay=None)
+        return result
+    if checked["status"] == szl_verify_nine.ADMITTED:
+        result["proposal"] = answer
+    return result

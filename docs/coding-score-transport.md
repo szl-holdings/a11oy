@@ -7,7 +7,10 @@ digest changes. Pack on the emitting side **before** any such conversion.
 
 ## Operator procedure
 
-In the repository Python environment, keep the matching receipt separately.
+Use this format for `coding_review_sync` with one reviewer. Keep two-reviewer
+panel records in Python with their own replay procedure.
+
+Keep the matching receipt separately.
 Retain its namespace, organ and sequence. Exclude prompts and generated code
 from the record. For a scored result from the [operator workflow](ollama-coding-review.md),
 run the following locally.
@@ -20,7 +23,8 @@ if token is None:
 
 Store the string as an opaque JSON value. On the receiving Python side, look
 up the expected digest independently. Call `replay_packed_review` with the
-original task and the exact proposal from the coding helper. For a denied result pass `proposal=None`.
+original task and the exact proposal from the coding helper. For a denied
+result pass `proposal=None`.
 The helper withholds denied drafts, so their text cannot be compared.
 
 ```python

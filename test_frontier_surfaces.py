@@ -143,3 +143,70 @@ def test_route_and_page_manifest_advertise_the_endpoint():
     pm = client.get("/api/a11oy/v1/frontier/page-manifest").json()
     assert "/api/a11oy/v1/frontier/surfaces" in pm["renders_endpoints"]
     assert pm["links"]["surfaces"] == "/api/a11oy/v1/frontier/surfaces"
+
+
+def test_pd_timing_crossover_and_slo_boundaries(monkeypatch):
+    import szl_pddisagg as pd
+
+    monkeypatch.setattr(pd, "_read_node_reachability", lambda: {"read": False})
+    for prompt in (1, 225, 1024, 65536, 1_000_000):
+        # Existing coefficients imply 330.4 and 340 microseconds per input
+        # token. Use integer tenths of a microsecond as the independent oracle.
+        first = (3304 * prompt + 5) // 10
+        split = 340 * prompt
+        threshold = (split - first) // 2160 + 2
+        for tokens in (1, max(1, threshold - 1), threshold, 1_000_000):
+            p = pd._model(prompt, tokens)
+            c = p["comparison"]
+            assert c["first_faster_split_tokens"] == threshold
+            assert c["decode_intervals"] == tokens - 1
+            a, b = p["colocated"], p["disaggregated"]
+            assert a["total_ms"] == (first + 14160 * (tokens - 1)) / 1000
+            assert b["total_ms"] == (split + 12000 * (tokens - 1)) / 1000
+            assert (b["total_ms"] < a["total_ms"]) == (tokens >= threshold)
+    # A tie at two generated tokens is not a strict improvement.
+    tie = pd._model(225, 2)
+    assert tie["speedup"] == 1 and tie["comparison"]["first_faster_split_tokens"] == 3
+    # With a short first-token budget the slower overall plan is the only fit.
+    plan = pd._model(1024, 256, ttft_limit_ms=340)
+    assert plan["speedup"] > 1
+    assert plan["comparison"]["colocated_meets_limits"] is True
+    assert plan["comparison"]["disaggregated_meets_limits"] is False
+
+
+def test_pd_api_bounds_and_unsigned_preview(monkeypatch):
+    from fastapi import FastAPI
+    from starlette.testclient import TestClient
+    import szl_pddisagg as pd
+
+    app = FastAPI()
+    path, = pd.register(app)
+    probes = []
+    monkeypatch.setattr(pd, "_read_node_reachability", lambda: probes.append(1) or {"read": False})
+    with TestClient(app) as client:
+        for query in ("ttft_limit_ms=0", "ttft_limit_ms=3.5", "tpot_limit_ms=NaN",
+                      "tpot_limit_ms=", "tpot_limit_ms=1&tpot_limit_ms=2", "tpot_limit_ms=1000000"):
+            assert client.get(path + "?" + query).status_code == 422
+        assert not probes
+
+        def sample(n, step):
+            response = client.get(path, params={"prompt_tokens": 1000, "gen_tokens": n,
+                                                "ttft_limit_ms": 340, "tpot_limit_ms": step})
+            assert response.status_code == 200
+            doc = response.json()
+            p = doc["payload"]
+            assert doc["label"] == p["label"] == "MODELED"
+            assert p["comparison"]["release_authorized"] is False
+            assert p["receipt_design"]["signed"] is p["receipt_design"]["minted_on_this_get"] is False
+            return p
+
+        one = sample(1, 1)
+        for key in ("colocated", "disaggregated"):
+            assert one[key]["total_ms"] == one[key]["ttft_ms"]
+            assert one["comparison"][key + "_meets_limits"] is True
+        at = sample(2, 12)
+        assert at["comparison"]["disaggregated_meets_limits"] is True
+        assert at["comparison"]["colocated_meets_limits"] is False
+        assert sample(2, 11)["comparison"]["disaggregated_meets_limits"] is False
+        assert sample(2, 12)["receipt_design"] == at["receipt_design"]
+        assert sample(2, 13)["receipt_design"] != at["receipt_design"]

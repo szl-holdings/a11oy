@@ -128,7 +128,7 @@ A proposal can contain errors even if the reader assigned full marks.
 
 ## Replay
 
-For a scored decision, retain `review["score_token"]` for the
+For a scored `coding_review_sync` result, retain `review["score_token"]` for the
 [JavaScript handoff](coding-score-transport.md) or `review["replay"]` in
 Python. A token can carry a denial. An unscored or blocked review has
 no token. A packing failure withholds the draft. Separately preserve
@@ -172,3 +172,53 @@ The hosted test job runs `tests/test_second_reader.py` with offline voters.
   illustrates independent evaluation of generated programs.
 - [Ollama structured output support](https://docs.ollama.com/capabilities/structured-outputs)
   motivates validating the reader response in application code.
+
+## Optional two-reviewer mode for one draft
+
+Use `coding_panel_sync` only with a task cleared for all three cloud models.
+This separate operator call sends one Kimi draft to Nemotron 3 Ultra and
+Nemotron 3.5 Super in sequence. The reviewers get identical messages and
+neither sees the other's score. They may still make correlated errors.
+Both reviewers score even if Ultra returns a valid low score. An unscored
+first review stops the operation. A failed or missing second review cannot
+release a draft. All three calls share the same process-local slot and 120-second deadline.
+The maximum is one proposal and two reviews, each subject
+to the existing cloud opt-in, text limits and token limits. Use a short
+explicit proposal limit to leave room for the task and the rubric.
+
+```python
+from szl_second_reader import coding_panel_sync, replay_coding_panel
+
+task = "Return the minima of two tuples of four floats and test the result."
+policy = dict(task=task, max_proposal_chars=1200)
+panel = coding_panel_sync(declared="PUBLIC", **policy)
+if panel["replay"] is not None:
+    # Retain this digest separately from the record for later offline checks.
+    digest = panel["receipt"]["payload_digest"]
+    check = replay_coding_panel(panel["replay"], payload_digest=digest,
+                                proposal=panel["proposal"], **policy)
+    print(check["status"], check["alone"], check["lower"])
+```
+
+For each check take the lower of the two capped scores and apply the same
+weighted geometric mean, positive minimum and unrounded 0.80 threshold.
+A denial by either reader cannot be outvoted. Two individually passing
+reviews may still disagree. For example, give one reader 0.55 for task and
+the other 0.55 for correctness, with every other score 0.96. Equal weights
+give two passing individual reviews and a failing joint review. The
+`alone` field shows each decision with the other review omitted.
+
+This is a sensitivity check on the scoring rule. It does not establish
+model independence, accuracy, calibration, GPU service or execution authority.
+The first receipt covers Kimi and Ultra. The panel receipt binds that
+review, Super's scores, known usage and the combined decision. These are
+unsigned consistency records. Keep the original task, weights, size limit
+and digest for replay in Python. The single-review transport format is
+not a panel format. Test the returned draft independently before using it.
+
+The distinction between a readable signal and the effect of removing it
+comes from [Zhang et al.](https://arxiv.org/abs/2611.15653). The idea of
+testing predictions under changed conditions comes from
+[DiscoverPhysics](https://arxiv.org/abs/2605.26087). Our intervention is on
+the review scores, outside the models. [Zheng et al.](https://arxiv.org/abs/2306.05685)
+motivate checking judge disagreement and keeping independent tests.
