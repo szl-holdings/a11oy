@@ -147,6 +147,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reason, or `UNCLASSIFIED`. The error code, `post_effect`, the single-POST rule and
   every readiness predicate are unchanged.
 
+### Fixed - Solo Green Merge lane reads the check inventory again when it moves mid-read
+- GitHub can report a different `total_count` between two pages of the exact-head
+  check-run listing while checks are still being created. The lane ended that run
+  with a hold, and the pull request stayed unmerged until something triggered the
+  lane again. It now discards the partial read, waits one poll interval and reads
+  the inventory again inside the same bounded loop. Admission is unchanged: a
+  complete, consistent inventory in which every check is completed and green, zero
+  unresolved threads and a `--match-head-commit` merge. A failed peer check still
+  holds, and an inventory that never settles ends as a timeout.
+- `tests/test_solo_green_merge_admission.py` gains three cases for this and now
+  runs in the demo-critical job of `tests.yml`; no workflow ran it before.
+
 ### Added - Khipu audit-trail export and an advisory second reader (ROADMAP, library only)
 - `szl_khipu_aat.py` exports a Khipu receipt chain as Agent Audit Trail
   records (draft-sharif-agent-audit-trail-11, an individual Internet-Draft,
