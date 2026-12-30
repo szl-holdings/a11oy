@@ -27,6 +27,9 @@ if __package__ in (None, ""):
 
 import a11oy_state_store as ss
 
+# ADR-0021: the one store HEAD may name without it being required.
+OPTIONAL_STORE_KINDS = {"spend": "sqlite"}
+
 
 class Hold(Exception):
     pass
@@ -59,11 +62,13 @@ def checked_hex(value, length):
 
 
 def coverage(head):
-    required = {spec.label: spec.kind for spec in ss.STORES}
-    if set(head["snapshots"]) != set(required):
+    # ADR-0021: every registered store but spend is required; spend has no snapshot until written.
+    kinds = {**OPTIONAL_STORE_KINDS, **{spec.label: spec.kind for spec in ss.STORES}}
+    core = set(kinds) - set(OPTIONAL_STORE_KINDS)
+    if not core <= set(head["snapshots"]) <= set(kinds):
         raise Hold("REQUIRED_SNAPSHOT_COVERAGE_MISSING")
     for label, entry in head["snapshots"].items():
-        if (entry["kind"] != required[label] or not 1 <= entry["epoch"] <= head["epoch"]
+        if (entry["kind"] != kinds[label] or not 1 <= entry["epoch"] <= head["epoch"]
                 or entry["seq"] < 1 or entry["logical_sha256"] is None):
             raise Hold("REQUIRED_SNAPSHOT_METADATA_INVALID")
         if ((entry["kind"] == "lmdb") != (entry["integrity"] == "lmdb_read")):
