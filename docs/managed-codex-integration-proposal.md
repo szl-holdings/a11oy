@@ -8,6 +8,15 @@ credential, receipt, deployment, or execution authority. Source reviewed at
 `93be8b23374b85057f6138c20cf4e4b2b91ae46b`; recheck main before implementation.
 Independent review and real endpoint evidence are outstanding.
 
+The branch also contains an isolated, internal transport adapter in the services
+layer, `szl_managed_agents_transport.py`. Its admission verifier always denies,
+so it cannot call the provider unless that code is explicitly replaced in a
+future integration. Tests substitute a verifier and an HTTPS connection only.
+No route imports the adapter, and it is not added to the runtime image. It
+returns no provider session ID; recovery and ownership binding remain unbuilt.
+Socket timeout bounds individual blocking operations, not the remote turn or a
+hard overall deadline. Provider spend control is best effort.
+
 ## Goal and boundary
 
 Give an authenticated operator a bounded, text-only managed Codex session.
