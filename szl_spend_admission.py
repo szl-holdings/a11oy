@@ -251,7 +251,7 @@ class LedgerUnavailable(Exception):
 
 @dataclass(frozen=True)
 class Decision:
-    """The ledger's answer. Anything but ADMITTED means: do not make the call."""
+    """Use reserve_for_call for dispatch. Raw reserve can replay a prior admission."""
 
     status: str
     reason: Optional[str] = None
@@ -706,6 +706,54 @@ class SpendLedger:
                             detail={"provider": provider, "expires_at_ms": expires_at_ms})
 
         return self._write(operation)
+
+    @_guarded
+    def reserve_for_call(self, *, operation_id: str, payload_digest: str, provider: str,
+                         max_input_tokens: int, max_output_tokens: int, call_timeout_ms: int,
+                         deadline_seconds: Optional[int] = None) -> Decision:
+        """Reserve for one immediate provider call, never for a retry.
+
+        Use the result once, under the caller's hard timeout. Only this call's
+        fresh reservation may be refunded here. A concurrent caller may already
+        be using an identical reservation returned by reserve().
+        """
+        if type(call_timeout_ms) is not int or call_timeout_ms <= 0:
+            return _refused("INPUT_INVALID", operation_id)
+        if isinstance(provider, str) and provider in self._policy.providers:
+            price = self._policy.providers[provider]
+            seconds = price.max_call_seconds if deadline_seconds is None else deadline_seconds
+            if type(seconds) is not int or not 1 <= seconds <= price.max_call_seconds:
+                return _refused("INPUT_INVALID", operation_id)
+            if call_timeout_ms >= seconds * 1000:
+                return _refused("CALL_TIMEOUT_EXCEEDS_HOLD", operation_id)
+        hold = self.reserve(operation_id=operation_id, payload_digest=payload_digest,
+                            provider=provider, max_input_tokens=max_input_tokens,
+                            max_output_tokens=max_output_tokens, deadline_seconds=deadline_seconds)
+        if not hold.admitted:
+            return hold
+        if hold.replayed is True:
+            return _refused("RESERVATION_REPLAYED", operation_id, replayed=True)
+        expires = hold.detail.get("expires_at_ms")
+        if (hold.replayed is not False or hold.state != RESERVED or hold.reason is not None
+                or hold.operation_id != operation_id
+                or hold.detail.get("provider") != provider or type(expires) is not int):
+            return Decision(UNAVAILABLE, "RESERVATION_MISMATCH", _safe_operation(operation_id))
+
+        # A lock wait or durable commit can consume the available window.
+        # Check again after the transaction, before handing off to the caller.
+        if kill_file_engaged(self._policy.kill_file):
+            reason = "KILL_FILE_ENGAGED"
+        elif self._now_ms() + call_timeout_ms >= expires:
+            reason = "CALL_WINDOW_ELAPSED"
+        else:
+            return hold
+        closed = self.refund(operation_id=operation_id, reason=reason)
+        if closed.status in (REFUSED, UNAVAILABLE):
+            return closed
+        if closed.status != RECORDED or closed.state != REFUNDED:
+            return Decision(UNAVAILABLE, "REFUND_UNCONFIRMED", operation_id)
+        return _refused(reason, operation_id, state=REFUNDED,
+                        charged_usd=closed.charged_usd, receipt=closed.receipt)
 
     def _replay_reserve(self, connection: sqlite3.Connection, row: sqlite3.Row,
                         request: tuple[str, str, int, int], now_ms: int) -> Decision:

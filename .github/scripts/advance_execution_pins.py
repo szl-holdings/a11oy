@@ -19,7 +19,7 @@ Fail-closed typed failure codes:
   PIN_BRACKET_UNSTABLE            bracketed reads disagreed within the budget
   PIN_ATTESTED_REVISION_MISMATCH  live runtime does not prove the deployed SHA
   PIN_BOOT_ID_MISSING             the live status carries no runtime boot id
-  PIN_VARIABLE_WRITE_FAILED       a repository variable write or rollback failed
+  PIN_VARIABLE_WRITE_FAILED       a repository variable read or write failed
   PIN_VERIFY_MISMATCH             a re-read after the write did not reproduce it
 """
 
@@ -38,10 +38,11 @@ PIN_VARIABLES = ("A11OY_EXECUTION_HF_REVISION", "A11OY_EXECUTION_BOOT_ID")
 
 
 class PinRefreshFailure(Exception):
-    def __init__(self, code, rollback=None):
+    def __init__(self, code, rollback=None, *, operation=None):
         super().__init__(code)
         self.code = code
         self.rollback = rollback
+        self.operation = operation
 
 
 HF_METADATA_URL = "https://huggingface.co/api/spaces/SZLHOLDINGS/a11oy"
@@ -174,13 +175,22 @@ def api_request(token, repository, method, path, body=None):
         return error.code, {}
 
 
-def read_variable(token, repository, name):
+def variable_failure(phase, name, status):
+    """Record only fixed labels and a numeric status, never the response or value."""
+    return PinRefreshFailure("PIN_VARIABLE_WRITE_FAILED", operation={
+        "phase": phase,
+        "variable": name if name in PIN_VARIABLES else "unknown",
+        "http_status": status if type(status) is int and 100 <= status <= 599 else None,
+    })
+
+
+def read_variable(token, repository, name, *, verify=False):
     status, body = api_request(token, repository, "GET", "/actions/variables/" + name)
     if status == 200:
         return body.get("value", "")
     if status == 404:
         return None
-    raise PinRefreshFailure("PIN_VARIABLE_WRITE_FAILED")
+    raise variable_failure("verify" if verify else "read_prior", name, status)
 
 
 def write_variable(token, repository, name, value):
@@ -193,7 +203,8 @@ def write_variable(token, repository, name, value):
                                 {"name": name, "value": value})
         if status == 201:
             return "created"
-    raise PinRefreshFailure("PIN_VARIABLE_WRITE_FAILED")
+        raise variable_failure("create", name, status)
+    raise variable_failure("update", name, status)
 
 
 def rollback_pins(token, repository, written, prior):
@@ -207,8 +218,9 @@ def rollback_pins(token, repository, written, prior):
         try:
             write_variable(token, repository, name, old)
             rollback.append({"name": name, "restored": True})
-        except PinRefreshFailure:
-            rollback.append({"name": name, "restored": False, "reason": "rollback write failed"})
+        except PinRefreshFailure as failure:
+            rollback.append({"name": name, "restored": False, "reason": "rollback write failed",
+                             "operation": failure.operation})
     return rollback
 
 
@@ -225,11 +237,11 @@ def advance_pins(token, repository, pins):
                            "value": value})
             written.append(name)
         for name, value in pins.items():
-            if read_variable(token, repository, name) != value:
+            if read_variable(token, repository, name, verify=True) != value:
                 raise PinRefreshFailure("PIN_VERIFY_MISMATCH")
     except PinRefreshFailure as error:
         rollback = rollback_pins(token, repository, written, prior)
-        raise PinRefreshFailure(error.code, rollback=rollback) from error
+        raise PinRefreshFailure(error.code, rollback=rollback, operation=error.operation) from error
     return writes, prior
 
 
@@ -285,7 +297,13 @@ def main(argv=None):
         receipt["outcome"] = error.code
         if error.rollback is not None:
             receipt["rollback"] = error.rollback
+        if error.operation is not None:
+            receipt["failed_operation"] = error.operation
         write_receipt(args.receipt, receipt)
+        if error.operation is not None or error.rollback is not None:
+            # Emit the same bounded diagnosis even when the artifact is inaccessible.
+            print(json.dumps({"failed_operation": error.operation,
+                              "rollback": error.rollback}, sort_keys=True))
         print(error.code)
         return 3
 
