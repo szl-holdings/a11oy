@@ -1012,8 +1012,36 @@ def completed_pin_failure(world, monkeypatch):
     return case
 
 
-def test_completed_pin_failure_preserves_verified_source_without_execution_authority(completed_pin_failure,
-                                                                                    monkeypatch):
+def collection_failure(case):
+    pin = next(job for job in case.jobs if job["name"] == COMPLETED_PIN_JOB)
+    pin["conclusion"] = "success"
+    passive = case.jobs.pop()
+    assert passive["name"] == "Probe and ingest exact post-deploy readiness verdict"
+    for index, name in enumerate((
+        "Admit the unchanged runtime and freeze independent execution context",
+        passive["name"],
+        "Collect and verify admitted execution evidence",
+    )):
+        case.jobs.append(dict(pin, id=50 + index, name=name,
+                              conclusion="failure" if index == 2 else "success",
+                              started_at=f"2026-12-29T04:0{index}:00Z",
+                              completed_at=f"2026-12-29T04:0{index}:50Z"))
+    for index, name in enumerate((
+        "Deploy, source-bind, and attest exact surface / Reusable publisher exact-source witness",
+        "Publish and live-verify six domain-native flagship Spaces",
+        "Prove exact live source, runtime, routes, and singleton state",
+        "Await strict live and repository parity",
+        "Re-authorize exact protected main after all publication proofs",
+    )):
+        case.jobs.append(dict(passive, id=60 + index, name=name))
+    return case
+
+
+@pytest.mark.parametrize("stage", ["pin", "collection"])
+def test_completed_publication_preserves_verified_source_without_execution_authority(
+        completed_pin_failure, monkeypatch, stage):
+    if stage == "collection":
+        collection_failure(completed_pin_failure)
     from szl_readiness_artifact import publisher_event
     case = completed_pin_failure
     invoked = []
@@ -1167,9 +1195,12 @@ def test_failed_completion_preserves_the_immutable_publisher_pin(completed_pin_f
 
 
 @pytest.mark.parametrize("mutation", ["expired", "missing", "duplicate", "digest", "attestation", "local_bytes"])
-def test_completed_pin_failure_still_needs_the_binding_attestation_and_local_bytes(completed_pin_failure,
-                                                                                 mutation):
+@pytest.mark.parametrize("stage", ["pin", "collection"])
+def test_completed_publication_still_needs_the_binding_attestation_and_local_bytes(
+        completed_pin_failure, mutation, stage):
     case = completed_pin_failure
+    if stage == "collection":
+        collection_failure(case)
     if mutation == "expired":
         case.meta["expired"] = True
     elif mutation == "missing":
@@ -1186,6 +1217,42 @@ def test_completed_pin_failure_still_needs_the_binding_attestation_and_local_byt
         case.subject.verify_once()
     assert case.subject.snapshot()["status"] == "BLOCKED"
     assert case.subject.snapshot()["execution_authority"] is False
+
+
+@pytest.mark.parametrize("job_index", range(16))
+@pytest.mark.parametrize("change", ["missing", "duplicate", "renamed", "wrong_result", "foreign_attempt"])
+def test_collection_failure_needs_exact_completed_graph(completed_pin_failure, job_index, change):
+    case = collection_failure(completed_pin_failure)
+    job = case.jobs[job_index]
+    if change == "missing":
+        case.jobs.pop(job_index)
+    elif change == "duplicate":
+        case.jobs.append(dict(job, id=99))
+    elif change == "renamed":
+        job["name"] = "Unrelated job"
+    elif change == "wrong_result":
+        job["conclusion"] = "success" if job["conclusion"] == "skipped" else "skipped"
+    else:
+        job["run_attempt"] += 1
+    with pytest.raises(identity.EvidenceBlocked):
+        FETCH_BINDING(case.world.transport, case.world.marker)
+    case.world.transport.archive.assert_not_called()
+
+
+@pytest.mark.parametrize("job_id", [41, 50, 51, 52])
+@pytest.mark.parametrize("change", ["overlap", "inverted", "missing_end"])
+def test_collection_failure_requires_ordered_timestamps(completed_pin_failure, job_id, change):
+    case = collection_failure(completed_pin_failure)
+    job = next(item for item in case.jobs if item["id"] == job_id)
+    if change == "overlap":
+        job["started_at"] = "2026-12-29T03:54:00Z"
+    elif change == "inverted":
+        job["completed_at"] = "2026-12-29T03:00:00Z"
+    else:
+        job.pop("completed_at")
+    with pytest.raises(identity.EvidenceBlocked):
+        FETCH_BINDING(case.world.transport, case.world.marker)
+    case.world.transport.archive.assert_not_called()
 
 
 @pytest.mark.parametrize("state,conclusion", [("in_progress", None), ("completed", "success")])
