@@ -44,6 +44,7 @@ a11oy storage is a **local state store with immutable bucket snapshots and a CAS
    - The root is deliberately ephemeral. Boot always restores it from HEAD, and leftover local files are moved aside, never trusted.
    - No file under `/data` is opened for writing. The legacy copy is a read-only byte copy.
    - Paths are `gdw/gdw.sqlite3`, `series-a/control-plane-v2.sqlite3`, `khipu/khipu_a11oy{,_council}.sqlite3`, `unay/unay_a11oy.sqlite`, and `unay/khipu_{lmdb,repl}_a11oy/`.
+   - [ADR-0021](ADR-0021-spend-store-registration.md) adds `spend/spend_a11oy.sqlite3` with no legacy source. Registration alone creates no database.
 2. **Snapshots are immutable bucket objects.** Each one is written to `a11oy/state/v2/<label>/<utc>-<epoch>-<seq>-<sha16>.{sqlite3,mdb}` and goes through these steps:
    - Copy: the SQLite backup API, or `env.copy(compact=True)` for LMDB.
    - Check: `quick_check`, with a full `integrity_check` at most hourly. Then `foreign_key_check`, the `gdw_sqlite_repair.logical_fingerprint`, and sha256.
@@ -73,7 +74,7 @@ a11oy storage is a **local state store with immutable bucket snapshots and a CAS
 5. **Boot never crash-loops.**
    - **History walk-back.** Restore walks back through HEAD history to the newest snapshot that verifies.
    - **Orphan-page-only damage** is repaired with `gdw_sqlite_repair.repair_orphan_pages` on the private copy. The original stays put: it is the immutable object, or the frozen legacy file. The repair receipt is uploaded to `a11oy/state/v2/<label>/quarantine/`.
-   - **A store that still cannot be restored is BLOCKED.** Its last good HEAD entry is kept, and nothing this process writes to that store is ever snapshotted or published. GDW maps this onto its existing degraded boot (GDW writes 503, `/api/a11oy/readyz` 503). Any other blocked store turns on the process-wide write fence.
+   - **A store that still cannot be restored is BLOCKED.** Its last good HEAD entry is kept, and nothing this process writes to that store is ever snapshotted or published. GDW maps this onto its existing degraded boot (GDW writes 503, `/api/a11oy/readyz` 503). A blocked `spend` store refuses ledger access and preserves its previous HEAD entry. It leaves unrelated writes and clean release available. GDW still prevents a complete release if blocked. Any other blocked store turns on the process-wide write fence.
 6. **Legacy bootstrap happens once.** The first boot may find no HEAD and no v2 objects while the legacy `/data` files exist. In that case it copies each legacy file read-only and checks that the source did not change during the copy. Journal rollback and orphan repair run on the private copy. The result then goes into the store through the backup API.
    - It takes the first snapshots, creates HEAD (absent-only CAS) and writes `a11oy/state/v2/LEGACY_FROZEN.json`.
    - Once that marker or any HEAD exists, the legacy files are never read again.

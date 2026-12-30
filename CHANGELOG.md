@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - isolated spend storage
+- Storage status gains an eighth row, `spend`. An unwritten ledger has no
+  snapshot. Clients must allow this healthy FRESH row during migration.
+- A blocked ledger refuses its own writes and keeps the last good snapshot.
+  Unrelated stores can save and hand over. GDW retains its existing behavior.
+- Registration leaves spending disabled. Roll back registration before the
+  compatibility checks in #5049. Once spend snapshots exist, every rollback
+  image must understand the store. See [ADR-0021](docs/adr/ADR-0021-spend-store-registration.md).
+
 ### Fixed - deploy checks accept the spend store (no runtime change)
 - ADR-0021, PR A. Six deploy checks treat `spend` as the one optional store,
   of kind `sqlite`. The reported stores and HEAD's snapshots must be the seven

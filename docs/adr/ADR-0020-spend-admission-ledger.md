@@ -3,7 +3,7 @@
 
 # ADR-0020: spend admission ledger (reserve, commit, refund on a durable single-writer store)
 
-- **Status:** Proposed 2026-12-28. The owner chose "ledger first, spending still blocked". The code is a **library only** and is **ROADMAP** in production. Nothing imports it, it serves no route, and the state store does not list it yet. `/ask` fan-out in `a11oy_v4_agent.py` stays BLOCKED.
+- **Status:** Proposed 2026-12-28. The owner chose "ledger first, spending still blocked". The code is a **library only** and is **ROADMAP** in production. The state store registers `spend`. No production route calls the ledger. `/ask` fan-out in `a11oy_v4_agent.py` stays BLOCKED.
 - **Code:** `szl_spend_admission.py` (governance layer: a deny-by-default admission guard).
 - **Tests:** `tests/test_spend_admission.py` (policy, reserve, closing, receipts, races) and `tests/test_spend_admission_state_store.py` (a real `StateStore` on a fake CAS dataset: unclean takeover, hold, rearm, fencing, `open_default`). All offline. They cover processes racing for the last dollars, and a real state store taken over uncleanly.
 - **Related:** `szl_spend_cap.py` (in-process cap, unchanged), ADR-0001 (state store).
@@ -85,11 +85,11 @@ Refusals change no state and write nothing of their own. The one exception is th
 2. **A ledger store managed by `a11oy_state_store` (chosen).** The state store already provides durability, the single writer and the fence. AGENTS.md routes all new storage to it.
 3. **An external database or a provider-side quota.** Rejected: the Space has no such service, and a provider quota gives no per-call record or concurrency limit that we control.
 
-## Not registered with the state store yet
+## Registered storage and rollback
 
-`a11oy_state_store.STORES` is unchanged in this step, deliberately. Registering a store changes the live `/api/a11oy/v1/storage/status` payload and the HEAD claim origins. `.github/scripts/await_hf_configuration_handover.py` and `.github/scripts/verify_canonical_a11oy.py` both compare those against an exact store list. The capture step in `hf-sync.yml` runs the new script against the old image, so registering needs a transition that accepts both lists. HEAD validation also rejects labels it does not know. Once a spend snapshot exists, an image without the label cannot boot from that HEAD. That rollback rule belongs in the same step.
+[ADR-0021](ADR-0021-spend-store-registration.md) separates deployment compatibility from registration. The deploy checks accept the seven original stores and also accept those seven with `spend`. The eighth store appears in storage status and claim origins. A failed restore blocks the ledger while other stores can continue to save.
 
-Until then, `open_default()` returns `UNAVAILABLE: SPEND_STORE_NOT_REGISTERED` whenever the state store is enabled. The managed path is tested against a real `StateStore` built with an extra spec. Because HEAD validation reads the module's store list, those tests also add the label to `a11oy_state_store.STORES` for their own duration. That simulates the registration; it does not test it.
+Registration does not write a ledger or create an empty snapshot. Roll back registration before rolling back the compatible deploy checks. Once HEAD records a spend snapshot or history, keep a release that recognizes `spend`. Older images reject that HEAD. The state-store tests use the registered spec.
 
 ## Reserving for a provider call
 
@@ -112,6 +112,6 @@ Keep the independent caller, authorization and data policy checks. The new metho
 
 ## Rollout (ROADMAP, each a separate PR with the owner's approval)
 
-1. Register the `spend` store, with deploy scripts that accept the old and new store lists during the transition, and the rollback note.
-2. Call `observe_epoch()` at boot, so every epoch is recorded. Add operator-only routes for status and re-arm. They need operator auth, the governance gate and no-store caching, and they do not sign on GET.
+1. Storage registration is implemented under ADR-0021. No spending is enabled by this step.
+2. Before enabling writes, require an operator re-arm when the ledger is unexpectedly empty after epoch one. Call `observe_epoch()` at boot, so every epoch is recorded. Add operator-only routes for status and re-arm. They need operator auth, the governance gate and no-store caching, and they do not sign on GET.
 3. Wire `/ask` fan-out: reserve before each non-sovereign voter, then commit from the provider's token counts, or refund or abandon. Set real prices and a non-zero cap. Mirror the change in the honest-status surfaces.

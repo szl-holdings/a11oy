@@ -68,7 +68,7 @@ validated, but are not separately stored as raw status fields. A released
 writer or historical UNCLEAN claim is not relabelled healthy.
 After a write it requires distinct process and storage boots, a later **CLEAN**
 writer epoch, unchanged source/HF revision, a fresh ACTIVE fenced lease, and
-the existing seven-store health/integrity validator. No pending publication
+the store health and integrity checks below. No pending publication
 or unresolved storage error is accepted. Three or more coherent samples must
 span at least 30 seconds, with at least 15 seconds of heartbeat advancement.
 For a returned sample, the independently validated private HEAD epoch, owner
@@ -141,7 +141,12 @@ Coordinate the sole publisher and check that neither `hf-sync.yml` nor
 count. Keep these observations separate from the later deployment result.
 
 Require fenced v2 storage, the expected active writer, a fresh heartbeat, all
-seven required stores healthy, no pending publication and no unresolved errors.
+seven original stores healthy, no pending publication and no unresolved errors.
+The registered image also reports an eighth store, `spend`. Verify all eight
+rows with the deploy validator. A blocked ledger still stops deployment, even
+though other stores can save. During rollback the older image can omit `spend`
+only while HEAD contains no spend snapshot or history. See
+[ADR-0021](../adr/ADR-0021-spend-store-registration.md).
 Obtain the immutable private dataset HEAD commit, exact HEAD SHA256, writer ID,
 boot ID and epoch through an authenticated read of `state/v2/head.json`. Never
 copy a token into an argument or receipt. These identities are one-operation CAS
@@ -193,8 +198,9 @@ another request. It does not resume the old writer.
 1. Read back each required released snapshot object and verify its declared
    size and SHA256, then its SQLite integrity/foreign-key/logical fingerprint or
    LMDB logical digest. Retain the immutable HEAD/request/release identities and
-   verification results. The helper requires all seven snapshot labels and
-   usable metadata; that is intentionally conservative, not object verification.
+   verification results. The helper requires all seven core snapshots,
+   usable metadata and the spend snapshot whenever one exists. Independently
+   verify the objects as above.
 2. Check the serving runtime reports `RELEASED`, `writable=false`, healthy
    required stores, no pending publication and no release/quiesce error.
 3. Recheck publisher ownership and protected main. Then the normal publisher
@@ -208,10 +214,14 @@ another request. It does not resume the old writer.
 4. Verify the matching run's publication artifact and immutable HF commit,
    then `/api/build-info` at the canonical Space and product origin. The new
    storage status must show a later epoch, `claim=CLEAN`, `mode=FENCED`,
-   `role=WRITER`, all seven stores restored and healthy, no pending errors, and
+   `role=WRITER`, all seven core stores restored and healthy, no pending errors, and
    a fresh heartbeat. Series-A receipt count must not decrease. Compare the
    restored lineage with the released snapshots; normal later writes can change
    current snapshot hashes.
+   A registered `spend` store must also be healthy. Require RESTORED if HEAD
+   records any earlier spend epoch in its snapshots or history. An unwritten
+   store must be FRESH with null digest, integrity and age fields and zero
+   snapshot failures. Never create an empty ledger to satisfy this check.
 
 An HTTP 200 or a completed workflow that skipped a closed deployment window is
 not publication. An `UNCLEAN_HANDOVER` is not clean preservation. This procedure

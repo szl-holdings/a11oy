@@ -187,16 +187,6 @@ def test_incomplete_snapshot_set_is_not_a_pass(rehearsal, tmp_path):
     assert report["reason"] == "SNAPSHOT_SET_INCOMPLETE"
 
 
-# ADR-0021: the commit after spend joins STORES. Part B registers it for real.
-SPEND = ss.StoreSpec("spend", "sqlite", "spend/spend_a11oy.sqlite3", None, None,
-                     "a11oy/spend/spend_a11oy.sqlite3")
-
-
-@pytest.fixture
-def spend_registered(monkeypatch):
-    monkeypatch.setattr(ss, "STORES", ss.STORES + (SPEND,))
-
-
 def unwritten_spend_fixture(rehearsal, root):
     """The matching fixture as a HEAD that has never named spend, with the objects it names."""
     pinned, _tip, objects = rehearsal.matching_fixture(root)
@@ -210,7 +200,7 @@ def unwritten_spend_fixture(rehearsal, root):
     return pinned, tip, objects
 
 
-def test_rehearsal_verifies_core_snapshots_while_spend_is_unwritten(spend_registered, rehearsal, tmp_path):
+def test_rehearsal_verifies_core_snapshots_while_spend_is_unwritten(rehearsal, tmp_path):
     pinned, tip, objects = unwritten_spend_fixture(rehearsal, tmp_path / "fixture")
     report = rehearsal.rehearse_pinned_head(head_body=pinned, tip_body=tip, objects=objects,
                                             scratch=tmp_path / "scratch")
@@ -220,7 +210,7 @@ def test_rehearsal_verifies_core_snapshots_while_spend_is_unwritten(spend_regist
     assert (public["store_count"], public["stores_ok"]) == (7, 7)
 
 
-def test_rehearsal_verifies_spend_when_head_names_it(spend_registered, rehearsal, tmp_path):
+def test_rehearsal_verifies_spend_when_head_names_it(rehearsal, tmp_path):
     pinned, tip, objects = rehearsal.matching_fixture(tmp_path / "fixture")
     report = rehearsal.rehearse_pinned_head(head_body=pinned, tip_body=tip, objects=objects,
                                             scratch=tmp_path / "scratch")
@@ -230,8 +220,7 @@ def test_rehearsal_verifies_spend_when_head_names_it(spend_registered, rehearsal
     assert (public["store_count"], public["stores_ok"]) == (8, 8)
 
 
-def test_provider_rehearsal_reads_only_the_snapshots_head_names(spend_registered, rehearsal,
-                                                                tmp_path, monkeypatch):
+def test_provider_rehearsal_reads_only_the_snapshots_head_names(rehearsal, tmp_path, monkeypatch):
     pinned, tip, objects = unwritten_spend_fixture(rehearsal, tmp_path / "fixture")
     observations = iter((ss.Observation("a" * 40, pinned), ss.Observation("b" * 40, tip)))
     bodies = {"a" * 40: pinned, "b" * 40: tip}
