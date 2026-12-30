@@ -1106,3 +1106,236 @@ def test_pair_never_dispatches_after_local_checks_spend_deadline(monkeypatch, ex
     assert out["proposal"] is out["replay"] is None
     assert len(p.calls) == (0 if expire_at == "setup" else 1)
     assert not r.calls
+
+
+def _panel_voters(monkeypatch, left=(0.97,) * 4, right=(0.97,) * 4):
+    ids = [check["id"] for check in sr.CODING_CHECKS]
+    proposer, ultra = _ultra_stubs(monkeypatch)
+    ultra.text = _scores_text(left, ids)
+    super_reader = StubVoter(sr.DEFAULT_READER_ID, _scores_text(right, ids),
+                             model_id=sr.CODING_PAIR[1][1])
+    voters = (proposer, ultra, super_reader)
+    monkeypatch.setattr(sr, "_coding_lookup", {v.VOTER_ID: v for v in voters}.get)
+    return voters
+
+
+def _panel(**kwargs):
+    return sr.coding_panel_sync(QUESTION, **{"declared": "PUBLIC", "max_proposal_chars": 500, **kwargs})
+
+
+@pytest.mark.parametrize("left,right,expected", [
+    ((0.97,) * 4, (0.97,) * 4, "ADMITTED"),
+    ((0.55, 0.96, 0.96, 0.96), (0.96, 0.55, 0.96, 0.96), "DENY"),
+    ((0.97,) * 4, (0.799999,) * 4, "DENY"),
+    ((0.0,) * 4, (0.97,) * 4, "DENY"),
+    ((0.1, 0.8, 0.5, 0.97), (0.2, 0.7, 0.5, 0.0), "DENY"),
+])
+def test_panel_blind_same_proposal_and_policy(monkeypatch, left, right, expected):
+    p, u, s = _panel_voters(monkeypatch, left, right)
+    dag = RecordingDag()
+    monkeypatch.setattr(szl_khipu, "get_dag", lambda *a: dag)
+    result = _panel(weights=iter([1.0] * 4))
+    assert [len(x.calls) for x in (p, u, s)] == [1, 1, 1]
+    assert u.calls == s.calls and ANSWER in s.calls[0]["prompt"]
+    assert result["advisory"] and result["public_route"] == "BLOCKED"
+    assert result["status"] == expected
+    assert result["proposal"] == (ANSWER if expected == "ADMITTED" else None)
+    assert list(result["replay"]["decision"]["lower"].values()) == list(map(min, left, right))
+    if left[0] == 0.55:
+        assert set(result["replay"]["decision"]["alone"].values()) == {"ADMITTED"}
+    if right[0] == 0.799999:
+        assert result["replay"]["decision"]["admit"]["gm"] == 0.8
+    assert len(dag.payloads) == 2 and dag.verify_chain()["ok"]
+    assert ANSWER not in json.dumps(dag.payloads) and QUESTION not in json.dumps(dag.payloads)
+    assert all(v is None for v in result["usage"].values())
+    monkeypatch.setattr(sr, "_coding_lookup", lambda _: pytest.fail("unexpected vote"))
+    check = sr.replay_coding_panel(result["replay"], payload_digest=result["receipt"]["payload_digest"],
+                                   task=QUESTION, proposal=ANSWER, max_proposal_chars=500)
+    assert check["status"] == expected and len(dag.payloads) == 2
+
+
+@pytest.mark.parametrize("issue", ["missing", "swapped", "timeout", "malformed", "leak",
+                                   "refusal", "truncated", "gate", "ultra", "change", "digest"])
+def test_panel_never_falls_back(monkeypatch, issue):
+    p, u, s = _panel_voters(monkeypatch)
+    if issue == "missing":
+        monkeypatch.setattr(sr, "_coding_lookup", {v.VOTER_ID: v for v in (p, u)}.get)
+    elif issue == "swapped":
+        s.MODEL_ID = u.MODEL_ID
+    elif issue == "timeout":
+        s.status = "unavailable"
+    elif issue == "malformed":
+        s.text = '{"scores":{}}'
+    elif issue == "refusal":
+        s.text = '{"refusal":true,' + s.text[1:]
+    elif issue == "leak":
+        p.text = "<think>private</think>draft"
+    elif issue == "ultra":
+        u.status = "unavailable"
+    elif issue == "truncated":
+        p.text = "x" * 501
+    elif issue == "gate":
+        gate = sr.egress_gate
+        def change_gate(*args):
+            out = gate(*args)
+            if u.calls:
+                out["class"] = "INTERNAL"
+            return out
+        monkeypatch.setattr(sr, "egress_gate", change_gate)
+    elif issue == "change":
+        prior = s.vote
+        async def swap(**kwargs):
+            response = await prior(**kwargs)
+            s.MODEL_ID = u.MODEL_ID
+            return response
+        monkeypatch.setattr(s, "vote", swap)
+    elif issue == "digest":
+        original = sr._complete_panel
+        async def corrupt(out, *a, **kw):
+            out["answer"] += "!"
+            return await original(out, *a, **kw)
+        monkeypatch.setattr(sr, "_complete_panel", corrupt)
+    out = _panel()
+    assert out["proposal"] is None and out["replay"] is None
+    assert out["status"] in ("UNAVAILABLE", "BLOCKED")
+    assert len(p.calls) == 1 and len(u.calls) <= 1
+    assert len(s.calls) == int(issue in {"malformed", "refusal", "timeout", "change"})
+
+
+@pytest.mark.parametrize("opts", [{"declared": "INTERNAL"}, {"declared": "SECRET"},
+                                  {"max_proposal_chars": None}, {"max_proposal_chars": True},
+                                  {"weights": [1, 1, 1, 0]}])
+def test_panel_policy_before_spending(monkeypatch, opts):
+    monkeypatch.setattr(sr, "_coding_lookup", lambda _: pytest.fail("unexpected lookup"))
+    with pytest.raises(ValueError):
+        _panel(**opts)
+
+
+@pytest.mark.parametrize("name", ["reader_model", "reader", "first_digest", "answer_sha256",
+                                  "prompt_sha256", "scores", "decision", "weight", "task",
+                                  "proposal", "limit", "payload_digest"])
+def test_panel_replay_rejects_drift(monkeypatch, name):
+    _panel_voters(monkeypatch)
+    result = _panel()
+    record = result["replay"]
+    opts = dict(task=QUESTION, proposal=ANSWER, max_proposal_chars=500)
+    if name == "scores":
+        record["scores"]["tests"] = True
+    elif name == "decision":
+        record["decision"]["status"] = "DENY"
+    elif name == "weight":
+        opts["weights"] = [1, 1, 1, 2]
+    elif name in ("task", "proposal"):
+        opts[name] += "!"
+    elif name == "limit":
+        opts["max_proposal_chars"] = 501
+    elif name != "payload_digest":
+        record[name] = "x"
+    digest = "x" if name == "payload_digest" else szl_khipu.KhipuDAG._digest(record)
+    with pytest.raises(ValueError):
+        sr.replay_coding_panel(record, payload_digest=digest, **opts)
+
+
+def test_panel_ollama_adapter_and_usage(monkeypatch):
+    import httpx
+    sent = []
+    def respond(request):
+        data = json.loads(request.content)
+        sent.append(data)
+        scores = _scores_text([1.0] * 4, [check["id"] for check in sr.CODING_CHECKS])
+        return httpx.Response(200, json={
+            "model": data["model"].removesuffix(":cloud"), "done": True, "done_reason": "stop",
+            "message": {"role": "assistant", "content": ANSWER if len(sent) == 1 else scores},
+            "prompt_eval_count": 20, "eval_count": len(sent),
+        })
+
+    lookup = sr._coding_lookup
+    def offline(voter_id):
+        voter = lookup(voter_id)
+        monkeypatch.setitem(vars(voter), "_transport", httpx.MockTransport(respond))
+        return voter
+
+    monkeypatch.setattr(sr, "_coding_lookup", offline)
+    monkeypatch.setenv("A11OY_OLLAMA_URL", "http://ollama.test:11434")
+    monkeypatch.delenv("A11OY_OLLAMA_ALLOW_CLOUD", raising=False)
+    assert _panel()["proposal"] is None and not sent
+    monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "1")
+    result = _panel()
+    assert [m["model"] for m in sent] == ["kimi-k3.1-pro:cloud", "nemotron-3-ultra:cloud",
+                                          "nemotron-3.5-super:cloud"]
+    assert sent[1]["messages"] == sent[2]["messages"]
+    assert all(m["think"] is False for m in sent)
+    assert result["status"] == "ADMITTED" and result["proposal"] == ANSWER
+    assert [result["usage"][k]["output_tokens"] for k in
+            ("proposer", sr.ULTRA_READER_ID, sr.DEFAULT_READER_ID)] == [1, 2, 3]
+    assert result["replay"]["reader_usage"] == result["usage"][sr.DEFAULT_READER_ID]
+
+
+def test_panel_replay_failure_withholds_code(monkeypatch):
+    _panel_voters(monkeypatch)
+    def reject(*args, **kwargs):
+        raise ValueError("changed record")
+    monkeypatch.setattr(sr, "replay_coding_panel", reject)
+    out = _panel()
+    assert out["proposal"] is None and out["replay"] is None
+    assert out["status"] == "BLOCKED" and out["reason"] == "PANEL_REPLAY_MISMATCH"
+
+
+@pytest.mark.parametrize("delay,expected", [(29.0, "ADMITTED"), (30.0, "UNAVAILABLE")])
+def test_panel_one_deadline_across_all_three_votes(monkeypatch, delay, expected):
+    _panel_voters(monkeypatch)
+    clock, budgets = [0.0], []
+    monkeypatch.setattr(sr, "_monotonic", lambda: clock[0])
+    original = sr._vote
+    async def timed(voter, prompt, system, max_tokens, timeout_s, **options):
+        budgets.append(timeout_s)
+        clock[0] += (50.0, 40.0, delay)[len(budgets) - 1]
+        out = await original(voter, prompt, system, max_tokens, timeout_s, **options)
+        out["usage"] = {"input_tokens": 9, "output_tokens": 8}
+        return out
+    monkeypatch.setattr(sr, "_vote", timed)
+    result = _panel()
+    assert budgets == [120, 70, 30] and result["status"] == expected
+    assert result["usage"][sr.DEFAULT_READER_ID]["output_tokens"] == 8
+    if expected == "UNAVAILABLE":
+        assert result["reason"] == "CODING_PAIR_DEADLINE" and result["proposal"] is None
+
+
+def test_panel_deadline_before_super(monkeypatch):
+    _, u, s = _panel_voters(monkeypatch)
+    clock = [0.0]
+    monkeypatch.setattr(sr, "_monotonic", lambda: clock[0])
+    gate = sr.egress_gate
+    def slow(*a):
+        if u.calls:
+            clock[0] += 121
+        return gate(*a)
+    monkeypatch.setattr(sr, "egress_gate", slow)
+    assert _panel()["reason"] == "CODING_PAIR_DEADLINE" and not s.calls
+
+
+def test_panel_third_vote_holds_shared_slot_and_cancel_releases(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    p, u, s = _panel_voters(monkeypatch)
+    entered, proceed = threading.Event(), threading.Event()
+    original = s.vote
+    async def pause(**kwargs):
+        entered.set()
+        assert proceed.wait(5)
+        raise asyncio.CancelledError()
+    monkeypatch.setattr(s, "vote", pause)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(_panel)
+        try:
+            assert entered.wait(5)
+            assert _panel()["reason"] == "CODING_PAIR_BUSY"
+            pair = sr.coding_review_sync(QUESTION, declared="PUBLIC", reader_id=sr.ULTRA_READER_ID)
+            assert pair["reason"] == "CODING_PAIR_BUSY"
+            assert len(p.calls) == len(u.calls) == 1
+        finally:
+            proceed.set()
+        with pytest.raises(asyncio.CancelledError):
+            first.result(timeout=5)
+    monkeypatch.setattr(s, "vote", original)
+    assert _panel()["status"] == "ADMITTED"
