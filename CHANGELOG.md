@@ -151,6 +151,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   operator endpoint and explicit cloud opt-in, the result is UNAVAILABLE.
   No route serves either module.
 
+### Added - `/healthz` names the last known blocked frontier tiles beside a missed probe
+- When the frontier probe misses the 2.5 s health budget, the response is
+  unchanged: `rollup.frontier` is `unavailable` with `HEALTH_PROBE_DEADLINE`,
+  `frontier-probe-unavailable` is a service blocker, and
+  `operational_readiness` is `UNAVAILABLE` with no frontier evidence.
+- `rollup.frontier.last_known` is added beside it for diagnosis only
+  (`scope` `DIAGNOSTIC_ONLY`, `readiness_asserted` false). It lists the names
+  of the tiles that were blocked when the manifest was last composed, with
+  `composed_at` and `age_seconds` measured from that composition time. It
+  never lists a ready tile or a count. It is present only when the previous
+  completed frontier read was NOT_READY and was composed at most 90 s ago; a
+  failed, cancelled, READY or unusable read clears it.
+
 ### Fixed - Finance Space preserves upstream 429 and readiness cooldown
 - The public Finance projection treated an upstream HTTP 429 as
   `CANONICAL_SOURCE_UNAVAILABLE` because `_finance_get` only admitted
