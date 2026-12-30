@@ -400,6 +400,8 @@ def identity_diagnostic(sample):
             or not all(key in identity and identity[key] is None for key in
                        ("source_revision", "hf_revision", "marker_sha256", "binding_sha256"))):
         return "INVALID_REPORT"
+    if error == "RUNTIME_PUBLICATION_JOBS_MISMATCH":
+        return "PUBLICATION_JOBS_MISMATCH"
     if error in ("GITHUB_READ_RATE_LIMITED", "ARTIFACT_DOWNLOAD_RATE_LIMITED"):
         return "RATE_LIMITED"
     if error == "RUNTIME_IDENTITY_NOT_VERIFIED":
