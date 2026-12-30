@@ -1,0 +1,115 @@
+name: Request missing main checks after Solo Green Merge
+on:
+  workflow_run:
+    workflows: ["Solo Green Merge"]
+    types: [completed]
+    branches: ["solo/**"]
+
+permissions: {}
+
+# No checkout, cache, artifact or PR code. Only the default-branch workflow
+# executes. Serialise duplicate push/PR completions for the same revision.
+concurrency:
+  group: solo-main-checks-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    if: >-
+      github.repository == 'szl-holdings/a11oy' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+    steps:
+      - name: Request absent checks for the current merged source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B - <<'PY'
+          # The merge uses GITHUB_TOKEN. Its push need not start other workflows.
+          # https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow
+          import json
+          import os
+          import re
+          import subprocess
+
+          REPO = "szl-holdings/a11oy"
+          CHECKS = ("sbom.yml", "trivy.yml", "gitleaks.yml")
+
+
+          def api(path):
+              return json.loads(subprocess.check_output(
+                  ["gh", "api", "repos/" + REPO + "/" + path], timeout=20
+              ))
+
+
+          def dispatch(filename):
+              if filename not in CHECKS:
+                  raise ValueError("unexpected check")
+              subprocess.run(["gh", "workflow", "run", filename, "--repo", REPO,
+                              "--ref", "main"], check=True, timeout=20)
+
+
+          def matching_merge(pr, run, sha):
+              return (pr["merged"] is True and pr["merge_commit_sha"] == sha
+                      and pr["base"]["repo"]["full_name"] == REPO
+                      and pr["base"]["ref"] == "main"
+                      and pr["head"]["repo"]["full_name"] == REPO
+                      and pr["head"]["ref"] == run["head_branch"]
+                      and pr["head"]["sha"] == run["head_sha"]
+                      and pr["user"]["login"] == "stephenlutar2-hash"
+                      and pr["merged_by"]["login"] == "github-actions[bot]")
+
+
+          def reconcile(event, sha):
+              run = event["workflow_run"]
+              if not (event["repository"]["full_name"] == REPO
+                      and event["repository"]["id"] == 1225834126
+                      and run["head_repository"]["full_name"] == REPO
+                      and run["workflow_id"] == 432342093
+                      and run["path"] == ".github/workflows/solo-green-merge.yml"
+                      and run["event"] in ("pull_request", "push", "workflow_dispatch")
+                      and run["conclusion"] == "success"
+                      and run["head_branch"].startswith("solo/")
+                      and re.fullmatch("[0-9a-f]{40}", run["head_sha"])
+                      and re.fullmatch("[0-9a-f]{40}", sha)):
+                  return "INELIGIBLE"
+              rows = api("commits/" + sha + "/pulls?per_page=2")
+              if not isinstance(rows, list) or len(rows) != 1:
+                  return "NO_UNIQUE_MERGE"
+              number = rows[0]["number"]
+              if type(number) is not int or number <= 0:
+                  raise ValueError("invalid pull request")
+              if not matching_merge(api("pulls/" + str(number)), run, sha):
+                  return "UNRELATED_COMPLETION"
+              for filename in CHECKS:
+                  page = api("actions/workflows/" + filename
+                             + "/runs?branch=main&head_sha=" + sha + "&per_page=1")
+                  total, runs = page["total_count"], page["workflow_runs"]
+                  if (type(total) is not int or total < 0 or not isinstance(runs, list)
+                          or len(runs) != min(total, 1)):
+                      raise ValueError("incomplete workflow inventory")
+                  if total:
+                      if runs[0]["head_sha"] != sha or runs[0]["head_branch"] != "main":
+                          raise ValueError("unexpected workflow identity")
+                      print(filename, "already observed")
+                      continue
+                  if api("git/ref/heads/main")["object"]["sha"] != sha:
+                      return "SUPERSEDED"
+                  dispatch(filename)
+                  print(filename, "requested for main")
+              return "REQUESTS_CHECKED"
+
+
+          if __name__ == "__main__":
+              with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
+                  print(reconcile(json.load(stream), os.environ["GITHUB_SHA"]))
+          PY
