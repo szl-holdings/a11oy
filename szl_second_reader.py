@@ -32,7 +32,8 @@ unparseable reader output are UNAVAILABLE or BLOCKED, never a score of zero
 presented as a measurement.
 
 The operator library registers Kimi K3.1 Pro and Nemotron 3.5 Super.
-The Ollama voters require A11OY_OLLAMA_URL and explicit cloud opt-in.
+The Ollama voters require A11OY_OLLAMA_URL or OLLAMA_API_KEY, and explicit
+cloud opt-in.
 coding_review_sync uses this pair with fixed checks and returns a proposal
 only after the advisory scoring record replays. No generated code is run.
 
@@ -103,6 +104,11 @@ NOT_CLAIMED = (
 
 _CHECK_ID = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+# Chat-template control tokens (for example "<|close|>", "<|sep|>") or think tags in a
+# proposer answer mean private reasoning leaked into the content. Observed live on
+# 2026-12-28 with kimi-k3.1-pro:cloud even with think=false; the reader still scored
+# the leaked text 0.97. Such an answer is refused, never trimmed or spliced.
+_REASONING_LEAK = re.compile(r"<\|[A-Za-z_]{1,32}\|>|</?think\b", re.IGNORECASE)
 
 
 def _sha256(text: str) -> str:
@@ -538,6 +544,8 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     if not isinstance(answer, str) or not answer.strip():
         return finish(szl_verify_nine.UNAVAILABLE, "proposer", "PROPOSER_EMPTY")
     result["answer_sha256"] = _sha256(answer)
+    if _REASONING_LEAK.search(answer):
+        return finish(szl_verify_nine.UNAVAILABLE, "proposer", "PROPOSER_REASONING_LEAKED")
     if len(answer) > MAX_ANSWER_CHARS:
         return finish(szl_verify_nine.BLOCKED, "proposer", "ANSWER_TOO_LONG")
     result["gates"]["output"] = doctrine_gate(answer, "output")

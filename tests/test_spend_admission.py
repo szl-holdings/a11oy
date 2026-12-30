@@ -341,6 +341,138 @@ def test_observe_epoch_on_local_file_is_read_only(ledger, db):
     assert not boot.detail["held"] and events(db) == before
 
 
+def call_slot(ledger, timeout_ms=30_000, **kwargs):
+    return ledger.reserve_for_call(
+        operation_id="op-00000001", payload_digest=DIGEST, provider="ollama-cloud",
+        max_input_tokens=1000, max_output_tokens=500, call_timeout_ms=timeout_ms, **kwargs)
+
+
+def test_reservation_replay_cannot_start_or_release_someone_elses_call(ledger, db):
+    first = call_slot(ledger)
+    assert first.admitted and first.state == sa.RESERVED and first.replayed is False
+    duplicate = call_slot(ledger)
+    assert (duplicate.status, duplicate.reason, duplicate.replayed) == (
+        sa.REFUSED, "RESERVATION_REPLAYED", True)
+    assert not duplicate.admitted
+    assert totals(db) == (0, 1450) and len(events(db)) == 1
+    assert ledger.commit(operation_id=first.operation_id, input_tokens=500, output_tokens=250).state == sa.COMMITTED
+    assert call_slot(ledger).reason == "OPERATION_ALREADY_CLOSED"
+
+
+def test_call_slot_race_only_one_winner(ledger, db):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    start = Barrier(16)
+
+    def attempt(_):
+        start.wait(timeout=60)
+        return call_slot(ledger)
+
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        replies = list(pool.map(attempt, range(16)))
+    assert sum(reply.admitted for reply in replies) == 1
+    assert sum(reply.reason == "RESERVATION_REPLAYED" for reply in replies) == 15
+    assert totals(db) == (0, 1450) and len(events(db)) == 1
+
+
+@pytest.mark.parametrize("bad", [None, True, 0, -1, 10.0, "1"])
+def test_invalid_timeout_never_reserves(ledger, db, bad):
+    assert call_slot(ledger, bad).reason == "INPUT_INVALID"
+    assert not db.exists()
+
+
+def test_timeout_requires_strict_slack(ledger, db):
+    assert call_slot(ledger, 1000, deadline_seconds=1).reason == "CALL_TIMEOUT_EXCEEDS_HOLD"
+    assert not db.exists()
+    assert call_slot(ledger, 999, deadline_seconds=1).admitted
+
+
+def test_call_slot_timeout_after_slow_reserve(ledger, clock, db, monkeypatch):
+    reserve_once = ledger.reserve
+
+    def delayed(**kwargs):
+        result = reserve_once(**kwargs)
+        clock.advance(90)
+        return result
+
+    monkeypatch.setattr(ledger, "reserve", delayed)
+    result = call_slot(ledger)
+    assert (result.status, result.reason, result.state) == (
+        sa.REFUSED, "CALL_WINDOW_ELAPSED", sa.REFUNDED)
+    assert totals(db) == (0, 0)
+    assert ledger.verify()["chain_intact"]
+
+
+def test_no_late_refund_for_expired_call_slot(ledger, clock, db, monkeypatch):
+    reserve_once = ledger.reserve
+
+    def delayed(**kwargs):
+        result = reserve_once(**kwargs)
+        clock.advance(121)
+        return result
+
+    monkeypatch.setattr(ledger, "reserve", delayed)
+    result = call_slot(ledger)
+    assert not result.admitted and result.state == sa.EXPIRED
+    assert totals(db) == (1450, 0)
+
+
+def test_kill_during_commit_blocks_call_and_releases_fresh_hold(db, tmp_path, clock, unsigned, monkeypatch):
+    kill = tmp_path / "stop"
+    ledger = make_ledger(db, make_policy(str(kill)), clock)
+    reserve_once = ledger.reserve
+
+    def stopped(**kwargs):
+        result = reserve_once(**kwargs)
+        kill.touch()
+        return result
+
+    monkeypatch.setattr(ledger, "reserve", stopped)
+    result = call_slot(ledger)
+    assert result.reason == "KILL_FILE_ENGAGED" and not result.admitted
+    assert totals(db) == (0, 0)
+
+
+def test_unsuccessful_reservation_is_propagated(db, no_kill, clock, unsigned):
+    ledger = make_ledger(db, make_policy(no_kill, cap="0"), clock)
+    assert call_slot(ledger).reason == "CAP_EXCEEDED"
+    assert not db.exists()
+
+
+@pytest.mark.parametrize("change", [
+    {"state": sa.COMMITTED}, {"operation_id": "op-other-id"}, {"replayed": None},
+    {"detail": {}}, {"detail": {"provider": "ollama-cloud", "expires_at_ms": True}},
+    {"detail": {"provider": "another-cloud", "expires_at_ms": 9_999_999_999_999}},
+])
+def test_call_slot_mismatches_never_release_another_hold(ledger, db, monkeypatch, change):
+    from dataclasses import replace
+
+    first = reserve(ledger)
+    monkeypatch.setattr(ledger, "reserve", lambda **kwargs: replace(first, **change))
+    decision = call_slot(ledger)
+    assert (decision.status, decision.reason) == (sa.UNAVAILABLE, "RESERVATION_MISMATCH")
+    assert totals(db) == (0, 1450) and len(events(db)) == 1
+
+
+def test_call_slot_failed_refund_stays_unavailable(ledger, db, clock, monkeypatch):
+    reserve_once = ledger.reserve
+
+    def delayed(**kwargs):
+        result = reserve_once(**kwargs)
+        clock.advance(90)
+        return result
+
+    monkeypatch.setattr(ledger, "reserve", delayed)
+    monkeypatch.setattr(ledger, "refund", lambda **kwargs: sa.Decision(sa.UNAVAILABLE, "STORE_BUSY"))
+    decision = call_slot(ledger)
+    assert (decision.status, decision.reason) == (sa.UNAVAILABLE, "STORE_BUSY")
+    assert totals(db) == (0, 1450)
+    clock.advance(31)
+    assert ledger.expire_due().detail["expired"] == 1
+    assert totals(db) == (1450, 0)
+
+
 def test_replay_returns_the_same_reservation(ledger, db):
     first, again = reserve(ledger), reserve(ledger)
     assert (again.status, again.replayed, again.reserved_usd) == ("ADMITTED", True, "0.001450")
