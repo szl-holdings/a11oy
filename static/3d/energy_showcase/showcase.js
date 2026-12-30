@@ -801,7 +801,37 @@ export function buildShowcase(ctx) {
     background: "linear-gradient(180deg,rgba(5,7,13,0) 0%,rgba(5,7,13,.88) 30%)",
   });
   cards.forEach((c) => hud.appendChild(c.card));
-  (ctx.container || document.body).appendChild(hud);
+  const container = ctx.container || document.body;
+  container.appendChild(hud);
+
+  // The meter's corner panel becomes a variable-height bottom sheet on phones.
+  // Measure it only on layout changes, never in the animation loop.
+  const sheet = ctx.embedded && ctx.panel;
+  const mobile = sheet && globalThis.matchMedia?.("(max-width: 640px)");
+  let observer;
+  function positionHud() {
+    if (disposed) return;
+    const bounds = container.getBoundingClientRect();
+    const inset = mobile.matches
+      ? Math.max(0, Math.ceil(bounds.bottom - sheet.getBoundingClientRect().top))
+      : 0;
+    hud.style.bottom = inset + "px";
+    hud.style.maxHeight = inset
+      ? Math.max(0, Math.min(bounds.height * 0.46, bounds.height - inset)) + "px"
+      : "46%";
+  }
+  if (mobile) {
+    hud.style.boxSizing = "border-box";
+    positionHud();
+    mobile.addEventListener?.("change", positionHud);
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(positionHud);
+      observer.observe(sheet);
+      observer.observe(container);
+    } else {
+      globalThis.addEventListener?.("resize", positionHud);
+    }
+  }
 
   // legend + 0-CDN attestation
   const legend = ctx.label.legend();
@@ -817,6 +847,11 @@ export function buildShowcase(ctx) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    if (mobile) {
+      mobile.removeEventListener?.("change", positionHud);
+      if (observer) observer.disconnect();
+      else globalThis.removeEventListener?.("resize", positionHud);
+    }
     handles.forEach((h) => { try { h.stop(); } catch (_) {} });
     try { if (hud.parentNode) hud.parentNode.removeChild(hud); } catch (_) {}
     try { if (legend.parentNode) legend.parentNode.removeChild(legend); } catch (_) {}
