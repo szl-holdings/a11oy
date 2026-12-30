@@ -29,12 +29,9 @@ const NEUTRAL = { key: "UNKNOWN", color: "#9fb1bf", hex: 0x9fb1bf, text: "#06090
 
 // Canonicalize any raw label token to one of the 4 doctrine states (or neutral).
 export function normalize(raw) {
-  if (!raw) return null;
-  const t = String(raw).trim().toUpperCase();
-  // Check the shared-bounded state BEFORE the generic MEASURED branch so the co-tenant
-  // upper-bound caveat is preserved verbatim and never collapsed to a clean MEASURED.
-  if (t.indexOf("SHARED") >= 0 && t.indexOf("MEASURED") >= 0) return "MEASURED_SHARED_BOUNDED";
-  if (t.indexOf("MEASURED") >= 0) return "MEASURED";
+  if (typeof raw !== "string" || !raw) return null;
+  const t = raw.trim().toUpperCase();
+  if (t === "MEASURED" || t === "MEASURED_SHARED_BOUNDED") return t;
   if (t.indexOf("MODELED") >= 0 || t.indexOf("MODELLED") >= 0) return "MODELED";
   if (t.indexOf("SAMPLE") >= 0) return "SAMPLE";
   if (t.indexOf("STRUCTURAL") >= 0) return "STRUCTURAL-ONLY";

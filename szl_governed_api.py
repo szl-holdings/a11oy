@@ -176,7 +176,8 @@ def _finite_number(value: object) -> bool:
 def _counter_samples(doc: dict, now: float) -> dict | None:
     """Accept only complete, fresh, direct NVML counters, not exporter aggregates."""
     engines = doc.get("engines") if isinstance(doc, dict) else None
-    if not isinstance(engines, list) or not engines:
+    if (not isinstance(engines, list) or not engines
+            or doc.get("peers_complete", True) is not True):
         return None
     samples, seen_gpu_ids = {}, set()
     for engine in engines:
