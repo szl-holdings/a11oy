@@ -356,13 +356,14 @@ function gReservoir() {
       const oneDay = (json && json.projection_1day_single_node) || {};
       measured = lv(mi.joules_measured);
       proj = lv(oneDay.compute_done && oneDay.compute_done.joules);
-      fill.visible = llabel(mi.joules_measured) === "MEASURED" &&
-        llabel(oneDay.compute_done && oneDay.compute_done.joules) === "MODELED" &&
-        measured !== null && measured >= 0 && proj !== null && proj > 0;
-      if (!fill.visible) {
+      if (llabel(mi.joules_measured) !== "MEASURED" ||
+          llabel(oneDay.compute_done && oneDay.compute_done.joules) !== "MODELED" ||
+          measured == null || measured < 0 || proj == null || proj <= 0) {
+        fill.visible = false;
         host.setSub("No verified window");
         host.setValue("NO-LIVE-DATA"); host.setLabel("UNAVAILABLE"); return;
       }
+      fill.visible = true;
       const frac = clamp01(measured / proj);
       host.setValue((frac * 100).toFixed(2) + "% of 1-day ceiling");
       host.setSub("MEASURED " + measured.toFixed(0) + " J → MODELED " + proj.toFixed(0) + " J/day");
