@@ -31,7 +31,7 @@ FIXTURE_SCHEMA_VERSION = "szl.receiptagent-artifact-reconciliation-fixture.v1"
 RECONCILED_STATE = "ARTIFACT_BYTES_RECONCILED_MEASURED_NOT_PROMOTED"
 REPOSITORY = "SZLHOLDINGS/SZL-Forge-1.5B-ReceiptAgent"
 QUALIFIED_REVISION = "fa73dc1bd8eeece727d0b5c1db52448ec0703e8b"
-PUBLIC_HEAD_REVISION = "271875c2751425ed91a1169cf92dadcd079ef9c1"
+PUBLIC_HEAD_REVISION = "24508316f5884307a8061302fc03f1c6445ea6ea"
 FROZEN_PUBLIC_HEAD_DELTA = [
         {
                 "path": ".gitattributes",
@@ -135,6 +135,11 @@ FROZEN_PUBLIC_HEAD_DELTA = [
         },
         {
                 "path": "assets/szl-khipu-banner.png",
+                "change": "ADDED",
+                "inference_bearing": False
+        },
+        {
+                "path": "bindings/6f86d195162c551f372ff0c8f36b73f294024768254ae0a56d92f6fc6848ecad/publication.json",
                 "change": "ADDED",
                 "inference_bearing": False
         },

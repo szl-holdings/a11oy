@@ -143,6 +143,17 @@ def test_digest_domain_vectors_prove_basename_is_part_of_receipt_digest():
     )
 
 
+def test_an_unreviewed_publication_record_cannot_inherit_the_binding():
+    fixture = load(FIXTURE)
+    publication = next(
+        item for item in fixture["public_head_delta"] if item["path"].startswith("bindings/")
+    )
+    assert publication["inference_bearing"] is False
+    publication["path"] = "bindings/" + "0" * 64 + "/publication.json"
+    with pytest.raises(RECON.ReconciliationRefusal, match="frozen non-inference"):
+        RECON.reconcile(fixture, load(QUALIFICATION))
+
+
 def test_inference_bearing_public_head_drift_refuses():
     fixture = load(FIXTURE)
     qualification = load(QUALIFICATION)
