@@ -20,7 +20,11 @@ looking up the nonce. Read the collector's fixed error code before taking action
 | `SERIES_A_GITHUB_INVENTORY_UNAVAILABLE` or `SERIES_A_HF_INVENTORY_UNAVAILABLE` | The terminal snapshot names exactly one unavailable inventory. | Match the status digest to the manifest and check the named observation. Wait for a fresh observation before verification. |
 | `SERIES_A_SINGLETON_FAILED` | The snapshot reports a canonical Space identity failure. | Reconcile the expected Space with the observed inventory before continuing. |
 | `SERIES_A_ESTATE_UNAVAILABLE` | The estate observation is incomplete, stale, ambiguous or has multiple failures. | Inspect the matching public manifest. The code does not identify a single provider. |
-| `SERIES_A_PERSISTENCE_UNAVAILABLE` | The Series-A contract failed before the estate check. | Verify source, terminal state, mount, receipt sequence and chain head before attributing the failure to disk. |
+| `SERIES_A_PERSISTENCE_UNAVAILABLE` | The storage descriptor, database, mount or journal contract failed validation. | Verify the configured database path, required mount and journal mode. |
+| `SERIES_A_IDENTITY_UNAVAILABLE` | The validator rejected the source, schema or signing identity. | Recheck the exact deployed source and approved runtime identity. |
+| `SERIES_A_STORE_IDENTITY_REQUIRED` | Store identity, creation time or receipt counters are invalid. | Confirm a positive receipt count no greater than the last sequence. |
+| `SERIES_A_CHAIN_HEAD_INVALID` | The receipt chain head is absent or malformed. | Compare the current chain with independently retained receipts. |
+| `SERIES_A_VALIDATION_UNAVAILABLE` | Validation failed outside the known refusal classes. | Investigate the exact validator revision in isolation; keep execution blocked. |
 | `HF_METADATA_RATE_LIMITED` | The Hub metadata read returned HTTP 429. | Wait for the provider's quota window before a fresh verification. |
 | `READ_RATE_LIMITED` | A public runtime read returned HTTP 429. | Hold verification. If this happened after collection, the export has no completed runtime check. |
 | `EXPORT_RATE_LIMITED` | The authenticated export read returned HTTP 429. Export availability and operator identity remain unconfirmed. | Wait for capacity. Recheck the protected revision, boot, pins and retained admission before a later verification. |

@@ -234,7 +234,8 @@ def bracket(client, context, *, hf_token=None):
         # failure after the validator checked persistence gets a specific code.
         code = "SERIES_A_ESTATE_UNAVAILABLE"
         failures = series.get("critical_failures")
-        if (series.get("state") == "BLOCKED" and type(failures) is list
+        if (series.get("terminal") is True and series.get("state") == "BLOCKED"
+                and type(failures) is list
                 and len(failures) == 1 and type(failures[0]) is str):
             code = {
                 "github_inventory_unavailable": "SERIES_A_GITHUB_INVENTORY_UNAVAILABLE",
@@ -242,8 +243,15 @@ def bracket(client, context, *, hf_token=None):
                 "canonical_a11oy_singleton_failed": "SERIES_A_SINGLETON_FAILED",
             }.get(failures[0], code)
         raise CollectionBlocked(code) from None
+    except relock.SeriesAStatusError as exc:
+        if exc.code in (
+            "SERIES_A_IDENTITY_UNAVAILABLE", "SERIES_A_CHAIN_HEAD_INVALID",
+            "SERIES_A_PERSISTENCE_UNAVAILABLE", "SERIES_A_STORE_IDENTITY_REQUIRED",
+        ):
+            raise CollectionBlocked(exc.code) from None
+        raise CollectionBlocked("SERIES_A_VALIDATION_UNAVAILABLE") from None
     except Exception:
-        raise CollectionBlocked("SERIES_A_PERSISTENCE_UNAVAILABLE") from None
+        raise CollectionBlocked("SERIES_A_VALIDATION_UNAVAILABLE") from None
     persisted = series.get("storage")
     require(type(persisted) is dict and re.fullmatch(r"store_[0-9a-f]{32}", str(persisted.get("instance_id"))) is not None
             and type(persisted.get("receipt_count")) is int and persisted["receipt_count"] >= 0
