@@ -32,7 +32,7 @@ unparseable reader output are UNAVAILABLE or BLOCKED, never a score of zero
 presented as a measurement.
 
 The operator library registers Kimi K3.1 Pro and Nemotron 3.5 Super.
-Only the explicit coding helper can select Nemotron 3 Ultra as an alternative.
+The coding helper can also select Ultra or the loopback CPU reader.
 The Ollama voters require A11OY_OLLAMA_URL or OLLAMA_API_KEY, and explicit
 cloud opt-in.
 coding_review_sync uses fixed checks and returns a proposal
@@ -66,12 +66,14 @@ CODING_PAIR = ((DEFAULT_PROPOSER_ID, "kimi-k3.1-pro:cloud"),
                (DEFAULT_READER_ID, "nemotron-3.5-super:cloud"))
 ULTRA_READER_ID = "nemotron-3-ultra"
 ULTRA_PAIR = (CODING_PAIR[0], (ULTRA_READER_ID, "nemotron-3-ultra:cloud"))
+CPU_READER_ID = "szl-nemotron-manual"
+CPU_PAIR = (CODING_PAIR[0], (CPU_READER_ID, "szl-nemotron-manual:cpu"))
 RECEIPT_ORGAN = "second-reader"
 PUBLIC_ROUTE = "BLOCKED"
 MAX_PROMPT_CHARS = 4096
 MAX_ANSWER_CHARS = 16000
 DEFAULT_TIMEOUT_S = 120.0
-# Super and Ultra share the same Kimi proposer. Never queue behind an active pair.
+# All coding readers share the same Kimi proposer. Never queue behind an active pair.
 _CODING_SLOT = threading.BoundedSemaphore(1)
 DEFAULT_PROPOSER_MAX_TOKENS = 1024
 # Measured 2026-12-28 on forever-home Ollama: at 1024 tokens Nemotron 3.5 Super spent the
@@ -138,6 +140,11 @@ def _freeze_checks(checks: Optional[Iterable[dict]]) -> tuple:
     return tuple(frozen)
 
 
+def _builtin_number(value: Any) -> bool:
+    # Membership tests can invoke equality on a caller's metaclass.
+    return type(value) is int or type(value) is float
+
+
 def _weights(values: Optional[Iterable[float]], count: int) -> list[float]:
     if values is None:
         return [1.0] * count
@@ -151,7 +158,7 @@ def _weights(values: Optional[Iterable[float]], count: int) -> list[float]:
         raise ValueError("invalid weights")
     result = []
     for value in items:
-        if type(value) not in (int, float):
+        if not _builtin_number(value):
             raise ValueError("invalid weights")
         try:
             weight = float(value)
@@ -172,7 +179,7 @@ def _weights(values: Optional[Iterable[float]], count: int) -> list[float]:
 
 
 def _threshold(value: float) -> float:
-    if (type(value) not in (float, int)
+    if (not _builtin_number(value)
             or not szl_verify_nine.POLICY_TAU <= value <= 1.0):
         raise ValueError("tau must be finite and between the policy threshold and 1")
     return float(value)
@@ -210,7 +217,7 @@ def replay_decision(record: dict, *, payload_digest: str,
     tau = _threshold(record.get("tau"))
     scores = record.get("scores")
     if (type(scores) is not dict or set(scores) != set(ids)
-            or any(type(x) not in (int, float) or not 0 <= x <= szl_verify_nine.TRUST_CEILING
+            or any(not _builtin_number(x) or not 0 <= x <= szl_verify_nine.TRUST_CEILING
                    for x in scores.values())):
         raise ValueError("invalid recorded scores")
     verdict, reason = _decision(scores, ids, weights, tau)
@@ -290,6 +297,9 @@ def _default_lookup(voter_id: str) -> Any:
 
 def _coding_lookup(voter_id: str) -> Any:
     # Deliberately outside the shared registry and public fan-out.
+    if voter_id == CPU_READER_ID:
+        from packages.inference.src.voters.ollama_voter import NemotronCPUReader
+        return NemotronCPUReader()
     if voter_id == ULTRA_READER_ID:
         from packages.inference.src.voters.ollama_voter import Nemotron3UltraVoter
         return Nemotron3UltraVoter()
@@ -469,7 +479,7 @@ async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         raise ValueError("invalid panel policy")
     deadline = None
     if require_coding_pair:
-        if type(timeout_s) not in (int, float) or not 0 < timeout_s <= DEFAULT_TIMEOUT_S:
+        if not _builtin_number(timeout_s) or not 0 < timeout_s <= DEFAULT_TIMEOUT_S:
             raise ValueError("coding timeout_s must be positive and at most 120 seconds")
         deadline = _monotonic() + timeout_s
     frozen = _freeze_checks(checks)
@@ -490,7 +500,9 @@ async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
             raise ValueError("declared must be one of %s" % ", ".join(SENSITIVITY))
         declared = declared.upper()
     ultra = require_coding_pair and type(reader) is str and reader == ULTRA_READER_ID
-    lookup = lookup or (_coding_lookup if ultra else _default_lookup)
+    cpu = require_coding_pair and type(reader) is str and reader == CPU_READER_ID
+    public_only = ultra or cpu
+    lookup = lookup or (_coding_lookup if public_only else _default_lookup)
     dag = dag if dag is not None else szl_khipu.get_dag(RECEIPT_ORGAN, ns)
     checks_sha256 = _sha256(json.dumps(frozen, sort_keys=True,
                                        separators=(",", ":")))
@@ -558,7 +570,7 @@ async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         return finish(szl_verify_nine.BLOCKED, "input_egress",
                       _egress_reason(result["gates"]["input_egress"]))
 
-    if ultra and (declared != "PUBLIC" or result["gates"]["input_egress"]["class"] != "PUBLIC"):
+    if public_only and (declared != "PUBLIC" or result["gates"]["input_egress"]["class"] != "PUBLIC"):
         return finish(szl_verify_nine.BLOCKED, "input_egress", "PUBLIC_TASK_REQUIRED")
 
     proposer_obj, proposer_id, problem = _resolve(proposer, lookup)
@@ -573,7 +585,7 @@ async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         return finish(szl_verify_nine.UNAVAILABLE, "reader", reader_problem)
 
     def pair_matches() -> bool:
-        expected = ULTRA_PAIR if ultra else CODING_PAIR
+        expected = CPU_PAIR if cpu else ULTRA_PAIR if ultra else CODING_PAIR
         actual = tuple((getattr(obj, "VOTER_ID", None), getattr(obj, "MODEL_ID", None))
                        for obj in (proposer_obj, reader_obj))
         return actual == expected and (proposer_id, reader_id) == (expected[0][0], expected[1][0])
@@ -598,6 +610,35 @@ async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     if deadline is not None and not _CODING_SLOT.acquire(blocking=False):
         return finish(szl_verify_nine.UNAVAILABLE, "setup", "CODING_PAIR_BUSY")
     try:
+        if panel_task is not None:
+            # Resolve all three roles before spending a proposal. This checks the
+            # local registry only and runs under the existing slot and deadline.
+            for role, voter in (("proposer", proposer_obj), ("reader", reader_obj)):
+                if not callable(getattr(voter, "vote", None)):
+                    return finish(szl_verify_nine.UNAVAILABLE, role, "VOTER_INTERFACE_INVALID")
+            _, failure = _panel_reader()
+            if failure:
+                return finish(*failure)
+            if not pair_matches():
+                return finish(szl_verify_nine.BLOCKED, "setup", "CODING_PAIR_MISMATCH")
+        if cpu:
+            # Reserve space for one output character before paying for a proposal.
+            if len(_reader_prompt(prompt, "x", frozen).encode("utf-8")) > 3328:
+                return finish(szl_verify_nine.BLOCKED, "setup", "READER_PROMPT_TOO_LONG")
+            budget = deadline - _monotonic()
+            if budget <= 0:
+                return finish(szl_verify_nine.UNAVAILABLE, "setup", "CODING_PAIR_DEADLINE")
+            try:
+                ready = await asyncio.wait_for(reader_obj.preflight(), timeout=min(5.0, budget))
+            except Exception:
+                ready = False
+            if _monotonic() >= deadline:
+                return finish(szl_verify_nine.UNAVAILABLE, "setup", "CODING_PAIR_DEADLINE")
+            if ready is not True:
+                return finish(szl_verify_nine.UNAVAILABLE, "setup", "CPU_READER_UNAVAILABLE")
+            if not pair_matches():
+                return finish(szl_verify_nine.BLOCKED, "setup", "CODING_PAIR_MISMATCH")
+
         remaining = timeout_s if deadline is None else deadline - _monotonic()
         if deadline is not None and remaining <= 0:
             return finish(szl_verify_nine.UNAVAILABLE, "proposer", "CODING_PAIR_DEADLINE")
@@ -629,11 +670,12 @@ async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         if result["gates"]["reader_egress"]["decision"] != "PASS":
             return finish(szl_verify_nine.BLOCKED, "reader_egress",
                           _egress_reason(result["gates"]["reader_egress"]))
-        if ultra and result["gates"]["reader_egress"]["class"] != "PUBLIC":
+        if public_only and result["gates"]["reader_egress"]["class"] != "PUBLIC":
             return finish(szl_verify_nine.BLOCKED, "reader_egress", "PUBLIC_TASK_REQUIRED")
         if require_coding_pair and not pair_matches():
             return finish(szl_verify_nine.BLOCKED, "reader", "CODING_PAIR_MISMATCH")
-        if len(reader_prompt) > MAX_PROMPT_CHARS:
+        if (len(reader_prompt) > MAX_PROMPT_CHARS
+                or (cpu and len(reader_prompt.encode("utf-8")) > 3328)):
             return finish(szl_verify_nine.BLOCKED, "reader", "READER_PROMPT_TOO_LONG")
         result["answer"] = answer
 
@@ -676,8 +718,10 @@ def second_read_sync(prompt: str, **kwargs: Any) -> dict:
 
 
 def _coding_pair(reader_id: str):
-    if type(reader_id) is not str or reader_id not in (DEFAULT_READER_ID, ULTRA_READER_ID):
+    if type(reader_id) is not str or reader_id not in (DEFAULT_READER_ID, ULTRA_READER_ID, CPU_READER_ID):
         raise ValueError("unsupported coding reader")
+    if reader_id == CPU_READER_ID:
+        return CPU_PAIR
     return ULTRA_PAIR if reader_id == ULTRA_READER_ID else CODING_PAIR
 
 
@@ -724,6 +768,54 @@ def replay_coding_review(record: dict, *, payload_digest: str, weights=None,
                                  or _sha256(proposal) != record["answer_sha256"]):
         raise ValueError("coding proposal mismatch")
     return result
+
+
+def check_coding_evidence(record: dict, *, payload_digest: str, task: str, proposal: str,
+                          suite_sha256: str, required_cases: list[str] | tuple[str, ...],
+                          report: dict,
+                          weights=None, reader_id: str = DEFAULT_READER_ID,
+                          max_proposal_chars: Optional[int] = None) -> dict:
+    """Reconcile an advisory score and independent tests of this exact proposal.
+
+    The operator supplies the retained receipt digest, original task, approved
+    suite digest and case IDs independently of the runner. Only pass reports
+    obtained directly from a trusted runner. This comparison cannot establish
+    who ran the tests. It executes no proposal and authorizes no release.
+    """
+    def result(reason):
+        return {"status": "HOLD" if reason else "HUMAN_REVIEW", "reason": reason,
+                "advisory": True, "release_authorized": False, "public_route": PUBLIC_ROUTE}
+
+    if (type(task) is not str or not task.strip() or type(proposal) is not str
+            or not proposal.strip() or type(suite_sha256) is not str
+            or not re.fullmatch(r"[0-9a-f]{64}", suite_sha256)
+            or type(required_cases) not in (list, tuple)
+            or not required_cases
+            or any(type(case) is not str or not _CHECK_ID.fullmatch(case)
+                   for case in required_cases)
+            or len(set(required_cases)) != len(required_cases)):
+        return result("INVALID_TEST_CONTRACT")
+    try:
+        replay = replay_coding_review(
+            record, payload_digest=payload_digest, task=task, proposal=proposal,
+            weights=weights, reader_id=reader_id, max_proposal_chars=max_proposal_chars,
+        )
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        return result("REPLAY_MISMATCH")
+    if replay["status"] != szl_verify_nine.ADMITTED:
+        return result("REVIEW_DENIED")
+    binding = {"prompt_sha256": record["prompt_sha256"],
+               "answer_sha256": record["answer_sha256"], "suite_sha256": suite_sha256}
+    if (type(report) is not dict or set(report) != set(binding) | {"cases"}
+            or any(type(report[key]) is not str or report[key] != value
+                   for key, value in binding.items())):
+        return result("TEST_BINDING_MISMATCH")
+    cases = report["cases"]
+    if type(cases) is not dict or set(cases) != set(required_cases):
+        return result("TEST_COVERAGE_MISMATCH")
+    if any(type(value) is not str or value != "PASS" for value in cases.values()):
+        return result("TESTS_NOT_PASSED")
+    return result(None)
 
 
 def coding_review_sync(task: str, *, declared: str, weights=None,
@@ -879,6 +971,21 @@ def coding_panel_sync(task: str, *, declared: str, max_proposal_chars: int,
                       ULTRA_READER_ID: out["usage"]["reader"], DEFAULT_READER_ID: None}}
 
 
+def _panel_identity_matches(reader) -> bool:
+    return (getattr(reader, "VOTER_ID", None), getattr(reader, "MODEL_ID", None)) == CODING_PAIR[1]
+
+
+def _panel_reader():
+    reader, _, error = _resolve(DEFAULT_READER_ID, _coding_lookup)
+    if error:
+        return None, (szl_verify_nine.UNAVAILABLE, "panel_reader", error)
+    if not _panel_identity_matches(reader):
+        return None, (szl_verify_nine.BLOCKED, "panel_reader", "CODING_PAIR_MISMATCH")
+    if not callable(getattr(reader, "vote", None)):
+        return None, (szl_verify_nine.UNAVAILABLE, "panel_reader", "VOTER_INTERFACE_INVALID")
+    return reader, None
+
+
 async def _complete_panel(first, task, prompt, max_proposal_chars, effective,
                           deadline, dag, question):
     usage = {"proposer": first["usage"]["proposer"], ULTRA_READER_ID: first["usage"]["reader"],
@@ -918,16 +1025,10 @@ async def _complete_panel(first, task, prompt, max_proposal_chars, effective,
     if (gate["decision"] != "PASS" or gate["class"] != "PUBLIC"
             or len(question) > MAX_PROMPT_CHARS):
         return finish(szl_verify_nine.BLOCKED, "panel_egress", "PUBLIC_TASK_REQUIRED")
-    reader, voter_id, error = _resolve(DEFAULT_READER_ID, _coding_lookup)
-    if error:
-        return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", error)
-
-    def matches():
-        return (voter_id == DEFAULT_READER_ID and
-                (getattr(reader, "VOTER_ID", None), getattr(reader, "MODEL_ID", None)) == CODING_PAIR[1])
-
-    if not matches():
-        return finish(szl_verify_nine.BLOCKED, "panel_reader", "CODING_PAIR_MISMATCH")
+    # Re-resolve after Ultra. A preflight result can become stale during either call.
+    reader, failure = _panel_reader()
+    if failure:
+        return finish(*failure)
     remaining = deadline - _monotonic()
     if remaining <= 0:
         return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "CODING_PAIR_DEADLINE")
@@ -936,7 +1037,7 @@ async def _complete_panel(first, task, prompt, max_proposal_chars, effective,
     usage[DEFAULT_READER_ID] = _reported_usage(vote)
     if _monotonic() >= deadline:
         return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "CODING_PAIR_DEADLINE")
-    if not matches():
+    if not _panel_identity_matches(reader):
         return finish(szl_verify_nine.BLOCKED, "panel_reader", "CODING_PAIR_MISMATCH")
     if vote.get("status") != "ok":
         return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "PANEL_READER_UNAVAILABLE")
@@ -947,7 +1048,7 @@ async def _complete_panel(first, task, prompt, max_proposal_chars, effective,
     decision = _panel_decision(original["scores"], scores, effective)
     record = {"kind": _PANEL_KIND, "first": original, "first_digest": digest,
               "prompt_sha256": _sha256(prompt), "answer_sha256": _sha256(answer),
-              "reader": voter_id, "reader_model": reader.MODEL_ID,
+              "reader": DEFAULT_READER_ID, "reader_model": reader.MODEL_ID,
               "scores": scores, "reader_usage": usage[DEFAULT_READER_ID],
               "decision": decision}
     finish(decision["status"], "panel", decision["reason"], record)

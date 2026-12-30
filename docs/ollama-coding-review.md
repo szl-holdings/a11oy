@@ -22,7 +22,7 @@ if review["proposal"] is not None:
 ```
 
 This is a single operator call. Kimi gets at most 2,048 generated tokens.
-Nemotron gets at most 4,096. The helper requests [Ollama's direct response
+Cloud Nemotron gets at most 4,096. The helper requests [Ollama's direct response
 mode](https://docs.ollama.com/api/chat) with `think=false` on both calls.
 A truncated response still fails the review. The composed review prompt
 must fit 4,096 characters. Oversized proposals, missing reviewers, conflicting
@@ -31,7 +31,7 @@ retry, open a route or authorize publication. Public fan-out remains blocked.
 
 ## Overlap and time limits
 
-One process admits one coding pair at a time across both reviewer choices.
+One process admits one coding pair at a time across all reviewer choices.
 An overlapping request receives `UNAVAILABLE` with `CODING_PAIR_BUSY` before
 either provider call. The helper makes no automatic retry. One monotonic
 120-second deadline covers setup, Kimi and Nemotron. If Kimi and the gates
@@ -58,7 +58,7 @@ The design applies [Google SRE guidance on overload](https://sre.google/sre-book
 and [AWS guidance on timeouts and retries](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/).
 The two stages still use the existing weighted geometric mean and trust ceiling.
 
-The coding helper checks both registry identities and their exact cloud model
+The coding helper checks both registry identities and their exact model
 IDs before dispatch. The replay must identify Kimi as proposer and Nemotron as
 reader. A swapped pair cannot release a draft. The generic second-reader API
 continues to accept other pairs.
@@ -67,6 +67,43 @@ The runtime image includes the helper and its scoring module for an operator
 shell in `/app`. Importing these files makes no request. The operator must
 provide a reachable endpoint or separately configured provider access. A
 deployment does not automatically inherit a workstation's Ollama connection.
+
+## Kimi with CPU Nemotron
+
+An operator running on the Ollama host can explicitly choose the local
+`szl-nemotron-manual:cpu` reviewer. Kimi Pro still uses one cloud call.
+Use only a public task cleared for cloud processing. The task and combined
+review prompt must both pass the existing PUBLIC checks. The endpoint must
+be the existing loopback Ollama at `http://127.0.0.1:11434` and the cloud
+opt-in above is required. The helper does not install models or start servers.
+
+```python
+from szl_second_reader import CPU_READER_ID, coding_review_sync
+
+review = coding_review_sync(
+    "Write Python valid_timeout(x) for built-in ints and floats in (0, 240]. "
+    "Reject bool, NaN and infinities. Include boundary tests.",
+    declared="PUBLIC", reader_id=CPU_READER_ID,
+    max_proposal_chars=900,
+)
+print(review["status"], review["reason"])
+```
+
+The loopback inventory must contain one matching local tag before a proposal
+is requested. No API-key fallback or remote reviewer is selected. A missing
+or unavailable tag yields `CPU_READER_UNAVAILABLE`. Inventory is a name
+check and cannot attest weights, host identity or execution hardware.
+The CPU mode requests zero GPU layers, four threads, 4096 context tokens and
+at most 256 generated tokens with a four-score JSON schema. The composed
+prompt has an additional 3328-byte cap to leave room for the template and
+output. The byte cap is a conservative filter, not a tokenizer measurement.
+The existing parser validates the returned text independently. Use the same
+`reader_id`, original task and size limit when calling `replay_coding_review`.
+
+This option participates in the same process-wide slot and 120-second
+deadline as Super and Ultra. The inventory check takes at most five seconds
+of that budget. See [Ray Serve's overload guidance](https://docs.ray.io/en/latest/serve/production-guide/best-practices.html)
+and [Ollama's guidance on local structured outputs](https://docs.ollama.com/capabilities/structured-outputs).
 
 ## Explicit Ultra review
 
@@ -182,6 +219,9 @@ neither sees the other's score. They may still make correlated errors.
 Both reviewers score even if Ultra returns a valid low score. An unscored
 first review stops the operation. A failed or missing second review cannot
 release a draft. All three calls share the same process-local slot and 120-second deadline.
+Before requesting a proposal, the panel checks all three registered identities
+and voting methods locally. It looks up Super again after Ultra finishes.
+These checks cannot establish provider sign-in, quota or live availability.
 The maximum is one proposal and two reviews, each subject
 to the existing cloud opt-in, text limits and token limits. Use a short
 explicit proposal limit to leave room for the task and the rubric.
