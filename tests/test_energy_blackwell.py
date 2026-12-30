@@ -260,6 +260,26 @@ def test_changed_inventory_after_completion_cannot_create_receipts(peers, monkey
     assert not peers.daemon.status()["window_fresh"]
 
 
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_contradictory_inventory_blocks_dispatch_or_receipt(peers, monkeypatch, when):
+    conflict = {"data": [{"id": MODEL}], "models": [{"name": MODEL, "model": "other"}]}
+    if when == "before":
+        peers.inventory = conflict
+    else:
+        original = op._Blackwell.generate
+
+        def rotate(node):
+            tokens = original(node)
+            peers.inventory = conflict
+            return tokens
+
+        monkeypatch.setattr(op._Blackwell, "generate", rotate)
+    assert peers.daemon.run_once() == []
+    assert [m for m, _, _ in peers.calls] == (["GET"] if when == "before" else ["GET", "POST", "GET"])
+    assert not peers.chain and peers.daemon.status()["jobs_done"] == 0
+    assert not peers.daemon.status()["window_fresh"]
+
+
 def test_default_remains_legacy_without_opt_in(peers, monkeypatch, tmp_path):
     monkeypatch.delenv("A11OY_ENERGY_BLACKWELL_ONLY")
     daemon = op.OperatorDaemon(nodes=[], state_path=str(tmp_path / "legacy.json"))
@@ -542,6 +562,21 @@ def test_inventory_refuses_ambiguous_input(monkeypatch, capsys, raw):
     doc = _captured(monkeypatch, capsys, raw, 2)
     assert doc["result"] == "INVENTORY_INVALID"
     assert doc["pin"] == doc["observed_route"] == "NOT_CHECKED"
+
+
+@pytest.mark.parametrize("extra", [
+    {"models": None}, {"models": []}, {"models": [None]}, {"models": [{}]},
+    {"models": [{"name": MODEL, "model": MODEL}, {"name": MODEL, "model": MODEL}]},
+    {"models": [{"name": MODEL, "model": "other"}]},
+    {"models": [{"name": "other", "model": MODEL}]},
+    {"models": [{"name": MODEL, "model": MODEL, "error": None}]},
+])
+def test_inventory_rejects_conflicting_companion_list(monkeypatch, capsys, extra):
+    monkeypatch.setattr(op, "_blackwell_route_check", lambda _: pytest.fail("invalid input routed"))
+    raw = json.dumps({"data": [{"id": MODEL}], **extra}).encode()
+    result = _captured(monkeypatch, capsys, raw, 2)
+    assert result["result"] == "INVENTORY_INVALID"
+    assert result["pin"] == result["observed_route"] == "NOT_CHECKED"
 
 
 @pytest.mark.parametrize("configured,observed,pin,route,expected", [
