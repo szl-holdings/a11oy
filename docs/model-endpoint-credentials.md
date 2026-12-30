@@ -151,12 +151,20 @@ is included in these rows.
 
 ## Catalog checks for energy sweeps
 
-When the primary node uses the shared `A11OY_MODEL_BASE_URL`, each sweep
-reads its existing `/models` response once. Only exact configured IDs can
+When the primary node uses the shared `A11OY_MODEL_BASE_URL` or the OMEN
+anchor uses its dedicated Cloudflare Access settings, each sweep reads the
+gateway's `/models` response once. Only exact configured IDs can
 proceed to chat or native embedding. The same check covers additional
 corpus embedding batches. A missing model never selects a replacement.
 The standalone native node defaults and the private Blackwell worker
 keep their existing transport contracts.
+
+When readiness probes a catalog-gated node, its `lung_probe` row reports
+`configured_generate_advertised` and `configured_embed_advertised` from that
+single GET. Both fields are omitted if the catalog could not be parsed or
+the probe failed. Check the row's `observed_at` because readiness stops at
+the first reachable node. These booleans compare the node's configured model
+IDs without disclosing them or starting a job.
 
 Inspect `catalog_blocks` on the energy operator status for skipped work.
 `model_not_advertised` means an exact ID was absent from a valid listing.
