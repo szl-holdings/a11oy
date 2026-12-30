@@ -310,6 +310,46 @@ def test_stop_during_probe_aborts_before_post(peers, monkeypatch):
     assert not hasattr(peers, "request") and not peers.chain
 
 
+@pytest.mark.parametrize("reset,offset,increment", [
+    (True, 0.75, 1.5),   # changed epoch
+    (False, 0.25, 1.5),  # time moved backwards
+    (False, 0.75, 0.5),  # energy moved backwards
+    (False, 0.5, 1.5),   # different energy at the same timestamp
+])
+def test_discontinuity_before_final_poll_cannot_be_hidden(
+        peers, monkeypatch, reset, offset, increment):
+    # The endpoints alone form a valid positive window. Both intermediate
+    # polls predate completion, so a last-reading-only check would miss this.
+    original = op._Blackwell.sample
+    polls = []
+
+    def poll(node, **kwargs):
+        if len(polls) >= 3:
+            return original(node, **kwargs)
+        first = polls[0] if polls else original(node, **kwargs)
+        gpu, epoch, ts, joules = first["gpu_readings"][0]
+        if not polls:
+            ts -= 1.0
+        elif len(polls) == 1:
+            ts += 0.5
+            joules += 1.0
+        else:
+            ts += offset
+            joules += increment
+            if reset:
+                epoch = "other"
+        sample = dict(first, gpu_readings=((gpu, epoch, ts, joules),),
+                      exporter_last_seen_ts=ts, joules_measured_total=joules)
+        polls.append(sample)
+        return sample
+
+    monkeypatch.setattr(op._Blackwell, "sample", poll)
+    monkeypatch.setattr(peers.daemon._stop, "wait", lambda delay: False)
+    assert peers.daemon.run_once() == []
+    assert hasattr(peers, "request") and len(polls) == 3
+    assert not peers.chain and peers.daemon.status()["jobs_done"] == 0
+
+
 def test_wait_for_first_actual_post_poll(peers, monkeypatch):
     original = op._Blackwell.sample
     samples = []
