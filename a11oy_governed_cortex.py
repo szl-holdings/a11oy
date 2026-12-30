@@ -23,11 +23,11 @@ import threading
 import time
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Annotated, Any, Literal, Mapping
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from vsp_otel import trace_ir
 from vsp_otel.middleware import server_trace_context
@@ -104,6 +104,20 @@ class GovernedInferenceRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=MAX_PROMPT_CHARS)
     max_new_tokens: int = Field(default=64, ge=16, le=MAX_NEW_TOKENS)
     k: int = Field(default=3, ge=1, le=MAX_EVIDENCE)
+
+    response_fields: dict[
+        Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,23}$")],
+        Literal["string", "boolean"],
+    ] | None = Field(default=None, min_length=1, max_length=4)
+
+    @model_validator(mode="after")
+    def validate_response_budget(self):
+        if self.response_fields is not None:
+            if self.max_new_tokens < 64:
+                raise ValueError("structured responses require at least 64 output tokens")
+            if sum(map(len, self.response_fields)) > 48:
+                raise ValueError("structured field names exceed 48 characters in total")
+        return self
 
     @field_validator("prompt")
     @classmethod
@@ -793,7 +807,42 @@ def _extract_output(result: Any) -> str:
     return _sanitize_output(message.get("content"))
 
 
-def _citation_grammar(evidence: Mapping[str, Any]) -> Any:
+def _field_grammar(fields: Mapping[str, str]) -> str:
+    """Use only fixed productions and validated names. Values are sampled."""
+    members = []
+    for name, kind in sorted(fields.items()):
+        key = json.dumps(json.dumps(name) + ":")
+        members.append(f"{key} {kind}")
+    body = 'body ::= "{" ' + ' "," '.join(members) + ' "}"\n'
+    return body + (
+        'boolean ::= "true" | "false"\n'
+        'string ::= "\\"" char{0,48} "\\""\n'
+        r'char ::= [^"\\\x00-\x1f] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F]{4})' "\n"
+    )
+
+
+def _verify_sampled_fields(output: str, evidence: Mapping[str, Any], fields: Mapping[str, str]) -> None:
+    prefix, separator, body = output.partition(" ")
+    allowed = {f"[{item['node_id']}]" for item in evidence["items"]}
+    if not separator or prefix not in allowed or not body.startswith("{"):
+        raise CortexBoundaryError("owned_model_structured_output_invalid", 502)
+    try:
+        # Capture object pairs to reject duplicates as well as extra or missing keys.
+        pairs = json.loads(body, object_pairs_hook=list)
+    except (ValueError, RecursionError):
+        raise CortexBoundaryError("owned_model_structured_output_invalid", 502) from None
+    if [name for name, _ in pairs] != sorted(fields):
+        raise CortexBoundaryError("owned_model_structured_output_invalid", 502)
+    for name, value in pairs:
+        if fields[name] == "boolean":
+            valid = type(value) is bool
+        else:
+            valid = isinstance(value, str) and len(value) <= 48
+        if not valid:
+            raise CortexBoundaryError("owned_model_structured_output_invalid", 502)
+
+
+def _citation_grammar(evidence: Mapping[str, Any], response_fields: Mapping[str, str] | None = None) -> Any:
     """Constrain the model's first tokens to a supplied public evidence handle."""
     import llama_cpp
 
@@ -812,6 +861,8 @@ def _citation_grammar(evidence: Mapping[str, Any]) -> Any:
     # existing citation validator still rejects any later unsupported handle.
     choices = " | ".join(json.dumps(f"[{handle}]", ensure_ascii=False) for handle in handles)
     grammar = f'root ::= ({choices}) " " body\nbody ::= [^\\r\\n]+\n'
+    if response_fields:
+        grammar = f'root ::= ({choices}) " " body\n' + _field_grammar(response_fields)
     return llama_cpp.LlamaGrammar.from_string(grammar, verbose=False)
 
 
@@ -820,6 +871,7 @@ def _generate(
     evidence: Mapping[str, Any],
     formulas: Mapping[str, Any],
     max_new_tokens: int,
+    response_fields: Mapping[str, str] | None = None,
 ) -> tuple[str, dict[str, Any], dict[str, Any]]:
     model, identity = _load_model()
     acquired = _GENERATION_LOCK.acquire(timeout=GENERATION_QUEUE_SECONDS)
@@ -827,9 +879,15 @@ def _generate(
         raise CortexBoundaryError("owned_model_busy", 429)
     started = time.perf_counter_ns()
     try:
+        messages = _compose_messages(prompt, evidence, formulas)
+        if response_fields:
+            messages[1]["content"] += (
+                "\nRequested JSON field names and types: " + json.dumps(response_fields, sort_keys=True)
+                + ". Sample values from the supplied evidence."
+            )
         result = model.create_chat_completion(
-            messages=_compose_messages(prompt, evidence, formulas),
-            grammar=_citation_grammar(evidence),
+            messages=messages,
+            grammar=_citation_grammar(evidence, response_fields),
             max_tokens=max_new_tokens,
             temperature=0.15,
             top_p=0.9,
@@ -1027,6 +1085,16 @@ def contract_payload() -> dict[str, Any]:
         "version": "1.0.0",
         "source_repository": "szl-holdings/a11oy",
         "source_revision": revision,
+        "response_fields": {
+            "schema": "szl.a11oy.cited-scalar-fields/v1",
+            "types": ["string", "boolean"],
+            "max_fields": 4,
+            "field_name_pattern": "^[a-z][a-z0-9_]{0,23}$",
+            "max_total_field_name_chars": 48,
+            "max_string_chars": 48,
+            "min_new_tokens": 64,
+            "max_new_tokens": MAX_NEW_TOKENS,
+        },
         "endpoints": {
             "health": "/api/v2/governed-health",
             "contract": "/api/v2/governed-contract",
@@ -1138,7 +1206,10 @@ def infer_payload(request: GovernedInferenceRequest) -> dict[str, Any]:
         evidence,
         formulas,
         request.max_new_tokens,
+        request.response_fields,
     )
+    if request.response_fields:
+        _verify_sampled_fields(output, evidence, request.response_fields)
     text_witness = _decision_dict(nemo.evaluate(request.prompt, output))
     if text_witness["decision"] != "ALLOW":
         raise CortexBoundaryError(
@@ -1163,8 +1234,13 @@ def infer_payload(request: GovernedInferenceRequest) -> dict[str, Any]:
             nemo_witness=_nemo_denial_witness(nemo, "POST_GENERATION", post),
         )
     citations = _extract_citations(output, evidence)
+    format_binding = (
+        {"response_fields_sha256": canonical_sha256(request.response_fields)}
+        if request.response_fields else {}
+    )
     request_id = canonical_sha256(
         {
+            **format_binding,
             "source_revision": revision,
             "prompt_sha256": prompt_digest,
             "evidence_set_sha256": evidence_set_sha256,
@@ -1174,6 +1250,7 @@ def infer_payload(request: GovernedInferenceRequest) -> dict[str, Any]:
         }
     )[:32]
     receipt_payload = {
+        **format_binding,
         "schema": RECEIPT_SCHEMA,
         "request_id": request_id,
         "source_repository": "szl-holdings/a11oy",

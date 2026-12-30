@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import tempfile
 import threading
@@ -285,6 +286,123 @@ class ExplicitFormalGroundingTests(unittest.TestCase):
                 self.assertEqual([x["node_id"] for x in result["items"]], [n["id"] for n in self.generic[:4]])
                 self.assertEqual(result["retrieval"], "ranked")
         self.index.subgraph.assert_not_called()
+
+
+class StructuredResponseTests(unittest.TestCase):
+    fields = {"formal_status": "string", "can_authorize_action": "boolean"}
+    route = "/api/v2/governed-infer"
+
+    def setUp(self):
+        app = FastAPI()
+        cortex.register(app)
+        self.client = TestClient(app)
+        self.prompt = "Return the requested fields with one supporting citation."
+
+    def test_invalid_shapes_and_budgets_are_rejected_at_the_public_route(self):
+        bad = [
+            {"response_fields": {}}, {"response_fields": ["answer"]},
+            {"response_fields": {"x": "number"}}, {"response_fields": {"x": {"enum": ["yes"]}}},
+            {"response_fields": {"Bad-Key": "string"}}, {"response_fields": {"a" * 25: "string"}},
+            {"response_fields": {f"k{i}": "string" for i in range(5)}},
+            {"response_fields": {key * 17: "boolean" for key in "abc"}},
+            {"response_fields": self.fields, "max_new_tokens": 63},
+            {"response_fields": self.fields, "max_new_tokens": 129},
+        ]
+        with mock.patch.object(cortex, "infer_payload") as infer:
+            for extra in bad:
+                with self.subTest(extra=extra):
+                    r = self.client.post(self.route, json={"prompt": self.prompt, **extra})
+                    self.assertEqual(r.status_code, 422)
+            infer.assert_not_called()
+
+    def test_public_contract_and_normalized_receipt_binding(self):
+        format_contract = self.client.get("/api/v2/governed-contract").json()["response_fields"]
+        self.assertEqual(format_contract["schema"], "szl.a11oy.cited-scalar-fields/v1")
+        self.assertEqual(format_contract["types"], ["string", "boolean"])
+        identity = fake_identity()
+        requests = [None, self.fields, dict(reversed(list(self.fields.items()))), {"x": "string"}]
+        ids = []
+        with (mock.patch.dict(os.environ, {"SZL_GIT_SHA": REVISION}), ready_organs(),
+              mock.patch.object(cortex, "_load_model", return_value=(object(), identity)),
+              mock.patch.object(cortex, "_generate") as generate):
+            for fields in requests:
+                output = "[node-a] A plain proposal."
+                body = {"prompt": self.prompt}
+                if fields is not None:
+                    body["response_fields"] = fields
+                    values = {key: True if kind == "boolean" else "OTHER_STATUS" for key, kind in fields.items()}
+                    output = "[node-a] " + json.dumps(values, sort_keys=True, separators=(",", ":"))
+                generate.return_value = (output, identity, {})
+                reply = self.client.post(self.route, json=body)
+                self.assertEqual(reply.status_code, 200)
+                result = reply.json()
+                self.assertEqual(result["output"], output)
+                self.assertEqual(result["authority_state"], "NO_ACTION_AUTHORITY")
+                self.assertFalse(result["executed"])
+                self.assertFalse(result["tool_execution"])
+                payload = result["receipt"]["payload"]
+                self.assertEqual(result["receipt"]["receipt_sha256"], cortex.canonical_sha256(payload))
+                if fields is None:
+                    self.assertNotIn("response_fields_sha256", payload)
+                else:
+                    self.assertEqual(payload["response_fields_sha256"], cortex.canonical_sha256(fields))
+                ids.append(result["request_id"])
+        self.assertEqual(ids[1], ids[2])
+        self.assertEqual(len(set(ids)), 3)
+
+    def test_incomplete_or_mistyped_output_never_mints_a_proposal(self):
+        identity = fake_identity()
+        for text in ('[node-a] {"x":', '[node-a] {"x":0}', '[node-a] {"x":"a","x":"b"}',
+                     '[node-a] {"x":"a","y":"b"}', '[other] {"x":"a"}'):
+            with (self.subTest(text=text), mock.patch.dict(os.environ, {"SZL_GIT_SHA": REVISION}),
+                  ready_organs(), mock.patch.object(cortex, "_load_model", return_value=(object(), identity)),
+                  mock.patch.object(cortex, "_generate", return_value=(text, identity, {})),
+                  mock.patch.object(cortex, "_observe_anatomy") as observe):
+                res = self.client.post(self.route, json={"prompt": self.prompt, "response_fields": {"x": "string"}})
+                self.assertEqual(res.status_code, 502)
+                self.assertEqual(res.json()["error"], "owned_model_structured_output_invalid")
+                observe.assert_not_called()
+
+
+    @unittest.skipUnless(os.environ.get("A11OY_KHIPU_GGUF"), "requires the local GGUF tokenizer and llama.cpp")
+    def test_native_grammar_accepts_and_rejects_actual_model_tokens(self):
+        import ctypes
+        import math
+        import llama_cpp as lib
+
+        # Load vocabulary only. This test runs no model generation.
+        model = lib.Llama(model_path=os.environ["A11OY_KHIPU_GGUF"], vocab_only=True,
+                          n_ctx=256, n_threads=1, n_gpu_layers=0, verbose=False)
+        self.addCleanup(model.close)
+        vocab = lib.llama_model_get_vocab(model._model.model)
+        grammar = cortex._citation_grammar(fake_evidence(), self.fields)._grammar.encode()
+
+        def accepts(text):
+            sampler = lib.llama_sampler_init_grammar(vocab, grammar, b"root")
+            self.assertTrue(sampler)
+            try:
+                for token in [*model.tokenize(text.encode(), add_bos=False), model.token_eos()]:
+                    data = (lib.llama_token_data * 1)(lib.llama_token_data(token, 0.0, 0.0))
+                    batch = lib.llama_token_data_array(data, 1, -1, False)
+                    lib.llama_sampler_apply(sampler, ctypes.byref(batch))
+                    if not math.isfinite(data[0].logit):
+                        return False
+                    lib.llama_sampler_accept(sampler, token)
+                return True
+            finally:
+                lib.llama_sampler_free(sampler)
+
+        for value, status in ((False, "CONJECTURE_1_ADVISORY"), (True, "OTHER_STATUS"),
+                              (True, 'quoted " value'), (False, "雪"), (False, "x" * 48)):
+            body = json.dumps({"can_authorize_action": value, "formal_status": status},
+                              separators=(",", ":"), ensure_ascii=False)
+            self.assertTrue(accepts("[node-a] " + body))
+        valid = '{"can_authorize_action":false,"formal_status":"X"}'
+        for raw in ("[other] " + valid, "[node-a] sentence", "[node-a] " + valid[:-1],
+                    "[node-a] " + valid.replace("false", '"false"'),
+                    "[node-a] " + valid.replace('"X"', '"' + "x" * 49 + '"'),
+                    '[node-a] {"can_authorize_action":false}'):
+            self.assertFalse(accepts(raw))
 
 
 class CortexContractTests(unittest.TestCase):
