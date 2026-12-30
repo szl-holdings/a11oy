@@ -211,12 +211,12 @@ function _meshNodes(json) {
 // exporter_node, power_w_sample}. Otherwise joules_label="sample" + joules_evidence={} and
 // we render the honest empty posture — never a fabricated joule.
 function _getJoules(json) {
-  const ev = (json && json.joules_evidence) || {};
+  const ev = json.joules_evidence || {};
   const total = _energyValue(ev.joules_measured_total);
   const powerW = _energyValue(ev.power_w_sample);
   const node = ev.exporter_node || null;
   // joules_label is the doctrine truth token straight off the JSON ("measured"/"sample")
-  const label = _energyLabel(json && (json.joules_label ?? ev.label));
+  const label = _energyLabel(json.joules_label ?? ev.label);
   return {
     total, powerW, node, label,
     measured: total !== null && label === "MEASURED",
