@@ -14,6 +14,52 @@ from tools import mint_pool_receipt as minter
 MODEL = "fixture:1"
 
 
+@pytest.mark.parametrize("row,models,expected", [
+    ({"id": MODEL}, {}, True),
+    ({"id": MODEL, "aliases": [MODEL]}, {}, True),
+    ({"id": MODEL, "meta": {}, "owned_by": "llamacpp", "status": {"value": "loaded"}},
+     {"models": [{"name": MODEL, "model": MODEL, "digest": ""}]}, True),
+    ({"id": "other"}, {}, False),
+    ({"id": MODEL, "aliases": [None]}, {}, False),
+    ({"id": MODEL, "error": None}, {}, False),
+    ({"id": MODEL, "status": "loaded"}, {}, False),
+    ({"id": MODEL, "status": {"value": "loading"}}, {}, False),
+    ({"id": MODEL, "status": {"value": "unloaded"}}, {}, False),
+    ({"id": MODEL, "status": {"value": "loaded", "error": "failed"}}, {}, False),
+    ({"id": MODEL, "status": {"value": "loaded", "failed": True}}, {}, False),
+    ({"id": MODEL, "status": {"value": "loaded", "evicted": True}}, {}, False),
+    ({"id": MODEL, "name": "other"}, {}, False),
+    ({"id": MODEL, "meta": None}, {}, False),
+    ({"id": MODEL}, {"models": None}, False),
+    ({"id": MODEL}, {"models": [{"name": MODEL, "model": "other"}]}, False),
+    ({"id": MODEL}, {"models": [{"name": "other", "model": MODEL}]}, False),
+    ({"id": MODEL}, {"models": [{"name": MODEL, "model": MODEL, "aliases": ["other"]}]}, False),
+    ({"id": MODEL}, {"models": [{"name": MODEL, "model": MODEL, "id": "other"}]}, False),
+])
+def test_inventory_agrees_across_operator_and_standalone_probe(monkeypatch, tmp_path, row, models, expected):
+    from szl_backend_hardening import blackwell_inventory_matches
+
+    doc = {"data": [row], **models}
+    args = SimpleNamespace(model=MODEL, first=tmp_path / "first.gguf", port=19313)
+    calls = []
+
+    def listener(port, path):
+        calls.append(path)
+        assert path in {"/v1/models", "/props"}
+        props = {"model_alias": MODEL, "model_path": str(args.first)}
+        return json.dumps(doc if path == "/v1/models" else props).encode()
+
+    monkeypatch.setattr(minter, "_local_json", listener)
+    if expected:
+        minter._check_split_listener(args)
+        assert calls == ["/v1/models", "/props"]
+    else:
+        with pytest.raises(ValueError):
+            minter._check_split_listener(args)
+        assert calls == ["/v1/models"]
+    assert blackwell_inventory_matches(doc, MODEL) is expected
+
+
 def completion(*, model=MODEL, content="READY", finish_reason="stop"):
     return {
         "model": model,

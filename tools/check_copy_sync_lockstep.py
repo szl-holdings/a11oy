@@ -876,7 +876,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     ".github/scripts/admit_execution_handoff.py": "e5778f3fd0c7805a862e2fce537c2ee1d8eb486695829ab48e3c024dc40d4e82",
     # The first source-admission gate imports this pure plan parser by a fixed path.
     # Its complete bytes are part of the reviewed deployment helper closure.
-    "scripts/estate_repair_dispatch.py": "94bbbf48839e9d394264986255d87590e33a2b75aba3fd7d8d9a17b62e68982e",    ".github/scripts/collect_execution_readiness.py": "989cb38562cc0f4fbae3543f3654fce2d6c6e1302d10a264c89ed3bcbbb21fb3",
+    "scripts/estate_repair_dispatch.py": "94bbbf48839e9d394264986255d87590e33a2b75aba3fd7d8d9a17b62e68982e",    ".github/scripts/collect_execution_readiness.py": "6ee84655db368b1235056773756a86d57e5f7ab1fbb0917eac6835cc031cd9d1",
     ".github/scripts/materialize_execution_authority_pins.py": "70c0aa8857127ce4cec78e512b8f1ccc36affb78ab5ee334f6b8c6f003f448df",
     "szl_execution_readiness.py": "9b4b4102037ee1f941bf4a6e01ad05e163c9159722ab394a6833a58fb51e49cd",
     "observer_adapters.py": "84b80c124c8e6e70c0292934f150873ea93340a8995795e48cab477628e90b66",
@@ -887,10 +887,10 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # Read-only wait for the deployed revision after a convergence write.
     ".github/scripts/await_hf_runtime_serving.py": "2fb80ffe94124f359e55166f51e2c24105033348adc624421619a4311d42b98e",
     # Read-only observation after each configuration batch, including deferred writes.
-    ".github/scripts/await_hf_configuration_handover.py": "af8cf05eb65d92c658780489712a642c9fea84742777063480180780ff39a530",
+    ".github/scripts/await_hf_configuration_handover.py": "9bffa2fa0e813c36ccfbe456538a9b2919e106627106b57a796f4c73b559de4b",
     # Zero-write post-cutover release admission, bound to private HEAD and canonical store health.
-    ".github/scripts/admit_hf_fenced_runtime.py": "7936e60da45121f94c2c43f8d30aebcd238b6c31eaf9f571f7110aac0cd538e5",
-    "scripts/configure_hf_series_a_runtime.py": "dc4d54b31beb794e62e66ec614bd46257353d0ecdf2645e7295655cb2d96f60c",
+    ".github/scripts/admit_hf_fenced_runtime.py": "7830a217e26aa398e9df098817c8a0a420ce3c73d8452eecc68c4efaa624226d",
+    "scripts/configure_hf_series_a_runtime.py": "2a9b18a68acf1648ae883e7c4576ad2bdd2a5c4735c48b39fc5bc1df03da0ef2",
     "scripts/configure_hf_gdw_runtime.py": "b0eedfdda3cbb9d2e2b728aa84abc116f0e6f8923c7132a337407245d902a5ad",
     # Installed-authority verifier imported by both configure helpers, with
     # its pinned verification key and static fallback source.
@@ -909,7 +909,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     "tools/readiness-harness/canonical_unavailable.mjs": "ca50ca28195281bccdc3cfae09831eabdacff2028946ebaf0c403776cb905e24",
     "tools/readiness-harness/tabs.json": "612c58b45c69811305c96b1b23fa010a842a1a1b960fc83bcaf82bc589484c0a",
     # Read-only terminal verifier used by the exact relock job.
-    ".github/scripts/verify_canonical_a11oy.py": "0f32c2c81d57131540d84648f1e9a3d2d1f8c2976bb21b6af13d9a6bee34b826",
+    ".github/scripts/verify_canonical_a11oy.py": "4059bfbc9cc6018dd1435fab1d6ab22ac7d30df97d338118884d47ec531e38b7",
     # LAP119 execution-pin-refresh lane: fresh-read pin helpers.
     # 2026-12-10 pin-contract fix: the Space publish is derived (never the
     # GitHub SHA), so pin advance proves the source via build_revision and

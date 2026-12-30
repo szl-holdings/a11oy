@@ -25,6 +25,9 @@ looking up the nonce. Read the collector's fixed error code before taking action
 | `SERIES_A_STORE_IDENTITY_REQUIRED` | Store identity, creation time or receipt counters are invalid. | Confirm a positive receipt count no greater than the last sequence. |
 | `SERIES_A_CHAIN_HEAD_INVALID` | The receipt chain head is absent or malformed. | Compare the current chain with independently retained receipts. |
 | `SERIES_A_VALIDATION_UNAVAILABLE` | Validation failed outside the known refusal classes. | Investigate the exact validator revision in isolation; keep execution blocked. |
+| `HF_METADATA_RATE_LIMITED` | The Hub metadata read returned HTTP 429. | Wait for the provider's quota window before a fresh verification. |
+| `READ_RATE_LIMITED` | A public runtime read returned HTTP 429. | Hold verification. If this happened after collection, the export has no completed runtime check. |
+| `EXPORT_RATE_LIMITED` | The authenticated export read returned HTTP 429. Export availability and operator identity remain unconfirmed. | Wait for capacity. Recheck the protected revision, boot, pins and retained admission before a later verification. |
 | `OPERATOR_REQUIRED` | The runtime did not recognize the caller as an operator. | Check the approved operator credential binding. This result tells you nothing about whether an export exists. |
 | `TENANT_REQUIRED` | The tenant check failed. | Verify that the operator and the collector use the configured tenant. |
 | `OPERATOR_BINDING_CHANGED` | The current operator reference differs from the original one. | Stop and verify the original tenant and admission record. |
@@ -42,6 +45,24 @@ verification. A failed collection does not justify repeating the execution.
 
 Re-running verification cannot manufacture missing evidence. A past export with
 `archive_only: true` is ineligible even if its signatures remain valid.
+
+## Compare operator settings after a refusal
+
+From a trusted checkout with the GitHub and Hugging Face CLIs already signed
+in, run `python -I -B tools/check_execution_binding_times.py`. This optional
+diagnostic lists metadata for GitHub repository Actions secrets and the
+canonical Space. It compares update times for the operator and tenant
+separately. It does not read values, send credentials to the application,
+request an export or write settings. Organization and environment overrides
+are outside this comparison.
+
+Exit 0 means both comparisons were possible. `SPACE_NEWER` or `GITHUB_NEWER`
+identifies which record changed last. Even `SAME_TIMESTAMP` cannot establish
+value equality. Exit 2 indicates missing or inconclusive metadata. Check
+listing access, pagination and the approved provisioning record. Do not
+overwrite either side based on timestamps. Verify the approved operator
+binding and tenant before checking an existing export. Never replay a job
+because the collector could not read it.
 
 ## Operator procedure
 

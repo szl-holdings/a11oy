@@ -110,6 +110,8 @@ STATE_STORE_KINDS = {
     "khipu_lmdb": "lmdb",
     "khipu_repl": "lmdb",
 }
+# ADR-0021: the one store a writer may report in addition to the seven above.
+OPTIONAL_STORE_KINDS = {"spend": "sqlite"}
 SERIES_A_VARIABLES = {
     "A11OY_REQUIRE_PERSISTENT_SIGNING": "1",
     "A11OY_REQUIRE_PERSISTENT_STORAGE": "1",
@@ -770,6 +772,22 @@ def validate_verdict_evidence(
     }
 
 
+def never_written_store_row(store: Mapping[str, Any]) -> bool:
+    """The optional store's exact row before anything wrote it: FRESH, healthy, no snapshot."""
+    return (
+        isinstance(store, Mapping)
+        and store.get("kind") == OPTIONAL_STORE_KINDS["spend"]
+        and store.get("origin") == "FRESH"
+        and store.get("health") == "OK"
+        and store.get("blocked_code") is None
+        and store.get("last_error_code") is None
+        and type(store.get("snapshot_failures")) is int
+        and store.get("snapshot_failures") == 0
+        and all(key in store and store[key] is None for key in (
+            "sha16", "integrity", "last_snapshot_age_s", "unsnapshotted_change_age_s"))
+    )
+
+
 def validate_state_store_status(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Require observed fencing and snapshots; release admission separately requires CLEAN."""
     def positive_integer(value: Any) -> bool:
@@ -804,10 +822,14 @@ def validate_state_store_status(payload: Mapping[str, Any]) -> dict[str, Any]:
         or not positive_integer(lease.get("sequence"))
         or not fresh_age(lease.get("heartbeat_age_s"), 120)
         or not isinstance(stores, Mapping)
-        or set(stores) != set(STATE_STORE_KINDS)
+        or not set(STATE_STORE_KINDS) <= set(stores) <= set(STATE_STORE_KINDS) | set(OPTIONAL_STORE_KINDS)
     ):
         raise RelockError("v2 storage lacks a healthy fenced writer and active lease")
-    for label, kind in STATE_STORE_KINDS.items():
+    kinds = dict(STATE_STORE_KINDS)
+    for label in sorted(set(stores) & set(OPTIONAL_STORE_KINDS)):
+        if not never_written_store_row(stores[label]):
+            kinds[label] = OPTIONAL_STORE_KINDS[label]
+    for label, kind in kinds.items():
         store = stores[label]
         integrity = {"lmdb_read"} if kind == "lmdb" else {"quick_check", "integrity_check"}
         if (

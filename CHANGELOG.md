@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - deploy checks accept the spend store (no runtime change)
+- ADR-0021, PR A. Six deploy checks treat `spend` as the one optional store,
+  of kind `sqlite`. The reported stores and HEAD's snapshots must be the seven
+  existing stores, or the seven plus `spend`. The seven keep exactly today's
+  rules, and any other extra store is still refused.
+- A `spend` row that nothing has written must be FRESH and healthy, with every
+  snapshot field null. After a restart, `spend` may come back FRESH only when
+  HEAD names no spend snapshot from an earlier epoch. Otherwise the deploy
+  holds.
+- No runtime change: no served module, image or route changes, nothing calls
+  the spend ledger, and spending stays blocked. The four pinned deploy helpers
+  carry new SHA-256 pins in `tools/check_copy_sync_lockstep.py`. Registering
+  the store follows in a separate PR, after this one has deployed.
+
 ### Added - Dispatch-only keyless signer for Hugging Face receipt files (no signature minted yet)
 - `.github/workflows/sign-hf-receipt.yml` signs one file per manual dispatch on `main`. The
   dispatch names an `SZLHOLDINGS` repository, a full 40-character revision, a path and the
@@ -132,6 +146,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was read. The result now adds `post_refusal` with the HTTP status and one fixed
   reason, or `UNCLASSIFIED`. The error code, `post_effect`, the single-POST rule and
   every readiness predicate are unchanged.
+
+### Fixed - Solo Green Merge lane reads the check inventory again when it moves mid-read
+- GitHub can report a different `total_count` between two pages of the exact-head
+  check-run listing while checks are still being created. The lane ended that run
+  with a hold, and the pull request stayed unmerged until something triggered the
+  lane again. It now discards the partial read, waits one poll interval and reads
+  the inventory again inside the same bounded loop. Admission is unchanged: a
+  complete, consistent inventory in which every check is completed and green, zero
+  unresolved threads and a `--match-head-commit` merge. A failed peer check still
+  holds, and an inventory that never settles ends as a timeout.
+- `tests/test_solo_green_merge_admission.py` gains three cases for this and now
+  runs in the demo-critical job of `tests.yml`; no workflow ran it before.
 
 ### Added - Khipu audit-trail export and an advisory second reader (ROADMAP, library only)
 - `szl_khipu_aat.py` exports a Khipu receipt chain as Agent Audit Trail
