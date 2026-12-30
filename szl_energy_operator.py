@@ -1274,10 +1274,14 @@ def _probe_failure_reason(exc: BaseException) -> str:
 
 
 def _record_probe(base_url: str, reachable: bool, reason: str, *,
-                  advertised: Optional[tuple[bool, bool]] = None) -> None:
+                  configured: Optional[NodeCfg] = None, catalog: Optional[list[frozenset[str]]] = None) -> None:
     row = {"reachable": bool(reachable), "reason": reason, "observed_at": _now_iso()}
-    if advertised is not None:
-        row["configured_generate_advertised"], row["configured_embed_advertised"] = advertised
+    if configured is not None and catalog:
+        # The same URL may be configured for more than one node or model pair.
+        # Keep the selection private and return matches only to the same configuration.
+        row["_configured_models"] = (configured.name, configured.gen_model, configured.embed_model)
+        row["configured_generate_advertised"] = configured.gen_model in catalog[0]
+        row["configured_embed_advertised"] = configured.embed_model in catalog[0]
     with _PROBE_OUTCOMES_LOCK:
         _PROBE_OUTCOMES.pop(base_url, None)
         _PROBE_OUTCOMES[base_url] = row
@@ -1285,12 +1289,17 @@ def _record_probe(base_url: str, reachable: bool, reason: str, *,
             _PROBE_OUTCOMES.pop(next(iter(_PROBE_OUTCOMES)))
 
 
-def _probe_outcome(base_url: str) -> dict:
+def _probe_outcome(base_url: str, node: Optional[NodeCfg] = None) -> dict:
     with _PROBE_OUTCOMES_LOCK:
         row = _PROBE_OUTCOMES.get(base_url)
     if row is None:
         return {"reachable": None, "reason": "not_probed", "observed_at": None}
-    return dict(row)
+    public = dict(row)
+    selection = public.pop("_configured_models", None)
+    if selection is None or node is None or selection != (node.name, node.gen_model, node.embed_model):
+        public.pop("configured_generate_advertised", None)
+        public.pop("configured_embed_advertised", None)
+    return public
 
 
 def _lung_probe_rows(nodes: Any) -> dict:
@@ -1300,7 +1309,7 @@ def _lung_probe_rows(nodes: Any) -> dict:
         name = getattr(node, "name", None)
         base_url = getattr(node, "base_url", None)
         if isinstance(name, str) and isinstance(base_url, str):
-            rows[_public_node(name)] = _probe_outcome(base_url)
+            rows[_public_node(name)] = _probe_outcome(base_url, node)
     return rows
 
 
@@ -1380,10 +1389,7 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None, *,
                             # Preserve the transport observation separately from
                             # the unavailable inventory. No model is eligible.
                             catalog.clear()
-                    advertised = None
-                    if configured is not None and catalog:
-                        advertised = (configured.gen_model in catalog[0], configured.embed_model in catalog[0])
-                    _record_probe(base_url, True, "ok", advertised=advertised)
+                    _record_probe(base_url, True, "ok", configured=configured, catalog=catalog)
                     return True
                 reason = "http_error"
         except _e.HTTPError as exc:
