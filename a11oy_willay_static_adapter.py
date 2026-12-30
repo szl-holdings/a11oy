@@ -5,6 +5,7 @@
 
 import asyncio
 import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -59,9 +60,10 @@ def _load_checker():
                       (readable_flow, "readable_flow")):
         if Path(mod.__file__).resolve() != package / (name + ".py"):
             raise _Unavailable("CHECKER_ORIGIN_MISMATCH")
-    if readable_flow.check_flow is not evidence_flow.check_flow or not callable(readable_flow.check_readable):
+    if (readable_flow.check_flow is not evidence_flow.check_flow
+            or not callable(readable_flow.check_readable) or not callable(readable_flow.lower_readable)):
         raise _Unavailable("CHECKER_IMPORT_UNAVAILABLE")
-    return readable_flow.check_readable
+    return readable_flow.check_readable, readable_flow.lower_readable
 
 
 def _bind():
@@ -72,7 +74,7 @@ def _bind():
         return None
 
 
-_CHECK = _bind()
+_CHECK, _LOWER = _bind() or (None, None)
 
 
 def _result(status, reason, binding, digest=None, outputs=None, line=None):
@@ -99,7 +101,24 @@ def _result(status, reason, binding, digest=None, outputs=None, line=None):
     }
 
 
-def _shape(result):
+def _verify_outputs(declaration, digest, rows):
+    """Bind a successful response to the exact input, including its label flow."""
+    # Use the same pinned grammar. Only the checker can admit a declaration.
+    canonical = _LOWER(declaration)
+    if hashlib.sha256(canonical).hexdigest() != digest:
+        raise _Unavailable("CHECKER_RESULT_INVALID")
+    doc = json.loads(canonical)
+    if doc["outputs"] != [row["id"] for row in rows]:
+        raise _Unavailable("CHECKER_RESULT_INVALID")
+    # Both aliases and joins preserve the union of their upstream labels.
+    labels = {item["id"]: {item["label"]} for item in doc["inputs"]}
+    for node in doc["nodes"]:
+        labels[node["id"]] = set().union(*(labels[ref] for ref in node["refs"]))
+    if any(row["source_labels"] != sorted(labels[row["id"]]) for row in rows):
+        raise _Unavailable("CHECKER_RESULT_INVALID")
+
+
+def _shape(result, declaration):
     required = {"status", "reason", "ir_sha256", "outputs", "measurement_verified",
                 "proof_verified", "production_authority", "line"}
     if type(result) is not dict or set(result) != required:
@@ -132,6 +151,7 @@ def _shape(result):
         seen.add(name)
         checked.append({"id": name, "source_labels": list(labels),
                         "contains_unavailable": row["contains_unavailable"]})
+    _verify_outputs(declaration, digest, checked)
     return _result(status, None, "PINNED_LOCAL_BYTES", digest, checked)
 
 
@@ -142,7 +162,7 @@ def check_declaration(declaration):
         if _CHECK is None:
             result = _result("UNAVAILABLE", "CHECKER_IMPORT_UNAVAILABLE", "UNAVAILABLE")
         else:
-            result = _shape(_CHECK(declaration))
+            result = _shape(_CHECK(declaration), declaration)
     except Exception:
         result = _result("UNAVAILABLE", "CHECKER_UNAVAILABLE", "UNAVAILABLE")
     result["declaration_sha256"] = hashlib.sha256(declaration).hexdigest()
