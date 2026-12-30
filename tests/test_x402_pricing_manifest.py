@@ -52,7 +52,8 @@ def test_every_listed_price_is_internally_consistent() -> None:
         atomic = int(surface["amount_atomic"])
         assert 1_000 <= atomic <= 100_000_000  # the gateway's $0.001 .. $100 range
         assert Decimal(surface["price_usd"]) * m["payment"]["atomic_per_usd"] == atomic
-        assert surface["path_prefixes"] and all(p.startswith("/") for p in surface["path_prefixes"])
+        assert surface["path_exact"].startswith("/") and "path_prefixes" not in surface
+        assert surface["query_empty"] is True
         assert surface["audience"] in {"everyone", "verified_bots"}
         assert re.fullmatch(r"[0-9a-f]{32}", surface["rule_id"])
     for surface in m["not_offered_yet"]:
@@ -134,14 +135,17 @@ def test_public_price_card_carries_its_szl_billing_source() -> None:
     assert source["source_status"] == "draft"
 
 
-def test_only_inference_post_paths_are_listed_as_charged() -> None:
+def test_only_exact_chat_post_is_listed_as_charged() -> None:
     """Keep the rendered offer and machine-readable methods in lockstep."""
     paid, = manifest()["paid_surfaces"]
     assert paid["host"] == "inference.a-11-oy.com"
     assert paid["methods"] == ["POST"]
     assert paid["scheme"] == "exact" and paid["audience"] == "everyone"
-    assert paid["path_prefixes"] == ["/v1/completions", "/v1/responses", "/v1/chat/completions"]
+    assert paid["path_exact"] == "/v1/chat/completions" and paid["query_empty"] is True
     assert paid["amount_atomic"] == "20000"
     region = generated_region()
     assert "everyone (POST)" in region
-    assert all(f"<code>{prefix}</code>" in region for prefix in paid["path_prefixes"])
+    assert "<code>/v1/chat/completions</code> (exact path, empty query)" in region
+    for excluded in ("/v1/completions", "/v1/responses"):
+        assert excluded not in region
+    assert "Paid delivery remains unverified." in region
