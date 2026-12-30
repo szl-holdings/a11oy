@@ -219,3 +219,135 @@ def test_replay_packed_review_checks_inclusive_proposal_bound():
     rec, args = _handoff(limit=length - 1)
     with pytest.raises(ValueError):
         _send(rec, args)
+
+
+def _pack_panel(rec, args):
+    return transport.pack_panel_score(
+        rec, payload_digest=args["payload_digest"], first_digest=args["first_digest"],
+    )
+
+
+def _panel_sample(left=(0.97,) * 4, right=(0.97,) * 4):
+    first, args = _handoff(limit=80, ultra=True)
+    ids = first["check_ids"]
+    weights = [1.0] * 4
+    first["weights"] = weights
+    first["scores"] = dict(zip(ids, left))
+    vote, reason = reader._decision(first["scores"], ids, weights, first["tau"])
+    first.update(gm=vote["gm"], status=vote["status"], reason=reason)
+    second = dict(zip(ids, right))
+    decision = reader._panel_decision(first["scores"], second, weights)
+    record = dict(
+        kind="szl.coding-panel/v1", first=first, first_digest=KhipuDAG._digest(first),
+        prompt_sha256=first["prompt_sha256"], answer_sha256=first["answer_sha256"],
+        reader=reader.DEFAULT_READER_ID, reader_model=reader.CODING_PAIR[1][1],
+        scores=second, reader_usage={"input_tokens": 22, "output_tokens": 4}, decision=decision,
+    )
+    args.pop("reader_id")
+    args.update(payload_digest=KhipuDAG._digest(record), first_digest=record["first_digest"],
+                weights=weights)
+    if decision["status"] != policy.ADMITTED:
+        args["proposal"] = None
+    return record, args
+
+
+@pytest.mark.parametrize("left,right,expected", [
+    ((0.97,) * 4, (0.97,) * 4, "ADMITTED"),
+    ((0.97,) * 4, (0.799999,) * 4, "DENY"),
+    ((0.55, 0.96, 0.96, 0.96), (0.96, 0.55, 0.96, 0.96), "DENY"),
+    ((0.0,) * 4, (0.97,) * 4, "DENY"),
+])
+def test_panel_transfer_preserves_exact_decision_without_work(left, right, expected, monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("unexpected model or receipt call")
+
+    monkeypatch.setattr(reader, "_coding_lookup", forbidden)
+    monkeypatch.setattr(reader.szl_khipu, "get_dag", forbidden)
+    rec, args = _panel_sample(left, right)
+    token = _pack_panel(rec, args)
+    result = reader.replay_packed_panel(token, **dict(args, weights=iter(args["weights"])))
+    assert result == {"advisory": True, **rec["decision"]}
+    assert result["status"] == expected
+    assert args["task"].encode() not in base64.b64decode(token)
+    assert b"celsius" not in base64.b64decode(token)
+    if left[0] == 0.55:
+        assert set(result["alone"].values()) == {"ADMITTED"}
+    if right[0] == 0.799999:
+        assert result["admit"]["gm"] == 0.8
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_node_panel_preserves_both_receipts():
+    rec, args = _panel_sample()
+    token = _pack_panel(rec, args)
+    js = "process.stdout.write(JSON.stringify(JSON.parse(require('fs').readFileSync(0,'utf8'))))"
+    output = subprocess.run(
+        ["node", "-e", js], input=json.dumps([rec, token]), text=True, capture_output=True,
+        check=True, timeout=10,
+    )
+    rewritten, saved = json.loads(output.stdout)
+    assert KhipuDAG._digest(rewritten) != args["payload_digest"]
+    assert KhipuDAG._digest(rewritten["first"]) != args["first_digest"]
+    assert reader.replay_packed_panel(saved, **args)["status"] == policy.ADMITTED
+
+
+@pytest.mark.parametrize("field,wrong", [
+    ("payload_digest", "0" * 64), ("first_digest", "1" * 64), ("task", "different"),
+    ("proposal", None), ("proposal", ""), ("proposal", "changed"),
+    ("proposal", True), ("proposal", "  "), ("max_proposal_chars", 81),
+    ("max_proposal_chars", True),
+    ("max_proposal_chars", None), ("weights", (1, 2, 3, 4)),
+])
+def test_panel_requires_original_inputs_for_replay(field, wrong):
+    rec, args = _panel_sample()
+    token = _pack_panel(rec, args)
+    args[field] = wrong
+    if field in ("payload_digest", "first_digest"):
+        with pytest.raises(ValueError):
+            _pack_panel(rec, args)
+    with pytest.raises(ValueError):
+        reader.replay_packed_panel(token, **args)
+
+
+def test_panel_withholds_on_denial_and_separates_single_tokens():
+    rec, args = _panel_sample(right=(0.1,) * 4)
+    rec["reader_usage"] = None
+    args["payload_digest"] = KhipuDAG._digest(rec)
+    token = _pack_panel(rec, args)
+    assert reader.replay_packed_panel(token, **args)["status"] == policy.DENY
+    with pytest.raises(ValueError):
+        reader.replay_packed_panel(token, **dict(args, proposal=_handoff()[1]["proposal"]))
+    with pytest.raises(ValueError):
+        transport.unpack_score(token, payload_digest=args["payload_digest"])
+    single = transport.pack_score(rec["first"], payload_digest=args["first_digest"])
+    with pytest.raises(ValueError):
+        reader.replay_packed_panel(single, **dict(args, payload_digest=args["first_digest"]))
+
+
+@pytest.mark.parametrize("change", [
+    {"text": "unexpected"}, {"reader_usage": {"input_tokens": True, "output_tokens": 7}},
+    {"reader_usage": {"extra": "code"}}, {"kind": "other"}, {"reader": reader.ULTRA_READER_ID},
+    {"reader_model": "other"}, {"scores": {"tests": 0.92}}, {"decision": {"status": "ADMITTED"}},
+    {"first": None}, {"answer_sha256": "f" * 64}, {"first_digest": "e" * 64},
+])
+def test_panel_rejects_inconsistent_record_with_recomputed_outer_digest(change):
+    rec, args = _panel_sample()
+    rec.update(change)
+    args["payload_digest"] = KhipuDAG._digest(rec)
+    token = base64.b64encode(transport._canonical(rec)).decode("ascii")
+    with pytest.raises(ValueError):
+        reader.replay_packed_panel(token, **args)
+
+
+def test_panel_rejects_invalid_inner_fields_and_noncanonical_transport():
+    rec, args = _panel_sample()
+    raw = transport._canonical(rec)
+    for malformed in (raw + b" ", raw.replace(b'"first":{', b'"first":{"stage":"admit",'),
+                      b"[" * 2000, b"x" * 65537):
+        with pytest.raises(ValueError):
+            reader.replay_packed_panel(base64.b64encode(malformed).decode(), **args)
+    rec["first"]["proposal"] = "never transported"
+    args["first_digest"] = rec["first_digest"] = KhipuDAG._digest(rec["first"])
+    args["payload_digest"] = KhipuDAG._digest(rec)
+    with pytest.raises(ValueError):
+        _pack_panel(rec, args)
