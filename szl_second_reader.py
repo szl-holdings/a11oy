@@ -140,6 +140,11 @@ def _freeze_checks(checks: Optional[Iterable[dict]]) -> tuple:
     return tuple(frozen)
 
 
+def _builtin_number(value: Any) -> bool:
+    # Membership tests can invoke equality on a caller's metaclass.
+    return type(value) is int or type(value) is float
+
+
 def _weights(values: Optional[Iterable[float]], count: int) -> list[float]:
     if values is None:
         return [1.0] * count
@@ -153,7 +158,7 @@ def _weights(values: Optional[Iterable[float]], count: int) -> list[float]:
         raise ValueError("invalid weights")
     result = []
     for value in items:
-        if type(value) not in (int, float):
+        if not _builtin_number(value):
             raise ValueError("invalid weights")
         try:
             weight = float(value)
@@ -174,7 +179,7 @@ def _weights(values: Optional[Iterable[float]], count: int) -> list[float]:
 
 
 def _threshold(value: float) -> float:
-    if (type(value) not in (float, int)
+    if (not _builtin_number(value)
             or not szl_verify_nine.POLICY_TAU <= value <= 1.0):
         raise ValueError("tau must be finite and between the policy threshold and 1")
     return float(value)
@@ -212,7 +217,7 @@ def replay_decision(record: dict, *, payload_digest: str,
     tau = _threshold(record.get("tau"))
     scores = record.get("scores")
     if (type(scores) is not dict or set(scores) != set(ids)
-            or any(type(x) not in (int, float) or not 0 <= x <= szl_verify_nine.TRUST_CEILING
+            or any(not _builtin_number(x) or not 0 <= x <= szl_verify_nine.TRUST_CEILING
                    for x in scores.values())):
         raise ValueError("invalid recorded scores")
     verdict, reason = _decision(scores, ids, weights, tau)
@@ -445,7 +450,7 @@ async def second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     """Run one governed propose-then-read pass. Never raises on model failure."""
     deadline = None
     if require_coding_pair:
-        if type(timeout_s) not in (int, float) or not 0 < timeout_s <= DEFAULT_TIMEOUT_S:
+        if not _builtin_number(timeout_s) or not 0 < timeout_s <= DEFAULT_TIMEOUT_S:
             raise ValueError("coding timeout_s must be positive and at most 120 seconds")
         deadline = _monotonic() + timeout_s
     frozen = _freeze_checks(checks)

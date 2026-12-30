@@ -1080,6 +1080,22 @@ def test_pair_releases_slot_on_cancellation(monkeypatch):
     assert len(critic.calls) == 1
 
 
+@pytest.mark.parametrize("field", ["timeout_s", "weights", "tau"])
+def test_numeric_policy_rejects_custom_types_without_calling_equality(field):
+    class CustomMeta(type):
+        def __eq__(cls, other):
+            pytest.fail("policy validation called custom type equality")
+
+    class Seconds(float, metaclass=CustomMeta):
+        pass
+
+    value = Seconds(1)
+    kwargs = {field: [value] * len(sr.CODING_CHECKS) if field == "weights" else value}
+    with pytest.raises(ValueError, match=field):
+        asyncio.run(sr.second_read(QUESTION, checks=sr.CODING_CHECKS, require_coding_pair=True,
+                                   lookup=lambda _: pytest.fail("unexpected lookup"), **kwargs))
+
+
 @pytest.mark.parametrize("seconds", [None, 0, -1, True, float("inf"), float("nan"), "120", pytest.param(10**500, id="huge")])
 def test_pair_refuses_invalid_timeout_before_dispatch(seconds):
     with pytest.raises(ValueError, match="timeout_s"):
