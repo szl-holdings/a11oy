@@ -94,7 +94,11 @@ class RedactionFixture(Contract):
     """Secret values are rejected; only reference names are recorded."""
 
     def test_jwt_value_is_rejected(self):
-        token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.SflKxwRJSMeKKF2QT4fwpM"
+        # Structurally a JWT (eyJ + three dot-separated base64url segments)
+        # but deliberately low-entropy synthetic segments: the fixture proves
+        # the validator rejects JWT structure without carrying a realistic
+        # token value through the source tree.
+        token = "eyJ00000000.00000000.00000000"
         self.assertEqual(
             self.code(oc.validate, block(touches=[touch(token)])),
             "SECRET_VALUE_REJECTED")
