@@ -438,3 +438,120 @@ def test_http_route_and_page_are_read_only(tmp_path):
     assert client.post(info["route"]).status_code == 405
     p = client.get(info["page"])
     assert p.status_code == 200 and "SZLReleaseAdmission" in p.text and ra.ROUTE in p.text
+
+
+def _p1_reader(root):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    info = ra.register(app, root=root, ledger_path_fn=lambda: None, registry_path_fn=lambda: None)
+    client = TestClient(app)
+
+    def read():
+        r = client.get(info["route"])
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+        data = r.json()
+        labels = {g["id"]: g["label"] for g in data["gates"]}
+        assert labels.pop("P6") == "HOLD"
+        p1 = labels.pop("P1")
+        assert set(labels.values()) == {"NOT_RUN"} and data["evidence_label"] == "NOT_RUN"
+        return p1, data["workflow_lint"]
+
+    return read
+
+
+def _p1_fixture(root, *, broken=False, extra=False):
+    # Only local Git objects. Use the actual CI files, with one deliberate
+    # contract violation when exercising BLOCKED.
+    import subprocess
+
+    cfg = ra.load_config(ROOT)
+    (root / "config").mkdir()
+    (root / "config/release-admission.v1.json").write_text(json.dumps(cfg))
+    wf = root / ".github/workflows"
+    wf.mkdir(parents=True)
+    for name in cfg["required_workflows"]:
+        data = (ROOT / ".github/workflows" / name).read_bytes()
+        if broken and name == "ci.yml":
+            data = data.replace(b"types: [checks_requested]", b"types: [other]")
+        (wf / name).write_bytes(data)
+    if extra:
+        (wf / "also.yml").write_text("on: workflow_dispatch\njobs: {run: {environment: production, "
+                                     "concurrency: {group: test, queue: max}, steps: [{run: true}]}}\n")
+    for args in (["init", "-q"], ["add", "--", "config", ".github"],
+                 ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                  "commit", "-qm", "Local test evidence"]):
+        subprocess.run(["git", *args], cwd=root, check=True)
+    return wf
+
+
+def test_p1_only_for_exact_workflow_inputs(tmp_path, monkeypatch):
+    monkeypatch.delenv("SZL_GIT_SHA", raising=False)
+    monkeypatch.delenv("A11OY_GIT_SHA", raising=False)
+    wf = _p1_fixture(tmp_path)
+    read = _p1_reader(tmp_path)
+    assert read() == ("READY", [])
+    assert read() == ("READY", [])
+    original = (wf / "ci.yml").read_bytes()
+    (wf / "ci.yml").write_bytes(original + b"# changed after initial status\n")
+    assert read() == ("NOT_RUN", None)
+    (wf / "ci.yml").write_bytes(original)
+    (wf / "extra.yml").write_bytes(original)
+    assert read() == ("NOT_RUN", None)
+
+
+@pytest.mark.parametrize("broken,extra", [(True, False), (False, True)])
+def test_p1_rejects_real_contract_faults(tmp_path, monkeypatch, broken, extra):
+    monkeypatch.delenv("SZL_GIT_SHA", raising=False)
+    monkeypatch.delenv("A11OY_GIT_SHA", raising=False)
+    _p1_fixture(tmp_path, broken=broken, extra=extra)
+    label, problems = _p1_reader(tmp_path)()
+    assert label == "BLOCKED" and problems
+
+
+def test_p1_missing_workflow_sources_or_wrong_revision(tmp_path, monkeypatch):
+    assert _p1_reader(tmp_path)() == ("NOT_RUN", None)
+    wf = _p1_fixture(tmp_path)
+    monkeypatch.setenv("SZL_GIT_SHA", "0" * 40)
+    assert _p1_reader(tmp_path)() == ("NOT_RUN", None)
+    monkeypatch.delenv("SZL_GIT_SHA")
+    (wf / "ci.yml").rename(tmp_path / "ci.yml")
+    assert _p1_reader(tmp_path)() == ("NOT_RUN", None)
+    (wf / "ci.yml").symlink_to(tmp_path / "ci.yml")
+    assert _p1_reader(tmp_path)() == ("NOT_RUN", None)
+
+
+@pytest.mark.parametrize("bad", [
+    "", "{}", "[]", "{", '{"schema":"invalid","schema":"szl.release-admission.config.v1"}',
+    {"required_workflows": []}, {"required_checks": []}, {"required_checks": ["a", "a"]},
+    {"required_workflows": ["../ci.yml"]}, {"delayed_authorization_workflows": "ci.yml"},
+    {"required_checks": [" "]}, {"required_checks": [False]}, {"max_batch": False},
+    {"native_merge_queue": {}}, {"schema": "unsupported"},
+])
+def test_p1_invalid_config_is_never_success_or_a_server_error(tmp_path, bad):
+    (tmp_path / "config").mkdir()
+    raw = bad if isinstance(bad, str) else json.dumps({**ra.load_config(ROOT), **bad})
+    (tmp_path / "config/release-admission.v1.json").write_text(raw)
+    label, problems = _p1_reader(tmp_path)()
+    assert label == "BLOCKED" and problems == ["INVALID_WORKFLOW_CONFIGURATION"]
+
+
+def test_p1_requires_the_declared_check_names(tmp_path, monkeypatch):
+    monkeypatch.delenv("SZL_GIT_SHA", raising=False)
+    monkeypatch.delenv("A11OY_GIT_SHA", raising=False)
+    _p1_fixture(tmp_path)
+    cfg = ra.load_config(tmp_path)
+    cfg["required_checks"][0] = "Wrong job name"
+    inputs = [(ra._P1_CONFIG, json.dumps(cfg).encode())]
+    inputs.extend((p.relative_to(tmp_path).as_posix(), p.read_bytes())
+                  for p in (tmp_path / ".github/workflows").glob("*.yml"))
+    assert ra._p1_lint(tuple(inputs)) == ["WORKFLOW_CHECKS_MISMATCH"]
+
+
+def test_p1_incomplete_checkout_cannot_hide_delayed_authorization(tmp_path, monkeypatch):
+    monkeypatch.delenv("SZL_GIT_SHA", raising=False)
+    monkeypatch.delenv("A11OY_GIT_SHA", raising=False)
+    wf = _p1_fixture(tmp_path, extra=True)
+    (wf / "also.yml").rename(tmp_path / "omitted.yml")
+    assert _p1_reader(tmp_path)() == ("NOT_RUN", None)

@@ -35,6 +35,7 @@ import re
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional
 
@@ -752,6 +753,154 @@ def _read_json(path: Optional[str]) -> Optional[dict[str, Any]]:
         return None
 
 
+_P1_CONFIG = "config/release-admission.v1.json"
+_P1_WORKFLOWS = ".github/workflows"
+_P1_CONTRACT = "release-admission-contract.yml"
+
+
+def _p1_tree(root: Path) -> dict[str, str]:
+    """Pin the local CI inputs once, before registering the read-only endpoint.
+
+    A packaged runtime without source cannot infer P1 from a config or an
+    arbitrary subset of workflows. Git must not fetch missing objects.
+    """
+    import subprocess
+
+    if not (root / ".git").exists() or not (root / _P1_WORKFLOWS).is_dir():
+        return {}
+
+    def git(*args: str) -> bytes:
+        return subprocess.check_output(
+            ["git", "--no-replace-objects", *args], cwd=root, timeout=3, stderr=subprocess.DEVNULL,
+            env={"PATH": os.defpath, "GIT_ALLOW_PROTOCOL": "", "GIT_NO_LAZY_FETCH": "1",
+                 "GIT_OPTIONAL_LOCKS": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull},
+        )
+
+    try:
+        revision = git("rev-parse", "--verify", "HEAD").decode("ascii").strip()
+        if not re.fullmatch("[0-9a-f]{40}", revision) or any(
+            os.getenv(key, revision) != revision for key in ("SZL_GIT_SHA", "A11OY_GIT_SHA")
+        ):
+            return {}
+        tree = {}
+        for entry in git("ls-tree", "-rz", revision, "--", _P1_CONFIG, _P1_WORKFLOWS).split(b"\0"):
+            if not entry:
+                continue
+            meta, name = entry.decode("utf-8").split("\t", 1)
+            if name != _P1_CONFIG and not name.endswith((".yaml", ".yml")):
+                continue
+            mode, kind, oid = meta.split()
+            if mode not in ("100644", "100755") or kind != "blob":
+                return {}
+            tree[name] = oid
+        return tree
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+
+
+def _p1_config(raw: bytes) -> dict[str, Any]:
+    def unique(pairs):
+        values = dict(pairs)
+        if len(values) != len(pairs):
+            raise ValueError
+        return values
+
+    cfg = json.loads(raw, object_pairs_hook=unique)
+    if not isinstance(cfg, dict) or cfg.get("schema") != "szl.release-admission.config.v1":
+        raise ValueError
+    for key in ("required_workflows", "required_checks", "delayed_authorization_workflows"):
+        rows = cfg.get(key)
+        if not isinstance(rows, list) or (not rows and key != "delayed_authorization_workflows"):
+            raise ValueError
+        if any(not isinstance(s, str) or not s or s.strip() != s or not s.isprintable()
+               or (key != "required_checks" and not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*\.ya?ml", s))
+               for s in rows) or len(rows) != len(set(rows)):
+            raise ValueError
+    queue = cfg.get("native_merge_queue")
+    if (not isinstance(queue, dict) or type(queue.get("enabled")) is not bool
+            or queue.get("owner_gate") is not True or not isinstance(queue.get("requires"), str)
+            or not queue["requires"].strip() or len(cfg["required_checks"]) < 3):
+        raise ValueError
+    if _P1_CONTRACT not in cfg["required_workflows"] or any(
+        type(cfg.get(k)) is not int or cfg[k] < 1 for k in ("max_batch", "max_execution_proof_age_s")
+    ):
+        raise ValueError
+    return cfg
+
+
+def _p1_read(path: Path, limit: int) -> bytes:
+    if path.is_symlink() or not path.is_file():
+        raise OSError
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise OSError
+    return raw
+
+
+def _p1_status(root: Path, tree: Mapping[str, str]) -> tuple[dict, Optional[list[str]]]:
+    try:
+        if (root / "config").is_symlink():
+            return {}, None
+        raw = _p1_read(root / _P1_CONFIG, 65536)
+        cfg = _p1_config(raw)
+    except OSError:
+        return {}, None
+    except (ValueError, RecursionError):
+        return {}, ["INVALID_WORKFLOW_CONFIGURATION"]
+    directory = root / _P1_WORKFLOWS
+    if not tree or (root / ".github").is_symlink() or directory.is_symlink():
+        return cfg, None
+    try:
+        names = {p.name for p in directory.iterdir() if p.suffix in (".yaml", ".yml")}
+        expected = set(cfg["required_workflows"] + cfg["delayed_authorization_workflows"])
+        if not expected <= names or len(names) > 1024:
+            return cfg, None
+        files = {_P1_CONFIG: raw}
+        remaining = 8 * 1024 * 1024
+        for name in sorted(names):
+            data = _p1_read(directory / name, min(remaining, 1024 * 1024))
+            files[f"{_P1_WORKFLOWS}/{name}"] = data
+            remaining -= len(data)
+        # Compare the exact bytes supplied to the linter, even on a cache hit.
+        observed = {path: hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+                    for path, data in files.items()}
+        if observed != tree:
+            return cfg, None
+        return cfg, _p1_lint(tuple(files.items()))
+    except (OSError, ImportError):
+        return cfg, None
+
+
+@lru_cache(maxsize=1)
+def _p1_lint(inputs: tuple[tuple[str, bytes], ...]) -> list[str]:
+    import yaml
+
+    files = dict(inputs)
+    cfg = _p1_config(files.pop(_P1_CONFIG))
+    problems = []
+    for path, raw in files.items():
+        name = Path(path).name
+        try:
+            text = raw.decode("utf-8")
+            required = name in cfg["required_workflows"]
+            if required:
+                jobs = yaml.safe_load(text)["jobs"]
+                if not isinstance(jobs, dict) or not jobs or any(
+                    not isinstance(job, dict) or not (job.get("steps") or job.get("uses"))
+                    for job in jobs.values()
+                ):
+                    return ["INVALID_WORKFLOW_JOBS"]
+                if name == _P1_CONTRACT and [job.get("name") for job in jobs.values()] != cfg["required_checks"]:
+                    return ["WORKFLOW_CHECKS_MISMATCH"]
+            findings = lint_workflow(path, text, required=required,
+                                     declared_delayed=name in cfg["delayed_authorization_workflows"])
+            problems.extend("WORKFLOW_CONTRACT_VIOLATION" for _ in findings)
+        except (yaml.YAMLError, AttributeError, KeyError, TypeError, ValueError, RecursionError):
+            return ["INVALID_WORKFLOW_SOURCE"]
+    return problems
+
+
 def register(app: Any, *, root: Optional[str | Path] = None, ledger_path_fn: Optional[Callable[[], Optional[str]]] = None,
              registry_path_fn: Optional[Callable[[], Optional[str]]] = None, pages_dir: Optional[Path] = None) -> dict[str, str]:
     """Register the read-only status route and the console page. No write routes."""
@@ -762,10 +911,12 @@ def register(app: Any, *, root: Optional[str | Path] = None, ledger_path_fn: Opt
     registry_path_fn = registry_path_fn or (lambda: os.environ.get("A11OY_RELEASE_ADMISSION_OPERATORS"))
     pages = Path(pages_dir or (root / "pages"))
 
-    async def _status() -> Response:
-        cfg = load_config(root)
+    tree = _p1_tree(root)
+
+    def _status() -> Response:
+        cfg, problems = _p1_status(root, tree)
         body = build_status(config=cfg, ledger_doc=_read_json(ledger_path_fn()),
-                            registry_doc=_read_json(registry_path_fn()), lint_problems=None)
+                            registry_doc=_read_json(registry_path_fn()), lint_problems=problems)
         return JSONResponse(body, headers={"cache-control": "no-store"})
 
     async def _page() -> Response:
