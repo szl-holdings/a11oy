@@ -33,9 +33,12 @@ from .kernel import (
     seal_action_receipt,
     verify_action_receipt,
 )
+from .advisory import AdvisoryCouncil, AdvisoryRecord, CouncilSeat, SeatBacking
 
 __all__ = [
     "ActionStatus",
+    "AdvisoryCouncil",
+    "AdvisoryRecord",
     "Assessment",
     "CapabilityGrant",
     "Commitment",
@@ -43,6 +46,7 @@ __all__ = [
     "CouncilError",
     "CouncilKernel",
     "CouncilPolicy",
+    "CouncilSeat",
     "Decision",
     "DecisionRecord",
     "DiversityReport",
@@ -57,6 +61,7 @@ __all__ = [
     "Reveal",
     "RiskClass",
     "Role",
+    "SeatBacking",
     "SignatureState",
     "canonical_json",
     "decision_to_ledger_payload",
