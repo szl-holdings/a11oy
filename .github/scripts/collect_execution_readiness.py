@@ -66,6 +66,63 @@ def _safe_reason(exc, secrets=()):
     return "EXECUTION_EXPORT_COLLECTION_UNAVAILABLE"
 
 
+_HANDOFF = {
+    "EXISTING_EXPORT_CREDENTIALS_REQUIRED": (
+        "The collector rejected its local access settings before the export request. "
+        "Check the approved operator and tenant settings in GitHub Actions."
+    ),
+    "OPERATOR_REQUIRED": (
+        "The runtime did not recognize the operator. The tenant and export remain unconfirmed. "
+        "Compare the approved provisioning record with the GitHub and Space bindings."
+    ),
+    "TENANT_REQUIRED": (
+        "The runtime rejected the tenant before looking up the export. "
+        "Check the approved tenant binding on both sides."
+    ),
+    "OPERATOR_BINDING_CHANGED": (
+        "The operator reference changed. Check the original operator and admission record."
+    ),
+    "EXPORT_ACCESS_DENIED": (
+        "The export request was denied. The response does not identify the failed access check. "
+        "Review the approved collector configuration."
+    ),
+    "EXPORT_NOT_FOUND": (
+        "The export endpoint returned HTTP 404. This does not establish whether an export exists. "
+        "Check the deployed route and the original admission record."
+    ),
+    "OBSERVATION_EXPORT_UNAVAILABLE": (
+        "The observer found no retained export for this request. "
+        "Check the original admission, completion, serving boot and expiry."
+    ),
+    "EXPORT_RATE_LIMITED": (
+        "The export read was rate limited. Wait for capacity and recheck the deployment "
+        "and original admission before verification."
+    ),
+}
+
+
+def _write_failure_summary(code):
+    """Only fixed guidance may reach the optional Actions summary."""
+    target = os.environ.get("GITHUB_STEP_SUMMARY")
+    if os.environ.get("GITHUB_ACTIONS") != "true" or not target:
+        return
+    message = _HANDOFF.get(code, "Review the collector error and the exact deployment record.")
+    try:
+        path = Path(target)
+        if path.is_symlink() or not path.is_file():
+            return
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(
+                "\n### Execution evidence collection stopped\n\n"
+                + message
+                + "\n\nKeep execution approval on hold. Do not replay the execution. "
+                "Follow `docs/runbooks/execution-attestation.md` at the checked-out revision.\n"
+            )
+    except (OSError, ValueError):
+        # A missing or unwritable runner summary cannot change the refusal.
+        return
+
+
 def require(value, code):
     if value is not True:
         raise CollectionBlocked(code)
@@ -413,6 +470,7 @@ def main():
                                   os.environ.get("A11OY_CODE_TENANT", ""),
                                   os.environ.get("HF_METADATA_TOKEN", "")))
         print(json.dumps({"collected": False, "error": code, "execution_authorized": False}), file=sys.stderr)
+        _write_failure_summary(code)
         return 2
 
 
