@@ -66,6 +66,9 @@ SIGNING_STATE_COPY_ADDITIONS = {"szl_signing_state.py"}
 AUP_COPY_ADDITIONS = {"static/aup.html"}
 # Evidence Observatory page is batched into the existing web HTML COPY line.
 OBSERVATORY_COPY_ADDITIONS = {"web/evidence-observatory.html"}
+# Release reconciliation is batched into the existing root Python COPY line.
+# Exclude only this named addition from the frozen historical source sets.
+RECONCILIATION_COPY_ADDITIONS = {"szl_release_reconciliation.py"}
 # Govern verifying-key metadata module is batched into the existing root COPY line.
 VERIFYING_KEY_COPY_ADDITIONS = {"a11oy_govern_verifying_key.py"}
 # Release admission controller is batched into the same root COPY line.
@@ -306,6 +309,7 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
     assert SIGNING_STATE_COPY_ADDITIONS <= copy_sources
     assert AUP_COPY_ADDITIONS <= copy_sources
     assert OBSERVATORY_COPY_ADDITIONS <= copy_sources
+    assert RECONCILIATION_COPY_ADDITIONS <= copy_sources
     assert VERIFYING_KEY_COPY_ADDITIONS <= copy_sources
     assert RELEASE_ADMISSION_COPY_ADDITIONS <= copy_sources
     assert MASTER_WORKCELL_COPY_ADDITIONS <= copy_sources
@@ -358,6 +362,7 @@ def test_layer_batching_keeps_the_explicit_source_allowlist() -> None:
         | RELEASE_MANIFEST_COPY_ADDITIONS
         | AUP_COPY_ADDITIONS
         | OBSERVATORY_COPY_ADDITIONS
+        | RECONCILIATION_COPY_ADDITIONS
         | VERIFYING_KEY_COPY_ADDITIONS
         | RELEASE_ADMISSION_COPY_ADDITIONS
         | API_CONTRACT_COPY_ADDITIONS
@@ -419,6 +424,7 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
     assert WILLAY_CODE_COPY_ADDITIONS <= sources
     assert HEAT_VERIFICATION_COPY_ADDITIONS <= sources
     assert ENTROPY_ABSTENTION_COPY_ADDITIONS <= sources
+    assert RECONCILIATION_COPY_ADDITIONS <= sources
     previous = (
         sources - CIVILIAN_COPY_ADDITIONS - MODEL_SUPPORT_COPY_ADDITIONS
         - X402_ORIGIN_COPY_ADDITIONS
@@ -451,6 +457,7 @@ def test_civilian_packaging_preserves_every_previous_source() -> None:
         - VERIFYING_KEY_COPY_ADDITIONS
         - RELEASE_ADMISSION_COPY_ADDITIONS
         - OBSERVATORY_COPY_ADDITIONS
+        - RECONCILIATION_COPY_ADDITIONS
         - VERIFYING_KEY_COPY_ADDITIONS
         - RELEASE_ADMISSION_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
@@ -511,6 +518,7 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
     assert WILLAY_CODE_COPY_ADDITIONS <= sources
     assert HEAT_VERIFICATION_COPY_ADDITIONS <= sources
     assert ENTROPY_ABSTENTION_COPY_ADDITIONS <= sources
+    assert RECONCILIATION_COPY_ADDITIONS <= sources
     previous = (
         sources - HF_DOCS_COPY_ADDITIONS - MODEL_SUPPORT_COPY_ADDITIONS
         - X402_ORIGIN_COPY_ADDITIONS
@@ -540,6 +548,7 @@ def test_public_hf_docs_preserve_the_previous_copy_allowlist() -> None:
         - RELEASE_MANIFEST_COPY_ADDITIONS
         - AUP_COPY_ADDITIONS
         - OBSERVATORY_COPY_ADDITIONS
+        - RECONCILIATION_COPY_ADDITIONS
         - VERIFYING_KEY_COPY_ADDITIONS
         - RELEASE_ADMISSION_COPY_ADDITIONS
         - API_CONTRACT_COPY_ADDITIONS
