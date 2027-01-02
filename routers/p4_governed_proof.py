@@ -21,7 +21,13 @@ Native flags ``execution_authorized``, ``publication_eligible`` and
 must contain literal ``snapshot_confirmed: true``. PRODUCTION requires
 ``A11OY_P4_RUNTIME_BOOT_ID``, a fresh
 qualification, an approved infrastructure target, and honors signed
-authorization revocations when they are provided. Synthetic exports
+authorization revocations when they are provided. When
+``A11OY_P4_PRODUCTION`` is truthy, ``A11OY_P4_GOVERNED_REVOCATIONS`` must be
+a parseable JSON list or verification fails closed with
+REVOCATION_LIST_REQUIRED. Export ``completed_at`` must cover the sealed
+runtime-signed observation receipt completion times and cannot be restated
+earlier than those receipts. A verified ``(tenant_id, run_nonce)`` is
+consumed once in the P4 proof write. Synthetic exports
 (``execution_mode: SYNTHETIC_FIXTURE`` or ``synthetic: true``) are refused
 with SYNTHETIC_EXPORT_NOT_LIVE and cannot reach VERIFIED.
 
@@ -32,7 +38,8 @@ Trust anchors come from the environment, never from the request:
   A11OY_P4_RUNTIME_KEY_ID               sha256 of the normalized runtime SPKI PEM
   A11OY_P4_RUNTIME_BOOT_ID              required runtime boot ID in production
   A11OY_P4_GOVERNED_REVOKED_KEY_IDS     optional comma-separated key ids
-  A11OY_P4_GOVERNED_REVOCATIONS         optional JSON list of signed revocations
+  A11OY_P4_GOVERNED_REVOCATIONS         JSON list of signed revocations;
+                                        required when A11OY_P4_PRODUCTION is truthy
 
 SPDX-License-Identifier: Apache-2.0
 """
@@ -261,14 +268,20 @@ def _storage_acknowledged(value: Any) -> bool:
     return isinstance(value, dict) and value.get("snapshot_confirmed") is True
 
 
+def _production_flag() -> bool:
+    return (os.environ.get("A11OY_P4_PRODUCTION") or "").strip().lower() in {"1", "true", "yes"}
+
+
 def _check_revocations(authorization_id: str, approval: Any, approval_key_id: str) -> None:
     raw = (os.environ.get("A11OY_P4_GOVERNED_REVOCATIONS") or "").strip()
     if not raw:
+        if _production_flag():
+            raise ProofRejected("REVOCATION_LIST_REQUIRED")
         return
     try:
         revocations = json.loads(raw)
     except ValueError:
-        raise ProofRejected("REVOCATION_LIST_INVALID") from None
+        raise ProofRejected("REVOCATION_LIST_REQUIRED" if _production_flag() else "REVOCATION_LIST_INVALID") from None
     _require(isinstance(revocations, list), "REVOCATION_LIST_INVALID")
     for envelope in revocations:
         payload = _verify_dsse(
@@ -303,8 +316,28 @@ def _unwrap_outer_export(export: Any, runtime: Any, runtime_key_id: str) -> dict
     return payload
 
 
+def consume_run_nonce(conn: Any, *, tenant_id: str, run_nonce: str, asset_id: str, export_sha256: str) -> None:
+    """Record single-use (tenant_id, run_nonce). A second insert is RUN_NONCE_REPLAY."""
+    _require(isinstance(tenant_id, str) and tenant_id, "TENANT_MISMATCH")
+    _require(isinstance(run_nonce, str) and HEX64.fullmatch(run_nonce) is not None, "RUN_NONCE_REQUIRED")
+    _require(isinstance(asset_id, str) and asset_id, "MALFORMED_EXPORT")
+    _require(isinstance(export_sha256, str) and HEX64.fullmatch(export_sha256) is not None, "MALFORMED_EXPORT")
+    # ON CONFLICT keeps the surrounding proof-write transaction usable so the
+    # 409 replay refusal can still be recorded against the idempotency key.
+    inserted = conn.execute(
+        """INSERT INTO p4_release.governed_run_nonces
+           (tenant_id, run_nonce, asset_id, export_sha256)
+           VALUES (%s, %s, %s, %s)
+           ON CONFLICT (tenant_id, run_nonce) DO NOTHING
+           RETURNING tenant_id""",
+        (tenant_id, run_nonce, asset_id, export_sha256),
+    ).fetchone()
+    if inserted is None:
+        raise ProofRejected("RUN_NONCE_REPLAY")
+
+
 def verify_governed_export(export: Any, *, tenant_id: str, source_revision: str) -> dict[str, str]:
-    """Return {export_sha256, key_id} for a live #4825 operator export bound to this asset."""
+    """Return {export_sha256, key_id, run_nonce} for a live #4825 operator export bound to this asset."""
     approval, approval_key_id, runtime, runtime_key_id, revoked = _trust_anchors()
     submitted = export
     export = _unwrap_outer_export(export, runtime, runtime_key_id)
@@ -463,6 +496,7 @@ def verify_governed_export(export: Any, *, tenant_id: str, source_revision: str)
     _require(isinstance(observations, list) and len(observations) == 5, "COMPLETE_EVIDENCE_REQUIRED")
     plan_hash = _sha(_canonical(plan))
     seen: set[str] = set()
+    receipt_completed: list[datetime] = []
     for row in observations:
         _require(isinstance(row, dict) and set(row) == {"receipt", "response_b64", "readback_b64"}, "INVALID_OBSERVATION")
         receipt = _verify_dsse(
@@ -486,6 +520,7 @@ def verify_governed_export(export: Any, *, tenant_id: str, source_revision: str)
         case_id = receipt.get("case_id")
         _require(isinstance(case_id, str) and case_id not in seen, "CASE_SET_MISMATCH")
         seen.add(case_id)
+        receipt_completed.append(_moment(receipt.get("completed_at")))
 
     bracket = _fields(export["storage_bracket"], BRACKET_FIELDS, "STORAGE_BRACKET_REQUIRED")
     _require(bracket["source_revision"] == source_revision, "SOURCE_REVISION_MISMATCH")
@@ -496,6 +531,9 @@ def verify_governed_export(export: Any, *, tenant_id: str, source_revision: str)
     issued, expires = _moment(authorization["issued_at"]), _moment(authorization["expires_at"])
     _require(issued <= completed <= expires, "COMPLETION_OUTSIDE_APPROVAL_VALIDITY")
     _require(issued <= now <= expires, "APPROVAL_EXPIRED")
+    # #4825 stamps export completed_at at seal time, which is at or after the
+    # runtime-signed receipt completion times. A restated earlier stamp is refused.
+    _require(receipt_completed and max(receipt_completed) <= completed <= now, "COMPLETED_AT_MISMATCH")
 
     # Use the asset, custodian-bound request and pinned keys, never the native
     # plan or its receipts, to establish the independent acceptance context.
@@ -514,4 +552,4 @@ def verify_governed_export(export: Any, *, tenant_id: str, source_revision: str)
     except acceptance.EvidenceError as exc:
         raise ProofRejected(str(exc)) from None
 
-    return {"export_sha256": export_digest(submitted), "key_id": approval_key_id}
+    return {"export_sha256": export_digest(submitted), "key_id": approval_key_id, "run_nonce": nonce}

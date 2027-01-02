@@ -53,7 +53,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "p4_release_migrations"
-EXPECTED_VERSIONS = ("0001_release_lifecycle", "0002_queued_run_state", "0003_outbox_dispatch_and_governed_proof")
+EXPECTED_VERSIONS = (
+    "0001_release_lifecycle",
+    "0002_queued_run_state",
+    "0003_outbox_dispatch_and_governed_proof",
+    "0004_governed_run_nonce_ledger",
+)
 UI_PATH = Path(__file__).resolve().parent.parent / "pages" / "release-lifecycle.html"
 
 LifecycleName = Literal[
@@ -471,6 +476,20 @@ def _gpu_unit_test_mode() -> bool:
     return bool(os.environ.get("PYTEST_CURRENT_TEST"))
 
 
+def _gpu_production_restrictions() -> bool:
+    """Production GPU probes refuse loopback and unsigned bodies.
+
+    Pytest without A11OY_P4_PRODUCTION stays in the non-production probe path
+    so local fixtures can keep loopback. Runtime with the flag omitted is
+    production and fails closed.
+    """
+    if (os.environ.get("A11OY_P4_PRODUCTION") or "").strip().lower() in {"1", "true", "yes"}:
+        return True
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    return True
+
+
 def _gpu_available() -> bool:
     """Probe forever-home live. Runtime never honors A11OY_P4_GPU_AVAILABLE.
 
@@ -489,7 +508,11 @@ def _gpu_available() -> bool:
 
 
 def _probe_origin_allowed(url: str) -> bool:
-    """Allow forever-home, its pinned Tailscale address, and local test loopback."""
+    """Allow forever-home and its pinned Tailscale address.
+
+    Loopback is accepted only outside production so pytest fixtures can serve
+    a local probe. Production drops localhost and 127.0.0.1.
+    """
     from urllib.parse import urlparse
 
     try:
@@ -501,13 +524,14 @@ def _probe_origin_allowed(url: str) -> bool:
     if parsed.scheme not in {"http", "https"} or "@" in parsed.netloc:
         return False
     host = (parsed.hostname or "").strip().lower().rstrip(".")
-    return host in {
-        "localhost",
-        "127.0.0.1",
+    allowed = {
         "forever-home",
         "forever-home.tail0b9937.ts.net",
         "100.113.110.60",
     }
+    if not _gpu_production_restrictions():
+        allowed.update({"localhost", "127.0.0.1"})
+    return host in allowed
 
 
 def _probe_object(pairs):
@@ -556,7 +580,13 @@ def _probe_forever_home_gpu() -> bool:
         body = json.loads(raw, object_pairs_hook=_probe_object, parse_constant=_invalid_number)
     except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, OSError, ValueError, RecursionError):
         return False
-    return isinstance(body, dict) and body.get("gpu_available") is True
+    if not (isinstance(body, dict) and body.get("gpu_available") is True):
+        return False
+    # No forever-home GPU probe signing scheme is present in this repo.
+    # Production therefore treats an unsigned JSON body as unavailable.
+    if _gpu_production_restrictions():
+        return False
+    return True
 
 
 def _quota_defaults() -> tuple[int, int, int]:
@@ -1298,6 +1328,21 @@ def register(app: FastAPI) -> dict[str, Any]:
                 governed_sha = checked["export_sha256"]
                 governed_key = checked["key_id"]
                 governed_json = json.dumps(body.governed_export, sort_keys=True)
+                try:
+                    p4_governed_proof.consume_run_nonce(
+                        conn,
+                        tenant_id=tenant,
+                        run_nonce=checked["run_nonce"],
+                        asset_id=asset_id,
+                        export_sha256=governed_sha,
+                    )
+                except p4_governed_proof.ProofRejected as exc:
+                    return 409, {
+                        "ok": False,
+                        "error": "GOVERNED_EXECUTION_PROOF_REQUIRED",
+                        "reason": exc.code,
+                        "detail": "REAL_EXECUTION requires a live szl.governed-operator-export/v1 with separate custodian and runtime keys",
+                    }
             conn.execute(
                 """UPDATE p4_release.assets
                    SET execution_proof_revision = %s, execution_proof_sha256 = %s,
