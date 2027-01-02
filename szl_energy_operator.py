@@ -426,7 +426,7 @@ class NodeCfg:
     embed_model: str       # embeddings model tag
     exporter_node: str     # label this node reports in the joule-meter engines list
     standby: bool = False   # configured but intentionally not started: unreachable => "standby", not DEGRADED
-    require_catalog: bool = False  # primary shared gateway, separate from native nodes
+    require_catalog: bool = False  # gateways that advertise their available models
 
 
 _BLACKWELL_PROMPT = "Reply with the single word READY."
@@ -541,6 +541,13 @@ def _forward_json(port: int, path: str, *, body=None, timeout=4.0) -> dict:
         return doc
     finally:
         conn.close()
+
+
+def _blackwell_counter_continuous(previous, current) -> bool:
+    """Compare consecutive validated (GPU, epoch, timestamp, joules) readings."""
+    return (previous[:2] == current[:2] and current[2] >= previous[2]
+            and current[3] >= previous[3]
+            and (current[2] != previous[2] or current[3] == previous[3]))
 
 
 class _BlackwellBindingChanged(ValueError):
@@ -687,6 +694,8 @@ def _default_nodes() -> list[NodeCfg]:
     orchestrator uses) when it points at a non-router endpoint. chaski base from
     A11OY_CHASKI_BASE_URL. Both default to honest placeholders that simply won't be
     reachable from the sandbox → DEGRADED (never faked)."""
+    from szl_model_access import anchor_access_configured
+
     btw_base = (os.environ.get("A11OY_MODEL_BASE_URL") or "").strip().rstrip("/")
     shared_gateway = bool(btw_base and "router.huggingface.co" not in btw_base)
     if not shared_gateway:
@@ -763,6 +772,7 @@ def _default_nodes() -> list[NodeCfg]:
         NodeCfg(
             name="omen-betterwithage",
             base_url=omen_base,
+            require_catalog=anchor_access_configured(env=os.environ),
             gen_model=os.environ.get("A11OY_OMEN_GEN_MODEL", "llama3.1:8b"),
             embed_model=os.environ.get("A11OY_OMEN_EMBED_MODEL", "bge-large"),
             # DISTINCT exporter label so OMEN's joules are metered SEPARATELY from the
@@ -1270,8 +1280,15 @@ def _probe_failure_reason(exc: BaseException) -> str:
     return "probe_error"
 
 
-def _record_probe(base_url: str, reachable: bool, reason: str) -> None:
+def _record_probe(base_url: str, reachable: bool, reason: str, *,
+                  configured: Optional[NodeCfg] = None, catalog: Optional[list[frozenset[str]]] = None) -> None:
     row = {"reachable": bool(reachable), "reason": reason, "observed_at": _now_iso()}
+    if configured is not None and catalog:
+        # The same URL may be configured for more than one node or model pair.
+        # Keep the selection private and return matches only to the same configuration.
+        row["_configured_models"] = (configured.name, configured.gen_model, configured.embed_model)
+        row["configured_generate_advertised"] = configured.gen_model in catalog[0]
+        row["configured_embed_advertised"] = configured.embed_model in catalog[0]
     with _PROBE_OUTCOMES_LOCK:
         _PROBE_OUTCOMES.pop(base_url, None)
         _PROBE_OUTCOMES[base_url] = row
@@ -1279,12 +1296,18 @@ def _record_probe(base_url: str, reachable: bool, reason: str) -> None:
             _PROBE_OUTCOMES.pop(next(iter(_PROBE_OUTCOMES)))
 
 
-def _probe_outcome(base_url: str) -> dict:
+def _probe_outcome(base_url: str, node: Optional[NodeCfg] = None) -> dict:
     with _PROBE_OUTCOMES_LOCK:
         row = _PROBE_OUTCOMES.get(base_url)
     if row is None:
         return {"reachable": None, "reason": "not_probed", "observed_at": None}
-    return dict(row)
+    public = dict(row)
+    selection = public.pop("_configured_models", None)
+    if (selection is None or not getattr(node, "require_catalog", False)
+            or selection != (node.name, node.gen_model, node.embed_model)):
+        public.pop("configured_generate_advertised", None)
+        public.pop("configured_embed_advertised", None)
+    return public
 
 
 def _lung_probe_rows(nodes: Any) -> dict:
@@ -1294,7 +1317,7 @@ def _lung_probe_rows(nodes: Any) -> dict:
         name = getattr(node, "name", None)
         base_url = getattr(node, "base_url", None)
         if isinstance(name, str) and isinstance(base_url, str):
-            rows[_public_node(name)] = _probe_outcome(base_url)
+            rows[_public_node(name)] = _probe_outcome(base_url, node)
     return rows
 
 
@@ -1320,7 +1343,8 @@ def _read_dispatch_catalog(response) -> frozenset[str]:
 
 
 def _http_reachable(base_url: str, timeout: Optional[float] = None, *,
-                    catalog: Optional[list[frozenset[str]]] = None) -> bool:
+                    catalog: Optional[list[frozenset[str]]] = None,
+                    configured: Optional[NodeCfg] = None) -> bool:
     """Read-only liveness on the configured inference base, using its GPU bearer.
 
     Only a successful response qualifies. Auth refusals and redirects fail closed;
@@ -1373,7 +1397,7 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None, *,
                             # Preserve the transport observation separately from
                             # the unavailable inventory. No model is eligible.
                             catalog.clear()
-                    _record_probe(base_url, True, "ok")
+                    _record_probe(base_url, True, "ok", configured=configured, catalog=catalog)
                     return True
                 reason = "http_error"
         except _e.HTTPError as exc:
@@ -1390,6 +1414,12 @@ def _http_reachable(base_url: str, timeout: Optional[float] = None, *,
             continue
     _record_probe(base_url, False, reason)
     return False
+
+
+def _probe_node(node: NodeCfg, catalog: list[frozenset[str]]) -> bool:
+    if getattr(node, "require_catalog", False):
+        return _http_reachable(node.base_url, catalog=catalog, configured=node)
+    return _http_reachable(node.base_url)
 
 
 def _matches_ollama_model(result: dict, requested: str) -> bool:
@@ -1872,7 +1902,9 @@ class OperatorDaemon:
             start = time.time()
             tokens = node.generate()
             end = time.time()
-            # The exporter samples on its own clock. Allow one or more real polls.
+            # Check every observation, including polls made before the exporter
+            # has caught up. A later endpoint cannot repair a broken sequence.
+            previous = before["gpu_readings"][0]
             deadline = time.monotonic() + 6.0
             while True:
                 node.require_current()
@@ -1885,6 +1917,10 @@ class OperatorDaemon:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError
+                current = after["gpu_readings"][0]
+                if not _blackwell_counter_continuous(previous, current):
+                    raise ValueError("discontinuous GPU counter")
+                previous = current
                 if after["exporter_last_seen_ts"] >= end:
                     break
                 if self._stop.wait(min(0.25, remaining)):
@@ -1942,11 +1978,7 @@ class OperatorDaemon:
             if self._stop.is_set():
                 break
             catalog: list[frozenset[str]] = []
-            if node.require_catalog:
-                reachable = _http_reachable(node.base_url, catalog=catalog)
-            else:
-                reachable = _http_reachable(node.base_url)
-            if not reachable:
+            if not _probe_node(node, catalog):
                 # Honest distinction: a standby node (configured but intentionally not
                 # started) reads "standby"; a node expected up but failed is DEGRADED.
                 # Neither produces a job/joule — unreachable is never faked as computing.
@@ -2543,7 +2575,7 @@ class OperatorDaemon:
         if self._blackwell_only:
             return self._blackwell_cycle(probe_only=True)
         for node in self.nodes:
-            if _http_reachable(node.base_url):
+            if _probe_node(node, []):
                 return True
         return False
 

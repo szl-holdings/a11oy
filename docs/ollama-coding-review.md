@@ -147,10 +147,10 @@ second review. An HTTP failure can occur before the model receives a task.
 | --- | --- |
 | `OLLAMA_HTTP_401` | Check sign-in on the worker that serves the configured Ollama endpoint. |
 | `OLLAMA_HTTP_403` | Confirm that the configured account has access to the requested model. |
-| `OLLAMA_HTTP_429` | Wait for provider capacity before requesting another review. |
+| `OLLAMA_HTTP_429` | Check the request rate and remaining usage allowance before another review. |
 | `OLLAMA_HTTP_503` | Check provider availability before requesting another review. |
 
-These codes describe the HTTP response. They do not identify the cause.
+The adapter derives each code from the HTTP status alone.
 Unknown failures retain the existing generic reason. The helper records
 no provider body, header, address or exception detail in the coding
 receipt. It withholds the draft and keeps observed usage from earlier
@@ -170,6 +170,20 @@ When at least one pair is known, the verdict payload includes the two roles'
 usage. Counts do not affect the score, settle a charge or grant permission
 to call either model. A valid text response can still be scored without
 provider usage. An invalid score report can still consume tokens.
+
+## Incomplete model replies
+
+If a model response cannot be used, read `stage` for the failing role and
+`reason` for the cause. A length stop yields `REPLY_TRUNCATED` even if no
+answer text arrived. A normal stop with missing or blank content yields
+`REPLY_EMPTY`. Malformed JSON, inconsistent message fields, invalid text
+and unexpected stop markers yield `REPLY_INVALID`. Network failures without
+an HTTP response and model identity checks retain their existing handling.
+
+These outcomes are unavailable. No draft or score is released, no extra
+request is sent, and a provider message cannot supply the diagnostic code.
+The receipt binds the cause and the role. The pair and the optional panel
+apply the same policy.
 
 ## What the score means
 

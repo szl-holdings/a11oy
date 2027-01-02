@@ -339,21 +339,6 @@ async def _vote(voter: Any, prompt: str, system: str, max_tokens: int,
     return out
 
 
-# OllamaChatVoter raises these fixed messages before reading an error body.
-# BaseVoter prefixes the exception type. Only classify exact, known failures.
-_OLLAMA_FAILURES = {
-    f"RuntimeError: Ollama returned HTTP {code}": f"OLLAMA_HTTP_{code}"
-    for code in (401, 403, 429, 503)
-}
-
-
-def _coding_failure(vote: dict, fallback: str) -> str:
-    reason = vote.get("reason")
-    if vote.get("status") == "error" and type(reason) is str:
-        return _OLLAMA_FAILURES.get(reason, fallback)
-    return fallback
-
-
 def _reported_usage(out: dict) -> Optional[dict]:
     """Allow-list only complete counter pairs from successful votes."""
     counts = out.get("usage")
@@ -362,6 +347,15 @@ def _reported_usage(out: dict) -> Optional[dict]:
     # As with the voter lookup, keep offline replay independent of provider imports.
     from packages.inference.src.voters.base_voter import token_usage
     return token_usage(counts.get("input_tokens"), counts.get("output_tokens"))
+
+
+def _response_issue(vote: dict) -> Optional[str]:
+    """Carry only a typed adapter code, never infer a cause from provider text."""
+    code = vote.get("response_issue")
+    if vote.get("status") != "error" or type(code) is not str:
+        return None
+    from packages.inference.src.voters.base_voter import RESPONSE_ISSUES
+    return code if code in RESPONSE_ISSUES else None
 
 
 def _voter_summary(voter_id: str, voter: Any, out: Optional[dict]) -> dict:
@@ -663,10 +657,11 @@ async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         result["proposer"] = _voter_summary(proposer_id, proposer_obj, proposed)
         if deadline is not None and _monotonic() >= deadline:
             return finish(szl_verify_nine.UNAVAILABLE, "proposer", "CODING_PAIR_DEADLINE")
+        if require_coding_pair and (issue := _response_issue(proposed)):
+            return finish(szl_verify_nine.UNAVAILABLE, "proposer", issue)
         if proposed.get("status") != "ok":
-            reason = "PROPOSER_" + str(proposed.get("status")).upper()
             return finish(szl_verify_nine.UNAVAILABLE, "proposer",
-                          _coding_failure(proposed, reason) if require_coding_pair else reason)
+                          "PROPOSER_" + str(proposed.get("status")).upper())
         answer = proposed.get("text")
         if not isinstance(answer, str) or (require_coding_pair and type(answer) is not str) or not answer.strip():
             return finish(szl_verify_nine.UNAVAILABLE, "proposer", "PROPOSER_EMPTY")
@@ -704,10 +699,11 @@ async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         result["reader"] = _voter_summary(reader_id, reader_obj, read)
         if deadline is not None and _monotonic() >= deadline:
             return finish(szl_verify_nine.UNAVAILABLE, "reader", "CODING_PAIR_DEADLINE")
+        if require_coding_pair and (issue := _response_issue(read)):
+            return finish(szl_verify_nine.UNAVAILABLE, "reader", issue)
         if read.get("status") != "ok":
-            reason = "READER_" + str(read.get("status")).upper()
             return finish(szl_verify_nine.UNAVAILABLE, "reader",
-                          _coding_failure(read, reason) if require_coding_pair else reason)
+                          "READER_" + str(read.get("status")).upper())
         if require_coding_pair and not pair_matches():
             return finish(szl_verify_nine.BLOCKED, "reader", "CODING_PAIR_MISMATCH")
         parsed = parse_reader_scores(read.get("text"), check_ids)
@@ -957,6 +953,32 @@ def replay_coding_panel(record: dict, *, payload_digest: str, task: str,
     return {"advisory": True, **decision}
 
 
+def replay_packed_panel(value: str, *, payload_digest: str, first_digest: str,
+                        task: str, proposal: Optional[str], max_proposal_chars: int,
+                        weights=None) -> dict:
+    """Recheck a transported panel with separately retained receipts and policy.
+
+    A denial withholds the proposal. Replay still verifies the task, both
+    reviews and joint decision. This is advisory and cannot authorize work.
+    """
+    from tools.coding_score_transport import unpack_panel
+
+    panel = unpack_panel(value, payload_digest=payload_digest, first_digest=first_digest)
+    if type(task) is not str or not task.strip() or type(max_proposal_chars) is not int:
+        raise ValueError("original bounded task required")
+    decision = panel["decision"]
+    status = decision.get("status") if type(decision) is dict else None
+    if status == szl_verify_nine.ADMITTED:
+        if type(proposal) is not str or not proposal.strip():
+            raise ValueError("original panel proposal required")
+    elif status != szl_verify_nine.DENY or proposal is not None:
+        raise ValueError("unexpected panel decision or proposal")
+    return replay_coding_panel(
+        panel, payload_digest=payload_digest, task=task, proposal=proposal,
+        max_proposal_chars=max_proposal_chars, weights=weights,
+    )
+
+
 def coding_panel_sync(task: str, *, declared: str, max_proposal_chars: int,
                       weights=None) -> dict:
     """One Kimi proposal, then blind Ultra and Super scores. Public tasks only.
@@ -980,10 +1002,28 @@ def coding_panel_sync(task: str, *, declared: str, max_proposal_chars: int,
     # Unscored first attempts retain their original receipt. Never expose the
     # diagnostic answer field, including when Ultra returned malformed data.
     if "proposal" in out:
+        out["score_token"] = None
+        if out["stage"] == "panel" and out["replay"] is not None:
+            try:
+                from tools.coding_score_transport import pack_panel_score
+
+                digests = dict(payload_digest=out["receipt"]["payload_digest"],
+                               first_digest=out["first_receipt"]["payload_digest"])
+                token = pack_panel_score(out["replay"], **digests)
+                checked = replay_packed_panel(
+                    token, task=task, proposal=out["proposal"], weights=effective,
+                    max_proposal_chars=max_proposal_chars, **digests,
+                )
+                if checked["status"] != out["status"]:
+                    raise ValueError("inconsistent panel status")
+                out["score_token"] = token
+            except (ImportError, KeyError, TypeError, ValueError):
+                out.update(status=szl_verify_nine.BLOCKED, stage="replay",
+                           reason="PANEL_REPLAY_MISMATCH", proposal=None, replay=None)
         return out
     return {**{key: out[key] for key in ("advisory", "public_route", "status", "reason",
                                          "stage", "receipt", "replay")},
-            "proposal": None, "first_receipt": out["receipt"],
+            "proposal": None, "score_token": None, "first_receipt": out["receipt"],
             "usage": {"proposer": out["usage"]["proposer"],
                       ULTRA_READER_ID: out["usage"]["reader"], DEFAULT_READER_ID: None}}
 
@@ -1056,9 +1096,10 @@ async def _complete_panel(first, task, prompt, max_proposal_chars, effective,
         return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "CODING_PAIR_DEADLINE")
     if not _panel_identity_matches(reader):
         return finish(szl_verify_nine.BLOCKED, "panel_reader", "CODING_PAIR_MISMATCH")
+    if (issue := _response_issue(vote)):
+        return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", issue)
     if vote.get("status") != "ok":
-        return finish(szl_verify_nine.UNAVAILABLE, "panel_reader",
-                      _coding_failure(vote, "PANEL_READER_UNAVAILABLE"))
+        return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "PANEL_READER_UNAVAILABLE")
     parsed = parse_reader_scores(vote.get("text"), original["check_ids"])
     if not parsed["ok"]:
         return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", parsed["reason"])

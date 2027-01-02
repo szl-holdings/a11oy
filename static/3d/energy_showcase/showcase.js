@@ -27,6 +27,7 @@
 //   /api/a11oy/v1/energy/operator/status   — jobs_done, joules_measured_total, tokens, nodes
 //   /api/a11oy/v1/energy/ledger            — signed JouleCharge receipts + chain integrity
 //   /api/a11oy/v1/energy/projection?window=running — 1-day + scale MODELED projections
+//   /api/a11oy/v1/energy/mesh              — qualified fleet joules and watts
 //   /api/a11oy/v1/harvest/posture          — grid price, renewable share, negative windows
 //   /api/a11oy/v1/compute-pool-hardened    — GPU nodes (rtx-betterwithage + chaski), egress-scrubbed
 //
@@ -37,6 +38,7 @@ const EP = Object.freeze({
   STATUS:     "/api/a11oy/v1/energy/operator/status",
   LEDGER:     "/api/a11oy/v1/energy/ledger",
   PROJECTION: "/api/a11oy/v1/energy/projection?window=running",
+  MESH:       "/api/a11oy/v1/energy/mesh",
   POSTURE:    "/api/a11oy/v1/harvest/posture",
   POOL:       "/api/a11oy/v1/compute-pool-hardened",
 });
@@ -58,6 +60,17 @@ function num(v) {
 function lv(x) { return (x && typeof x === "object" && "value" in x) ? num(x.value) : num(x); }
 function llabel(x) { return (x && typeof x === "object" && "label" in x) ? x.label : null; }
 function clamp01(x) { return Math.max(0, Math.min(1, x)); }
+
+// Node scrapes are independent of this fleet observation. Never sum them here.
+export function fleetReading(json) {
+  const valid = x => typeof x === "number" && Number.isFinite(x) && x >= 0;
+  if (!json || json.ok === false || json.degraded || json.label !== "MEASURED"
+      || json.joules_label !== "MEASURED" || json.totals_from_meter_gate !== true
+      || json.totals_from_node_readings !== false
+      || json.fleet_sample_basis !== "METER_GATE_PER_REQUEST_GPU_EVIDENCE"
+      || !valid(json.total_joules)) return null;
+  return { joules: json.total_joules, watts: valid(json.total_watts) ? json.total_watts : null };
+}
 
 // ---------------------------------------------------------------------------
 // Graph base: a positioned group + a DOM HUD card (title, value, honesty chip,
@@ -101,13 +114,18 @@ function makeGraphCard(ctx, def, originX, originY) {
   const badge = ctx.live.createBadge();
   card.appendChild(head); card.appendChild(valLine); card.appendChild(subLine); card.appendChild(badge.el);
 
+  let lastLabel = "STRUCTURAL-ONLY";
   function setLabel(raw) {
+    if (lastLabel === raw) return;
+    lastLabel = raw;
     ctx.label.updateChip(chip, raw || "STRUCTURAL-ONLY");
     if (titleSprite) {
       // swap the billboard texture by replacing the sprite (cheap; once per label change)
       try {
         const np = titleSprite.position.clone();
         group.remove(titleSprite);
+        titleSprite.material?.map?.dispose();
+        titleSprite.material?.dispose();
         titleSprite = ctx.label.billboard(THREE, raw || "STRUCTURAL-ONLY", { text: def.title, scale: 0.5 });
         titleSprite.position.copy(np);
         group.add(titleSprite);
@@ -151,7 +169,9 @@ function gMeasuredJoulesOrbital() {
         json.attribution_verified === true &&
         typeof json.attribution_method === "string" && !!json.attribution_method.trim() &&
         Number.isInteger(json.attribution_version) && json.attribution_version >= 1;
-      if (!qualified || joules == null) {
+      core.visible = ring.visible = !!qualified && joules !== null && joules >= 0;
+      if (!core.visible) {
+        host.setSub("No verified attribution");
         host.setValue("NO-LIVE-DATA"); host.setLabel("UNAVAILABLE"); return;
       }
       host.setValue(joules.toLocaleString(undefined, { maximumFractionDigits: 1 }) + " J");
@@ -338,9 +358,12 @@ function gReservoir() {
       proj = lv(oneDay.compute_done && oneDay.compute_done.joules);
       if (llabel(mi.joules_measured) !== "MEASURED" ||
           llabel(oneDay.compute_done && oneDay.compute_done.joules) !== "MODELED" ||
-          measured == null || proj == null || proj <= 0) {
+          measured == null || measured < 0 || proj == null || proj <= 0) {
+        fill.visible = false;
+        host.setSub("No verified window");
         host.setValue("NO-LIVE-DATA"); host.setLabel("UNAVAILABLE"); return;
       }
+      fill.visible = true;
       const frac = clamp01(measured / proj);
       host.setValue((frac * 100).toFixed(2) + "% of 1-day ceiling");
       host.setSub("MEASURED " + measured.toFixed(0) + " J → MODELED " + proj.toFixed(0) + " J/day");
@@ -471,23 +494,24 @@ function gCarbonDome() {
 function gPowerGauge() {
   let host, T, bar, w = null;
   return {
-    gid: "power-gauge", endpoint: EP.PROJECTION,
-    def: { id: "power-gauge", n: 11, title: "Power-draw gauge", sub: "projection measured_inputs · power_w_sample (exporter)" },
+    gid: "power-gauge", endpoint: EP.MESH,
+    def: { id: "power-gauge", n: 11, title: "Fleet power", sub: "Awaiting meter evidence" },
     mount(ctx, h) {
       host = h; T = ctx.THREE;
       const frame = new T.Mesh(new T.BoxGeometry(0.4, 2.0, 0.4), new T.MeshStandardMaterial({ color: COL.dim, transparent: true, opacity: 0.3, wireframe: true }));
       host.add(frame);
       bar = new T.Mesh(new T.BoxGeometry(0.34, 0.05, 0.34), new T.MeshStandardMaterial({ color: COL.teal, emissive: COL.teal, emissiveIntensity: 0.5 }));
-      bar.position.y = -0.95; host.add(bar);
+      bar.position.y = -0.95; bar.visible = false; host.add(bar);
     },
     update(json, meta) {
-      const mi = (json && json.measured_inputs) || {};
-      // power lives on measured_inputs via Dev3; honest fallback handled by null check.
-      w = lv(mi.power_w_sample) ?? num((json && json.measured_inputs && json.measured_inputs.power_w_sample));
-      // some payloads carry power in operator status, but this graph reads projection.
-      if (w == null) { host.setValue("NO-LIVE-DATA"); host.setLabel("STRUCTURAL-ONLY"); return; }
+      w = fleetReading(json)?.watts ?? null;
+      bar.visible = w !== null && w > 0;
+      if (w === null) {
+        host.setSub("No complete fleet power reading");
+        host.setValue("NO-LIVE-DATA"); host.setLabel("STRUCTURAL-ONLY"); return;
+      }
       host.setValue(w.toFixed(2) + " W");
-      host.setSub("live exporter sample · scales up under load");
+      host.setSub("Fleet meter · 300 W scale");
       host.setLabel("MEASURED");
       const frac = clamp01(w / 300);
       const hgt = Math.max(0.05, frac * 1.9);
@@ -721,23 +745,51 @@ export function buildShowcase(ctx) {
   const graphs = GRAPH_FACTORIES.map((f) => f());
   const handles = [];
   const cards = [];
-
+  const feeds = new Map();
+  let disposed = false;
   // 3D layout: 6 columns × 3 rows, spaced out.
   const COLS = 6, GAP_X = 6.5, GAP_Y = 6.0;
   graphs.forEach((g, i) => {
     const col = i % COLS, row = Math.floor(i / COLS);
     const x = (col - (COLS - 1) / 2) * GAP_X;
     const y = ((1) - row) * GAP_Y;
-    const host = makeGraphCard(ctx, g.def, x, y);
+    const scale = ctx.embedded ? Math.min(0.7, 0.44 * (ctx.stage.camera?.aspect || 1)) : 1;
+    const host = makeGraphCard(ctx, g.def, x * scale, y * scale);
+    if (ctx.embedded) host.group.scale.setScalar(scale);
     cards.push(host);
     g.mount(ctx, host);
     if (g.endpoint) {
-      const h = ctx.live.poll(g.endpoint, 4000, (json, meta) => {
-        try { g.update(json, meta); } catch (e) { if (console) console.error("[showcase] update", g.gid, e); }
-      }, { badge: host.badge });
-      handles.push(h);
+      if (!feeds.has(g.endpoint)) feeds.set(g.endpoint, []);
+      feeds.get(g.endpoint).push({ g, host });
     }
   });
+
+  // One observation per endpoint for every chart that consumes it.
+  for (const [endpoint, subscribers] of feeds) {
+    const dispatch = (json, meta) => {
+      if (disposed) return;
+      for (const {g, host} of subscribers) {
+        host.badge.set(meta.state, {label:meta.label, at:meta.at});
+        host.group.visible = false;
+        if (json && json.ok !== false && meta.state === "live") {
+          try {
+            g.update(json, meta);
+            host.group.visible = true;
+            continue;
+          } catch (error) { console.error("[showcase] update", g.gid, error); }
+        }
+        host.setValue("NO-LIVE-DATA");
+        host.setSub(g.def.sub || "");
+        host.setLabel("STRUCTURAL-ONLY");
+      }
+    };
+    handles.push(ctx.live.poll(endpoint, 4000, dispatch, {
+      timeoutMs: 10000,
+      onState(meta) {
+        if (meta.state === "missing" || meta.state === "error") dispatch(null, meta);
+      },
+    }));
+  }
 
   // DOM HUD grid overlay (the value-readout grid; 0-CDN system fonts).
   const hud = document.createElement("div");
@@ -749,22 +801,70 @@ export function buildShowcase(ctx) {
     background: "linear-gradient(180deg,rgba(5,7,13,0) 0%,rgba(5,7,13,.88) 30%)",
   });
   cards.forEach((c) => hud.appendChild(c.card));
-  (ctx.container || document.body).appendChild(hud);
+  const container = ctx.container || document.body;
+  container.appendChild(hud);
+
+  // The meter's corner panel becomes a variable-height bottom sheet on phones.
+  // Measure it only on layout changes, never in the animation loop.
+  const sheet = ctx.embedded && ctx.panel;
+  const mobile = sheet && globalThis.matchMedia?.("(max-width: 640px)");
+  let observer;
+  function positionHud() {
+    if (disposed) return;
+    const bounds = container.getBoundingClientRect();
+    const inset = mobile.matches
+      ? Math.max(0, Math.ceil(bounds.bottom - sheet.getBoundingClientRect().top))
+      : 0;
+    hud.style.bottom = inset + "px";
+    hud.style.maxHeight = inset
+      ? Math.max(0, Math.min(bounds.height * 0.46, bounds.height - inset)) + "px"
+      : "46%";
+  }
+  if (mobile) {
+    hud.style.boxSizing = "border-box";
+    positionHud();
+    mobile.addEventListener?.("change", positionHud);
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(positionHud);
+      observer.observe(sheet);
+      observer.observe(container);
+    } else {
+      globalThis.addEventListener?.("resize", positionHud);
+    }
+  }
 
   // legend + 0-CDN attestation
   const legend = ctx.label.legend();
   Object.assign(legend.style, { position: "absolute", left: "12px", top: "10px", zIndex: "7", opacity: "0.9" });
-  (ctx.container || document.body).appendChild(legend);
+  if (!ctx.embedded) (ctx.container || document.body).appendChild(legend);
 
-  let _frame = (t) => { graphs.forEach((g) => { try { g.frame(t); } catch (_) {} }); };
-  const onFrame = () => { _frame(performance.now() / 1000); };
-  if (ctx.stage && ctx.stage.onFrame) ctx.stage.onFrame(onFrame);
+  const _frame = (t) => {
+    if (disposed) return;
+    graphs.forEach((g) => { try { g.frame(t); } catch (_) {} });
+  };
+  if (!ctx.embedded && ctx.stage && ctx.stage.onFrame) ctx.stage.onFrame(() => _frame(performance.now() / 1000));
 
   function dispose() {
+    if (disposed) return;
+    disposed = true;
+    if (mobile) {
+      mobile.removeEventListener?.("change", positionHud);
+      if (observer) observer.disconnect();
+      else globalThis.removeEventListener?.("resize", positionHud);
+    }
     handles.forEach((h) => { try { h.stop(); } catch (_) {} });
     try { if (hud.parentNode) hud.parentNode.removeChild(hud); } catch (_) {}
     try { if (legend.parentNode) legend.parentNode.removeChild(legend); } catch (_) {}
-    cards.forEach((c) => { try { ctx.stage.scene.remove(c.group); } catch (_) {} });
+    cards.forEach(({group}) => {
+      ctx.stage.scene.remove(group);
+      group.traverse(o => {
+        o.geometry?.dispose();
+        for (const m of [].concat(o.material || [])) {
+          m.map?.dispose();
+          m.dispose();
+        }
+      });
+    });
   }
 
   return {

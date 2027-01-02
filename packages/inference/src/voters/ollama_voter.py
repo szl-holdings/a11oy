@@ -50,7 +50,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .base_voter import BaseVoter, token_usage
+from .base_voter import OLLAMA_HTTP_STATUSES, BaseVoter, VoterResponseError, token_usage
 
 OLLAMA_URL_ENV = "A11OY_OLLAMA_URL"
 OLLAMA_API_KEY_ENV = "OLLAMA_API_KEY"
@@ -67,6 +67,13 @@ _CONFLICTING_FIELDS = frozenset({
 })
 _ROOT_CONFLICTS = _CONFLICTING_FIELDS | {"content", "tool_calls", "images"}
 _MESSAGE_CONFLICTS = _CONFLICTING_FIELDS | {"message"}
+
+
+def _http_response_issue(status: object) -> Optional[str]:
+    """Only a known integer HTTP status can supply a receipt code."""
+    if type(status) is int and status in OLLAMA_HTTP_STATUSES:
+        return f"OLLAMA_HTTP_{status}"
+    return None
 
 
 def ollama_chat_url(raw: str) -> str:
@@ -111,7 +118,7 @@ def _object_without_duplicate_keys(pairs: List[Any]) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     for key, value in pairs:
         if key in out:
-            raise ValueError(f"duplicate key {_clip(key)} in Ollama response")
+            raise VoterResponseError("REPLY_INVALID", "duplicate key in Ollama response")
         out[key] = value
     return out
 
@@ -229,46 +236,51 @@ class OllamaChatVoter(BaseVoter):
             raise TimeoutError(
                 f"Ollama gave no complete reply within {self.TIMEOUT_SECONDS:g} s"
             ) from None
-        body = json.loads(raw, object_pairs_hook=_object_without_duplicate_keys)
+        try:
+            body = json.loads(raw, object_pairs_hook=_object_without_duplicate_keys)
+        except (ValueError, RecursionError):
+            raise VoterResponseError("REPLY_INVALID", "Invalid Ollama JSON response") from None
         if not isinstance(body, dict):
-            raise ValueError("Ollama response is not a JSON object")
+            raise VoterResponseError("REPLY_INVALID", "Ollama response is not a JSON object")
 
         served = body.get("model")
         if served not in self.accepted_model_names():
             raise RuntimeError(f"Ollama served {_clip(served)}, not {self.MODEL_ID!r}")
         if body.get("done") is not True:
-            raise RuntimeError("Ollama returned a non-final reply (done is not true)")
+            raise VoterResponseError("REPLY_INVALID", "Ollama returned a non-final reply (done is not true)")
 
         message = body.get("message")
         if not isinstance(message, dict) or message.get("role") != "assistant":
-            raise RuntimeError("Ollama did not return an assistant message")
+            raise VoterResponseError("REPLY_INVALID", "Ollama did not return an assistant message")
         # Ollama can include empty lists and private reasoning alongside the
         # final text. Only the assistant's content is eligible for aggregation.
         if (not _ROOT_CONFLICTS.isdisjoint(body)
                 or not _MESSAGE_CONFLICTS.isdisjoint(message)
                 or any(message.get(key) not in (None, []) for key in ("images", "tool_calls"))):
-            raise RuntimeError("Ollama did not return a standalone text answer")
+            raise VoterResponseError("REPLY_INVALID", "Ollama did not return a standalone text answer")
         content = message.get("content")
         done_reason = body.get("done_reason")
-        if not isinstance(content, str) or not content.strip():
-            raise RuntimeError(
-                "Ollama returned no answer text "
-                f"(done_reason={_clip(done_reason)}); the model may have "
-                "spent the whole token budget reasoning, so raise max_tokens"
-            )
+        # A length stop can consume the entire budget before any text exists.
+        # Never copy an unexpected finish marker into the failure record.
         if done_reason == "length":
-            raise RuntimeError(
-                "The answer was cut off at the token budget (done_reason='length'); "
-                "raise max_tokens"
+            raise VoterResponseError(
+                "REPLY_TRUNCATED",
+                "The answer was cut off at the token budget (done_reason='length')"
+                if isinstance(content, str) and content.strip()
+                else "Ollama returned no answer text (done_reason='length')",
             )
         if done_reason != "stop":
-            raise RuntimeError("Ollama did not report a normal stop")
+            raise VoterResponseError("REPLY_INVALID", "Ollama did not report a normal stop")
+        if content is not None and not isinstance(content, str):
+            raise VoterResponseError("REPLY_INVALID", "Ollama content is not text")
+        if not content or not content.strip():
+            raise VoterResponseError("REPLY_EMPTY", "Ollama returned no answer text")
         # JSON escapes can encode lone surrogates that cannot be serialized
         # by the downstream UTF-8 response or receipt writer.
         try:
             content.encode("utf-8")
         except UnicodeEncodeError:
-            raise ValueError("Ollama answer is not valid UTF-8 text") from None
+            raise VoterResponseError("REPLY_INVALID", "Ollama answer is not valid UTF-8 text") from None
         # Keep counters with this response. Registry voters are shared between requests.
         return content.strip(), token_usage(body.get("prompt_eval_count"), body.get("eval_count"))
 
@@ -291,7 +303,11 @@ class OllamaChatVoter(BaseVoter):
                 "POST", url, json=payload, headers={**(headers or {}), "Accept-Encoding": "identity"}
             ) as resp:
                 if resp.status_code != 200:
-                    raise RuntimeError(f"Ollama returned HTTP {resp.status_code}")
+                    message = f"Ollama returned HTTP {resp.status_code}"
+                    issue = _http_response_issue(resp.status_code)
+                    if issue is not None:
+                        raise VoterResponseError(issue, message)
+                    raise RuntimeError(message)
                 encoding = resp.headers.get("Content-Encoding", "").strip().lower()
                 if encoding not in ("", "identity"):
                     raise RuntimeError("Ollama reply is encoded; only identity is accepted")

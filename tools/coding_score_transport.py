@@ -39,7 +39,7 @@ def _canonical(record: dict) -> bytes:
     return raw
 
 
-def _checked(raw: bytes, payload_digest: str) -> dict:
+def _record(raw: bytes) -> dict:
     try:
         record = json.loads(raw.decode("ascii"))
     except (RecursionError, ValueError):
@@ -48,6 +48,21 @@ def _checked(raw: bytes, payload_digest: str) -> dict:
     # alternate number spellings, ignored whitespace and invalid JSON constants.
     if type(record) is not dict or _canonical(record) != raw:
         raise ValueError("noncanonical score")
+    return record
+
+
+def _usage(counts):
+    if counts is None:
+        return
+    from packages.inference.src.voters.base_voter import token_usage
+
+    if (type(counts) is not dict or counts.keys() != {"input_tokens", "output_tokens"}
+            or token_usage(counts["input_tokens"], counts["output_tokens"]) is None):
+        raise ValueError("invalid token counts")
+
+
+def _checked(raw: bytes, payload_digest: str) -> dict:
+    record = _record(raw)
     if record.keys() - {"usage"} != _FIELDS:
         raise ValueError("unexpected score fields")
     for field in ("proposer", "reader", "proposer_model", "reader_model"):
@@ -58,17 +73,11 @@ def _checked(raw: bytes, payload_digest: str) -> dict:
         if type(value) is not str or not re.fullmatch("[0-9a-f]{64}", value):
             raise ValueError("invalid score reference")
     if "usage" in record:
-        from packages.inference.src.voters.base_voter import token_usage
-
         usage = record["usage"]
         if type(usage) is not dict or usage.keys() != {"proposer", "reader"}:
             raise ValueError("invalid role counts")
         for counts in usage.values():
-            if counts is not None and (
-                type(counts) is not dict or counts.keys() != {"input_tokens", "output_tokens"}
-                or token_usage(counts["input_tokens"], counts["output_tokens"]) is None
-            ):
-                raise ValueError("invalid token counts")
+            _usage(counts)
     if (record["kind"] != "szl.second-reader/v1" or record["stage"] != "admit"
             or record["replay_version"] != "second-reader-score/v1"):
         raise ValueError("expected a scored replay")
@@ -88,6 +97,10 @@ def pack_score(record: dict, *, payload_digest: str) -> str:
 
 def unpack_score(value: str, *, payload_digest: str) -> dict:
     """Recover a replay dict from a bounded, canonical standard Base64 string."""
+    return _checked(_decode(value), payload_digest)
+
+
+def _decode(value: str) -> bytes:
     if type(value) is not str or not 4 <= len(value) <= _MAX_CHARS or len(value) % 4:
         raise ValueError("invalid transport size")
     padding = 2 if value.endswith("==") else int(value.endswith("="))
@@ -99,4 +112,35 @@ def unpack_score(value: str, *, payload_digest: str) -> dict:
         raise ValueError("invalid score encoding") from None
     if base64.b64encode(raw).decode("ascii") != value:
         raise ValueError("noncanonical score encoding")
-    return _checked(raw, payload_digest)
+    return raw
+
+
+_PANEL_FIELDS = frozenset("""
+    kind first first_digest prompt_sha256 answer_sha256 reader reader_model
+    scores reader_usage decision
+""".split())
+
+
+def _checked_panel(raw: bytes, payload_digest: str, first_digest: str) -> dict:
+    panel = _record(raw)
+    if (panel.keys() != _PANEL_FIELDS or panel["kind"] != "szl.coding-panel/v1"
+            or type(payload_digest) is not str or type(first_digest) is not str
+            or panel["first_digest"] != first_digest or KhipuDAG._digest(panel) != payload_digest):
+        raise ValueError("panel does not match retained receipts")
+    _checked(_canonical(panel["first"]), first_digest)
+    _usage(panel["reader_usage"])
+    return panel
+
+
+def unpack_panel(value: str, *, payload_digest: str, first_digest: str) -> dict:
+    """Check encoding and both retained digests. Caller must still replay the panel."""
+    return _checked_panel(_decode(value), payload_digest, first_digest)
+
+
+def pack_panel_score(record: dict, *, payload_digest: str, first_digest: str) -> str:
+    """Encode the original scored panel only after policy replay by the operator."""
+    if type(record) is not dict:
+        raise ValueError("expected a scored panel")
+    raw = _canonical(record)
+    _checked_panel(raw, payload_digest, first_digest)
+    return base64.b64encode(raw).decode("ascii")

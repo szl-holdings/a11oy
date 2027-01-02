@@ -229,3 +229,45 @@ def test_live_check_inventory(monkeypatch, scenario, expected_pages, hold_reason
     assert pages == expected_pages
     assert len(waits) == pages.count(1) - 1
     assert status_reads == ([] if hold_reason else [1])
+
+
+def test_push_and_pull_request_share_one_queue_per_source_commit():
+    group = next(line.strip() for line in lines if line.strip().startswith("group:"))
+    assert group == (
+        "group: solo-green-merge-${{ github.event.pull_request.head.repo.full_name || github.repository }}"
+        "-${{ github.head_ref || github.ref_name }}"
+        "-${{ github.event.pull_request.head.sha || github.sha }}"
+    )
+    assert "  cancel-in-progress: false" in lines
+    assert '      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}' in lines
+    assert 'echo "HEAD_SHA=' not in raw
+    assert '--squash --match-head-commit "$HEAD_SHA"' in raw
+
+
+@pytest.mark.parametrize("issue", ["current", "moved", "missing", "merged", "other-owner", "fork", "draft"])
+def test_solo_event_head_is_immutable(tmp_path, issue):
+    """Run the real resolver with a local GitHub response and no network."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("bash") or not shutil.which("jq"):
+        pytest.skip("resolver uses the Ubuntu runner's Bash and jq")
+    repo = "szl-holdings/a11oy"
+    event_sha = "1" * 40
+    payload = {"state": "closed" if issue == "merged" else "open",
+               "draft": issue == "draft",
+               "user": {"login": "other" if issue == "other-owner" else "stephenlutar2-hash"},
+               "head": {"ref": "solo/example", "sha": "2" * 40 if issue == "moved" else event_sha,
+                        "repo": {"full_name": "other/example" if issue == "fork" else repo}}}
+    if issue == "missing":
+        del payload["head"]["sha"]
+    command = raw.split("Resolve owner-authored solo pull request", 1)[1]
+    script = textwrap.dedent(command.split("run: |", 1)[1].split("\n      - name:", 1)[0])
+    output = tmp_path / "job.env"
+    stub = 'gh() { [[ "$1" == api ]] || return 1; printf "%s" "$RESPONSE"; }\n'
+    subprocess.run(["bash", "-c", stub + script], check=True, timeout=5,
+                   env={"PATH": str(pathlib.Path(shutil.which("jq")).parent) + ":/usr/bin:/bin",
+                        "PR_NUMBER": "11", "GITHUB_REPOSITORY": repo, "HEAD_SHA": event_sha,
+                        "GITHUB_ENV": str(output), "RESPONSE": json.dumps(payload)})
+    env = output.read_text(encoding="utf-8").splitlines()
+    assert env == (["ELIGIBLE=true", "PR_NUMBER=11"] if issue == "current" else ["ELIGIBLE=false"])

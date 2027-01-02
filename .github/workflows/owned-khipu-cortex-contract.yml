@@ -12,6 +12,10 @@ on:
       - szl_be_hardening.py
       - Dockerfile
       - scripts/fetch_owned_khipu_wheel.py
+      - scripts/verify_owned_khipu_cortex_live.py
+      - tests/fixtures/owned-khipu/lambda-formal-status.json
+      - tests/test_owned_khipu_lambda_acceptance.py
+      - formula_registry/formula-registry.v1.json
       - tests/test_a11oy_governed_cortex.py
       - vsp_otel/**
       - tests/test_trace_ir.py
@@ -31,6 +35,10 @@ on:
       - szl_be_hardening.py
       - Dockerfile
       - scripts/fetch_owned_khipu_wheel.py
+      - scripts/verify_owned_khipu_cortex_live.py
+      - tests/fixtures/owned-khipu/lambda-formal-status.json
+      - tests/test_owned_khipu_lambda_acceptance.py
+      - formula_registry/formula-registry.v1.json
       - tests/test_a11oy_governed_cortex.py
       - vsp_otel/**
       - tests/test_trace_ir.py
@@ -77,6 +85,7 @@ jobs:
         run: >-
           python -m pytest -p no:cacheprovider
           tests/test_a11oy_governed_cortex.py
+          tests/test_owned_khipu_lambda_acceptance.py
           tests/test_trace_ir.py
           tests/test_cortex_trace_observation.py
           tests/test_canonical_server_trace_context.py

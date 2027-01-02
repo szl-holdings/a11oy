@@ -1037,6 +1037,43 @@ class WriterBarrierTests(unittest.TestCase):
             with self.assertRaisesRegex(M.Hold, "^BASELINE_INVALID$"):
                 self.wait(Clock(), before=before)
 
+    def test_capture_names_publication_job_mismatch_without_retry_or_disclosure(self):
+        for error, expected in (
+            ("RUNTIME_PUBLICATION_JOBS_MISMATCH", "PUBLICATION_JOBS_MISMATCH"),
+            ("RUNTIME_PUBLICATION_JOBS_MISMATCH_SUFFIX", "BLOCKED_OTHER"),
+            ("UNTRUSTED_DIAGNOSTIC_TEXT", "BLOCKED_OTHER"),
+        ):
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as directory:
+                value = sample(Clock())
+                identity = value["series"]["runtime_source_identity"]
+                identity.update(
+                    scope="FINAL_APP_SOURCE_COPY_FILES", status="BLOCKED",
+                    local_bytes_evidence="UNAVAILABLE", error=error,
+                    source_revision=None, hf_revision=None, marker_sha256=None, binding_sha256=None,
+                    hardware_attestation=False, image_attestation=False, execution_authority=False,
+                )
+                output = Path(directory) / "baseline.json"
+                printed = io.StringIO()
+                with (
+                    patch.object(M, "read_sample", return_value=value) as read,
+                    patch.object(M.time, "time", return_value=WALL),
+                    patch.object(M.time, "sleep", side_effect=AssertionError("terminal error")),
+                    redirect_stdout(printed),
+                ):
+                    self.assertEqual(M.main(["capture", "--origin", M.ORIGIN, "--output", str(output)]), 0)
+                read.assert_called_once()
+                report = json.loads(output.read_text(encoding="utf-8"))
+                self.assertEqual(report["status"], "BASELINE_UNAVAILABLE")
+                self.assertEqual(report["reason"], "RUNTIME_IDENTITY_UNAVAILABLE")
+                self.assertEqual(report["identity_diagnostic"], expected)
+                self.assertEqual(json.loads(printed.getvalue())["identity_diagnostic"], expected)
+                self.assertEqual(report["provider_writes"], 0)
+                self.assertNotIn("observation", report)
+                self.assertNotIn(error, printed.getvalue())
+                self.assertNotIn(error, json.dumps(report))
+                identity["execution_authority"] = True
+                self.assertEqual(M.identity_diagnostic(value), "INVALID_REPORT")
+
     def test_capture_does_not_assert_writer_health_when_observation_is_partial(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "baseline.json"

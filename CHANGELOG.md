@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - offline claim review
+- [Inspect the v26 draft](examples/claim-review/README.md) from a pinned local
+  report, including the scope and axiom lists for each formula.
+
 ### Added - isolated spend storage
 - Storage status gains an eighth row, `spend`. An unwritten ledger has no
   snapshot. Clients must allow this healthy FRESH row during migration.

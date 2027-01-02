@@ -53,7 +53,7 @@ VERIFIER_TIMEOUT = 45
 VERIFIER_POLL = 0.1
 VERIFIER_CLEANUP_TIMEOUT = 1
 MAX_VERIFIER_OUTPUT = 2 * 1024 * 1024
-# Only source identity may outlive this specific downstream failure. Readiness
+# Only source identity may outlive the specific downstream failures below. Readiness
 # still requires the generic publisher_event policy and its complete workflow.
 SOURCE_PUBLICATION_JOBS = (
     "Admit the queued source before provider mutation",
@@ -68,6 +68,19 @@ SOURCE_PUBLICATION_JOBS = (
     "Verify or converge deployed runtime configuration",
 )
 PIN_REFRESH_JOB = "Refresh execution pins from the attested deployed runtime"
+EXECUTION_COLLECTION_JOB = "Collect and verify admitted execution evidence"
+PRE_COLLECTION_JOBS = (
+    PIN_REFRESH_JOB,
+    "Admit the unchanged runtime and freeze independent execution context",
+    "Probe and ingest exact post-deploy readiness verdict",
+)
+COLLECTION_SKIPS = (
+    "Deploy, source-bind, and attest exact surface / Reusable publisher exact-source witness",
+    "Publish and live-verify six domain-native flagship Spaces",
+    "Prove exact live source, runtime, routes, and singleton state",
+    "Await strict live and repository parity",
+    "Re-authorize exact protected main after all publication proofs",
+)
 RECOVERABLE_ERRORS = frozenset(
     stage + "_" + reason
     for stage in ("GITHUB_READ", "ARTIFACT_DOWNLOAD")
@@ -270,7 +283,7 @@ def completed_source_publication_failure(run):
 
 
 def require_completed_source_publication(run, jobs):
-    """Retain published identity only after one later pin-refresh failure.
+    """Retain source identity after a single late pin or collection failure.
 
     This classifies authenticated job metadata, not an attestation verdict.
     The immutable binding and installed verifier remain mandatory afterwards.
@@ -286,10 +299,27 @@ def require_completed_source_publication(run, jobs):
                 and job.get("conclusion") in ("success", "skipped", "failure"), code)
         ids.add(job["id"])
     failures = [job for job in jobs if job["conclusion"] == "failure"]
-    require(len(failures) == 1 and failures[0]["name"] == PIN_REFRESH_JOB
-            and sum(job["name"] == PIN_REFRESH_JOB for job in jobs) == 1, code)
-    pin_started = timestamp(failures[0].get("started_at"))
-    require(pin_started <= timestamp(failures[0].get("completed_at")), code)
+    require(len(failures) == 1, code)
+    failed = failures[0]["name"]
+    require(failed in (PIN_REFRESH_JOB, EXECUTION_COLLECTION_JOB), code)
+    pins = [job for job in jobs if job["name"] == PIN_REFRESH_JOB]
+    require(len(pins) == 1, code)
+    pin_started = timestamp(pins[0].get("started_at"))
+    require(pin_started <= timestamp(pins[0].get("completed_at")), code)
+    if failed == EXECUTION_COLLECTION_JOB:
+        # Only the exact canonical job graph can distinguish a late evidence
+        # failure from an incomplete publication. No execution result is inferred.
+        expected = SOURCE_PUBLICATION_JOBS + PRE_COLLECTION_JOBS + (failed,) + COLLECTION_SKIPS
+        by_name = {job["name"]: job for job in jobs}
+        require(len(jobs) == len(expected) and set(by_name) == set(expected), code)
+        require(all(by_name[name]["conclusion"] == "skipped" for name in COLLECTION_SKIPS), code)
+        previous_end = pin_started
+        for name in PRE_COLLECTION_JOBS + (failed,):
+            stage = by_name[name]
+            require(stage["conclusion"] == ("failure" if name == failed else "success"), code)
+            end = timestamp(stage.get("completed_at"))
+            require(previous_end <= timestamp(stage.get("started_at")) <= end, code)
+            previous_end = end
     for name in SOURCE_PUBLICATION_JOBS:
         matches = [job for job in jobs if job["name"] == name]
         require(len(matches) == 1 and matches[0]["conclusion"] == "success", code)

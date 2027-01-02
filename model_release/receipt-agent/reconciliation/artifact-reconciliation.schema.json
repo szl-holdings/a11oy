@@ -40,8 +40,8 @@
           "const": 12
         },
         "non_inference_delta": {
-          "maxItems": 30,
-          "minItems": 30,
+          "maxItems": 31,
+          "minItems": 31,
           "prefixItems": [
             {
               "additionalProperties": false,
@@ -473,6 +473,26 @@
                   "const": false
                 },
                 "path": {
+                  "const": "bindings/6f86d195162c551f372ff0c8f36b73f294024768254ae0a56d92f6fc6848ecad/publication.json"
+                }
+              },
+              "required": [
+                "path",
+                "change",
+                "inference_bearing"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "change": {
+                  "const": "ADDED"
+                },
+                "inference_bearing": {
+                  "const": false
+                },
+                "path": {
                   "const": "bom/model-bom.cdx.json"
                 }
               },
@@ -730,7 +750,7 @@
       "type": "string"
     },
     "public_head_revision": {
-      "const": "271875c2751425ed91a1169cf92dadcd079ef9c1"
+      "const": "24508316f5884307a8061302fc03f1c6445ea6ea"
     },
     "qualified_revision": {
       "const": "fa73dc1bd8eeece727d0b5c1db52448ec0703e8b"

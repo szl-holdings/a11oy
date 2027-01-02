@@ -910,6 +910,93 @@ def test_periodic_refresh_retries_and_records_failure_honestly(
     }
 
 
+@pytest.mark.parametrize("stage", ["REPOSITORIES", "PULL_REQUEST_SEARCH"])
+@pytest.mark.parametrize("wait,starts", [
+    (60, [0, 60]),
+    (240, [0, 240]),
+    (245, [0, 240, 270]),  # keep the minimum interval between refreshes
+    (600, [0, 240, 480, 600]),
+])
+def test_periodic_github_recovery_honours_deadline_and_refresh_bounds(
+    tmp_path: Path, monkeypatch, stage, wait, starts
+) -> None:
+    replies = [] if stage == "REPOSITORIES" else [control.httpx.Response(200, json=[public_repository()])]
+    replies.append(control.httpx.Response(429, headers={"Retry-After": str(wait)}))
+    collector, calls = public_github_collector(monkeypatch, [public_repository()], replies=replies)
+    service = control.Service(str(tmp_path / "series-a.sqlite3"))
+    service.collector = collector
+    monkeypatch.setenv("A11OY_SERIES_A_REFRESH_INTERVAL_SECONDS", "240")
+    now = 0
+    monkeypatch.setattr(control, "time", SimpleNamespace(time=lambda: 1000 + now, monotonic=lambda: now))
+    cycles = []
+    refresh = service.refresh
+
+    async def timed_refresh(actor):
+        nonlocal now
+        cycles.append(now)
+        result = await refresh(actor)
+        now += 12  # work after GitHub responds must not extend the provider wait
+        return result
+
+    async def sleep(seconds):
+        nonlocal now
+        assert not service.refresh_lock.locked()
+        snapshot = service.store.latest_snapshot()["manifest"]
+        if len(cycles) == len(starts):
+            assert snapshot["status"] == "OBSERVED"
+            assert snapshot["counts"]["github_repositories"] == 1
+            assert snapshot["counts"]["github_open_pull_requests"] == 5
+            assert [r.url.path for r in calls[-2:]] == ["/orgs/szl-holdings/repos", "/search/issues"]
+            assert seconds == 228
+            raise asyncio.CancelledError
+        assert len(calls) == (1 if stage == "REPOSITORIES" else 2)
+        assert snapshot["status"] == "BLOCKED"
+        assert snapshot["counts"]["github_repositories"] is None
+        assert snapshot["counts"]["github_open_pull_requests"] is None
+        detail = snapshot["github"]["detail"]
+        assert detail["stage"] == stage
+        assert detail["code"] == ("GITHUB_RATE_LIMITED" if len(cycles) == 1 else "GITHUB_RETRY_DEFERRED")
+        now += seconds
+
+    monkeypatch.setattr(service, "refresh", timed_refresh)
+    monkeypatch.setattr(control.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(service._refresh_loop())
+    assert cycles == starts
+
+
+def test_github_retry_accelerates_once_until_a_complete_observation(tmp_path: Path, monkeypatch) -> None:
+    replies = [
+        control.httpx.Response(429),
+        control.httpx.Response(429),
+        control.httpx.Response(403),  # ambiguous refusal cannot rearm the early attempt
+        control.httpx.Response(429),
+        control.httpx.Response(200, json=[public_repository()]),
+        control.httpx.Response(200, json={"total_count": 0, "incomplete_results": False, "items": []}),
+        control.httpx.Response(429),
+    ]
+    collector, calls = public_github_collector(monkeypatch, [], replies=replies)
+    service = control.Service(str(tmp_path / "series-a.sqlite3"))
+    service.collector = collector
+    monkeypatch.setenv("A11OY_SERIES_A_REFRESH_INTERVAL_SECONDS", "240")
+    now = 0
+    monkeypatch.setattr(control, "time", SimpleNamespace(time=lambda: 1000 + now, monotonic=lambda: now))
+    delays = []
+
+    async def sleep(seconds):
+        nonlocal now
+        delays.append(seconds)
+        if len(delays) == 6:
+            raise asyncio.CancelledError
+        now += seconds
+
+    monkeypatch.setattr(control.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(service._refresh_loop())
+    assert len(calls) == 7
+    assert delays == [60, 240, 240, 240, 240, 60]
+
+
 def test_periodic_schedule_accounts_for_collection_time(
 ) -> None:
     assert control._refresh_delay_seconds(240, 75.0) == 165.0

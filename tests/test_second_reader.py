@@ -1254,6 +1254,26 @@ def test_panel_blind_same_proposal_and_policy(monkeypatch, left, right, expected
     check = sr.replay_coding_panel(result["replay"], payload_digest=result["receipt"]["payload_digest"],
                                    task=QUESTION, proposal=ANSWER, max_proposal_chars=500)
     assert check["status"] == expected and len(dag.payloads) == 2
+    packed = sr.replay_packed_panel(
+        result["score_token"], task=QUESTION, proposal=result["proposal"], max_proposal_chars=500,
+        payload_digest=result["receipt"]["payload_digest"],
+        first_digest=result["first_receipt"]["payload_digest"],
+    )
+    assert packed == check and len(dag.payloads) == 2
+
+
+def test_panel_transport_error_withholds_proposal(monkeypatch):
+    from tools import coding_score_transport
+
+    _panel_voters(monkeypatch)
+
+    def reject(*args, **kwargs):
+        raise ValueError("unavailable panel encoding")
+
+    monkeypatch.setattr(coding_score_transport, "pack_panel_score", reject)
+    result = _panel()
+    assert result["status"] == "BLOCKED" and result["reason"] == "PANEL_REPLAY_MISMATCH"
+    assert result["score_token"] is result["proposal"] is result["replay"] is None
 
 
 @pytest.mark.parametrize("issue,status,reason", [
@@ -1348,6 +1368,7 @@ def test_panel_never_falls_back(monkeypatch, issue):
             return await original(out, *a, **kw)
         monkeypatch.setattr(sr, "_complete_panel", corrupt)
     out = _panel()
+    assert out["score_token"] is None
     assert out["proposal"] is None and out["replay"] is None
     assert out["status"] in ("UNAVAILABLE", "BLOCKED")
     assert len(p.calls) == 1 and len(u.calls) <= 1
@@ -1388,53 +1409,8 @@ def test_panel_replay_rejects_drift(monkeypatch, name):
         sr.replay_coding_panel(record, payload_digest=digest, **opts)
 
 
-@pytest.mark.parametrize("failed_vote,stage", [(1, "proposer"), (2, "reader"), (3, "panel_reader")])
-@pytest.mark.parametrize("code", [401, 403, 429, 503])
-def test_panel_records_only_known_http_status(monkeypatch, failed_vote, stage, code):
-    import httpx
-
-    sent = []
-    dag = RecordingDag()
-    monkeypatch.setattr(szl_khipu, "get_dag", lambda *a: dag)
-
-    def respond(request):
-        data = json.loads(request.content)
-        sent.append(data["model"])
-        if len(sent) == failed_vote:
-            return httpx.Response(code, text="private-provider-marker",
-                                  headers={"Retry-After": "123", "X-Trace": "private-trace-marker"})
-        scores = _scores_text([1.0] * 4, [check["id"] for check in sr.CODING_CHECKS])
-        return httpx.Response(200, json={
-            "model": data["model"].removesuffix(":cloud"), "done": True, "done_reason": "stop",
-            "message": {"role": "assistant", "content": ANSWER if len(sent) == 1 else scores},
-            "prompt_eval_count": 20, "eval_count": len(sent),
-        })
-
-    lookup = sr._coding_lookup
-
-    def offline(name):
-        voter = lookup(name)
-        monkeypatch.setitem(vars(voter), "_transport", httpx.MockTransport(respond))
-        return voter
-
-    monkeypatch.setattr(sr, "_coding_lookup", offline)
-    monkeypatch.setenv("A11OY_OLLAMA_URL", "http://ollama.test:11434")
-    monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "1")
-    out = _panel()
-    assert len(sent) == failed_vote
-    assert (out["status"], out["stage"]) == ("UNAVAILABLE", stage)
-    assert out["reason"] == f"OLLAMA_HTTP_{code}"
-    assert out["proposal"] is out["replay"] is None
-    assert out["public_route"] == "BLOCKED" and out["advisory"] is True
-    assert sum(x is not None for x in out["usage"].values()) == failed_vote - 1
-    assert dag.payloads[-1]["reason"] == out["reason"]
-    assert dag.verify_chain()["ok"]
-    rendered = json.dumps([out, dag.payloads])
-    for marker in ("private-provider-marker", "private-trace-marker", "ollama.test", "RuntimeError", ANSWER):
-        assert marker not in rendered
-
-
 @pytest.mark.parametrize("reason", [
+    "RuntimeError: Ollama returned HTTP 401",
     "RuntimeError: Ollama returned HTTP 401 with extra text",
     "RuntimeError: Ollama returned HTTP 401\n", "RuntimeError: Ollama returned HTTP 418",
     "Ollama returned HTTP 401", "VOTE_RAISED:RuntimeError", None, [], {},
@@ -1691,3 +1667,92 @@ def test_cpu_rejects_large_composed_prompt_and_releases_slot(monkeypatch):
     assert result["reason"] == "READER_PROMPT_TOO_LONG"
     assert result["proposal"] is None and not r.calls and sr._CODING_SLOT.acquire(blocking=False)
     sr._CODING_SLOT.release()
+
+
+@pytest.mark.parametrize("at, stage, panel", [
+    (1, "proposer", False), (2, "reader", False),
+    (1, "proposer", True), (2, "reader", True), (3, "panel_reader", True),
+])
+@pytest.mark.parametrize("marker, content, reason", [
+    ("length", "", "REPLY_TRUNCATED"),
+    ("length", "private_piece", "REPLY_TRUNCATED"),
+    ("stop", "   ", "REPLY_EMPTY"),
+    ("private_marker", "private_piece", "REPLY_INVALID"),
+    (401, "private_piece", "OLLAMA_HTTP_401"),
+    (403, "private_piece", "OLLAMA_HTTP_403"),
+    (429, "private_piece", "OLLAMA_HTTP_429"),
+    (503, "private_piece", "OLLAMA_HTTP_503"),
+])
+def test_coding_reply_issue_stops_at_the_failing_role(monkeypatch, at, stage, panel,
+                                                       marker, content, reason):
+    import httpx
+    from packages.inference.src.voters import get_voter
+
+    dag = RecordingDag()
+    monkeypatch.setattr(szl_khipu, "get_dag", lambda *args: dag)
+    sent = []
+    scores = _scores_text([1.0] * 4, [item["id"] for item in sr.CODING_CHECKS])
+
+    def respond(request):
+        data = json.loads(request.content)
+        sent.append(data["model"])
+        if len(sent) == at and isinstance(marker, int):
+            return httpx.Response(marker, text=content, headers={"X-Trace": "private_marker"})
+        text = ANSWER if len(sent) == 1 else scores
+        return httpx.Response(200, json={
+            "model": data["model"].removesuffix(":cloud"), "done": True,
+            "done_reason": marker if len(sent) == at else "stop",
+            "message": {"role": "assistant", "content": content if len(sent) == at else text},
+            "prompt_eval_count": 17, "eval_count": 9,
+        })
+
+    original = sr._coding_lookup
+    transport = httpx.MockTransport(respond)
+
+    def offline(name):
+        voter = original(name)
+        monkeypatch.setitem(vars(voter), "_transport", transport)
+        return voter
+
+    for name in (sr.DEFAULT_PROPOSER_ID, sr.DEFAULT_READER_ID):
+        monkeypatch.setitem(vars(get_voter(name)), "_transport", transport)
+    monkeypatch.setattr(sr, "_coding_lookup", offline)
+    monkeypatch.setenv("A11OY_OLLAMA_URL", "http://ollama.test:11434")
+    monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "1")
+    review = _panel() if panel else sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert len(sent) == at
+    assert (review["status"], review["stage"], review["reason"]) == ("UNAVAILABLE", stage, reason)
+    assert review["proposal"] is None and review["replay"] is None
+    assert review.get("score_token") is None and review["public_route"] == "BLOCKED"
+    rendered = json.dumps([review, dag.payloads])
+    for secret in ("private_marker", "private_piece", "ollama.test", "VoterResponseError", ANSWER):
+        assert secret not in rendered
+    assert sum(v is not None for v in review["usage"].values()) == at - 1
+    payload = dag.payloads[-1]
+    assert (payload["stage"], payload["reason"]) == (stage, reason)
+    assert review["receipt"]["payload_digest"] == szl_khipu.KhipuDAG._digest(payload)
+    assert dag.verify_chain()["ok"]
+
+
+def test_coding_reply_issue_does_not_infer_codes_from_descriptions():
+    for code in (None, [], "provider_detail", "REPLY_TRUNCATED extra",
+                 "OLLAMA_HTTP_401 extra", "OLLAMA_HTTP_401\n", "OLLAMA_HTTP_418"):
+        assert sr._response_issue({"status": "error", "reason": "RuntimeError: Ollama returned HTTP 401",
+                                   "response_issue": code}) is None
+        assert sr._response_issue({"status": "error", "reason": "REPLY_EMPTY",
+                                   "response_issue": code}) is None
+    assert sr._response_issue({"status": "ok", "response_issue": "REPLY_EMPTY"}) is None
+
+
+@pytest.mark.parametrize("role", ["proposer", "reader"])
+def test_ordinary_voter_failures_preserve_generic_receipt_reason(role):
+    class Rejected(StubVoter):
+        async def vote(self, **kwargs):
+            return {"status": "error", "text": None, "reason": "private_detail",
+                    "response_issue": "REPLY_TRUNCATED"}
+
+    dag = RecordingDag()
+    result, _, _, _ = _run(dag=dag, **{role: Rejected("rejected")})
+    assert result["status"] == "UNAVAILABLE"
+    assert result["reason"] == dag.payloads[-1]["reason"] == role.upper() + "_ERROR"
+    assert "private_detail" not in json.dumps(dag.payloads)
