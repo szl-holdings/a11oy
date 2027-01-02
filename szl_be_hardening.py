@@ -857,9 +857,12 @@ def harden(app: Any, organ: str, ns: Optional[str] = None,
             "dsse_live": live,  # legacy sentinel, values unchanged
         }, headers={"Cache-Control": "no-store"})
 
+    # FastAPI dispatches plain def handlers to its bounded worker pool. All
+    # routes sharing the ledger lock must stay off the ASGI loop, including
+    # writes that might wait behind verification. Liveness stays async.
     @app.get(f"{base}/readyz", tags=["health"])
     @app.get("/readyz", tags=["health"])
-    async def _readyz():
+    def _readyz():
         ok, depth, brk = store.verify()
         storage_block = gdw_storage_block()
         ready = ok and storage_block is None
@@ -898,19 +901,19 @@ def harden(app: Any, organ: str, ns: Optional[str] = None,
         return {"echo": body.message, "trace_id": tid, "doctrine": DOCTRINE}
 
     @app.post(f"{hbase}/khipu/append", tags=["khipu"])
-    async def _khipu_append(body: KhipuAppendIn):
+    def _khipu_append(body: KhipuAppendIn):
         rec = store.emit(body.action, body.payload)
         return {"ok": True, "receipt": rec, "backend": store.backend}
 
     @app.get(f"{hbase}/khipu/verify", tags=["khipu"])
-    async def _khipu_verify():
-        ok, depth, brk = store.verify()
+    def _khipu_verify():
+        ok, depth, brk, head = store.verify_with_head()
         return {"ok": ok, "depth": depth, "first_break_seq": brk,
                 "backend": store.backend, "durable": store.backend in ("sqlite", "json"),
-                "head": store.head(), "doctrine": DOCTRINE}
+                "head": head, "doctrine": DOCTRINE}
 
     @app.get(f"{hbase}/khipu/tail", tags=["khipu"])
-    async def _khipu_tail(n: int = 10):
+    def _khipu_tail(n: int = 10):
         n = max(1, min(int(n), 100))
         return {"receipts": store.tail(n), "count": store.count(),
                 "backend": store.backend}
@@ -1202,12 +1205,12 @@ def harden(app: Any, organ: str, ns: Optional[str] = None,
 
     @app.get(f"{abase}/attest/status", tags=["assurance"])
     @app.head(f"{abase}/attest/status", include_in_schema=False)
-    async def _assurance_attest_status():
+    def _assurance_attest_status():
         return _attestation_read_response()
 
     @app.get(f"{abase}/attest", tags=["assurance"])
     @app.head(f"{abase}/attest", include_in_schema=False)
-    async def _assurance_attest():
+    def _assurance_attest():
         return _attestation_read_response()
 
     @app.get(f"{abase}/artifact", tags=["assurance"])
@@ -1235,9 +1238,9 @@ def harden(app: Any, organ: str, ns: Optional[str] = None,
         }
 
     @app.get(f"{base}/forge/ledger", tags=["forge"])
-    async def _forge_ledger():
+    def _forge_ledger():
         led, src = _energy_ledger()
-        ok, depth, brk = store.verify()
+        ok, depth, brk, head = store.verify_with_head()
         energy: Optional[Dict[str, Any]] = None
         energy_measured = False
         if led is not None:
@@ -1279,10 +1282,10 @@ def harden(app: Any, organ: str, ns: Optional[str] = None,
                 "depth": depth,
                 "chain_ok": ok,
                 "first_break_seq": brk,
-                "head": store.head(),
-                "count": store.count(),
+                "head": head,
+                "count": depth,
             },
-            "data_kind": "live" if (energy_measured or store.count() > 0)
+            "data_kind": "live" if (energy_measured or depth > 0)
                          else "structural",
             "doctrine": DOCTRINE,
             "honesty": ("Current MEASURED joules require a live operator with explicit "
