@@ -61,7 +61,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install pytest (stdlib gate + pytest runner; no app deps)
-        run: python3 -m pip install pytest
+        run: python3 -m pip install --require-hashes -r .github/requirements/pytest-offline.txt
 
       - name: Contract tests (fixtures, origin split, labelling, skip-as-green, S12)
         run: >-
@@ -83,7 +83,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install pytest
-        run: python3 -m pip install pytest
+        run: python3 -m pip install --require-hashes -r .github/requirements/pytest-offline.txt
 
       - name: S7 kernel chips must bind to /honest locked_formula_count
         run: python3 -m pytest -q tests/test_investor_smoke_bind.py

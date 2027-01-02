@@ -36,7 +36,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install demo-slice runtime deps (pydantic, cryptography)
-        run: python3 -m pip install --quiet "pydantic>=2" "cryptography>=42"
+        run: python3 -m pip install --quiet --require-hashes -r .github/requirements/gates-minimum.txt
 
       - name: Compile check (tools/*.py and src/)
         run: |
