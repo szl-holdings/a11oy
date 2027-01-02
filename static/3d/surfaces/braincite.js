@@ -100,7 +100,6 @@ function _buildPillars() {
 }
 
 function _disposePillars() {
-  const THREE = _THREE;
   _pillars.forEach((o) => {
     if (o.parent) o.parent.remove(o);
     if (o.geometry && o.geometry.dispose) o.geometry.dispose();

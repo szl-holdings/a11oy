@@ -55,7 +55,6 @@ const EP = "https://szlholdings-killinchu.hf.space/api/killinchu/v1/agentcoh/syn
 // data-viz hues — purple BANNED
 const C_SHARED = 0x5b8dee;  // lattice-blue (Shared / Exclusive lane + naive cost bar)
 const C_MOD    = 0x8a6bff;  // violet-blue (Modified writer lane + invalidation flash — data-viz only)
-const C_ACCENT = 0x3af4c8;  // proof-teal (MESI cost bar / invariant-PASS accent)
 const C_DIM    = 0x42505d;  // grey (Invalid lane / degraded / no-live-data)
 const C_GRID   = 0x1b3a44;  // floor / link colour
 
@@ -263,7 +262,6 @@ function _onFrame() {
 // overlay
 // =============================================================================
 function _buildOverlay() {
-  const ctx = _ctx;
   _overlay = document.createElement("div");
   Object.assign(_overlay.style, {
     position: "absolute", left: "14px", top: "14px", zIndex: "6",

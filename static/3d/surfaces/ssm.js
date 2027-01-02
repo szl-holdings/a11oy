@@ -235,7 +235,6 @@ function _trajToPoints(traj) {
 
 function _updateRibbons() {
   const live = S.state === "live";
-  const THREE = _THREE;
 
   const realPts = live ? _trajToPoints(S.trajReal) : _emptyRibbonPoints();
   const complexPts = live ? _trajToPoints(S.trajComplexMag) : _emptyRibbonPoints();
@@ -411,7 +410,6 @@ function _tok(s) {
   return "\u2026";
 }
 
-function fx(v, d) { return typeof v === "number" ? v.toFixed(d) : "\u2014"; }
 function fexp(v) { return typeof v === "number" ? v.toExponential(3) : "\u2014"; }
 function _set(id, v) { if (_el[id]) _el[id].textContent = v; }
 

@@ -67,7 +67,6 @@ const CELL_GAP   = 1.05;   // world-units between artifact cells
 const MAX_SIDE   = 12;     // cap on grid side length rendered (n x n cells)
 const PILLAR_W   = 0.66;   // cell pillar footprint
 const PILLAR_MAXH = 4.0;   // max pillar height at peak local pressure
-const ABL_LEN    = 6.0;    // world-length of the ablation bar pair along X
 const AGENT_ORBIT = 5.4;   // radius agents orbit the artifact at (visual only)
 const MAX_AGENTS = 32;     // cap on agent motes rendered
 

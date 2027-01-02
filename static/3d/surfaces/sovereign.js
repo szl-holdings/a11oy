@@ -34,7 +34,6 @@ const C_DOWN   = 0x5a6570; // grey (UNAVAILABLE)
 const C_STAGEA = 0x8fdcff; // light blue (Stage A — system-prompt derivative NOW)
 const C_STAGEB = 0xe8c074; // gold (Stage B — real LoRA, roadmap)
 const C_SEAL   = 0x8a6bff; // blue-violet (receipt seal ring — advisory, NOT purple/green)
-const C_EDGE   = 0x1b3a44;
 
 const CORE_R = 0.9, ORBIT_R = 3.2, SEAL_R = 2.15;
 

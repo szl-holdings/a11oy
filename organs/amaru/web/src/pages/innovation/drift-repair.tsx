@@ -4,7 +4,7 @@ import { RELAY_MAPPINGS, RELAY_SOURCES, RELAY_MODELS } from '@/data/fabric';
 import { useInnovationStore } from '@/lib/innovation-store';
 import { FabricHeader, FabricCard, FabricStat, FabricDrawer, SeverityChip, GovernanceDot } from '@/components/fabric/primitives';
 import { Badge, Button } from '@/components/ui';
-import { ArrowLeft, AlertTriangle, CheckCircle, XCircle, GitBranch, Zap } from 'lucide-react';
+import { ArrowLeft, CheckCircle, XCircle, GitBranch, Zap } from 'lucide-react';
 import { wash } from '@/lib/utils';
 
 type ProposalStatus = 'pending' | 'approved' | 'deferred' | 'blocked';

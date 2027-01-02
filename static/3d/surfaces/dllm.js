@@ -58,7 +58,6 @@ const EP_FALLBACK = "https://szlholdings-killinchu.hf.space/api/killinchu/v1/dll
 const C_MASKED  = 0x3a4149;  // grey — still-masked token (pre-denoise)
 const C_UNMASK  = 0x5b8dee;  // lattice-blue — committed/unmasked token
 const C_RECENT  = 0x8a6bff;  // violet-blue — unmasked THIS round (active highlight)
-const C_DIM     = 0x42505d;  // grey (degraded / no-live-data)
 const C_ACCENT  = 0x3af4c8;  // proof-teal accent (HUD / round marker)
 const C_GRID    = 0x1b3a44;  // floor / link colour
 
@@ -249,7 +248,7 @@ function _lightCell(i, recent) {
   const c = recent ? C_RECENT : C_UNMASK;
   m.material.color.setHex(c);
   m.material.emissive.setHex(c);
-  m.material.emissiveIntensity = recent ? 0.7 : 0.35;
+  m.material.emissiveIntensity = 0.7;
   m.material.opacity = 1.0;
   m._recentTick = 3; // frames-ish counter handled in _onFrame settle pass
 }
@@ -291,7 +290,6 @@ function _onFrame() {
 // overlay
 // =============================================================================
 function _buildOverlay() {
-  const ctx = _ctx;
   _overlay = document.createElement("div");
   Object.assign(_overlay.style, {
     position: "absolute", left: "14px", top: "14px", zIndex: "6",

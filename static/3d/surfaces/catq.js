@@ -56,7 +56,6 @@ const C_POS      = 0x3af4c8;  // proof-teal (+1 weight -> add)
 const C_NEG      = 0x5b8dee;  // lattice-blue (-1 weight -> subtract)
 const C_LEARNED  = 0x8a6bff;  // violet-blue (learned-threshold / calibration accent)
 const C_ZERO     = 0x5a6570;  // grey (0 weight -> skip / structured sparsity)
-const C_DIM      = 0x42505d;  // grey (degraded / no-live-data)
 const C_GRID     = 0x1b3a44;  // floor / link colour
 
 // histogram layout geometry
@@ -313,7 +312,6 @@ function _onFrame() {
 // overlay
 // =============================================================================
 function _buildOverlay() {
-  const ctx = _ctx;
   _overlay = document.createElement("div");
   Object.assign(_overlay.style, {
     position: "absolute", left: "14px", top: "14px", zIndex: "6",

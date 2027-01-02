@@ -229,7 +229,6 @@ function _updateRibbon() {
     }
     const [byteIdx, hBits] = series[i];
     const h = Math.max(0.02, (hBits / maxH) * 2.4 * HEIGHT_SCALE);
-    const isBoundary = boundarySet.has(byteIdx);
 
     mesh.visible = true;
     mesh.scale.y = Math.max(h, 0.02);
@@ -307,7 +306,6 @@ function _onFrame() {
 // overlay
 // =============================================================================
 function _buildOverlay() {
-  const ctx = _ctx;
   _overlay = document.createElement("div");
   Object.assign(_overlay.style, {
     position: "absolute", left: "14px", top: "14px", zIndex: "6",

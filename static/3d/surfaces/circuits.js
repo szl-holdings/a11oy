@@ -51,7 +51,6 @@ const C_FEATURE = 0x5b8dee;  // lattice-blue (feature node / edge)
 const C_LOGIT   = 0x3af4c8;  // proof-teal (output logit / top-causal accent)
 const C_EMB     = 0xd9b46a;  // amber (input embedding node)
 const C_ERROR   = 0x5a6570;  // grey (transcoder-error node)
-const C_DIM     = 0x42505d;  // grey (degraded / no-live-data)
 const C_GRID    = 0x1b3a44;  // floor / link colour
 
 const LAYER_GAP = 2.2;   // world-units of vertical spacing between layers
@@ -141,7 +140,6 @@ function _onCircuits(j) {
 // graph geometry — rebuilt on each live snapshot (bounded node/edge counts)
 // =============================================================================
 function _disposeGraph() {
-  const THREE = _THREE;
   _nodeMesh.forEach((m) => { try { m.geometry.dispose(); m.material.dispose(); _group.remove(m); } catch (_) {} });
   _edgeLine.forEach((l) => { try { l.geometry.dispose(); l.material.dispose(); _group.remove(l); } catch (_) {} });
   _nodeMesh = []; _edgeLine = []; _nodePos = {};

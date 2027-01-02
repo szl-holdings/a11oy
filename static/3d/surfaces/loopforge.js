@@ -19,7 +19,7 @@ const EP_METRICS   = "/api/a11oy/v1/loopforge/metrics";
 
 const C_HUB = 0x3af4c8, C_ACCEPT = 0xe8c074, C_PROPOSE = 0x5b8dee, C_REJECT = 0x5a6570,
       C_TOKEN = 0x8fb3bd, C_RING_OK = 0x3af4c8, C_RING_NO = 0x42505d,
-      C_FLAG = 0xd98a3a, C_DANGER = 0xff6b6b, C_EDGE = 0x1b3a44, C_BLACK = 0x000000;
+      C_FLAG = 0xd98a3a, C_DANGER = 0xff6b6b, C_BLACK = 0x000000;
 
 const FLAG_CLASSES = {
   error:{color:C_DANGER,label:"ERROR (unflagged bug)"}, injection:{color:C_DANGER,label:"injection (prompt injection)"},

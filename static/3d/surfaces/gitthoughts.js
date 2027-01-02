@@ -74,7 +74,6 @@ const C_ONLYA   = 0x5b8dee;  // lattice-blue (diff: only-A commits)
 const C_SHARED  = 0x8a6bff;  // violet-blue  (diff: shared commits)
 const C_ONLYB   = 0x3af4c8;  // proof-teal   (diff: only-B commits)
 const C_MERGE   = 0x3af4c8;  // proof-teal   (merged commit count)
-const C_DIM     = 0x42505d;  // grey (degraded / no-live-data)
 
 // layout geometry
 const TREE_DY   = 1.5;    // vertical world-units per tree depth level

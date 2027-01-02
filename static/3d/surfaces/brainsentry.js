@@ -28,7 +28,6 @@ const C_LOW = 0x3af4c8;    // REVIEW-LOW
 const C_INFO = 0x6b7580;   // INFORMATIONAL
 const C_BASE = 0x2a3138;
 
-const PRI_COLORS = [C_CRIT, C_HIGH, C_MED, C_LOW, C_INFO];
 
 let _ctx = null, _stage = null, _THREE = null;
 let _group = null, _bars = [], _base = null;

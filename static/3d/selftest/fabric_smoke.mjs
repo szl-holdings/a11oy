@@ -15,7 +15,6 @@
 // Exit 0 + prints "FABRIC_SMOKE_OK n/n" on success; non-zero on any failed check.
 // 0 runtime CDN; pure node stdlib + the authored module.
 
-import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 

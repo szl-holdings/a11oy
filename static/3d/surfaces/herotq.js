@@ -65,13 +65,11 @@ const C_BEFORE = 0x5b8dee;  // lattice-blue (raw Hessian spectrum / raw weight)
 const C_AFTER  = 0x3af4c8;  // proof-teal   (transformed spectrum / HeRo-Q recon)
 const C_NAIVE  = 0x8a6bff;  // violet-blue  (naive quantized reconstruction / naive bar)
 const C_DIM    = 0x42505d;  // grey (degraded / no-live-data)
-const C_ZERO   = 0x5a6570;  // grey (near-zero / axis)
 const C_GRID   = 0x1b3a44;  // floor / link colour
 
 // layout geometry
 const SPEC_X0   = -6.0;   // spectrum panel origin x
 const SPEC_DX   = 0.34;   // world-units per eigenvalue bar
-const SPEC_YSC  = 0.16;   // world-units per unit eigenvalue (log-ish handled in code)
 const SPEC_BW   = 0.14;   // spectrum bar footprint
 const W_X0      = -3.2;   // weight-line panel origin x
 const W_DX      = 0.22;   // world-units per weight coordinate

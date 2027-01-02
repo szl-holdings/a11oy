@@ -59,7 +59,6 @@ const EP = "https://szlholdings-killinchu.hf.space/api/killinchu/v1/moe/route?se
 // data-viz hues — purple BANNED
 const C_UNDER   = 0x5b8dee;  // lattice-blue (under-loaded expert peaks)
 const C_BALANCE = 0x3af4c8;  // proof-teal (balanced / at-or-above-mean expert peaks)
-const C_ACCENT  = 0x8a6bff;  // violet-blue (HUD accent only — not used as a bar colour)
 const C_DIM     = 0x42505d;  // grey (degraded / no-live-data)
 const C_GRID    = 0x1b3a44;  // floor / link colour
 

@@ -223,7 +223,6 @@ function _linX(k, kMax) {
 }
 
 function _updateCurves() {
-  const THREE = _THREE;
   const live = S.state === "live";
 
   // --- pass@N curve ---

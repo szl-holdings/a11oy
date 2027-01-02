@@ -51,8 +51,6 @@ const C_CORE   = 0x3af4c8; // proof-teal (gate core)
 const C_PASS   = 0x3af4c8; // proof-teal (passed case)
 const C_REFUSE = 0xe8c074; // gold (red-team case correctly refused)
 const C_FAIL   = 0x5a6570; // grey (failed case)
-const C_DIM    = 0x42505d; // grey (degraded / no-live-data)
-const C_EDGE   = 0x1b3a44;
 
 const RING_R = 3.0, ARC_R = 5.4, CORE_R = 0.62;
 
@@ -97,7 +95,7 @@ function mount(ctx){
   return { id:ID, started:true };
 }
 
-function _readLabel(j){ const l=(j&&j.honesty_label!=null)?j.honesty_label:(j&&j.label!=null?j.label:"MODELED"); return String(l).toUpperCase(); }
+function _readLabel(j){ const l=(j.honesty_label!=null)?j.honesty_label:(j.label!=null?j.label:"MODELED"); return String(l).toUpperCase(); }
 
 function _onSuites(j){
   if(!j||!Array.isArray(j.suites)) return;
@@ -291,7 +289,7 @@ function _pct(x){ return x==null?"—":(x<=1?(x*100).toFixed(1)+"%":String(x)); 
 
 function _paintOverlay(){
   if(!_overlay)return;
-  const missing=(S.state==="missing"||S.state==="error"); const deg=missing||(S.state==="degraded");
+  const missing=(S.state==="missing"||S.state==="error");
   if(_show) _show.setChip("label",S.label||"MODELED");
   if(missing&&!S.cases.length){
     ["ea-suite","ea-model","ea-cases","ea-acc","ea-correct","ea-refuse","ea-honest","ea-control","ea-lambda","ea-sign","ea-forum"]

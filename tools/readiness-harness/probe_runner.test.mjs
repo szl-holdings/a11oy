@@ -16,7 +16,6 @@ import {
   resolveVerdictOutPath,
   retainAwaitFailure,
   summarizeReleaseGate,
-  validateRouterStatsSemantic,
   validateSchema,
   withSourceRevisionBracket,
 } from "./probe_runner.mjs";

@@ -38,7 +38,6 @@ const C_OK     = 0x3af4c8;  // proof-teal — an entry plate on an INTACT chain
 const C_MID    = 0x5b8dee;  // lattice-blue — neutral plate / verified rung
 const C_WARN   = 0x8a6bff;  // violet-blue — attention (a broken link)
 const C_CONJ   = 0x5a6570;  // GREY — broken/degraded floor — never green
-const C_BASE   = 0x1b3a44;  // dim base grid
 
 const MAX_PLATES = 24;
 

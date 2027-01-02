@@ -60,7 +60,6 @@ const C_GRID     = 0x1b3a44;  // floor / link colour
 const MAX_TOKENS   = 256;  // cap on seq_len positions rendered along the spine
 const SPINE_LEN    = 22;   // world-units the full spine spans along X
 const SUMMARY_Y    = 1.6;  // height above spine for compression summary tokens
-const WINDOW_Z     = 0.0;  // spine sits at z=0; selected blocks nudge +z, summaries -z visually via y
 
 let _stage = null, _THREE = null, _ctx = null, _group = null, _show = null;
 let _frameReg = false, _polls = [], _el = {}, _badge = null;

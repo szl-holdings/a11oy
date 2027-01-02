@@ -58,7 +58,6 @@ const C_ABOVE   = 0x3af4c8;  // proof-teal (above-mean / positive-advantage samp
 const C_BELOW   = 0x5a6570;  // grey (below-mean / negative-advantage sample)
 const C_DIM     = 0x42505d;  // grey (degraded / no-live-data)
 const C_GRID    = 0x1b3a44;  // floor / link colour
-const C_KL      = 0x8a6bff;  // NOTE: reserved slot unused — see doctrine note below
 
 // Doctrine v11 colour scope: purple (any hue) is BANNED — the KL-tether line
 // below intentionally uses lattice-blue (dimmed), never the 0x8a6bff constant

@@ -53,7 +53,6 @@ const EP = "/api/a11oy/v1/frontier/supplychain";
 // data-viz hues — purple BANNED, no green
 const C_BODY    = 0x5b8dee;  // lattice-blue (pipeline body / L2 modeled)
 const C_PACKET  = 0x3af4c8;  // proof-teal (provenance packet / L1 earned / MEASURED pulse)
-const C_MARKER  = 0x8a6bff;  // violet-blue (data-viz marker)
 const C_DIM     = 0x42505d;  // grey (pending / L3 roadmap / greyed signature / STUB)
 const C_GRID    = 0x1b3a44;  // floor / link colour
 

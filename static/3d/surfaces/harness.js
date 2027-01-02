@@ -32,7 +32,6 @@ const C_AVAIL = 0x39d3c4;   // available profile — teal
 const C_UNAVAIL = 0x8a6a3a; // unavailable — dim gold
 const C_MODEL = 0xe8c074;   // target model core — gold
 const C_BEAM = 0x6fb1ff;    // apply beam — blue
-const C_DIM = 0x4a5a68;
 
 let _stage = null, _THREE = null, _ctx = null;
 let _group = null, _overlay = null, _frameReg = false;

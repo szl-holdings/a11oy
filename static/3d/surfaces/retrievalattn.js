@@ -244,7 +244,7 @@ function _updateStream() {
     //   retrieval-only  -> proof-teal   (MATCH recovered it)
     //   edm-only tail   -> amber        (decay rescued the recent tail)
     //   dropped         -> grey         (no policy short of dense reaches it)
-    let col = C_DROP, glow = 0.15, y = BASE_Y;
+    let col, glow, y;
     const sim = typeof rec.sim === "number" ? rec.sim : 0;
     if (rec.in_window) {
       col = C_WIN; glow = 0.4; y = BASE_Y + 0.5;
