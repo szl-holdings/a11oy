@@ -230,8 +230,7 @@ jobs:
           SZL_PW_DEB_CACHE: ~/.cache/szl-chromium-debs
         working-directory: tools/readiness-harness
         run: |
-          npm init -y >/dev/null 2>&1 || true
-          npm install --no-save @playwright/test
+          npm ci --ignore-scripts --no-audit --no-fund
           bash "$GITHUB_WORKSPACE/.github/scripts/install_playwright_chromium.sh" npx playwright
       - name: Save Chromium OS packages for later jobs
         if: success() && steps.chromium-debs.outputs.cache-hit != 'true'
