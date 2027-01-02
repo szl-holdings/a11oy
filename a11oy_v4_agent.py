@@ -224,18 +224,13 @@ class AgentAskRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 def _build_agent_html() -> str:
-    """Build the /agent HTML page with voter checkboxes."""
+    """Show the read-only catalog. Never send a prompt to a retired voter."""
     voters = get_all_voters()
 
     rows = ""
     for v in voters:
-        avail = v.is_available()
         is_sovereign = v.VOTER_ID == SOVEREIGN_VOTER_ID
-        dot_color = "#39d98a" if is_sovereign and avail else ("#ffcc66" if avail else "#556677")
-        dot_title = ("RETIRED: legacy voter inference unavailable" if is_sovereign else
-                     "BLOCKED — hard budget admission unavailable" if avail else
-                     "env var not set — unavailable")
-        status_cls = "available" if is_sovereign and avail else "unavailable"
+        state = "RETIRED" if is_sovereign else "BLOCKED"
         bfcl = f" · BFCL {v.BFCL_SCORE}" if v.BFCL_SCORE else ""
         ctx = v.CONTEXT_WINDOW
         ctx_text = f"{ctx:,}" if isinstance(ctx, int) and ctx > 0 else "UNKNOWN"
@@ -243,12 +238,12 @@ def _build_agent_html() -> str:
         disabled_attr = ('checked disabled title="Legacy default retained in catalog: inference RETIRED"' if is_sovereign
                          else f'disabled title="BLOCKED pending hard budget admission · {tooltip}"')
         rows += f"""
-        <div class="voter-row {status_cls}">
+        <div class="voter-row">
           <label>
             <input type="checkbox" class="voter-cb" name="voters" value="{v.VOTER_ID}" {disabled_attr}/>
-            <span class="status-dot" style="background:{dot_color}" title="{dot_title}"></span>
+            <span class="status-dot" aria-hidden="true"></span>
             <span class="voter-label" title="{tooltip}">{v.VOTER_ID}</span>
-            <span class="voter-meta">{v.PROVIDER}</span>
+            <span class="voter-meta">{state}</span>
           </label>
         </div>"""
 
@@ -275,64 +270,44 @@ def _build_agent_html() -> str:
   header .sub{{color:var(--dim);font-size:13px;margin-top:4px}}
   .badge{{display:inline-block;font-family:var(--mono);font-size:11px;padding:2px 8px;
     border:1px solid var(--line);border-radius:6px;color:var(--dim);margin-left:6px}}
-  .wrap{{max-width:1060px;margin:0 auto;padding:24px;display:grid;gap:20px;grid-template-columns:1fr 2fr}}
-  .col-full{{grid-column:1/-1}}
+  .wrap{{max-width:1060px;margin:0 auto;padding:24px;display:grid;gap:20px;align-items:start;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+  a{{color:var(--acc)}}
+  .card p{{color:var(--dim);font-size:14px}}
   .card{{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}}
   .card h2{{margin:0 0 12px;font-size:15px;letter-spacing:.2px}}
   label{{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px}}
-  textarea,input[type=text]{{width:100%;background:var(--panel2);border:1px solid var(--line);
-    color:var(--ink);border-radius:8px;padding:10px;font-family:var(--mono);font-size:13px}}
-  textarea{{min-height:80px;resize:vertical}}
   button{{background:var(--acc);color:#03201d;border:0;border-radius:8px;padding:11px 16px;
     font-weight:700;cursor:pointer;font-size:14px;margin-top:14px}}
   button:disabled{{opacity:.5;cursor:not-allowed}}
   .voter-row{{padding:6px 0;border-bottom:1px solid var(--line);display:flex;align-items:center}}
-  .voter-row label{{display:flex;align-items:center;gap:8px;cursor:pointer;margin:0;color:var(--ink)}}
-  .voter-row.unavailable .voter-label{{color:var(--dim)}}
-  .status-dot{{display:inline-block;width:8px;height:8px;border-radius:50%;flex-shrink:0}}
-  .voter-label{{font-family:var(--mono);font-size:13px;font-weight:600}}
-  .voter-meta{{font-size:11px;color:var(--dim);margin-left:4px}}
-  .sovereign-badge{{font-size:10px;background:rgba(79,209,197,.15);color:var(--acc);
-    border:1px solid var(--acc);border-radius:4px;padding:1px 5px;margin-left:4px}}
+  .voter-row label{{display:flex;align-items:center;gap:8px;cursor:default;margin:0;color:var(--ink);width:100%}}
+  .status-dot{{background:var(--dim);width:7px;height:7px;border-radius:50%;flex-shrink:0}}
+  .voter-label{{font-family:var(--mono);font-size:13px;font-weight:600;overflow-wrap:anywhere}}
+  .voter-meta{{font:11px var(--mono);color:var(--warn);margin-left:auto}}
   input[type=checkbox]{{accent-color:var(--acc);width:14px;height:14px;flex-shrink:0}}
-  .result-box{{background:var(--panel2);border:1px solid var(--line);border-radius:8px;
-    padding:14px;font-family:var(--mono);font-size:12px;white-space:pre-wrap;
-    word-break:break-word;min-height:120px;color:var(--ink)}}
-  .voter-responses{{display:grid;gap:10px;margin-top:16px}}
-  .vr-card{{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px}}
-  .vr-header{{display:flex;gap:8px;align-items:center;margin-bottom:6px}}
-  .vr-id{{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--acc)}}
-  .status-pill{{font-family:var(--mono);font-size:10px;padding:2px 6px;border-radius:4px}}
-  .status-pill.ok{{background:rgba(57,217,138,.15);color:var(--pass)}}
-  .status-pill.unavailable{{background:rgba(255,107,107,.15);color:var(--rej)}}
-  .status-pill.error{{background:rgba(255,204,102,.15);color:var(--warn)}}
-  .vr-text{{font-size:11px;color:var(--dim);white-space:pre-wrap}}
-  .lambda-bar{{margin-top:16px;padding:10px;background:var(--panel2);border:1px solid var(--line);border-radius:8px}}
-  .lambda-score{{font-size:22px;font-weight:700;color:var(--acc);font-family:var(--mono)}}
   .foot{{color:var(--dim);font-size:11px;padding:14px 26px;border-top:1px solid var(--line);font-family:var(--mono)}}
-  @media(max-width:820px){{.wrap{{grid-template-columns:1fr}}}}
+  @media(max-width:820px){{.wrap{{grid-template-columns:minmax(0,1fr);padding:14px}}
+    .wrap>section{{grid-row:1}}}}
 </style>
 </head>
 <body>
 <header>
   <h1>a11oy · Governed Agent
     <span class="badge">Legacy voter retired</span>
-    <span class="badge">Λ-aggregator</span>
     <span class="badge">Doctrine v11</span>
   </h1>
   <div class="sub">
     The legacy <strong>{SOVEREIGN_VOTER_ID}</strong> generation route is retired.
     This catalog retains its identity with an unavailable result; this page does
-    not provide model inference. Use the
-    <a href="/command-centre#cpu-work">Atelier CPU-lab form</a> with operator
-    authentication and explicit public-prompt acknowledgement for a new request.
+    not provide model inference. After confirming the catalog, a new request in the
+    Atelier CPU-lab form requires operator authentication and explicit public-prompt acknowledgement.
     Additional fan-out remains BLOCKED until hard budget and concurrency admission
     is available; a provider token or operator credential alone does not enable it.
   </div>
 </header>
 
 <div class="wrap">
-  <!-- Left: voter selector + prompt -->
+  <!-- Catalog membership does not grant admission. -->
   <div>
     <div class="card">
       <h2>Voter catalog <span class="badge" style="font-size:10px">{VOTER_COUNT} listed · legacy generation retired</span></h2>
@@ -342,111 +317,80 @@ def _build_agent_html() -> str:
     </div>
   </div>
 
-  <!-- Right: prompt + results -->
-  <div>
-    <div class="card">
-      <h2>Legacy request (inference unavailable)</h2>
-      <label for="prompt-input">Prompt</label>
-      <textarea id="prompt-input" placeholder="Enter your prompt…">Hello — which model are you and what can you do?</textarea>
-      <label for="system-input">System prompt (optional)</label>
-      <textarea id="system-input" style="min-height:40px" placeholder="You are a helpful assistant."></textarea>
-      <button id="btn-ask" onclick="doAsk()">Check retired voter</button>
-      <span id="ask-status" style="font-family:var(--mono);font-size:12px;color:var(--dim);margin-left:10px"></span>
-    </div>
-
-    <div class="card" id="result-card" style="display:none">
-      <h2>Λ-aggregator result</h2>
-      <div class="lambda-bar">
-        <div style="font-size:12px;color:var(--dim);margin-bottom:4px">Winner · Λ score</div>
-        <div class="lambda-score" id="lambda-winner">—</div>
-        <div id="lambda-score-val" style="font-family:var(--mono);font-size:12px;color:var(--dim)"></div>
-      </div>
-      <div style="margin-top:14px;font-size:12px;color:var(--dim)">Voter responses</div>
-      <div class="voter-responses" id="voter-responses"></div>
-      <details style="margin-top:12px">
-        <summary style="cursor:pointer;color:var(--acc);font-size:13px">Full JSON response + Khipu receipt</summary>
-        <pre id="full-json" style="white-space:pre-wrap;font-family:var(--mono);font-size:10px;color:var(--dim);margin:8px 0"></pre>
-      </details>
-    </div>
-  </div>
+  <!-- The check is read-only. No user input, execution or forwarding. -->
+  <section class="card" aria-labelledby="check-heading">
+    <h2 id="check-heading">Check voter status</h2>
+    <p>This page reads the catalog only. It never sends prompts or requests a receipt.</p>
+    <button type="button" id="check-catalog">Check retired voter</button>
+    <p id="voter-responses" role="status" aria-live="polite" aria-atomic="true">Catalog not checked yet.</p>
+    <a hidden id="cpu-lab">Open the Atelier CPU-lab form</a>
+    <noscript>JavaScript is required to refresh the catalog. Inference remains disabled.</noscript>
+  </section>
 </div>
 
-<div class="foot">
-  Doctrine v11 LOCKED 749/14/163 · Λ = Conjecture 1 (NOT a theorem; 163 sorries) ·
-  {SOVEREIGN_VOTER_ID} RETIRED · other fan-out BLOCKED · Co-Authored-By: Perplexity Computer Agent
-</div>
+<div class="foot">Doctrine v11 LOCKED · {SOVEREIGN_VOTER_ID} RETIRED · Other voters BLOCKED</div>
 
 <script>
-async function doAsk() {{
-  const btn = document.getElementById("btn-ask");
-  const status = document.getElementById("ask-status");
-  btn.disabled = true;
-  status.textContent = " asking…";
+function validCatalog(data, ids) {{
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  if (data.count !== ids.length || data.sovereign_default !== 'khipu-gguf') return false;
+  const voters = data.voters;
+  if (!Array.isArray(voters) || voters.length !== ids.length) return false;
+  const seen = new Set();
+  for (const voter of voters) {{
+    if (!voter || typeof voter !== 'object' || Array.isArray(voter)) return false;
+    const id = voter.voter_id;
+    if (typeof id !== 'string' || seen.has(id) || !ids.includes(id)) return false;
+    seen.add(id);
+    if (id === 'khipu-gguf') {{
+      if (voter.status !== 'unavailable' || voter.state !== 'RETIRED'
+          || voter.requires_operator !== false || voter.anonymous_permitted !== true
+          || voter.hard_budget_admission !== null) return false;
+      const s = voter.successor;
+      if (!s || typeof s !== 'object' || Array.isArray(s)) return false;
+      if (s.ui !== '/command-centre#cpu-work'
+          || s.path !== '/api/a11oy/v1/atelier/cpu-lab/turn' || s.method !== 'POST'
+          || s.operator_authentication_required !== true || s.public_share_acknowledged !== true
+          || s.automatic_forwarding !== false || s.declared !== 'PUBLIC'
+          || s.authority !== 'PROPOSAL_ONLY' || s.grounding_required !== true) return false;
+    }} else if (voter.status !== 'BLOCKED'
+          || voter.requires_operator !== true || voter.anonymous_permitted !== false
+          || voter.hard_budget_admission !== 'UNAVAILABLE') return false;
+  }}
+  return seen.size === ids.length;
+}}
 
-  const prompt = document.getElementById("prompt-input").value.trim();
-  const system = document.getElementById("system-input").value.trim() || null;
-
-  // Collect checked voters (exclude disabled sovereign)
-  const cbs = document.querySelectorAll(".voter-cb:not([disabled]):checked");
-  const voters = ["{SOVEREIGN_VOTER_ID}", ...Array.from(cbs).map(cb => cb.value)];
-
+async function checkCatalog() {{
+  const button = document.getElementById("check-catalog");
+  if (button.disabled) return;
+  const status = document.getElementById("voter-responses");
+  const link = document.getElementById("cpu-lab");
+  link.hidden = true;
+  link.removeAttribute("href");
+  button.disabled = true;
+  status.textContent = "Checking the catalog…";
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
   try {{
-    const res = await fetch("/api/a11oy/v4/agent/ask", {{
-      method: "POST",
-      headers: {{"content-type": "application/json"}},
-      body: JSON.stringify({{ prompt, system, voters }})
+    const response = await fetch("/api/a11oy/v4/agent/voters", {{
+      method: "GET", cache: "no-store", redirect: "error", signal: controller.signal
     }});
-    const j = await res.json();
-
-    // Λ result
-    document.getElementById("result-card").style.display = "block";
-    const agg = j.aggregator || {{}};
-    const winnerId = agg.winner_id || "—";
-    const winnerScore = agg.lambda_score != null ? agg.lambda_score.toFixed(6) : "—";
-    document.getElementById("lambda-winner").textContent = winnerId + " · Λ=" + winnerScore;
-    document.getElementById("lambda-score-val").textContent =
-      "Conjecture 1 (NOT a theorem; 163 sorries)";
-
-    // Voter response cards
-    const vr = document.getElementById("voter-responses");
-    vr.replaceChildren();
-    (j.votes || []).forEach(v => {{
-      const pillClass = v.status === "ok" ? "ok" : (v.status === "unavailable" ? "unavailable" : "error");
-      const card = document.createElement("div");
-      card.className = "vr-card";
-      const header = document.createElement("div");
-      header.className = "vr-header";
-      const id = document.createElement("span");
-      id.className = "vr-id";
-      id.textContent = String(v.voter_id ?? "");
-      const pill = document.createElement("span");
-      pill.className = "status-pill " + pillClass;
-      pill.textContent = String(v.status ?? "");
-      header.appendChild(id);
-      header.appendChild(pill);
-      if (v.latency_ms != null) {{
-        const latency = document.createElement("span");
-        latency.style.cssText = "font-size:10px;color:var(--dim)";
-        latency.textContent = String(v.latency_ms) + "ms";
-        header.appendChild(latency);
-      }}
-      const body = document.createElement("div");
-      body.className = "vr-text";
-      body.textContent = v.status === "ok"
-        ? String(v.text ?? "").slice(0, 400) : String(v.reason ?? "");
-      card.appendChild(header);
-      card.appendChild(body);
-      vr.appendChild(card);
-    }});
-
-    document.getElementById("full-json").textContent = JSON.stringify(j, null, 2);
-    status.textContent = "";
-  }} catch(e) {{
-    status.textContent = " error: " + e;
+    if (response.status !== 200 || (response.headers.get("content-type") || "")
+        .split(";")[0].trim().toLowerCase() !== "application/json") throw new Error();
+    const ids = Array.from(document.querySelectorAll(".voter-cb"), node => node.value);
+    const data = await response.json();
+    if (controller.signal.aborted || !validCatalog(data, ids)) throw new Error();
+    status.textContent = "Retirement confirmed. All other voters are blocked. No inference ran.";
+    link.href = "/command-centre#cpu-work";
+    link.hidden = false;
+  }} catch {{
+    status.textContent = "Catalog unavailable or changed. Inference remains disabled here.";
   }} finally {{
-    btn.disabled = false;
+    clearTimeout(timer);
+    button.disabled = false;
   }}
 }}
+document.getElementById("check-catalog").addEventListener("click", checkCatalog);
 </script>
 </body>
 </html>"""
@@ -504,7 +448,7 @@ async def _handle_voters(request: Request) -> JSONResponse:
             "input": VOTER_INPUT_SCHEMA,
             "output": VOTER_OUTPUT_SCHEMA,
         },
-    })
+    }, headers={"Cache-Control": "no-store"})
 
 
 async def _handle_ask(request: Request) -> JSONResponse:
