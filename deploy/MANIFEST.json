@@ -3,7 +3,7 @@
   "payloadRoot": "deploy",
   "generator": "scripts/payload_manifest.py",
   "fileCount": 16,
-  "aggregateSha256": "7d16904b2fbb61a394e11efd11e728ab9b09af5b23ea24fd51450b55e6b16bc4",
+  "aggregateSha256": "d98457d7944fad1026725ef4440e5b3134189aa98dd2613f6eb0e9b06168a482",
   "files": [
     {
       "path": "attestations.jsonl",
@@ -82,8 +82,8 @@
     },
     {
       "path": "zarf.yaml",
-      "size": 1792,
-      "sha256": "561215d366afd3c9d29a095845c97c6beee089e64b27849c2ce4e9d5df101bde"
+      "size": 1761,
+      "sha256": "ba00525a6dcd0524701ea1170721a4e9a320f5eaf94a507885eeec2463a04596"
     }
   ]
 }
