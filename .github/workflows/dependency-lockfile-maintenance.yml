@@ -56,26 +56,35 @@ jobs:
           python3 - <<'PY'
           import hashlib, json
           from pathlib import Path
-          files = ['package.json', 'pnpm-lock.yaml', 'package-lock.json']
+          files = ['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml', 'package-lock.json']
           before = {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in files if Path(p).is_file()}
           doc = json.loads(Path('package.json').read_text())
-          assert doc['devDependencies']['js-yaml'] == '^5.4.1'
+          assert doc['devDependencies']['js-yaml'] == '^5.6.1'
           pnpm = doc['pnpm']['overrides']
-          old, new = 'js-yaml@<4.3.1', 'js-yaml@<4.3.2'
+          old, new = 'js-yaml@<4.3.2', 'js-yaml@<4.3.3'
           if old in pnpm:
-              assert pnpm.pop(old) == '4.3.1'
+              assert pnpm.pop(old) == '4.3.2'
           else:
-              assert pnpm.get(new) == '4.3.2'
-          pnpm[new] = '4.3.2'
+              assert pnpm.get(new) == '4.3.3'
+          pnpm[new] = '4.3.3'
           npm = doc['overrides']
-          old, new = 'js-yaml@>=4.0.0 <4.3.1', 'js-yaml@>=4.0.0 <4.3.2'
+          old, new = 'js-yaml@>=4.0.0 <4.3.2', 'js-yaml@>=4.0.0 <4.3.3'
           if old in npm:
-              assert npm.pop(old) == '4.3.1'
+              assert npm.pop(old) == '4.3.2'
           else:
-              assert npm.get(new) == '4.3.2'
-          npm[new] = '4.3.2'
-          assert npm['@istanbuljs/load-nyc-config']['js-yaml'] in ('4.3.1', '4.3.2')
-          npm['@istanbuljs/load-nyc-config']['js-yaml'] = '4.3.2'
+              assert npm.get(new) == '4.3.3'
+          npm[new] = '4.3.3'
+          assert npm['@istanbuljs/load-nyc-config']['js-yaml'] in ('4.3.2', '4.3.3')
+          npm['@istanbuljs/load-nyc-config']['js-yaml'] = '4.3.3'
+          # pnpm 10 also applies the workspace-wide overrides declared in
+          # pnpm-workspace.yaml; bump the identical floor there so the two
+          # override sources cannot disagree after the repair.
+          workspace = Path('pnpm-workspace.yaml')
+          text = workspace.read_text()
+          line_old = '  js-yaml@<4.3.2: 4.3.2\n'
+          line_new = '  js-yaml@<4.3.3: 4.3.3\n'
+          assert text.count(line_old) == 1, text
+          workspace.write_text(text.replace(line_old, line_new))
           # Both committed locks already used browserslist 4.28.8; the
           # conditional 4.28.7 override let npm prune that required closure.
           # Use one exact reviewed version rather than re-solving a range.
@@ -101,16 +110,16 @@ jobs:
           python3 - <<'PY'
           import hashlib, json, os, re, subprocess
           from pathlib import Path
-          allowed = {'package.json', 'pnpm-lock.yaml', 'package-lock.json'}
+          allowed = {'package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml', 'package-lock.json'}
           changed = set(subprocess.check_output(['git','diff','--name-only'], text=True).splitlines())
           assert changed <= allowed, sorted(changed - allowed)
           assert not subprocess.check_output(['git','ls-files','--others','--exclude-standard'], text=True).strip()
           text = Path('pnpm-lock.yaml').read_text()
           versions = set(re.findall(r'^\s+js-yaml@(\d+\.\d+\.\d+):', text, re.M))
-          assert versions and '4.3.2' in versions, versions
+          assert versions and '4.3.3' in versions, versions
           def fixed(version):
               parts = tuple(map(int, version.split('.')))
-              return (parts[0] == 3 and parts >= (3,15,2)) or (parts[0] == 4 and parts >= (4,3,2)) or parts[0] >= 5
+              return (parts[0] == 3 and parts >= (3,15,3)) or (parts[0] == 4 and parts >= (4,3,3)) or parts[0] >= 5
           assert all(fixed(v) for v in versions), versions
           npm_versions = []
           if Path('package-lock.json').is_file():
@@ -119,7 +128,7 @@ jobs:
               assert npm_versions and all(fixed(v) for v in npm_versions), npm_versions
           before = json.loads(Path('/tmp/dependency-before.json').read_text())
           report = {'schema':'szl.dependency-lockfile-repair/v1','source_revision':os.environ['GITHUB_SHA'],
-              'source_branch':os.environ['GITHUB_REF'],'advisory':'GHSA-2883-xcg3-v3hh',
+              'source_branch':os.environ['GITHUB_REF'],'advisory':'GHSA-2xrw-5p2q-h55j',
               'before_sha256':before,'after_sha256':{p:hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in before},
               'changed_files':sorted(changed),'pnpm_js_yaml_versions':sorted(versions),'npm_js_yaml_versions':npm_versions,
               'package_scripts_executed':False,'production_deployment_performed':False,'automatic_merge':False,
@@ -139,7 +148,7 @@ jobs:
           remote="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/$branch" --jq .object.sha)"
           test "$remote" = "$GITHUB_SHA"
           if git diff --quiet; then exit 0; fi
-          git add -- package.json pnpm-lock.yaml
+          git add -- package.json pnpm-workspace.yaml pnpm-lock.yaml
           if test -f package-lock.json; then git add -- package-lock.json; fi
           git -c user.name='github-actions[bot]' \
             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
