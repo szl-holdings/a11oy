@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedBy": "scripts/build_ecosystem_stage_matrix.py",
-  "observedAt": "2026-12-30T02:35:19Z",
+  "observedAt": "2026-12-30T04:25:57Z",
   "doctrine": {
     "noFakeGreen": true,
     "noFakeSignedAssets": true,
@@ -27,7 +27,7 @@
     "githubReadinessEntries": 19,
     "huggingFacePublic": {
       "models": 123,
-      "datasets": 155,
+      "datasets": 156,
       "spaces": 91,
       "kernels": 14
     },
@@ -3255,6 +3255,16 @@
       "unsafeFlags": [],
       "evidenceUrls": [
         "https://huggingface.co/datasets/SZLHOLDINGS/szl-papers-sft-v1"
+      ]
+    },
+    {
+      "id": "SZLHOLDINGS/szl-publications-index",
+      "repoType": "dataset",
+      "stage": "inventory",
+      "private": false,
+      "unsafeFlags": [],
+      "evidenceUrls": [
+        "https://huggingface.co/datasets/SZLHOLDINGS/szl-publications-index"
       ]
     },
     {
