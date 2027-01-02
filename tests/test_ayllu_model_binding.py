@@ -130,11 +130,15 @@ def test_second_brain_is_a_compound_model_not_a_false_weight_claim():
         namespace="braincheck",
         backend_status={
             "forge_profiles": {
+                "catalog_state": "MODEL_CATALOG_OBSERVED",
+                "served_model_count": 1,
                 "profiles": {
                     "BrainNavigator-v1": {
                         "expected_model": "khipu:latest",
                         "served_model": "khipu:latest",
                         "available": True,
+                        "catalog_state": "MODEL_CATALOG_OBSERVED",
+                        "state": "EXACT_TAG_OBSERVED_ARTIFACT_UNBOUND",
                     }
                 }
             }

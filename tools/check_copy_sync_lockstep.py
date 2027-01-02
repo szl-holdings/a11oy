@@ -887,7 +887,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # Read-only wait for the deployed revision after a convergence write.
     ".github/scripts/await_hf_runtime_serving.py": "2fb80ffe94124f359e55166f51e2c24105033348adc624421619a4311d42b98e",
     # Read-only observation after each configuration batch, including deferred writes.
-    ".github/scripts/await_hf_configuration_handover.py": "9bffa2fa0e813c36ccfbe456538a9b2919e106627106b57a796f4c73b559de4b",
+    ".github/scripts/await_hf_configuration_handover.py": "3f4b8f1a49174910d435071e7094f947cf262bc2d5076b599c2484222bf5f5e6",
     # Zero-write post-cutover release admission, bound to private HEAD and canonical store health.
     ".github/scripts/admit_hf_fenced_runtime.py": "7830a217e26aa398e9df098817c8a0a420ce3c73d8452eecc68c4efaa624226d",
     "scripts/configure_hf_series_a_runtime.py": "2a9b18a68acf1648ae883e7c4576ad2bdd2a5c4735c48b39fc5bc1df03da0ef2",
@@ -915,7 +915,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # GitHub SHA), so pin advance proves the source via build_revision and
     # requires space_sha == runtime_sha. Reviewed pin advanced accordingly.
     ".github/scripts/read_execution_pins.py": "cdf98152ae85a61fcc9206175655d52dc9fd2b4805b5df6f30c968a3c66298ea",
-    ".github/scripts/advance_execution_pins.py": "16ebcb6a867ce284ac3d9af3e0a72f4b4c9a323468f2e599878fa5b07251053a",
+    ".github/scripts/advance_execution_pins.py": "22474fc576e7d35b484fbfddb4627ae64561fef63af905dd5149dd171bfb521f",
 }
 REVIEWED_DEPLOY_GATES = {
     "needs": "[source-admission, preflight]",

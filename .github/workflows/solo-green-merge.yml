@@ -12,8 +12,10 @@ on:
 permissions: read-all
 
 concurrency:
-  group: solo-green-merge-${{ github.event.pull_request.number || github.ref_name }}
-  cancel-in-progress: true
+  # A push and its PR update must serialize on the same source commit.
+  # The waiting run rechecks PR state after the first merger finishes.
+  group: solo-green-merge-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: false
 
 jobs:
   green-merge:
@@ -49,20 +51,20 @@ jobs:
             exit 0
           fi
           payload="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
-          if ! jq -e --arg repo "$GITHUB_REPOSITORY" --arg owner "stephenlutar2-hash" '
+          if ! jq -e --arg repo "$GITHUB_REPOSITORY" --arg owner "stephenlutar2-hash" --arg head "$HEAD_SHA" '
             .state == "open" and
+            .head.sha == $head and
             .draft == false and
             .head.repo.full_name == $repo and
             .user.login == $owner and
             (.head.ref | startswith("solo/"))
           ' <<<"$payload" >/dev/null; then
-            echo "pull request is not an owner-authored solo/ candidate; solo lane inactive (non-blocking)"
+            echo "pull request is inactive, superseded or ineligible for the solo lane"
             echo "ELIGIBLE=false" >> "$GITHUB_ENV"
             exit 0
           fi
           echo "ELIGIBLE=true" >> "$GITHUB_ENV"
           echo "PR_NUMBER=$PR_NUMBER" >> "$GITHUB_ENV"
-          echo "HEAD_SHA=$(jq -r '.head.sha' <<<"$payload")" >> "$GITHUB_ENV"
 
       - name: Require complete review inventory and resolved threads
         if: env.ELIGIBLE == 'true'

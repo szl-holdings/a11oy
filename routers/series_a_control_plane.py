@@ -1183,6 +1183,11 @@ class Collector:
             raise RuntimeError("redirect left the fixed HTTPS origin")
         return response.json(), response
 
+    @property
+    def github_retry_deadline(self) -> float | None:
+        """Process-local monotonic deadline, never persisted or exposed to clients."""
+        return self._github_wait[0] if self._github_wait is not None else None
+
     async def github(self) -> Observation:
         # The service serializes refreshes. Never sleep while holding its
         # lock or reuse a previous count as a fresh observation.
@@ -1447,10 +1452,19 @@ class Service:
     async def _refresh_loop(self) -> None:
         interval_seconds = _refresh_interval_seconds()
         actor = "startup"
+        recovery_used = False
         while True:
             cycle_started = time.monotonic()
+            retry_at = None
             try:
-                await self.refresh(actor)
+                result = await self.refresh(actor)
+                github = result.get("manifest", {}).get("github", {})
+                if github.get("state") == "OBSERVED":
+                    recovery_used = False
+                elif not recovery_used and github.get("detail", {}).get("code") in (
+                    "GITHUB_RATE_LIMITED", "GITHUB_RETRY_DEFERRED",
+                ):
+                    retry_at = self.collector.github_retry_deadline
             except asyncio.CancelledError:
                 raise
             except a11oy_state_store.StateWriteUnavailable:
@@ -1468,8 +1482,16 @@ class Service:
                 except a11oy_state_store.StateWriteUnavailable:
                     return
             actor = "periodic"
-            elapsed = max(0.0, time.monotonic() - cycle_started)
-            await asyncio.sleep(_refresh_delay_seconds(interval_seconds, elapsed))
+            now = time.monotonic()
+            elapsed = max(0.0, now - cycle_started)
+            delay = _refresh_delay_seconds(interval_seconds, elapsed)
+            # Keep refreshing the other providers during long GitHub waits. Allow
+            # one earlier full observation per outage, after the provider deadline.
+            # Collector.github rechecks that deadline even if the timer wakes early.
+            if retry_at is not None and retry_at <= now + delay:
+                delay = max(0.0, retry_at - now, MIN_REFRESH_INTERVAL_SECONDS - elapsed)
+                recovery_used = True
+            await asyncio.sleep(delay)
 
     async def stop(self) -> None:
         tasks = set(self.execution_tasks)

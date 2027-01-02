@@ -120,6 +120,8 @@ jobs:
           tests/test_collect_execution_readiness_http_status.py
       - name: Verify authenticated VM model gateway contracts
         run: python -B -m unittest discover -s ops/vm-model-gateway -p 'test_*.py' -v
+      - name: Verify forever-home loopback gateway proposal contracts
+        run: python -B -m unittest discover -s ops/forever-home-gateway -p 'test_*.py' -v
 
   python-estate-rag:
     name: Estate RAG lifecycle and read-only route contracts
@@ -739,6 +741,7 @@ jobs:
         run: >-
           pytest
           tests/test_demo_critical_routes.py
+          tests/test_ouroboros_runner_results.py
           tests/test_homepage_image_asset_closure.py
           tests/test_anatomy_read_boundary.py
           tests/test_anatomy_seed_read_contract.py

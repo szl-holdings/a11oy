@@ -795,12 +795,20 @@ loadProfiles();
       Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key));
   }
 
-  function validOutputs(rows) {
+  function validOutputs(rows, draft) {
+    if (!rows.length || rows.length > 128) return false;
+    // Only the submitted LF draft determines which outputs can be displayed.
+    const expected = [];
+    for (const line of draft.split("\n")) {
+      const match = /^ *show ([A-Za-z][A-Za-z0-9_]{0,63}) *$/.exec(line);
+      if (match) expected.push(match[1]);
+    }
+    if (rows.length !== expected.length) return false;
     const names = new Set();
     const allowed = ["Measured", "Reported", "Synthetic", "Unavailable"];
-    return rows.length > 0 && rows.length <= 128 && rows.every(row => {
+    return rows.every((row, index) => {
       if (!exactFields(row, ["id","source_labels","contains_unavailable"]) || typeof row.id !== "string" ||
-          !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(row.id) || names.has(row.id)) return false;
+          row.id !== expected[index] || names.has(row.id)) return false;
       names.add(row.id);
       const labels = row.source_labels;
       return Array.isArray(labels) && labels.length > 0 && labels.length <= allowed.length &&
@@ -809,7 +817,7 @@ loadProfiles();
     });
   }
 
-  function bound(result, http, id, size, digest) {
+  function bound(result, http, id, size, digest, draft) {
     if (!exactFields(result, resultFields) || result.schema !== "a11oy.code.willay-static-check/v1" ||
         result.request_id !== id || result.declaration_bytes !== size ||
         result.declaration_sha256 !== digest || result.expected_checker_source_revision !== revision ||
@@ -821,7 +829,7 @@ loadProfiles();
     if (result.status === "STATIC_CHECKED_UNQUALIFIED") {
       return pinned && result.reason === null && result.line === null &&
         typeof result.ir_sha256 === "string" && /^[a-f0-9]{64}$/.test(result.ir_sha256) &&
-        validOutputs(result.outputs);
+        validOutputs(result.outputs, draft);
     }
     if (result.ir_sha256 !== null || result.outputs.length) return false;
     if (result.status === "UNAVAILABLE") {
@@ -885,7 +893,7 @@ loadProfiles();
       }
       const result = await response.json();
       if (!current()) return;
-      if (!bound(result, http, id, bytes.length, digest)) {
+      if (!bound(result, http, id, bytes.length, digest, draft)) {
         return show(http === 503 ? "UNAVAILABLE" : "HOLD", "The response did not match this check. No result accepted.");
       }
       if (result.status === "STATIC_CHECKED_UNQUALIFIED") {

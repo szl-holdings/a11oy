@@ -152,6 +152,20 @@ usage. Counts do not affect the score, settle a charge or grant permission
 to call either model. A valid text response can still be scored without
 provider usage. An invalid score report can still consume tokens.
 
+## Incomplete model replies
+
+If a model response cannot be used, read `stage` for the failing role and
+`reason` for the cause. A length stop yields `REPLY_TRUNCATED` even if no
+answer text arrived. A normal stop with missing or blank content yields
+`REPLY_EMPTY`. Malformed JSON, inconsistent message fields, invalid text
+and unexpected stop markers yield `REPLY_INVALID`. Transport failures and
+model identity checks retain their existing handling.
+
+These outcomes are unavailable. No draft or score is released, no extra
+request is sent, and a provider message cannot supply the diagnostic code.
+The receipt binds the cause and the role. The pair and the optional panel
+apply the same policy.
+
 ## What the score means
 
 The four checks cover the task, correctness, boundaries and tests. Each has
@@ -219,6 +233,9 @@ neither sees the other's score. They may still make correlated errors.
 Both reviewers score even if Ultra returns a valid low score. An unscored
 first review stops the operation. A failed or missing second review cannot
 release a draft. All three calls share the same process-local slot and 120-second deadline.
+Before requesting a proposal, the panel checks all three registered identities
+and voting methods locally. It looks up Super again after Ultra finishes.
+These checks cannot establish provider sign-in, quota or live availability.
 The maximum is one proposal and two reviews, each subject
 to the existing cloud opt-in, text limits and token limits. Use a short
 explicit proposal limit to leave room for the task and the rubric.

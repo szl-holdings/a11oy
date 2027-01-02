@@ -653,6 +653,62 @@ def test_coding_replay_binds_caller_weights_and_optional_text(monkeypatch, last,
     assert dag.depth() == len(p.calls) == len(r.calls) == 1
 
 
+def _evidence_case(monkeypatch, scores=(0.97, 0.8, 0.8, 0.75)):
+    ids = [c["id"] for c in sr.CODING_CHECKS]
+    proposer = StubVoter(sr.DEFAULT_PROPOSER_ID, ANSWER, model_id=sr.CODING_PAIR[0][1])
+    reader = StubVoter(sr.DEFAULT_READER_ID, _scores_text(scores, ids),
+                       model_id=sr.CODING_PAIR[1][1])
+    dag = RecordingDag()
+    monkeypatch.setattr(sr, "_default_lookup", {proposer.VOTER_ID: proposer,
+                                                reader.VOTER_ID: reader}.get)
+    monkeypatch.setattr(szl_khipu, "get_dag", lambda *args: dag)
+    review = sr.coding_review_sync(QUESTION, declared="PUBLIC", max_proposal_chars=1000)
+    record = review["replay"]
+    monkeypatch.setattr(sr, "_default_lookup", lambda _: pytest.fail("unexpected voter"))
+    monkeypatch.setattr(szl_khipu, "get_dag", lambda *args: pytest.fail("unexpected receipt"))
+    report = {"prompt_sha256": record["prompt_sha256"], "answer_sha256": record["answer_sha256"],
+              "suite_sha256": "a"*64, "cases": {"boundary": "PASS", "examples": "PASS"}}
+    return dict(record=record, payload_digest=dag.tail(1)[0]["payload_digest"],
+                task=QUESTION, proposal=ANSWER, max_proposal_chars=1000,
+                suite_sha256="a"*64, required_cases=("examples", "boundary"), report=report)
+
+
+def test_coding_evidence_preserves_advisory_boundary(monkeypatch):
+    data = _evidence_case(monkeypatch)
+    assert data["record"]["gm"] == 0.826
+    assert sr.check_coding_evidence(**data) == {
+        "status": "HUMAN_REVIEW", "reason": None, "advisory": True,
+        "release_authorized": False, "public_route": "BLOCKED"}
+    denied = _evidence_case(monkeypatch, (0.97, 0.97, 0.97, 0))
+    assert sr.check_coding_evidence(**denied)["reason"] == "REVIEW_DENIED"
+
+
+@pytest.mark.parametrize("outcome", ["FAIL", "SKIP", "ERROR", "pass", "", True, 1, None, [], {}])
+def test_admitted_review_never_overrides_tests(monkeypatch, outcome):
+    data = _evidence_case(monkeypatch)
+    data["report"]["cases"]["boundary"] = outcome
+    answer = sr.check_coding_evidence(**data)
+    assert answer["reason"] == "TESTS_NOT_PASSED" and answer["status"] == "HOLD"
+    assert answer["release_authorized"] is False
+
+
+def test_coding_evidence_requires_exact_coverage_and_policy(monkeypatch):
+    data = _evidence_case(monkeypatch)
+    for cases in (None, {}, {"examples": "PASS"}, dict(data["report"]["cases"], extra="PASS")):
+        changed = dict(data, report=dict(data["report"], cases=cases))
+        assert sr.check_coding_evidence(**changed)["reason"] == "TEST_COVERAGE_MISMATCH"
+    for required in ([], "examples", ["examples"]*2, [None], ["Bad ID"], [""]):
+        assert sr.check_coding_evidence(**dict(data, required_cases=required))["status"] == "HOLD"
+    for k, v in (("proposal", ANSWER+" "), ("task", QUESTION+"x"), ("weights", [1, 1, 1, 2]),
+                 ("reader_id", sr.ULTRA_READER_ID), ("max_proposal_chars", 999),
+                 ("record", {}), ("payload_digest", "b"*64), ("proposal", None),
+                 ("task", None), ("suite_sha256", "bad"), ("report", None)):
+        assert sr.check_coding_evidence(**dict(data, **{k: v}))["status"] == "HOLD"
+    for name in ("prompt_sha256", "answer_sha256", "suite_sha256", "extra"):
+        changed = dict(data, report=dict(data["report"], **{name: "b"*64}))
+        assert sr.check_coding_evidence(**changed)["reason"] == "TEST_BINDING_MISMATCH"
+
+
 def test_coding_pair_withholds_unreviewed_or_rejected_text(monkeypatch):
     ids = [c["id"] for c in sr.CODING_CHECKS]
     ok = _scores_text((0.95,) * 4, ids)
@@ -1198,16 +1254,86 @@ def test_panel_blind_same_proposal_and_policy(monkeypatch, left, right, expected
     check = sr.replay_coding_panel(result["replay"], payload_digest=result["receipt"]["payload_digest"],
                                    task=QUESTION, proposal=ANSWER, max_proposal_chars=500)
     assert check["status"] == expected and len(dag.payloads) == 2
+    packed = sr.replay_packed_panel(
+        result["score_token"], task=QUESTION, proposal=result["proposal"], max_proposal_chars=500,
+        payload_digest=result["receipt"]["payload_digest"],
+        first_digest=result["first_receipt"]["payload_digest"],
+    )
+    assert packed == check and len(dag.payloads) == 2
+
+
+def test_panel_transport_error_withholds_proposal(monkeypatch):
+    from tools import coding_score_transport
+
+    _panel_voters(monkeypatch)
+
+    def reject(*args, **kwargs):
+        raise ValueError("unavailable panel encoding")
+
+    monkeypatch.setattr(coding_score_transport, "pack_panel_score", reject)
+    result = _panel()
+    assert result["status"] == "BLOCKED" and result["reason"] == "PANEL_REPLAY_MISMATCH"
+    assert result["score_token"] is result["proposal"] is result["replay"] is None
+
+
+@pytest.mark.parametrize("issue,status,reason", [
+    ("missing", "UNAVAILABLE", "VOTER_NOT_REGISTERED"),
+    ("exception", "UNAVAILABLE", "VOTER_REGISTRY_UNAVAILABLE:RuntimeError"),
+    ("wrong_model", "BLOCKED", "CODING_PAIR_MISMATCH"),
+    ("wrong_id", "BLOCKED", "CODING_PAIR_MISMATCH"),
+    ("broken_super", "UNAVAILABLE", "VOTER_INTERFACE_INVALID"),
+    ("broken_ultra", "UNAVAILABLE", "VOTER_INTERFACE_INVALID"),
+    ("broken_proposer", "UNAVAILABLE", "VOTER_INTERFACE_INVALID"),
+    ("expired", "UNAVAILABLE", "CODING_PAIR_DEADLINE"),
+])
+def test_panel_preflight_before_any_vote(monkeypatch, issue, status, reason):
+    p, u, s = _panel_voters(monkeypatch)
+    lookup = sr._coding_lookup
+    now = [100.0]
+    monkeypatch.setattr(sr, "_monotonic", lambda: now[0])
+
+    def registry(name):
+        if name == sr.DEFAULT_READER_ID:
+            if issue == "missing":
+                return None
+            if issue == "exception":
+                raise RuntimeError("private diagnostic")
+            if issue == "expired":
+                now[0] += 120
+        return lookup(name)
+
+    monkeypatch.setattr(sr, "_coding_lookup", registry)
+    if issue == "wrong_model":
+        s.MODEL_ID = u.MODEL_ID
+    if issue == "wrong_id":
+        s.VOTER_ID = u.VOTER_ID
+    if issue.startswith("broken_"):
+        monkeypatch.setattr({"broken_super": s, "broken_ultra": u, "broken_proposer": p}[issue],
+                            "vote", None)
+    out = _panel()
+    assert not p.calls and not u.calls and not s.calls
+    assert (out["status"], out["reason"]) == (status, reason)
+    assert out["proposal"] is out["replay"] is None
+    assert out["receipt"]["payload_digest"] and out["public_route"] == "BLOCKED"
+    assert all(value is None for value in out["usage"].values())
+    assert "private diagnostic" not in json.dumps(out)
+    _panel_voters(monkeypatch)
+    assert _panel()["status"] == "ADMITTED"  # Early return released the slot.
 
 
 @pytest.mark.parametrize("issue", ["missing", "swapped", "timeout", "malformed", "leak",
                                    "refusal", "truncated", "gate", "ultra", "change", "digest"])
 def test_panel_never_falls_back(monkeypatch, issue):
     p, u, s = _panel_voters(monkeypatch)
-    if issue == "missing":
-        monkeypatch.setattr(sr, "_coding_lookup", {v.VOTER_ID: v for v in (p, u)}.get)
-    elif issue == "swapped":
-        s.MODEL_ID = u.MODEL_ID
+    if issue in {"missing", "swapped"}:
+        lookup = sr._coding_lookup
+
+        def changed_registry(name):
+            if u.calls and name == sr.DEFAULT_READER_ID:
+                return None if issue == "missing" else u
+            return lookup(name)
+
+        monkeypatch.setattr(sr, "_coding_lookup", changed_registry)
     elif issue == "timeout":
         s.status = "unavailable"
     elif issue == "malformed":
@@ -1242,6 +1368,7 @@ def test_panel_never_falls_back(monkeypatch, issue):
             return await original(out, *a, **kw)
         monkeypatch.setattr(sr, "_complete_panel", corrupt)
     out = _panel()
+    assert out["score_token"] is None
     assert out["proposal"] is None and out["replay"] is None
     assert out["status"] in ("UNAVAILABLE", "BLOCKED")
     assert len(p.calls) == 1 and len(u.calls) <= 1
@@ -1521,3 +1648,81 @@ def test_cpu_rejects_large_composed_prompt_and_releases_slot(monkeypatch):
     assert result["reason"] == "READER_PROMPT_TOO_LONG"
     assert result["proposal"] is None and not r.calls and sr._CODING_SLOT.acquire(blocking=False)
     sr._CODING_SLOT.release()
+
+
+@pytest.mark.parametrize("at, stage, panel", [
+    (1, "proposer", False), (2, "reader", False),
+    (1, "proposer", True), (2, "reader", True), (3, "panel_reader", True),
+])
+@pytest.mark.parametrize("marker, content, reason", [
+    ("length", "", "REPLY_TRUNCATED"),
+    ("length", "private_piece", "REPLY_TRUNCATED"),
+    ("stop", "   ", "REPLY_EMPTY"),
+    ("private_marker", "private_piece", "REPLY_INVALID"),
+])
+def test_coding_reply_issue_stops_at_the_failing_role(monkeypatch, at, stage, panel,
+                                                       marker, content, reason):
+    import httpx
+    from packages.inference.src.voters import get_voter
+
+    dag = RecordingDag()
+    monkeypatch.setattr(szl_khipu, "get_dag", lambda *args: dag)
+    sent = []
+    scores = _scores_text([1.0] * 4, [item["id"] for item in sr.CODING_CHECKS])
+
+    def respond(request):
+        data = json.loads(request.content)
+        sent.append(data["model"])
+        text = ANSWER if len(sent) == 1 else scores
+        return httpx.Response(200, json={
+            "model": data["model"].removesuffix(":cloud"), "done": True,
+            "done_reason": marker if len(sent) == at else "stop",
+            "message": {"role": "assistant", "content": content if len(sent) == at else text},
+            "prompt_eval_count": 17, "eval_count": 9,
+        })
+
+    original = sr._coding_lookup
+    transport = httpx.MockTransport(respond)
+
+    def offline(name):
+        voter = original(name)
+        monkeypatch.setitem(vars(voter), "_transport", transport)
+        return voter
+
+    for name in (sr.DEFAULT_PROPOSER_ID, sr.DEFAULT_READER_ID):
+        monkeypatch.setitem(vars(get_voter(name)), "_transport", transport)
+    monkeypatch.setattr(sr, "_coding_lookup", offline)
+    monkeypatch.setenv("A11OY_OLLAMA_URL", "http://ollama.test:11434")
+    monkeypatch.setenv("A11OY_OLLAMA_ALLOW_CLOUD", "1")
+    review = _panel() if panel else sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert len(sent) == at
+    assert (review["status"], review["stage"], review["reason"]) == ("UNAVAILABLE", stage, reason)
+    assert review["proposal"] is None and review["replay"] is None
+    assert review.get("score_token") is None and review["public_route"] == "BLOCKED"
+    assert not any(secret in json.dumps(review) for secret in ("private_marker", "private_piece"))
+    assert sum(v is not None for v in review["usage"].values()) == at - 1
+    payload = dag.payloads[-1]
+    assert (payload["stage"], payload["reason"]) == (stage, reason)
+    assert review["receipt"]["payload_digest"] == szl_khipu.KhipuDAG._digest(payload)
+    assert not any(part in json.dumps(payload) for part in ("private_marker", "private_piece"))
+
+
+def test_coding_reply_issue_does_not_infer_codes_from_descriptions():
+    for code in (None, [], "provider_detail", "REPLY_TRUNCATED extra"):
+        assert sr._response_issue({"status": "error", "reason": "REPLY_EMPTY",
+                                   "response_issue": code}) is None
+    assert sr._response_issue({"status": "ok", "response_issue": "REPLY_EMPTY"}) is None
+
+
+@pytest.mark.parametrize("role", ["proposer", "reader"])
+def test_ordinary_voter_failures_preserve_generic_receipt_reason(role):
+    class Rejected(StubVoter):
+        async def vote(self, **kwargs):
+            return {"status": "error", "text": None, "reason": "private_detail",
+                    "response_issue": "REPLY_TRUNCATED"}
+
+    dag = RecordingDag()
+    result, _, _, _ = _run(dag=dag, **{role: Rejected("rejected")})
+    assert result["status"] == "UNAVAILABLE"
+    assert result["reason"] == dag.payloads[-1]["reason"] == role.upper() + "_ERROR"
+    assert "private_detail" not in json.dumps(dag.payloads)

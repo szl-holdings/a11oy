@@ -349,6 +349,15 @@ def _reported_usage(out: dict) -> Optional[dict]:
     return token_usage(counts.get("input_tokens"), counts.get("output_tokens"))
 
 
+def _response_issue(vote: dict) -> Optional[str]:
+    """Carry only a typed adapter code, never infer a cause from provider text."""
+    code = vote.get("response_issue")
+    if vote.get("status") != "error" or type(code) is not str:
+        return None
+    from packages.inference.src.voters.base_voter import RESPONSE_ISSUES
+    return code if code in RESPONSE_ISSUES else None
+
+
 def _voter_summary(voter_id: str, voter: Any, out: Optional[dict]) -> dict:
     out = out or {}
     return {"voter_id": voter_id,
@@ -610,6 +619,17 @@ async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
     if deadline is not None and not _CODING_SLOT.acquire(blocking=False):
         return finish(szl_verify_nine.UNAVAILABLE, "setup", "CODING_PAIR_BUSY")
     try:
+        if panel_task is not None:
+            # Resolve all three roles before spending a proposal. This checks the
+            # local registry only and runs under the existing slot and deadline.
+            for role, voter in (("proposer", proposer_obj), ("reader", reader_obj)):
+                if not callable(getattr(voter, "vote", None)):
+                    return finish(szl_verify_nine.UNAVAILABLE, role, "VOTER_INTERFACE_INVALID")
+            _, failure = _panel_reader()
+            if failure:
+                return finish(*failure)
+            if not pair_matches():
+                return finish(szl_verify_nine.BLOCKED, "setup", "CODING_PAIR_MISMATCH")
         if cpu:
             # Reserve space for one output character before paying for a proposal.
             if len(_reader_prompt(prompt, "x", frozen).encode("utf-8")) > 3328:
@@ -637,6 +657,8 @@ async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         result["proposer"] = _voter_summary(proposer_id, proposer_obj, proposed)
         if deadline is not None and _monotonic() >= deadline:
             return finish(szl_verify_nine.UNAVAILABLE, "proposer", "CODING_PAIR_DEADLINE")
+        if require_coding_pair and (issue := _response_issue(proposed)):
+            return finish(szl_verify_nine.UNAVAILABLE, "proposer", issue)
         if proposed.get("status") != "ok":
             return finish(szl_verify_nine.UNAVAILABLE, "proposer",
                           "PROPOSER_" + str(proposed.get("status")).upper())
@@ -677,6 +699,8 @@ async def _second_read(prompt: str, *, proposer: Any = DEFAULT_PROPOSER_ID,
         result["reader"] = _voter_summary(reader_id, reader_obj, read)
         if deadline is not None and _monotonic() >= deadline:
             return finish(szl_verify_nine.UNAVAILABLE, "reader", "CODING_PAIR_DEADLINE")
+        if require_coding_pair and (issue := _response_issue(read)):
+            return finish(szl_verify_nine.UNAVAILABLE, "reader", issue)
         if read.get("status") != "ok":
             return finish(szl_verify_nine.UNAVAILABLE, "reader",
                           "READER_" + str(read.get("status")).upper())
@@ -757,6 +781,54 @@ def replay_coding_review(record: dict, *, payload_digest: str, weights=None,
                                  or _sha256(proposal) != record["answer_sha256"]):
         raise ValueError("coding proposal mismatch")
     return result
+
+
+def check_coding_evidence(record: dict, *, payload_digest: str, task: str, proposal: str,
+                          suite_sha256: str, required_cases: list[str] | tuple[str, ...],
+                          report: dict,
+                          weights=None, reader_id: str = DEFAULT_READER_ID,
+                          max_proposal_chars: Optional[int] = None) -> dict:
+    """Reconcile an advisory score and independent tests of this exact proposal.
+
+    The operator supplies the retained receipt digest, original task, approved
+    suite digest and case IDs independently of the runner. Only pass reports
+    obtained directly from a trusted runner. This comparison cannot establish
+    who ran the tests. It executes no proposal and authorizes no release.
+    """
+    def result(reason):
+        return {"status": "HOLD" if reason else "HUMAN_REVIEW", "reason": reason,
+                "advisory": True, "release_authorized": False, "public_route": PUBLIC_ROUTE}
+
+    if (type(task) is not str or not task.strip() or type(proposal) is not str
+            or not proposal.strip() or type(suite_sha256) is not str
+            or not re.fullmatch(r"[0-9a-f]{64}", suite_sha256)
+            or type(required_cases) not in (list, tuple)
+            or not required_cases
+            or any(type(case) is not str or not _CHECK_ID.fullmatch(case)
+                   for case in required_cases)
+            or len(set(required_cases)) != len(required_cases)):
+        return result("INVALID_TEST_CONTRACT")
+    try:
+        replay = replay_coding_review(
+            record, payload_digest=payload_digest, task=task, proposal=proposal,
+            weights=weights, reader_id=reader_id, max_proposal_chars=max_proposal_chars,
+        )
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        return result("REPLAY_MISMATCH")
+    if replay["status"] != szl_verify_nine.ADMITTED:
+        return result("REVIEW_DENIED")
+    binding = {"prompt_sha256": record["prompt_sha256"],
+               "answer_sha256": record["answer_sha256"], "suite_sha256": suite_sha256}
+    if (type(report) is not dict or set(report) != set(binding) | {"cases"}
+            or any(type(report[key]) is not str or report[key] != value
+                   for key, value in binding.items())):
+        return result("TEST_BINDING_MISMATCH")
+    cases = report["cases"]
+    if type(cases) is not dict or set(cases) != set(required_cases):
+        return result("TEST_COVERAGE_MISMATCH")
+    if any(type(value) is not str or value != "PASS" for value in cases.values()):
+        return result("TESTS_NOT_PASSED")
+    return result(None)
 
 
 def coding_review_sync(task: str, *, declared: str, weights=None,
@@ -881,6 +953,32 @@ def replay_coding_panel(record: dict, *, payload_digest: str, task: str,
     return {"advisory": True, **decision}
 
 
+def replay_packed_panel(value: str, *, payload_digest: str, first_digest: str,
+                        task: str, proposal: Optional[str], max_proposal_chars: int,
+                        weights=None) -> dict:
+    """Recheck a transported panel with separately retained receipts and policy.
+
+    A denial withholds the proposal. Replay still verifies the task, both
+    reviews and joint decision. This is advisory and cannot authorize work.
+    """
+    from tools.coding_score_transport import unpack_panel
+
+    panel = unpack_panel(value, payload_digest=payload_digest, first_digest=first_digest)
+    if type(task) is not str or not task.strip() or type(max_proposal_chars) is not int:
+        raise ValueError("original bounded task required")
+    decision = panel["decision"]
+    status = decision.get("status") if type(decision) is dict else None
+    if status == szl_verify_nine.ADMITTED:
+        if type(proposal) is not str or not proposal.strip():
+            raise ValueError("original panel proposal required")
+    elif status != szl_verify_nine.DENY or proposal is not None:
+        raise ValueError("unexpected panel decision or proposal")
+    return replay_coding_panel(
+        panel, payload_digest=payload_digest, task=task, proposal=proposal,
+        max_proposal_chars=max_proposal_chars, weights=weights,
+    )
+
+
 def coding_panel_sync(task: str, *, declared: str, max_proposal_chars: int,
                       weights=None) -> dict:
     """One Kimi proposal, then blind Ultra and Super scores. Public tasks only.
@@ -904,12 +1002,45 @@ def coding_panel_sync(task: str, *, declared: str, max_proposal_chars: int,
     # Unscored first attempts retain their original receipt. Never expose the
     # diagnostic answer field, including when Ultra returned malformed data.
     if "proposal" in out:
+        out["score_token"] = None
+        if out["stage"] == "panel" and out["replay"] is not None:
+            try:
+                from tools.coding_score_transport import pack_panel_score
+
+                digests = dict(payload_digest=out["receipt"]["payload_digest"],
+                               first_digest=out["first_receipt"]["payload_digest"])
+                token = pack_panel_score(out["replay"], **digests)
+                checked = replay_packed_panel(
+                    token, task=task, proposal=out["proposal"], weights=effective,
+                    max_proposal_chars=max_proposal_chars, **digests,
+                )
+                if checked["status"] != out["status"]:
+                    raise ValueError("inconsistent panel status")
+                out["score_token"] = token
+            except (ImportError, KeyError, TypeError, ValueError):
+                out.update(status=szl_verify_nine.BLOCKED, stage="replay",
+                           reason="PANEL_REPLAY_MISMATCH", proposal=None, replay=None)
         return out
     return {**{key: out[key] for key in ("advisory", "public_route", "status", "reason",
                                          "stage", "receipt", "replay")},
-            "proposal": None, "first_receipt": out["receipt"],
+            "proposal": None, "score_token": None, "first_receipt": out["receipt"],
             "usage": {"proposer": out["usage"]["proposer"],
                       ULTRA_READER_ID: out["usage"]["reader"], DEFAULT_READER_ID: None}}
+
+
+def _panel_identity_matches(reader) -> bool:
+    return (getattr(reader, "VOTER_ID", None), getattr(reader, "MODEL_ID", None)) == CODING_PAIR[1]
+
+
+def _panel_reader():
+    reader, _, error = _resolve(DEFAULT_READER_ID, _coding_lookup)
+    if error:
+        return None, (szl_verify_nine.UNAVAILABLE, "panel_reader", error)
+    if not _panel_identity_matches(reader):
+        return None, (szl_verify_nine.BLOCKED, "panel_reader", "CODING_PAIR_MISMATCH")
+    if not callable(getattr(reader, "vote", None)):
+        return None, (szl_verify_nine.UNAVAILABLE, "panel_reader", "VOTER_INTERFACE_INVALID")
+    return reader, None
 
 
 async def _complete_panel(first, task, prompt, max_proposal_chars, effective,
@@ -951,16 +1082,10 @@ async def _complete_panel(first, task, prompt, max_proposal_chars, effective,
     if (gate["decision"] != "PASS" or gate["class"] != "PUBLIC"
             or len(question) > MAX_PROMPT_CHARS):
         return finish(szl_verify_nine.BLOCKED, "panel_egress", "PUBLIC_TASK_REQUIRED")
-    reader, voter_id, error = _resolve(DEFAULT_READER_ID, _coding_lookup)
-    if error:
-        return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", error)
-
-    def matches():
-        return (voter_id == DEFAULT_READER_ID and
-                (getattr(reader, "VOTER_ID", None), getattr(reader, "MODEL_ID", None)) == CODING_PAIR[1])
-
-    if not matches():
-        return finish(szl_verify_nine.BLOCKED, "panel_reader", "CODING_PAIR_MISMATCH")
+    # Re-resolve after Ultra. A preflight result can become stale during either call.
+    reader, failure = _panel_reader()
+    if failure:
+        return finish(*failure)
     remaining = deadline - _monotonic()
     if remaining <= 0:
         return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "CODING_PAIR_DEADLINE")
@@ -969,8 +1094,10 @@ async def _complete_panel(first, task, prompt, max_proposal_chars, effective,
     usage[DEFAULT_READER_ID] = _reported_usage(vote)
     if _monotonic() >= deadline:
         return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "CODING_PAIR_DEADLINE")
-    if not matches():
+    if not _panel_identity_matches(reader):
         return finish(szl_verify_nine.BLOCKED, "panel_reader", "CODING_PAIR_MISMATCH")
+    if (issue := _response_issue(vote)):
+        return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", issue)
     if vote.get("status") != "ok":
         return finish(szl_verify_nine.UNAVAILABLE, "panel_reader", "PANEL_READER_UNAVAILABLE")
     parsed = parse_reader_scores(vote.get("text"), original["check_ids"])
@@ -980,7 +1107,7 @@ async def _complete_panel(first, task, prompt, max_proposal_chars, effective,
     decision = _panel_decision(original["scores"], scores, effective)
     record = {"kind": _PANEL_KIND, "first": original, "first_digest": digest,
               "prompt_sha256": _sha256(prompt), "answer_sha256": _sha256(answer),
-              "reader": voter_id, "reader_model": reader.MODEL_ID,
+              "reader": DEFAULT_READER_ID, "reader_model": reader.MODEL_ID,
               "scores": scores, "reader_usage": usage[DEFAULT_READER_ID],
               "decision": decision}
     finish(decision["status"], "panel", decision["reason"], record)

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Claim review · A11oy</title>
+<style>
+* { box-sizing: border-box }
+body { color:#142f37; background:#f0f4f3; margin:0; font:16px/1.55 system-ui,sans-serif }
+main { max-width:68rem; margin:auto; padding:clamp(1rem,5vw,4rem) }
+header { border-top:4px solid #0f675c; padding:1.6rem 0 }
+h1 { font:normal clamp(2.3rem,6vw,4.2rem)/1.08 Georgia,serif; margin:.3em 0 }
+header p, footer p { max-width:72ch }
+small, h2 span { text-transform:uppercase; font:bold .8rem system-ui; letter-spacing:.09em }
+small, summary { color:#096357 }
+section, article { background:white; border:1px solid #c8d6d4; padding:clamp(1rem,3vw,1.6rem) }
+.controls, h2 { display:flex; gap:1rem; justify-content:space-between; align-items:center; flex-wrap:wrap }
+label { font-weight:600; max-width:100% }
+input, select { display:block; font:inherit; margin:.5rem 0; max-width:100% }
+select, input::file-selector-button { border:1px solid #096357; padding:.55rem .8rem; border-radius:4px; cursor:pointer }
+input::file-selector-button { color:white; background:#096357; font-weight:600 }
+select { color:#142f37; background:white }
+#status { font-weight:600; margin:.8rem 0 0 }
+#claims { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,25rem),1fr)); gap:1rem; margin-top:1rem }
+h2 { margin:0; font:600 1.5rem ui-monospace,monospace }
+h2 span { color:#824621 }
+summary { cursor:pointer; font-weight:600 }
+code { display:block; overflow-wrap:anywhere; font-size:.88rem; margin-top:.8rem }
+details p { margin:0; font-size:.88rem; color:#385858 }
+footer { font-size:.9rem; color:#385858 }
+</style>
+<script src="review.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <small>A11oy · Offline review · v26</small>
+    <h1>What each proof covers</h1>
+    <p>Compare eight manuscript claims with their proposed wording. Expand a claim to see
+    the Lean declarations and the axioms reported for each one.</p>
+    <p>This draft awaits owner review. Matching the file confirms its contents against the
+    pinned report. It grants no publication or deployment approval.</p>
+  </header>
+  <section aria-label="Review controls">
+    <div class="controls">
+      <label>Local review file<input id="file" type="file" accept=".json,application/json"></label>
+      <label>Wording verdict<select id="filter" disabled>
+        <option value="">All verdicts</option>
+        <option value="EXCEEDS">Exceeds</option>
+        <option value="PARTIAL">Partial</option>
+        <option value="MARGINAL">Marginal</option>
+      </select></label>
+    </div>
+    <p id="status" role="status">Choose claims.json to begin. The file stays on this device.</p>
+    <div id="pins"></div>
+    <noscript>Enable JavaScript in an offline browser to check the report.</noscript>
+  </section>
+  <div id="claims"></div>
+  <footer><p><b>Exceeds</b> means the original wording goes beyond the proof.
+    <b>Partial</b> means only part of the claim is covered. <b>Marginal</b> flags
+    wording that needs care. These verdicts assess the manuscript.</p></footer>
+</main>
+</body>
+</html>

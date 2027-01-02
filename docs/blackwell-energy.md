@@ -224,7 +224,10 @@ Only the separate post-completion turn can record a completed job’s governance
 A sweep sends a fixed READY prompt with a 64-token limit, checks the exact model,
 assistant answer, stop reason and usage, and waits for a fresh counter poll.
 Only a positive NVML delta on the same GPU and counter epoch bracketing the chat
-emits a job. A rejected or incomplete attempt may have consumed resources and
+emits a job. Each intermediate poll must keep the same GPU and epoch. Neither
+time nor energy may go backwards, and a repeated timestamp must carry the same
+counter. The worker discards a broken sequence even if a later reading would
+have matched the original sample. A rejected or incomplete attempt may have consumed resources and
 produces no verified window. Check `nodes_degraded`, `window_fresh` and
 `window_measured_jobs` in operator status. Windows include other host work.
 Per-job joules remain unavailable and nonbillable. A verified window alone
