@@ -760,7 +760,26 @@ def test_unusable_ollama_body_is_classified(endpoint, raw):
     assert result["text"] is None
 
 
-def test_http_errors_do_not_gain_response_codes_from_error_bodies(endpoint):
-    result, _ = _vote(KimiK31ProVoter(), lambda r: httpx.Response(
-        503, json={"response_issue": "REPLY_TRUNCATED"}))
-    assert "response_issue" not in result and "HTTP 503" in result["reason"]
+@pytest.mark.parametrize("status", [401, 403, 429, 503, 307, 418, 500])
+def test_http_errors_do_not_gain_response_codes_from_error_bodies(endpoint, status):
+    import jsonschema
+    from packages.inference.src.voters import VOTER_OUTPUT_SCHEMA
+
+    result, calls = _vote(KimiK31ProVoter(), lambda r: httpx.Response(
+        status, json={"response_issue": "REPLY_TRUNCATED", "error": "private_detail"}))
+    assert len(calls) == 1 and result["status"] == "error"
+    assert result["text"] is None and "usage" not in result
+    assert f"HTTP {status}" in result["reason"]
+    assert "private_detail" not in json.dumps(result)
+    if status in (401, 403, 429, 503):
+        assert result["response_issue"] == f"OLLAMA_HTTP_{status}"
+    else:
+        assert "response_issue" not in result
+    jsonschema.validate(result, VOTER_OUTPUT_SCHEMA)
+
+
+@pytest.mark.parametrize("status", [None, True, 401.0, "403", "429\n", 200, [], {}])
+def test_http_response_issue_requires_an_integer_status(status):
+    from packages.inference.src.voters.ollama_voter import _http_response_issue
+
+    assert _http_response_issue(status) is None

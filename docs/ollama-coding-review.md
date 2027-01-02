@@ -137,6 +137,25 @@ independent boundary cases beyond examples provided by the author. Review
 and test the draft independently before using it. A second model can repeat
 a mistake or supply incorrect assertions.
 
+## When an Ollama request fails
+
+The coding helpers report the failing stage. `proposer` identifies Kimi,
+`reader` identifies the first review and `panel_reader` identifies the
+second review. An HTTP failure can occur before the model receives a task.
+
+| Reason | What to check |
+| --- | --- |
+| `OLLAMA_HTTP_401` | Check sign-in on the worker that serves the configured Ollama endpoint. |
+| `OLLAMA_HTTP_403` | Confirm that the configured account has access to the requested model. |
+| `OLLAMA_HTTP_429` | Check the request rate and remaining usage allowance before another review. |
+| `OLLAMA_HTTP_503` | Check provider availability before requesting another review. |
+
+The adapter derives each code from the HTTP status alone.
+Unknown failures retain the existing generic reason. The helper records
+no provider body, header, address or exception detail in the coding
+receipt. It withholds the draft and keeps observed usage from earlier
+stages. It never signs in, retries the request or switches providers.
+
 ## Provider usage
 
 `review["usage"]` separates the proposer and reader. A successful text vote
@@ -158,8 +177,8 @@ If a model response cannot be used, read `stage` for the failing role and
 `reason` for the cause. A length stop yields `REPLY_TRUNCATED` even if no
 answer text arrived. A normal stop with missing or blank content yields
 `REPLY_EMPTY`. Malformed JSON, inconsistent message fields, invalid text
-and unexpected stop markers yield `REPLY_INVALID`. Transport failures and
-model identity checks retain their existing handling.
+and unexpected stop markers yield `REPLY_INVALID`. Network failures without
+an HTTP response and model identity checks retain their existing handling.
 
 These outcomes are unavailable. No draft or score is released, no extra
 request is sent, and a provider message cannot supply the diagnostic code.

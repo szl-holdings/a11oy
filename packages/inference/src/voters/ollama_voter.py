@@ -50,7 +50,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .base_voter import BaseVoter, VoterResponseError, token_usage
+from .base_voter import OLLAMA_HTTP_STATUSES, BaseVoter, VoterResponseError, token_usage
 
 OLLAMA_URL_ENV = "A11OY_OLLAMA_URL"
 OLLAMA_API_KEY_ENV = "OLLAMA_API_KEY"
@@ -67,6 +67,13 @@ _CONFLICTING_FIELDS = frozenset({
 })
 _ROOT_CONFLICTS = _CONFLICTING_FIELDS | {"content", "tool_calls", "images"}
 _MESSAGE_CONFLICTS = _CONFLICTING_FIELDS | {"message"}
+
+
+def _http_response_issue(status: object) -> Optional[str]:
+    """Only a known integer HTTP status can supply a receipt code."""
+    if type(status) is int and status in OLLAMA_HTTP_STATUSES:
+        return f"OLLAMA_HTTP_{status}"
+    return None
 
 
 def ollama_chat_url(raw: str) -> str:
@@ -296,7 +303,11 @@ class OllamaChatVoter(BaseVoter):
                 "POST", url, json=payload, headers={**(headers or {}), "Accept-Encoding": "identity"}
             ) as resp:
                 if resp.status_code != 200:
-                    raise RuntimeError(f"Ollama returned HTTP {resp.status_code}")
+                    message = f"Ollama returned HTTP {resp.status_code}"
+                    issue = _http_response_issue(resp.status_code)
+                    if issue is not None:
+                        raise VoterResponseError(issue, message)
+                    raise RuntimeError(message)
                 encoding = resp.headers.get("Content-Encoding", "").strip().lower()
                 if encoding not in ("", "identity"):
                     raise RuntimeError("Ollama reply is encoded; only identity is accepted")

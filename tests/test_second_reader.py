@@ -1409,6 +1409,25 @@ def test_panel_replay_rejects_drift(monkeypatch, name):
         sr.replay_coding_panel(record, payload_digest=digest, **opts)
 
 
+@pytest.mark.parametrize("reason", [
+    "RuntimeError: Ollama returned HTTP 401",
+    "RuntimeError: Ollama returned HTTP 401 with extra text",
+    "RuntimeError: Ollama returned HTTP 401\n", "RuntimeError: Ollama returned HTTP 418",
+    "Ollama returned HTTP 401", "VOTE_RAISED:RuntimeError", None, [], {},
+])
+def test_coding_error_keeps_unrecognized_provider_text_private(monkeypatch, reason):
+    proposer, _, reviewer = _panel_voters(monkeypatch)
+    monkeypatch.setattr(sr, "_default_lookup", {v.VOTER_ID: v for v in (proposer, reviewer)}.get)
+
+    async def fail(**kwargs):
+        return {"status": "error", "text": None, "reason": reason}
+
+    monkeypatch.setattr(proposer, "vote", fail)
+    out = sr.coding_review_sync(QUESTION, declared="PUBLIC")
+    assert out["reason"] == "PROPOSER_ERROR" and out["proposal"] is None
+    assert "Ollama returned" not in json.dumps(out)
+
+
 def test_panel_ollama_adapter_and_usage(monkeypatch):
     import httpx
     sent = []
@@ -1659,6 +1678,10 @@ def test_cpu_rejects_large_composed_prompt_and_releases_slot(monkeypatch):
     ("length", "private_piece", "REPLY_TRUNCATED"),
     ("stop", "   ", "REPLY_EMPTY"),
     ("private_marker", "private_piece", "REPLY_INVALID"),
+    (401, "private_piece", "OLLAMA_HTTP_401"),
+    (403, "private_piece", "OLLAMA_HTTP_403"),
+    (429, "private_piece", "OLLAMA_HTTP_429"),
+    (503, "private_piece", "OLLAMA_HTTP_503"),
 ])
 def test_coding_reply_issue_stops_at_the_failing_role(monkeypatch, at, stage, panel,
                                                        marker, content, reason):
@@ -1673,6 +1696,8 @@ def test_coding_reply_issue_stops_at_the_failing_role(monkeypatch, at, stage, pa
     def respond(request):
         data = json.loads(request.content)
         sent.append(data["model"])
+        if len(sent) == at and isinstance(marker, int):
+            return httpx.Response(marker, text=content, headers={"X-Trace": "private_marker"})
         text = ANSWER if len(sent) == 1 else scores
         return httpx.Response(200, json={
             "model": data["model"].removesuffix(":cloud"), "done": True,
@@ -1699,16 +1724,21 @@ def test_coding_reply_issue_stops_at_the_failing_role(monkeypatch, at, stage, pa
     assert (review["status"], review["stage"], review["reason"]) == ("UNAVAILABLE", stage, reason)
     assert review["proposal"] is None and review["replay"] is None
     assert review.get("score_token") is None and review["public_route"] == "BLOCKED"
-    assert not any(secret in json.dumps(review) for secret in ("private_marker", "private_piece"))
+    rendered = json.dumps([review, dag.payloads])
+    for secret in ("private_marker", "private_piece", "ollama.test", "VoterResponseError", ANSWER):
+        assert secret not in rendered
     assert sum(v is not None for v in review["usage"].values()) == at - 1
     payload = dag.payloads[-1]
     assert (payload["stage"], payload["reason"]) == (stage, reason)
     assert review["receipt"]["payload_digest"] == szl_khipu.KhipuDAG._digest(payload)
-    assert not any(part in json.dumps(payload) for part in ("private_marker", "private_piece"))
+    assert dag.verify_chain()["ok"]
 
 
 def test_coding_reply_issue_does_not_infer_codes_from_descriptions():
-    for code in (None, [], "provider_detail", "REPLY_TRUNCATED extra"):
+    for code in (None, [], "provider_detail", "REPLY_TRUNCATED extra",
+                 "OLLAMA_HTTP_401 extra", "OLLAMA_HTTP_401\n", "OLLAMA_HTTP_418"):
+        assert sr._response_issue({"status": "error", "reason": "RuntimeError: Ollama returned HTTP 401",
+                                   "response_issue": code}) is None
         assert sr._response_issue({"status": "error", "reason": "REPLY_EMPTY",
                                    "response_issue": code}) is None
     assert sr._response_issue({"status": "ok", "response_issue": "REPLY_EMPTY"}) is None

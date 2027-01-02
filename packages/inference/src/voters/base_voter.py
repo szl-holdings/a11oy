@@ -59,7 +59,11 @@ def token_usage(input_tokens: Any, output_tokens: Any) -> Optional[Dict[str, int
     return {"input_tokens": input_tokens, "output_tokens": output_tokens}
 
 
-RESPONSE_ISSUES = ("REPLY_TRUNCATED", "REPLY_EMPTY", "REPLY_INVALID")
+OLLAMA_HTTP_STATUSES = (401, 403, 429, 503)
+RESPONSE_ISSUES = (
+    "REPLY_TRUNCATED", "REPLY_EMPTY", "REPLY_INVALID",
+    *(f"OLLAMA_HTTP_{status}" for status in OLLAMA_HTTP_STATUSES),
+)
 
 
 class VoterResponseError(RuntimeError):
