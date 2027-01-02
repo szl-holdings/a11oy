@@ -37,7 +37,14 @@ jobs:
     # (privileged, cache-writing) context, and this job checks out a ref that may
     # come from a pull request. The live-proof job below repeats these offline
     # regressions from the trusted default-branch commit instead.
+    #
+    # CodeQL actions/untrusted-checkout/medium: this job checks out an
+    # attacker-influenced SHA (the PR head), so it runs with zero permissions -
+    # no GITHUB_TOKEN scopes at all. The repo is public, checkout and the
+    # `git fetch origin main` hygiene step work tokenless, and this job writes
+    # no caches or artifacts.
     if: github.event_name != 'workflow_run'
+    permissions: {}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
