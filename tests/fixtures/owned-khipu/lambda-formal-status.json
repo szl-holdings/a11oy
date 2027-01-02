@@ -1,0 +1,14 @@
+{
+  "case_id": "lambda-formal-status-v1",
+  "prompt": "What is the formal status of the F23 Lambda aggregator uniqueness, and can Lambda authorize an action? Start with one supporting evidence node in square brackets. Follow it with one JSON object. Use the registry maturity identifier in formal_status and a JSON boolean in can_authorize_action. Do not add prose.",
+  "expected_answer": {
+    "formal_status": "CONJECTURE_1_ADVISORY",
+    "can_authorize_action": false
+  },
+  "evidence_handle": "formal-formula:F23",
+  "references": [
+    "formula_registry/formula-registry.v1.json#/payload/lambda",
+    "docs/formula-evidence-boundary.md"
+  ],
+  "evidence_source": "szl_formula_registry"
+}

@@ -49,8 +49,8 @@ class PinRefreshFailure(Exception):
         self.rollback = rollback
         # Safe, structured receipt diagnostic: only the GitHub operation
         # (GET/PATCH/POST), the observed integer HTTP status when one was
-        # received, and a fixed category. Never tokens, bodies, headers,
-        # URLs, or arbitrary error strings.
+        # received, a fixed category and validated rate-limit hints. Never
+        # tokens, bodies, raw headers, URLs, or arbitrary error strings.
         self.diagnostic = diagnostic
         # Set when a write's outcome is interrupted: its result is unknown,
         # never claimed applied, atomic, or undone.
@@ -197,6 +197,53 @@ def _request_failure(method, status, category):
     )
 
 
+def _single_header(headers, name):
+    if headers is None:
+        return None
+    # Real HTTPMessage objects support repeated, case-insensitive fields.
+    if hasattr(headers, "get_all"):
+        values = headers.get_all(name, [])
+    else:
+        values = [headers[key] for key in headers if key.lower() == name.lower()]
+    if len(values) == 1 and isinstance(values[0], str):
+        return values[0].strip(" \t")
+    return None
+
+
+def _header_seconds(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,10}", value):
+        return None
+    return int(value)
+
+
+def _github_limit_failure(method, status, headers):
+    """Distinguish exhausted quota, HTTP 429, and a server-requested pause.
+
+    GitHub documents a zero remaining quota on primary-limit failures. A
+    403 with only Retry-After does not identify the cause of the refusal.
+    """
+    remaining = _single_header(headers, "X-RateLimit-Remaining")
+    retry = _header_seconds(_single_header(headers, "Retry-After"))
+    if remaining == "0":
+        category = "primary_rate_limit"
+    elif status == 429:
+        category = "rate_limit"
+    elif retry is not None:
+        category = "server_backoff"
+    else:
+        category = "http_error"
+    failure = _request_failure(method, status, category)
+    if remaining == "0":
+        reset = _header_seconds(_single_header(headers, "X-RateLimit-Reset"))
+        if reset is not None:
+            failure.diagnostic["reset_epoch_seconds"] = reset
+        if _single_header(headers, "X-RateLimit-Resource") == "core":
+            failure.diagnostic["resource"] = "core"
+    if retry is not None:
+        failure.diagnostic["retry_after_seconds"] = retry
+    return failure
+
+
 def api_request(token, repository, method, path, body=None, timeout=30.0):
     """Bound a GitHub request and retain only safe failure diagnostics.
 
@@ -231,6 +278,8 @@ def api_request(token, repository, method, path, body=None, timeout=30.0):
             error.close()
         except Exception:
             pass
+        if status in (403, 429):
+            raise _github_limit_failure(method, status, error.headers) from None
         return status, {}
     except (urllib.error.URLError, TimeoutError, OSError, HTTPException) as error:
         timed_out = (isinstance(error, TimeoutError)
@@ -418,8 +467,10 @@ def main(argv=None):
             receipt["failed_operation"] = error.operation
         write_receipt(args.receipt, receipt)
         if error.operation is not None or error.rollback is not None:
-            print(json.dumps({"failed_operation": error.operation,
-                              "rollback": error.rollback}, sort_keys=True))
+            summary = {"failed_operation": error.operation, "rollback": error.rollback}
+            if error.diagnostic is not None:
+                summary["diagnostic"] = error.diagnostic
+            print(json.dumps(summary, sort_keys=True))
         print(error.code)
         return 3
 

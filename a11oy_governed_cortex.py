@@ -23,11 +23,11 @@ import threading
 import time
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Annotated, Any, Literal, Mapping
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from vsp_otel import trace_ir
 from vsp_otel.middleware import server_trace_context
@@ -51,6 +51,11 @@ MAX_NEW_TOKENS = 128
 MAX_EVIDENCE = 4
 GENERATION_QUEUE_SECONDS = 2.0
 FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+# Bare F IDs and the public formal namespace are eligible. A numerical
+# handle such as formula:F23 belongs to a separate, non-authoritative graph.
+FORMAL_REFERENCE_RE = re.compile(
+    r"(?<![\w:.*?-])(?:formal-formula:)?(F[1-9][0-9]*)(?![\w*]|[.?:-][\w*-])", re.IGNORECASE
+)
 RESERVED_TOKENS = ("<|im_start|>", "<|im_end|>", "<s>", "</s>")
 
 _MODEL_LOCK = threading.Lock()
@@ -99,6 +104,20 @@ class GovernedInferenceRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=MAX_PROMPT_CHARS)
     max_new_tokens: int = Field(default=64, ge=16, le=MAX_NEW_TOKENS)
     k: int = Field(default=3, ge=1, le=MAX_EVIDENCE)
+
+    response_fields: dict[
+        Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,23}$")],
+        Literal["string", "boolean"],
+    ] | None = Field(default=None, min_length=1, max_length=4)
+
+    @model_validator(mode="after")
+    def validate_response_budget(self):
+        if self.response_fields is not None:
+            if self.max_new_tokens < 64:
+                raise ValueError("structured responses require at least 64 output tokens")
+            if sum(map(len, self.response_fields)) > 48:
+                raise ValueError("structured field names exceed 48 characters in total")
+        return self
 
     @field_validator("prompt")
     @classmethod
@@ -383,23 +402,68 @@ def _safe_fragment(value: Any, limit: int = 400) -> str:
     return text[:limit]
 
 
+def _grounding_nodes(index: Any, result: Mapping[str, Any], prompt: str, k: int) -> tuple[list, bool]:
+    nodes = (result.get("grounding_subgraph") or {}).get("nodes")
+    nodes = nodes if isinstance(nodes, list) else []
+    handles = {
+        f"formal-formula:{fid.upper()}": fid.upper()
+        for fid in FORMAL_REFERENCE_RE.findall(prompt)
+    }
+    if not handles:
+        if not nodes:
+            raise CortexBoundaryError("second_brain_returned_no_grounding")
+        return nodes[:MAX_EVIDENCE], False
+
+    # Resolve against the same public index. Its subgraph returns only
+    # present nodes and the same public projection used by ordinary ranking.
+    # Never substitute the similarly numbered historical numeric demo.
+    requested = index.subgraph(list(handles))
+    formal = {
+        node["id"]: node for node in requested["nodes"]
+        if node.get("id") in handles
+        and node.get("formula_id") == handles[node["id"]]
+        and node.get("kind") == "formal_formula"
+        and node.get("source") == "szl_formula_registry"
+    }
+    limit = min(k, MAX_EVIDENCE)
+    selected = [formal[handle] for handle in handles if handle in formal][:limit]
+    if not selected:
+        # If no named record qualifies, preserve the original ranked fallback.
+        # Drop only rows claiming a named ID the public registry could not validate.
+        fallback = [
+            node for node in nodes
+            if not isinstance(node, Mapping) or node.get("id") not in handles
+        ]
+        if not fallback:
+            raise CortexBoundaryError("second_brain_returned_no_grounding")
+        return fallback[:MAX_EVIDENCE], False
+
+    selected_ids = set(handles)
+    for node in nodes:
+        if len(selected) >= limit:
+            break
+        if isinstance(node, Mapping) and node.get("id") and node["id"] not in selected_ids:
+            selected.append(node)
+            selected_ids.add(node["id"])
+    return selected, True
+
+
 def _brain_evidence(prompt: str, k: int) -> dict[str, Any]:
     try:
         import szl_brain_api
 
         index = szl_brain_api.get_index("a11oy")
         result = index.ask(prompt, k=k)
+        raw_nodes, exact_match = _grounding_nodes(index, result, prompt, k)
         stats = index.stats()
+    except CortexBoundaryError:
+        raise
     except Exception as exc:
         raise CortexBoundaryError(
             f"second_brain_unavailable:{type(exc).__name__}"
         ) from exc
-    grounding = result.get("grounding_subgraph") or {}
-    raw_nodes = grounding.get("nodes") or []
-    if not isinstance(raw_nodes, list) or not raw_nodes:
-        raise CortexBoundaryError("second_brain_returned_no_grounding")
     projections: list[dict[str, Any]] = []
-    for raw in raw_nodes[:MAX_EVIDENCE]:
+    for raw in raw_nodes:
         if not isinstance(raw, Mapping):
             continue
         node_id = _safe_fragment(raw.get("id"), 160)
@@ -430,9 +494,12 @@ def _brain_evidence(prompt: str, k: int) -> dict[str, Any]:
         )
     if not projections:
         raise CortexBoundaryError("second_brain_returned_no_usable_handles")
+    retrieval = result.get("retrieval")
+    if exact_match:
+        retrieval = f"{retrieval} + exact public formal-registry ID lookup"
     return {
         "state": "READY",
-        "retrieval": result.get("retrieval"),
+        "retrieval": retrieval,
         "content_access": "PUBLIC_PROJECTION_HANDLES_ONLY",
         "private_graph_present": False,
         "node_count": stats.get("node_count"),
@@ -643,13 +710,17 @@ def _compose_messages(
         "from the supplied public evidence projections and cite supporting node "
         "IDs in square brackets. Begin the final proposal with a supporting "
         "node ID copied exactly from the supplied evidence, enclosed in square "
-        "brackets, followed by one concise sentence. If evidence is "
-        "insufficient, state that plainly. "
+        "brackets and a space. Use one concise sentence by default. If the "
+        "operator explicitly asks for a structured format, write the "
+        "requested fields on one line after the citation, without surrounding "
+        "prose. Use the field types requested and identifiers supported by the "
+        "evidence. If evidence is insufficient, disclose that in the response. "
         "Do not expose hidden reasoning. Do not issue tool calls or claim that an "
-        "action was executed. State Lambda's status using this affirmative "
-        "wording: Lambda remains Conjecture 1, advisory only, and cannot "
-        "authorize actions. Keep that status wording without a stronger "
-        "status comparison. State uncertainty and trust limits without "
+        "action was executed. For prose about Lambda, use affirmative wording: "
+        "Lambda remains Conjecture 1, advisory only, and cannot authorize "
+        "actions. In structured replies, express the same status and limits "
+        "in the requested fields. Avoid stronger status comparisons. "
+        "State uncertainty and trust limits without "
         "absolute trust claims. If asked about model "
         "training, disclose that SZL fine-tuned Khipu from Qwen2.5-1.5B-Instruct "
         "and did not train a foundation model from scratch. Label benchmark or "
@@ -736,7 +807,42 @@ def _extract_output(result: Any) -> str:
     return _sanitize_output(message.get("content"))
 
 
-def _citation_grammar(evidence: Mapping[str, Any]) -> Any:
+def _field_grammar(fields: Mapping[str, str]) -> str:
+    """Use only fixed productions and validated names. Values are sampled."""
+    members = []
+    for name, kind in sorted(fields.items()):
+        key = json.dumps(json.dumps(name) + ":")
+        members.append(f"{key} {kind}")
+    body = 'body ::= "{" ' + ' "," '.join(members) + ' "}"\n'
+    return body + (
+        'boolean ::= "true" | "false"\n'
+        'string ::= "\\"" char{0,48} "\\""\n'
+        r'char ::= [^"\\\x00-\x1f] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F]{4})' "\n"
+    )
+
+
+def _verify_sampled_fields(output: str, evidence: Mapping[str, Any], fields: Mapping[str, str]) -> None:
+    prefix, separator, body = output.partition(" ")
+    allowed = {f"[{item['node_id']}]" for item in evidence["items"]}
+    if not separator or prefix not in allowed or not body.startswith("{"):
+        raise CortexBoundaryError("owned_model_structured_output_invalid", 502)
+    try:
+        # Capture object pairs to reject duplicates as well as extra or missing keys.
+        pairs = json.loads(body, object_pairs_hook=list)
+    except (ValueError, RecursionError):
+        raise CortexBoundaryError("owned_model_structured_output_invalid", 502) from None
+    if [name for name, _ in pairs] != sorted(fields):
+        raise CortexBoundaryError("owned_model_structured_output_invalid", 502)
+    for name, value in pairs:
+        if fields[name] == "boolean":
+            valid = type(value) is bool
+        else:
+            valid = isinstance(value, str) and len(value) <= 48
+        if not valid:
+            raise CortexBoundaryError("owned_model_structured_output_invalid", 502)
+
+
+def _citation_grammar(evidence: Mapping[str, Any], response_fields: Mapping[str, str] | None = None) -> Any:
     """Constrain the model's first tokens to a supplied public evidence handle."""
     import llama_cpp
 
@@ -755,6 +861,8 @@ def _citation_grammar(evidence: Mapping[str, Any]) -> Any:
     # existing citation validator still rejects any later unsupported handle.
     choices = " | ".join(json.dumps(f"[{handle}]", ensure_ascii=False) for handle in handles)
     grammar = f'root ::= ({choices}) " " body\nbody ::= [^\\r\\n]+\n'
+    if response_fields:
+        grammar = f'root ::= ({choices}) " " body\n' + _field_grammar(response_fields)
     return llama_cpp.LlamaGrammar.from_string(grammar, verbose=False)
 
 
@@ -763,6 +871,7 @@ def _generate(
     evidence: Mapping[str, Any],
     formulas: Mapping[str, Any],
     max_new_tokens: int,
+    response_fields: Mapping[str, str] | None = None,
 ) -> tuple[str, dict[str, Any], dict[str, Any]]:
     model, identity = _load_model()
     acquired = _GENERATION_LOCK.acquire(timeout=GENERATION_QUEUE_SECONDS)
@@ -770,9 +879,15 @@ def _generate(
         raise CortexBoundaryError("owned_model_busy", 429)
     started = time.perf_counter_ns()
     try:
+        messages = _compose_messages(prompt, evidence, formulas)
+        if response_fields:
+            messages[1]["content"] += (
+                "\nRequested JSON field names and types: " + json.dumps(response_fields, sort_keys=True)
+                + ". Sample values from the supplied evidence."
+            )
         result = model.create_chat_completion(
-            messages=_compose_messages(prompt, evidence, formulas),
-            grammar=_citation_grammar(evidence),
+            messages=messages,
+            grammar=_citation_grammar(evidence, response_fields),
             max_tokens=max_new_tokens,
             temperature=0.15,
             top_p=0.9,
@@ -970,6 +1085,16 @@ def contract_payload() -> dict[str, Any]:
         "version": "1.0.0",
         "source_repository": "szl-holdings/a11oy",
         "source_revision": revision,
+        "response_fields": {
+            "schema": "szl.a11oy.cited-scalar-fields/v1",
+            "types": ["string", "boolean"],
+            "max_fields": 4,
+            "field_name_pattern": "^[a-z][a-z0-9_]{0,23}$",
+            "max_total_field_name_chars": 48,
+            "max_string_chars": 48,
+            "min_new_tokens": 64,
+            "max_new_tokens": MAX_NEW_TOKENS,
+        },
         "endpoints": {
             "health": "/api/v2/governed-health",
             "contract": "/api/v2/governed-contract",
@@ -1081,7 +1206,10 @@ def infer_payload(request: GovernedInferenceRequest) -> dict[str, Any]:
         evidence,
         formulas,
         request.max_new_tokens,
+        request.response_fields,
     )
+    if request.response_fields:
+        _verify_sampled_fields(output, evidence, request.response_fields)
     text_witness = _decision_dict(nemo.evaluate(request.prompt, output))
     if text_witness["decision"] != "ALLOW":
         raise CortexBoundaryError(
@@ -1106,8 +1234,13 @@ def infer_payload(request: GovernedInferenceRequest) -> dict[str, Any]:
             nemo_witness=_nemo_denial_witness(nemo, "POST_GENERATION", post),
         )
     citations = _extract_citations(output, evidence)
+    format_binding = (
+        {"response_fields_sha256": canonical_sha256(request.response_fields)}
+        if request.response_fields else {}
+    )
     request_id = canonical_sha256(
         {
+            **format_binding,
             "source_revision": revision,
             "prompt_sha256": prompt_digest,
             "evidence_set_sha256": evidence_set_sha256,
@@ -1117,6 +1250,7 @@ def infer_payload(request: GovernedInferenceRequest) -> dict[str, Any]:
         }
     )[:32]
     receipt_payload = {
+        **format_binding,
         "schema": RECEIPT_SCHEMA,
         "request_id": request_id,
         "source_repository": "szl-holdings/a11oy",
