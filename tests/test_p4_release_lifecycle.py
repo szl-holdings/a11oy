@@ -338,7 +338,7 @@ def signed_live_export(
     runtime_key=None,
     same_key_ids=False,
     boot_id=TEST_BOOT_ID,
-    nonce=TEST_NONCE,
+    nonce=None,
     infrastructure_target=None,
     qualified_at=None,
     wrap=True,
@@ -351,6 +351,7 @@ def signed_live_export(
     from tools import execution_acceptance as acceptance
     from routers import p4_governed_proof as gp
 
+    nonce = nonce or __import__("secrets").token_hex(32)
     now = datetime.now(timezone.utc)
     issued = (now - timedelta(minutes=2)).isoformat().replace("+00:00", "Z")
     expires = (now + timedelta(minutes=10)).isoformat().replace("+00:00", "Z")
@@ -579,7 +580,12 @@ def test_schema_verified_on_boot(client):
     body = r.json()
     assert body["ok"] is True
     assert body["state"] == "SCHEMA_CURRENT"
-    assert body["applied_versions"] == ["0001_release_lifecycle", "0002_queued_run_state", "0003_outbox_dispatch_and_governed_proof"]
+    assert body["applied_versions"] == [
+        "0001_release_lifecycle",
+        "0002_queued_run_state",
+        "0003_outbox_dispatch_and_governed_proof",
+        "0004_governed_run_nonce_ledger",
+    ]
 
 
 def test_happy_path_real_api_keeps_states_distinct(client):

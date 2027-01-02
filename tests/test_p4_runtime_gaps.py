@@ -529,6 +529,7 @@ def test_runtime_signed_outer_envelope_required_in_production(client, monkeypatc
     asset = "gp-" + uuid.uuid4().hex[:8]
     _ready_for_proof(client, asset)
     monkeypatch.setenv("A11OY_P4_PRODUCTION", "1")
+    monkeypatch.setenv("A11OY_P4_GOVERNED_REVOCATIONS", "[]")
     inner = signed_live_export(tenant="tenant-a", wrap=False)
     _assert_rejected(_proof(client, asset, inner), "SIGNED_EXPORT_ENVELOPE_REQUIRED")
     wrapped = signed_live_export(tenant="tenant-a")
@@ -582,6 +583,7 @@ def test_production_boot_pin_revocation_freshness_and_infra_allowlist(client, mo
     export = signed_live_export(tenant="tenant-a")
 
     monkeypatch.setenv("A11OY_P4_PRODUCTION", "1")
+    monkeypatch.setenv("A11OY_P4_GOVERNED_REVOCATIONS", "[]")
     monkeypatch.delenv("A11OY_P4_RUNTIME_BOOT_ID", raising=False)
     _assert_rejected(_proof(client, asset, export), "RUNTIME_BOOT_PIN_REQUIRED")
     monkeypatch.setenv("A11OY_P4_RUNTIME_BOOT_ID", "p4-test-boot")
@@ -625,7 +627,7 @@ def test_production_boot_pin_revocation_freshness_and_infra_allowlist(client, mo
     )
     monkeypatch.setenv("A11OY_P4_GOVERNED_REVOCATIONS", json.dumps([revocation]))
     _assert_rejected(_proof(client, asset, export), "AUTHORIZATION_REVOKED")
-    monkeypatch.delenv("A11OY_P4_GOVERNED_REVOCATIONS")
+    monkeypatch.setenv("A11OY_P4_GOVERNED_REVOCATIONS", "[]")
     ok = _proof(
         client,
         asset,
@@ -739,7 +741,8 @@ def test_gpu_available_override_cannot_bypass_production_probe(client, monkeypat
         _Probe.body, _Probe.status, _Probe.delay = b'{"gpu_available": true}', 200, 0
         monkeypatch.setenv("A11OY_P4_GPU_PROBE_URL", f"http://127.0.0.1:{srv.server_address[1]}/gpu")
         monkeypatch.setenv("A11OY_P4_GPU_AVAILABLE", "0")
-        assert _run_gpu(client).status_code == 202
+        # Production drops loopback, so a local unsigned probe stays unavailable.
+        assert _run_gpu(client).status_code == 503
     finally:
         srv.shutdown()
 
@@ -978,3 +981,81 @@ def test_native_bundle_requires_positive_storage_confirmation(client, ack):
     inner = unwrap_governed_export(signed_live_export(tenant="tenant-a"))
     inner["native_export"]["storage_acknowledgment"] = ack
     _assert_rejected(_proof(client, asset, _rebind_native(inner)), "NATIVE_EXPORT_CLAIMS_INVALID")
+
+
+def test_production_revocation_list_required_when_unset_or_unparseable(client, monkeypatch):
+    asset = "gp-" + uuid.uuid4().hex[:8]
+    _ready_for_proof(client, asset, gpu_required=False)
+    export = signed_live_export(tenant="tenant-a")
+    monkeypatch.setenv("A11OY_P4_PRODUCTION", "1")
+    monkeypatch.delenv("A11OY_P4_GOVERNED_REVOCATIONS", raising=False)
+    _assert_rejected(_proof(client, asset, export), "REVOCATION_LIST_REQUIRED")
+    monkeypatch.setenv("A11OY_P4_GOVERNED_REVOCATIONS", "{not-json")
+    _assert_rejected(_proof(client, asset, export), "REVOCATION_LIST_REQUIRED")
+    monkeypatch.setenv("A11OY_P4_GOVERNED_REVOCATIONS", "[]")
+    ok = _proof(client, asset, signed_live_export(tenant="tenant-a"))
+    assert ok.status_code == 200, ok.text
+
+
+def test_run_nonce_replay_across_assets_same_tenant_is_refused(client):
+    nonce = "ab" * 32
+    first = "gp-" + uuid.uuid4().hex[:8]
+    second = "gp-" + uuid.uuid4().hex[:8]
+    _ready_for_proof(client, first, gpu_required=False)
+    _ready_for_proof(client, second, gpu_required=False)
+    export = signed_live_export(tenant="tenant-a", nonce=nonce)
+    ok = _proof(client, first, export)
+    assert ok.status_code == 200, ok.text
+    replay = signed_live_export(tenant="tenant-a", nonce=nonce)
+    _assert_rejected(_proof(client, second, replay), "RUN_NONCE_REPLAY")
+    same_asset = _proof(client, first, signed_live_export(tenant="tenant-a", nonce=nonce))
+    _assert_rejected(same_asset, "RUN_NONCE_REPLAY")
+    with _pg() as conn:
+        rows = conn.execute(
+            "SELECT asset_id FROM p4_release.governed_run_nonces WHERE tenant_id = %s AND run_nonce = %s",
+            ("tenant-a", nonce),
+        ).fetchall()
+    assert rows == [(first,)]
+
+
+def test_runtime_restated_completed_at_must_cover_receipts(client):
+    from datetime import datetime, timedelta, timezone
+
+    asset = "gp-" + uuid.uuid4().hex[:8]
+    _ready_for_proof(client, asset, gpu_required=False)
+    inner = unwrap_governed_export(signed_live_export(tenant="tenant-a"))
+    receipt_done = inner["native_export"]["bundle"]["observations"][0]["receipt"]
+    receipt_payload = unwrap_governed_export(receipt_done)
+    earlier = (
+        datetime.fromisoformat(receipt_payload["completed_at"][:-1] + "+00:00") - timedelta(seconds=30)
+    ).isoformat().replace("+00:00", "Z")
+    inner["completed_at"] = earlier
+    _assert_rejected(_proof(client, asset, rewrap_governed_export(inner)), "COMPLETED_AT_MISMATCH")
+    later = unwrap_governed_export(signed_live_export(tenant="tenant-a"))
+    later["completed_at"] = (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat().replace("+00:00", "Z")
+    _assert_rejected(_proof(client, asset, rewrap_governed_export(later)), "COMPLETED_AT_MISMATCH")
+
+
+def test_gpu_production_drops_loopback_and_unsigned_body(client, monkeypatch):
+    from routers.release_lifecycle import _probe_forever_home_gpu, _probe_origin_allowed
+
+    monkeypatch.delenv("A11OY_P4_GPU_AVAILABLE", raising=False)
+    monkeypatch.setenv("A11OY_P4_PRODUCTION", "1")
+    assert _probe_origin_allowed("http://127.0.0.1:9/gpu") is False
+    assert _probe_origin_allowed("http://localhost:9/gpu") is False
+    assert _probe_origin_allowed("http://forever-home/gpu") is True
+    srv = _serve_probe()
+    try:
+        _Probe.body, _Probe.status, _Probe.delay = b'{"gpu_available": true}', 200, 0
+        monkeypatch.setenv("A11OY_P4_GPU_PROBE_URL", f"http://127.0.0.1:{srv.server_address[1]}/gpu")
+        assert _probe_forever_home_gpu() is False
+        assert _run_gpu(client).status_code == 503
+        monkeypatch.setattr(
+            "routers.release_lifecycle._probe_origin_allowed",
+            lambda url: True,
+        )
+        assert _probe_forever_home_gpu() is False
+    finally:
+        srv.shutdown()
+    monkeypatch.delenv("A11OY_P4_PRODUCTION", raising=False)
+    assert _probe_origin_allowed("http://127.0.0.1:9/gpu") is True

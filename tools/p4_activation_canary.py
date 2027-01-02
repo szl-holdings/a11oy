@@ -21,6 +21,7 @@ BUILD = "/api/build-info"
 VERSIONS = [
     "0001_release_lifecycle", "0002_queued_run_state",
     "0003_outbox_dispatch_and_governed_proof",
+    "0004_governed_run_nonce_ledger",
 ]
 MAX_BYTES = 1024 * 1024
 
