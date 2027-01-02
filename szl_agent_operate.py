@@ -43,8 +43,9 @@ HONESTY (absolute):
   * Λ = Conjecture 1 everywhere. locked-8 untouched. Trust ceiling 0.97.
 
 ENDPOINTS (registered before the SPA catch-all, ns-scoped):
-  * POST /api/{ns}/v1/agent/operate?goal=...   run the bounded loop, full trace
-  * GET  /api/{ns}/v1/agent/status             bounded-loop config + last-run summary
+  * POST /api/{ns}/v1/agent/operate?goal=...   run the bounded loop, full trace.
+    Operator Bearer only (szl_operator_auth): anonymous -> 401 BLOCKED.
+  * GET  /api/{ns}/v1/agent/status             bounded-loop config + last-run summary (public read)
 """
 import hashlib
 import json
@@ -497,6 +498,12 @@ def register(app, ns: str = "a11oy") -> dict:
     from starlette.responses import JSONResponse
 
     async def _operate(request):
+        # Refuse before the body is read or any brain / sovereign-model step runs;
+        # the app-wide OperatorGateMiddleware is the first layer, this the second.
+        from szl_operator_auth import operator_refusal
+        refusal = operator_refusal(request, "Bounded operate loop")
+        if refusal is not None:
+            return refusal
         goal = request.query_params.get("goal") or ""
         if not goal:
             try:

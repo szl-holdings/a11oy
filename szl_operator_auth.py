@@ -137,6 +137,7 @@ PROTECTED_ROUTES = (
     (r"/api/a11oy/v1/agent/react/(run|resume|reflect|memory/add|skills/admit)", "ReAct writes", "tool"),
     (r"/api/a11oy/v1/agent/resume", "ReAct resume", "tool"),
     (r"/api/a11oy/v1/agent/loop", "Agent tool loop", "tool"),
+    (r"/api/a11oy/v1/agent/operate", "Bounded operate loop", "tool"),
     (r"/api/a11oy/v1/mcp/call", "MCP tool call", "tool"),
     (r"/api/a11oy/v4/command", "Operator shell command", "tool"),
     (r"/api/a11oy/v1/operator/act", "Operator action", "tool"),

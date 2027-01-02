@@ -167,8 +167,12 @@ execution. A new caller that needs execution must pass `allow_exec=True` on purp
 
 **Operator credential alone** covers tool calls (`run_tests` is state-changing, so it also
 needs the second approver), RAG writes, profiles, conversation history, `/agent/run`,
-`/agent/stream`, and the ReAct writes (`/api/a11oy/v1/agent/react/{run,resume,reflect,
-memory/add,skills/admit}`). Anonymous `/chat/stream` still streams, without tools: it gets a
+`/agent/stream`, the ReAct writes (`/api/a11oy/v1/agent/react/{run,resume,reflect,
+memory/add,skills/admit}`), and the bounded operate loop (`POST /api/a11oy/v1/agent/operate`:
+one request can drive up to `STEP_CAP * (1 + RETRY_CAP)` brain-grounded steps on the
+configured sovereign model; `GET /api/a11oy/v1/agent/status` stays public). The holographic
+Agent Ops tab sends no Bearer, so its operate button fails for anonymous visitors while its
+status read still loads. Anonymous `/chat/stream` still streams, without tools: it gets a
 fresh conversation id, never reads stored history, and is never persisted. Agent turns use a
 PURIQ gate bound to the header principal, so an anonymous turn cannot mint an `allow=true`
 decision receipt. `POST /api/a11oy/code/v1/keys` answers `403` without the operator Bearer.
@@ -199,12 +203,13 @@ payload with the server key, or write server state. `serve.py` installs
 `OperatorGateMiddleware` last (innermost, so CORS/security headers still wrap a refusal): a
 non-GET/HEAD/OPTIONS request to a listed path without the operator Bearer gets `401 BLOCKED`
 before any handler, model call, tool call or write runs. GETs are never gated. The engine,
-run-loop, agent-loop and transcript POST handlers also refuse anonymous callers themselves, and
-MCP `tools/call sign_receipt` is operator-only in its handler. A new side-effecting route must be
-added to the table (or reviewed into `REVIEWED_PUBLIC_WRITE_ROUTES` in the test); the golden test
-enumerates the real route table and fails otherwise. Routes with their own credential registry
-(GDW, eval-arena rerun, ouroboros run-all, immune lorenz, compute jobs, numerics ingest, Wire-D
-probe, deva/devb/vertical govern, agent cycle, API-key completions) are left to that registry.
+run-loop, agent-loop, operate-loop and transcript POST handlers also refuse anonymous callers
+themselves, and MCP `tools/call sign_receipt` is operator-only in its handler. A new
+side-effecting route must be added to the table (or reviewed into `REVIEWED_PUBLIC_WRITE_ROUTES`
+in the test); the golden test enumerates the real route table and fails otherwise. Routes with
+their own credential registry (GDW, eval-arena rerun, ouroboros run-all, immune lorenz, compute
+jobs, numerics ingest, Wire-D probe, deva/devb/vertical govern, agent cycle, API-key
+completions) are left to that registry.
 
 The sandboxed child runs as the server UID, so it could read `/proc/<pid>/environ`; that is
 why execution is not public. Container/microVM isolation stays ROADMAP.
