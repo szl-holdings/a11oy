@@ -16,6 +16,7 @@ import tempfile
 import unittest
 import urllib.error
 from contextlib import redirect_stdout
+from email.message import Message
 from http.client import IncompleteRead
 from pathlib import Path
 from unittest import mock
@@ -657,8 +658,8 @@ class _Response:
 class _TrackingHTTPError(urllib.error.HTTPError):
     """HTTPError that records whether close() was invoked by api_request."""
 
-    def __init__(self, url, code):
-        super().__init__(url, code, "offline", {}, None)
+    def __init__(self, url, code, headers=None):
+        super().__init__(url, code, "private-error-message", headers or {}, None)
         self.closed = False
         self.read_sizes = []
 
@@ -689,10 +690,11 @@ class GitHubRequestDiagnosticsTests(unittest.TestCase):
                      "--budget-seconds", "2"]
 
     def run_main_urlopen(self, urlopen_factory, measured=None):
+        self.stdout = io.StringIO()
         with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "offline-token"}, clear=False), \
                 mock.patch.object(advance, "measure", lambda *a, **k: measured or sample()), \
                 mock.patch.object(advance.urllib.request, "urlopen", urlopen_factory), \
-                redirect_stdout(io.StringIO()):
+                redirect_stdout(self.stdout):
             return advance.main(self.args)
 
     def receipt_json(self):
@@ -738,6 +740,77 @@ class GitHubRequestDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("offline-token", blob)
         self.assertNotIn("bad gateway", blob)
         self.assertNotIn("api.github.com", blob)
+
+    def test_prior_read_exposes_only_confirmed_rate_limit_signals(self):
+        cases = [
+            (403, [("x-ratelimit-remaining", "0"), ("X-RateLimit-Reset", "1798750000"),
+                   ("X-RateLimit-Resource", "core"), ("Retry-After", "10")],
+             {"category": "primary_rate_limit", "resource": "core",
+              "reset_epoch_seconds": 1798750000, "retry_after_seconds": 10}),
+            (429, [("X-RateLimit-Remaining", "0"), ("X-RateLimit-Reset", "private-reset"),
+                   ("X-RateLimit-Resource", "private-resource")],
+             {"category": "primary_rate_limit"}),
+            (429, [], {"category": "rate_limit"}),
+            (429, [("rEtRy-AfTeR", " 0\t")], {"category": "rate_limit", "retry_after_seconds": 0}),
+            (403, [("Retry-After", "12"), ("X-RateLimit-Remaining", "45"),
+                   ("X-RateLimit-Reset", "1798750000")],
+             {"category": "server_backoff", "retry_after_seconds": 12}),
+            (403, [("X-RateLimit-Resource", "core"), ("X-RateLimit-Reset", "1798750000")],
+             {"category": "http_error"}),
+            (403, [("Retry-After", "+2"), ("X-RateLimit-Remaining", "０")],
+             {"category": "http_error"}),
+            (403, [("X-RateLimit-Remaining", "1"), ("X-RateLimit-Remaining", "0"),
+                   ("Retry-After", "5"), ("Retry-After", "500")], {"category": "http_error"}),
+            (429, [("Retry-After", "9" * 1000)], {"category": "rate_limit"}),
+            (503, [("X-RateLimit-Remaining", "0"), ("Retry-After", "5")],
+             {"category": "http_error"}),
+        ]
+        for status, fields, expected in cases:
+            with self.subTest(status=status, fields=fields):
+                headers = Message()
+                for key, value in fields:
+                    headers[key] = value
+                headers["Set-Cookie"] = "private-cookie"
+                error = _TrackingHTTPError("https://private-url.invalid", status, headers)
+                opened = mock.Mock(side_effect=error)
+                self.assertEqual(self.run_main_urlopen(opened), 3)
+                opened.assert_called_once()
+                self.assertEqual(opened.call_args.args[0].method, "GET")
+                self.assertTrue(error.closed)
+                self.assertEqual(error.read_sizes, [])
+                receipt = self.receipt_json()
+                diagnostic = {"operation": "GET", "status": status, **expected}
+                self.assertEqual(receipt["diagnostic"], diagnostic)
+                self.assertEqual(receipt["failed_operation"], {
+                    "phase": "read_prior", "variable": advance.PIN_VARIABLES[0],
+                    "http_status": status})
+                self.assertEqual(receipt["outcome"], "PIN_VARIABLE_WRITE_FAILED")
+                self.assertNotIn("writes", receipt)
+                self.assertNotIn("rollback", receipt)
+                self.assertFalse(Path(self.output).exists())
+                log = self.stdout.getvalue()
+                self.assertEqual(json.loads(log.splitlines()[0])["diagnostic"], diagnostic)
+                for private in ("private-", "offline-token", "api.github.com"):
+                    self.assertNotIn(private, log + json.dumps(receipt))
+
+    def test_rate_limited_update_remains_a_known_rejection(self):
+        def respond(request, timeout=None):
+            if request.method == "GET":
+                name = request.full_url.rsplit("/", 1)[1]
+                return _Response(200, json.dumps({"name": name, "value": "old"}).encode())
+            raise _TrackingHTTPError(request.full_url, 403, {"x-ratelimit-remaining": "0"})
+
+        opened = mock.Mock(side_effect=respond)
+        self.assertEqual(self.run_main_urlopen(opened), 3)
+        self.assertEqual([call.args[0].method for call in opened.call_args_list],
+                         ["GET", "GET", "PATCH"])
+        receipt = self.receipt_json()
+        self.assertEqual(receipt["diagnostic"],
+                         {"operation": "PATCH", "status": 403, "category": "primary_rate_limit"})
+        self.assertEqual(receipt["failed_operation"]["phase"], "update")
+        self.assertEqual(receipt["rollback"], [])
+        self.assertNotIn("indeterminate_write", receipt)
+        self.assertFalse(Path(self.output).exists())
 
     def test_bare_403_is_neutral_not_rate_limit_or_credentials(self):
         def urlopen(request, timeout=None):
