@@ -21,7 +21,7 @@ huggingface_hub==2.8.0
 hf-xet==1.8.2
 openai==2.43.0
 python-multipart==0.0.37
-cryptography==50.0.2
+cryptography==51.0.1
 pyjwt==2.15.1
 lmdb==3.0.0
 slowapi==0.1.10
