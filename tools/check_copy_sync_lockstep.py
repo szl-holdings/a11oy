@@ -915,7 +915,7 @@ REVIEWED_DEPLOY_HELPERS_SHA256 = {
     # GitHub SHA), so pin advance proves the source via build_revision and
     # requires space_sha == runtime_sha. Reviewed pin advanced accordingly.
     ".github/scripts/read_execution_pins.py": "cdf98152ae85a61fcc9206175655d52dc9fd2b4805b5df6f30c968a3c66298ea",
-    ".github/scripts/advance_execution_pins.py": "9356220622ca7ce96c879ee82c67725bce4ed6051d37962836ee307bdd5e1a08",
+    ".github/scripts/advance_execution_pins.py": "22474fc576e7d35b484fbfddb4627ae64561fef63af905dd5149dd171bfb521f",
 }
 REVIEWED_DEPLOY_GATES = {
     "needs": "[source-admission, preflight]",

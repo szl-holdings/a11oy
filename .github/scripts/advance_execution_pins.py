@@ -19,6 +19,9 @@ Fail-closed typed failure codes:
   PIN_BRACKET_UNSTABLE            bracketed reads disagreed within the budget
   PIN_ATTESTED_REVISION_MISMATCH  live runtime does not prove the deployed SHA
   PIN_BOOT_ID_MISSING             the live status carries no runtime boot id
+  PIN_PROCESS_IDENTITY_MISMATCH  status does not bind this source and boot
+  PIN_RUNTIME_CHANGED            the deployment changed while advancing pins
+  PIN_RUNTIME_RECHECK_FAILED     runtime could not be read around the writes
   PIN_VARIABLE_WRITE_FAILED       a repository variable write or rollback failed
   PIN_VERIFY_MISMATCH             a re-read after the write did not reproduce it
 """
@@ -82,14 +85,26 @@ def fetch_json(url, timeout):
 def measure(space, origin, timeout):
     """One governed GET pass over the live runtime identity."""
     info = fetch_json("https://huggingface.co/api/spaces/" + space, timeout)
-    runtime = info.get("runtime") or {}
+    runtime = info.get("runtime") if isinstance(info, dict) else None
     build = fetch_json(origin + "/api/build-info", timeout)
     status = fetch_json(origin + "/api/a11oy/v1/series-a/status", timeout)
+    if not isinstance(runtime, dict) or not isinstance(build, dict) or not isinstance(status, dict):
+        raise ValueError("invalid runtime identity response")
+    build_info = build.get("build")
+    revision = build_info.get("revision") if isinstance(build_info, dict) else None
+    # The independent verifier may still be waiting for this workflow to
+    # complete. Compare its process binding without treating it as approval.
+    identity = status.get("runtime_source_identity")
+    bound = (status.get("schema") == "szl.series-a-status/v1"
+             and status.get("source_revision") == revision
+             and isinstance(identity, dict)
+             and identity.get("runtime_boot_id") == status.get("runtime_boot_id"))
     return {
+        "process_bound": bound,
         "space_sha": info.get("sha"),
         "runtime_sha": runtime.get("sha"),
         "runtime_stage": runtime.get("stage"),
-        "build_revision": (build.get("build") or {}).get("revision"),
+        "build_revision": revision,
         "boot_id": status.get("runtime_boot_id"),
     }
 
@@ -137,7 +152,7 @@ def bracketed_measure(space, origin, timeout, delay, budget, measure_fn=None):
             if first == second and remaining() > 0:
                 return first
             last_code = "PIN_BRACKET_UNSTABLE"
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        except (urllib.error.URLError, OSError, HTTPException, ValueError, RecursionError):
             last_code = "PIN_BRACKET_UNSTABLE"
         bounded_sleep()
     raise PinRefreshFailure(last_code)
@@ -155,14 +170,16 @@ def validate(measured, expected_sha):
     """
     space_sha = measured.get("space_sha")
     runtime_sha = measured.get("runtime_sha")
-    if (not isinstance(space_sha, str) or not HEX40.match(space_sha)
-            or not isinstance(runtime_sha, str) or not HEX40.match(runtime_sha)
+    if (not isinstance(space_sha, str) or not HEX40.fullmatch(space_sha)
+            or not isinstance(runtime_sha, str) or not HEX40.fullmatch(runtime_sha)
             or space_sha != runtime_sha
             or measured.get("build_revision") != expected_sha):
         raise PinRefreshFailure("PIN_ATTESTED_REVISION_MISMATCH")
     boot_id = measured.get("boot_id")
-    if not isinstance(boot_id, str) or not BOOT_ID.match(boot_id):
+    if not isinstance(boot_id, str) or not BOOT_ID.fullmatch(boot_id):
         raise PinRefreshFailure("PIN_BOOT_ID_MISSING")
+    if measured.get("process_bound") is not True:
+        raise PinRefreshFailure("PIN_PROCESS_IDENTITY_MISMATCH")
     return {
         "A11OY_EXECUTION_HF_REVISION": measured["runtime_sha"],
         "A11OY_EXECUTION_BOOT_ID": boot_id,
@@ -340,7 +357,7 @@ def rollback_pins(token, repository, written, prior, timeout):
     return rollback
 
 
-def advance_pins(token, repository, pins, timeout):
+def advance_pins(token, repository, pins, timeout, *, confirm_runtime):
     """Update two pins with best-effort compensation for confirmed writes.
 
     Separate REST requests are not atomic. An interrupted write is never
@@ -349,6 +366,7 @@ def advance_pins(token, repository, pins, timeout):
     prior = {}
     for name in pins:
         prior[name] = read_variable(token, repository, name, timeout)
+    confirm_runtime()
     writes, written = [], []
     in_flight = None
     try:
@@ -363,6 +381,7 @@ def advance_pins(token, repository, pins, timeout):
         for name, value in pins.items():
             if read_variable(token, repository, name, timeout, verify=True) != value:
                 raise PinRefreshFailure("PIN_VERIFY_MISMATCH")
+        confirm_runtime()
     except PinRefreshFailure as error:
         rollback = rollback_pins(token, repository, written, prior, timeout)
         indeterminate = None
@@ -407,13 +426,25 @@ def main(argv=None):
     try:
         if not token:
             raise PinRefreshFailure("PIN_CREDENTIAL_MISSING")
-        if not HEX40.match(args.expected_sha):
+        if not HEX40.fullmatch(args.expected_sha):
             raise PinRefreshFailure("PIN_ATTESTED_REVISION_MISMATCH")
         measured = bracketed_measure(args.space, args.origin, args.request_timeout,
                                      args.bracket_delay, args.budget_seconds)
         receipt["measured"] = measured
         pins = validate(measured, args.expected_sha)
-        writes, prior = advance_pins(token, args.repository, pins, args.request_timeout)
+
+        def confirm_runtime():
+            # A restart can preserve both source and Space SHA. Compare the
+            # original process too, without adopting a new boot mid-transaction.
+            try:
+                current = measure(args.space, args.origin, args.request_timeout)
+            except (urllib.error.URLError, OSError, HTTPException, ValueError, RecursionError):
+                raise PinRefreshFailure("PIN_RUNTIME_RECHECK_FAILED") from None
+            if current != measured:
+                raise PinRefreshFailure("PIN_RUNTIME_CHANGED")
+
+        writes, prior = advance_pins(token, args.repository, pins, args.request_timeout,
+                                     confirm_runtime=confirm_runtime)
         receipt["writes"] = writes
         receipt["prior_values_present"] = {name: prior[name] is not None for name in prior}
         receipt["outcome"] = "PIN_REFRESH_GREEN"
