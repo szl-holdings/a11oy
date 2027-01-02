@@ -9,6 +9,7 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.parse
 from email.message import Message
 from pathlib import Path
 from unittest import mock
@@ -69,7 +70,7 @@ def clean_public_probe_observations() -> list[dict[str, object]]:
             "edge": edge.EDGE_MARKER,
             "content_type": "text/html",
             "final_url": "https://a-11-oy.com/",
-            "body": "<title>a11oy · SZL</title>",
+            "body": "<title>a11oy Â· SZL</title>",
             "canonical_links": [edge.ROOT_CANONICAL_LINK],
             "canonical_link_count": 1,
             "blocked_response_headers": [],
@@ -860,6 +861,9 @@ class ProductEdgeContract(unittest.TestCase):
         self.assertTrue(report["route_write_request_sent"])
         self.assertEqual(report["route_attempted"]["pattern"], edge.WWW_ROUTE)
         self.assertEqual(report["route_rollback"][0]["state"], "restored-absent")
+        self.assertEqual(
+            report["route_rollback_limitation"], edge.ROUTE_ROLLBACK_LIMITATION
+        )
         deletes = [call for call in request.call_args_list if call.args[0] == "DELETE"]
         self.assertEqual(len(deletes), 1)
         self.assertTrue(deletes[0].args[1].endswith("/apex-new"))
@@ -918,6 +922,9 @@ class ProductEdgeContract(unittest.TestCase):
         self.assertEqual(
             [row["state"] for row in report["route_rollback"]],
             ["restored-absent", "restored-absent"],
+        )
+        self.assertEqual(
+            report["route_rollback_limitation"], edge.ROUTE_ROLLBACK_LIMITATION
         )
         self.assertEqual(request.call_args_list[-2].args[0], "DELETE")
         self.assertEqual(request.call_args_list[-1].args[0], "DELETE")
@@ -1774,6 +1781,35 @@ class ProductEdgeContract(unittest.TestCase):
                     )
                 )
 
+    def test_public_probe_pins_scheme_and_path_in_redirect_targets(self) -> None:
+        # The origin check must not be satisfiable by hostname-only matching:
+        # a same-origin wrong-path or a same-host wrong-scheme final URL
+        # fails independently, pinning each comparison.
+        for index in range(6):
+            for label, mutated in (
+                (
+                    "wrong-path",
+                    lambda parts: parts._replace(path="/wrong-path"),
+                ),
+                ("wrong-scheme", lambda parts: parts._replace(scheme="http")),
+            ):
+                with self.subTest(index=index, check=label):
+                    observations = clean_public_probe_observations()
+                    parts = urllib.parse.urlsplit(
+                        str(observations[index]["final_url"])
+                    )
+                    observations[index]["final_url"] = mutated(parts).geturl()
+                    with (
+                        mock.patch.object(
+                            edge, "_observation", side_effect=observations
+                        ),
+                        mock.patch.object(edge.time, "sleep"),
+                    ):
+                        with self.assertRaisesRegex(
+                            edge.EdgeError, "PUBLIC_PROBE_FAILED"
+                        ):
+                            edge.public_probe(attempts=1)
+
     def test_public_probe_accepts_expected_foreign_honest_without_edge_marker(self) -> None:
         # /api/a11oy/v1/* is expected foreign territory (revenue-tracker
         # precedence): the direct honest probe proves the served contract
@@ -1897,11 +1933,14 @@ class ProductEdgeContract(unittest.TestCase):
             edge.PROXIED_SCRIPT_PREFIX + "2dde88b4595bd0e1",
         ):
             with self.subTest(prior=prior):
+                self.assertNotEqual(prior, target)
                 routes = [
                     {"id": "apex", "pattern": edge.APEX_ROUTE, "script": prior},
                     {"id": "www", "pattern": edge.WWW_ROUTE, "script": prior},
                 ]
-                with self.assertRaises(edge.EdgeError):
+                with self.assertRaisesRegex(
+                    edge.EdgeError, "APEX_ROUTE_CONFLICT"
+                ):
                     edge.route_plan(
                         routes,
                         dns_is_proxied=True,
@@ -1962,6 +2001,88 @@ class ProductEdgeContract(unittest.TestCase):
                 script_name=edge.immutable_script_name(WORKER),
                 allow_proxied_create=True,
             )
+
+    def test_route_host_parses_scheme_qualified_and_ambiguous_patterns(self) -> None:
+        # Scheme-qualified patterns are untrusted provider input: the host
+        # must parse after the scheme, and any form that cannot be classified
+        # with certainty fails closed to None (treated as an overlap).
+        self.assertEqual(
+            edge._route_host("https://a-11-oy.com/unlisted/*"), "a-11-oy.com"
+        )
+        self.assertEqual(
+            edge._route_host("HTTPS://WWW.a-11-oy.com/x"), "www.a-11-oy.com"
+        )
+        self.assertEqual(edge._route_host("a-11-oy.com/*"), "a-11-oy.com")
+        self.assertEqual(edge._route_host("www.a-11-oy.com/."), "www.a-11-oy.com")
+        self.assertIsNone(edge._route_host("https:/a-11-oy.com/x"))
+        self.assertIsNone(edge._route_host("://a-11-oy.com/x"))
+        self.assertIsNone(edge._route_host("a-11-oy.com:8443/x"))
+        self.assertIsNone(edge._route_host("https:"))
+        self.assertIsNone(edge._route_host("a-11-oy.com"))
+        self.assertIsNone(edge._route_host("*"))
+
+    def test_proxied_noop_rejects_scheme_qualified_same_host_overlap(self) -> None:
+        # A scheme-qualified unlisted route on a desired host must not be
+        # misparsed into a scheme "host" and silently classified unrelated
+        # in a verify-only plan.
+        routes = [
+            {"id": "apex", "pattern": edge.APEX_ROUTE, "script": edge.SCRIPT_NAME},
+            {"id": "www", "pattern": edge.WWW_ROUTE, "script": edge.SCRIPT_NAME},
+            {
+                "id": "unlisted",
+                "pattern": "https://a-11-oy.com/unlisted/*",
+                "script": "foreign",
+            },
+        ]
+        with self.assertRaisesRegex(edge.EdgeError, "OVERLAPPING_LIVE_ROUTE"):
+            edge.route_plan(
+                routes,
+                dns_is_proxied=True,
+                script_name=edge.immutable_script_name(WORKER),
+                allow_proxied_create=True,
+            )
+
+    def test_proxied_noop_rejects_ambiguous_route_forms_as_overlaps(self) -> None:
+        for pattern in (
+            "a-11-oy.com:8443/unlisted/*",
+            "https:/a-11-oy.com/unlisted/*",
+        ):
+            with self.subTest(pattern=pattern):
+                routes = [
+                    {"id": "apex", "pattern": edge.APEX_ROUTE, "script": edge.SCRIPT_NAME},
+                    {"id": "www", "pattern": edge.WWW_ROUTE, "script": edge.SCRIPT_NAME},
+                    {"id": "odd", "pattern": pattern, "script": "foreign"},
+                ]
+                with self.assertRaisesRegex(edge.EdgeError, "OVERLAPPING_LIVE_ROUTE"):
+                    edge.route_plan(
+                        routes,
+                        dns_is_proxied=True,
+                        script_name=edge.immutable_script_name(WORKER),
+                        allow_proxied_create=True,
+                    )
+
+    def test_scheme_qualified_other_host_route_stays_unrelated(self) -> None:
+        # Correct classification cuts both ways: a scheme-qualified route on
+        # a genuinely different host is unrelated and must not fail closed.
+        routes = [
+            {"id": "apex", "pattern": edge.APEX_ROUTE, "script": edge.SCRIPT_NAME},
+            {"id": "www", "pattern": edge.WWW_ROUTE, "script": edge.SCRIPT_NAME},
+            {
+                "id": "other",
+                "pattern": "https://other.example/thing/*",
+                "script": "foreign",
+            },
+        ]
+        plan = edge.route_plan(
+            routes,
+            dns_is_proxied=True,
+            script_name=edge.immutable_script_name(WORKER),
+            allow_proxied_create=True,
+        )
+        self.assertEqual(
+            [item["action"] for item in plan],
+            ["verify-apex-route", "verify-www-route"],
+        )
 
     def test_proxied_plan_preserves_enumerated_foreign_routes(self) -> None:
         routes = [
@@ -2873,8 +2994,8 @@ class ProductEdgeContract(unittest.TestCase):
 
     def test_controller_source_has_no_utf8_mojibake(self) -> None:
         text = SCRIPT.read_text(encoding="utf-8")
-        self.assertIn("field—``proxied``—", text)
-        self.assertNotIn("fieldâ", text)
+        self.assertIn("fieldâ€”``proxied``â€”", text)
+        self.assertNotIn("fieldÃ¢", text)
 
 
 if __name__ == "__main__":

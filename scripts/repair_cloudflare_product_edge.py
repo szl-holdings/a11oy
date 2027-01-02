@@ -8,7 +8,7 @@ The controller has authority over exactly two Worker routes:
 * ``www.a-11-oy.com/*`` returns a path/query-preserving 301 to the apex.
 
 Worker Routes receive traffic only through Cloudflare-proxied DNS records. This
-controller may therefore change one field—``proxied``—on the existing exact
+controller may therefore change one fieldâ€”``proxied``â€”on the existing exact
 A/AAAA/CNAME records for the apex and www hosts. It never creates or deletes DNS
 records, never changes record names, types, content, TTLs, comments, tags, or
 settings, and rolls back every proxy-state change if public proof fails.
@@ -76,6 +76,21 @@ EXPECTED_FOREIGN_ROUTES: dict[str, tuple[str, ...]] = {
     "api.a-11-oy.com/v1/evidence-snapshot": ("szl-evidence-snapshot",),
     "atlas.a-11-oy.com/*": ("curation-atlas",),
 }
+# Rollback completeness is provable against the provider API only up to a
+# single read-to-delete round trip: each rolled-back route is re-verified
+# (exact id, pattern and script) against a fresh listing immediately before
+# its DELETE and read back afterwards, but the routes API offers no
+# conditional delete, so a concurrent in-place mutation of the same route id
+# landing inside that window is not atomically excludable. Receipts that ran
+# a route rollback carry this limitation verbatim so the completeness claim
+# never overstates what the API can prove.
+ROUTE_ROLLBACK_LIMITATION = (
+    "Route rollback re-verifies each route's exact id, pattern and script "
+    "against a fresh listing immediately before deleting it and readbacks "
+    "after; the provider routes API offers no conditional delete, so a "
+    "concurrent in-place mutation of the same route id inside that single "
+    "check-to-delete window is not atomically excludable."
+)
 # Prefix-only ownership is not an authorization grant. Exact verified owners
 # must be added to EXPECTED_FOREIGN_ROUTES instead of inferred from a name.
 WEB_HOSTS = (ZONE_NAME, f"www.{ZONE_NAME}")
@@ -432,8 +447,23 @@ def foreign_route_is_expected(pattern: str, script: str) -> bool:
 
 
 def _route_host(pattern: str) -> str | None:
-    host, separator, _ = pattern.partition("/")
-    if not separator or not host:
+    """Return the confidently parsed hostname, or None when ambiguous.
+
+    Provider route patterns are untrusted input. An optional explicit scheme
+    qualifier is stripped before the host partitions, and any form that still
+    cannot be classified with certainty (path-less, port-qualified, or a
+    lone scheme such as ``https:``) returns None, which callers treat as an
+    unexpected overlap and fail closed instead of misclassifying the route
+    as unrelated.
+    """
+    body = pattern
+    scheme, separator, remainder = body.partition("://")
+    if separator and scheme:
+        body = remainder
+    host, path_separator, _ = body.partition("/")
+    if not path_separator or not host:
+        return None
+    if ":" in host:
         return None
     return host.rstrip(".").lower()
 
@@ -591,6 +621,14 @@ def apply_route_plan(
     expected_routes: list[dict[str, Any]] | None = None,
     guard_live_create: bool = False,
 ) -> list[dict[str, Any]]:
+    """Apply a bounded route plan and report exact per-item outcomes.
+
+    The optional ``expected_routes`` baseline is an in-memory snapshot the
+    caller supplies: the guarded update/delete precondition establishes
+    consistency with that snapshot, not with live provider state, and a
+    concurrent provider change between snapshot and write can still surface
+    as a provider-side mismatch rather than as this precondition.
+    """
     results: list[dict[str, Any]] = []
     for item in plan:
         action = item["action"]
@@ -646,8 +684,11 @@ def apply_route_plan(
                     bearer=bearer,
                 )
                 deleted_result = _object_result(value, "ROUTE_DELETE")
-                # A DELETE acknowledgement alone is not proof of absence.
-                # Always read back the exact pattern/ID, including DNS-only plans.
+                # A DELETE acknowledgement alone is not proof of absence: a
+                # well-formed acknowledgement is resolved by an exact
+                # pattern/ID readback, including DNS-only plans; a malformed
+                # acknowledgement is reported as an uncertain outcome
+                # without inventing a readback result.
                 remaining = [
                     row
                     for row in fetch_routes(zone_id, bearer)
@@ -1748,6 +1789,7 @@ def main() -> int:
             report["route_attempted"] = _public_provider_item(exc.attempted)
             report["route_write_request_sent"] = exc.request_sent
             report["route_rollback"] = _public_provider_items(rollback)
+            report["route_rollback_limitation"] = ROUTE_ROLLBACK_LIMITATION
             report["status"] = "UNKNOWN"
             raise EdgeError("ROUTE_WRITE_FAILED: " + str(exc)) from exc
         report["route_results"] = _public_provider_items(route_results)
@@ -1790,6 +1832,7 @@ def main() -> int:
                         zone_id, bearer, route_results
                     )
                     report["route_rollback"] = _public_provider_items(route_rollback)
+                    report["route_rollback_limitation"] = ROUTE_ROLLBACK_LIMITATION
                     own_rollback_ok = all(
                         row["state"] in {"restored-absent", "already-absent"}
                         for row in route_rollback
