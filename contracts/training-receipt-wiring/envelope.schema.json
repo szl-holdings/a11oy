@@ -1,0 +1,391 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://szl.holdings/schemas/training-receipt-wiring/v1/envelope.schema.json",
+  "title": "SZL training-receipt wiring envelope v1 (Living Anatomy, second brain, COFFEE, Lambda Conjecture 1)",
+  "description": "Additive contract for recording whether a training receipt is bound to one of four wiring surfaces. Validation never signs, never grants training authority, and never upgrades an advisory or unverified state. Gaps: J62 (COFFEE not wired into model training), J64 (second brain not wired into training), plus Living Anatomy and Lambda (Conjecture 1) training-receipt wiring.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "surface",
+    "subject",
+    "training_receipt",
+    "claims"
+  ],
+  "properties": {
+    "schema": {
+      "const": "szl.training_receipt_wiring.v1"
+    },
+    "surface": {
+      "enum": [
+        "living_anatomy",
+        "second_brain",
+        "coffee",
+        "lambda_conjecture_1"
+      ]
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "model",
+            "student",
+            "run",
+            "organ",
+            "dataset"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
+    },
+    "training_receipt": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sha256",
+            "kind"
+          ],
+          "properties": {
+            "sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "kind": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "source": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "signature": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "alg",
+                    "key_id",
+                    "value_b64"
+                  ],
+                  "properties": {
+                    "alg": {
+                      "const": "ed25519"
+                    },
+                    "key_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "value_b64": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "claims": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "live": {
+          "type": "boolean"
+        },
+        "measured": {
+          "type": "boolean"
+        },
+        "publication_eligible": {
+          "type": "boolean"
+        },
+        "wired": {
+          "type": "boolean"
+        }
+      }
+    },
+    "fallback_used": {
+      "type": "boolean"
+    },
+    "living_anatomy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rendered_from": {
+          "enum": [
+            "training_receipt",
+            "snapshot",
+            "none"
+          ]
+        },
+        "snapshot_manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "second_brain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "read_receipt",
+        "training_authority"
+      ],
+      "properties": {
+        "training_authority": {
+          "const": "NONE"
+        },
+        "read_receipt": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "target",
+                "sha256",
+                "read_at_utc",
+                "derived_from"
+              ],
+              "properties": {
+                "target": {
+                  "enum": [
+                    "feed",
+                    "training_index"
+                  ]
+                },
+                "sha256": {
+                  "$ref": "#/$defs/sha256"
+                },
+                "read_at_utc": {
+                  "type": "string",
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+                },
+                "derived_from": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "source",
+                      "sha256",
+                      "rights"
+                    ],
+                    "properties": {
+                      "source": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      },
+                      "sha256": {
+                        "$ref": "#/$defs/sha256"
+                      },
+                      "rights": {
+                        "enum": [
+                          "public-open",
+                          "internal-approved",
+                          "all-rights-reserved",
+                          "review-only",
+                          "held-out-eval",
+                          "unknown"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "coffee": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "material_binding"
+      ],
+      "properties": {
+        "abstained": {
+          "type": "boolean"
+        },
+        "material_binding": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "binding_sha256",
+                "receipt_sha256",
+                "coffee_program_sha256",
+                "contract_id"
+              ],
+              "properties": {
+                "binding_sha256": {
+                  "$ref": "#/$defs/sha256"
+                },
+                "receipt_sha256": {
+                  "$ref": "#/$defs/sha256"
+                },
+                "coffee_program_sha256": {
+                  "$ref": "#/$defs/sha256"
+                },
+                "contract_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "physical_validation": {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                "honesty": {
+                  "type": "string",
+                  "maxLength": 60
+                }
+              }
+            }
+          ]
+        },
+        "training_binding": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "training_receipt_sha256",
+                "coffee_corpus_sha256"
+              ],
+              "properties": {
+                "training_receipt_sha256": {
+                  "$ref": "#/$defs/sha256"
+                },
+                "coffee_corpus_sha256": {
+                  "$ref": "#/$defs/sha256"
+                },
+                "coffee_corpus_id": {
+                  "type": "string",
+                  "maxLength": 200
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "lambda_conjecture_1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "provenance",
+        "advisory_only"
+      ],
+      "properties": {
+        "role": {
+          "const": "advisory"
+        },
+        "provenance": {
+          "const": "CONJECTURE_1"
+        },
+        "advisory_only": {
+          "const": true
+        },
+        "formula": {
+          "const": "Lambda (Conjecture 1 — advisory, NOT a theorem)"
+        },
+        "lambda_value": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "exclusiveMaximum": 1
+        },
+        "gate_effect": {
+          "const": "NONE"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "surface": {
+            "const": "second_brain"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "second_brain"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "surface": {
+            "const": "coffee"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "coffee"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "surface": {
+            "const": "lambda_conjecture_1"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "lambda_conjecture_1"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}
